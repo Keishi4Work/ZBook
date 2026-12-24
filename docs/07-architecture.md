@@ -108,7 +108,7 @@ Phần quan trọng nhất phải đúng nằm ở đây, là hàm thuần, test
 | Việc | Linux (làm trước) | Windows |
 |---|---|---|
 | Tiến trình con chết theo app | `PR_SET_PDEATHSIG`, luồng `proc-spawn` | Job Object |
-| Ưu tiên thấp cho worker | `nice 10` và `ioprio` mức idle | `BELOW_NORMAL` |
+| Ưu tiên thấp cho worker | `nice 10` và `ioprio` mức idle; riêng tiến trình `tesseract` chạy `SCHED_IDLE` | `BELOW_NORMAL` |
 | Thay file note an toàn (8.2) | `renameat2(RENAME_EXCHANGE)` | `ReplaceFileW` có bản sao lưu |
 | Danh tính file (8.3) | `(st_dev, st_ino)` | Số ổ và file ID của NTFS |
 | Thư mục | XDG (3.1) | `%APPDATA%`, `%LOCALAPPDATA%` |
@@ -449,11 +449,11 @@ Các ngưỡng cần chỉnh bằng bộ giáo trình cũ của N24. TCVN3 và V
 
 - Thứ tự tìm file đi kèm (PDFium, llama.cpp, Tesseract): `<thư mục chứa binary>/../lib/zbook` (bản đã đóng gói, RPM và AppImage giống nhau), rồi `runtime/` (khi phát triển); riêng Tesseract tìm tiếp trong `PATH`. RPM khai `tesseract` và `tesseract-langpack-vie` ở mức Recommends: dnf cài kèm theo mặc định, thiếu thì app vẫn cài và chạy được. Thiếu hoặc không có `vie` trong `--list-langs`: hiện "Chưa đọc được bản scan" kèm lệnh cài; mọi thứ khác vẫn chạy.
 - Lệnh: `tesseract stdin stdout -l vie+eng --psm 3 --dpi <số đã vẽ> tsv`. Ảnh xám PNM đẩy qua stdin.
-- Độ phân giải theo ảnh nhúng, kẹp trong 200 đến 300 dpi; `--dpi` truyền đúng số đã vẽ. Không phóng to ảnh gốc dưới 200 dpi để chạy lại: 5 trang đã thử không tốt hơn.
+- Độ phân giải theo ảnh nhúng, kẹp trong 200 đến 300 dpi; trang không có ảnh nhúng (`outlined`, `broken_text`) thì 300 dpi (tạm chọn, chưa đo); `--dpi` truyền đúng số đã vẽ. Không phóng to ảnh gốc dưới 200 dpi để chạy lại: 5 trang đã thử không tốt hơn.
 - `quality` = trung bình độ tin cậy theo từ, có trọng số độ dài, chia 100. **Dưới 0,85 gắn nhãn "OCR mờ"; dưới 0,91 vào hàng đợi lượt kỹ** khi có lượt đó. Hai số này lấy từ 20 trang, để trong cấu hình.
 - **Số trang cùng lúc:** cắm điện và AI không chạy là 3, lên 4 khi 30 giây không thao tác; dùng pin là 1; `AiBusy` hoặc tạm dừng là 0. Một worker điều phối các tiến trình `tesseract`; vẽ trang vẫn tuần tự vì PDFium chỉ có một luồng. Trên Linux các tiến trình này chạy `SCHED_IDLE`. Nếu cuộn trang không giữ được N3 trên máy Keishi thì hạ số này trước.
-- **Nhường AI:** nhận tín hiệu `AiBusy` thì không phát trang mới; trang đang chạy được làm nốt (khoảng 1 đến 1,5 giây). Chạy tiếp 2 giây sau khi AI xong.
-- **Thứ tự:** trích chữ có sẵn của mọi file trước. Rồi OCR: trang đang xem, 5 trang kế, phần còn lại của file đang mở, **20 trang đầu của từng file khác**, phần còn lại theo thứ tự trong project. Bộ lập lịch là hàm thuần nhận danh sách trang và vị trí xem, trả về trang kế tiếp.
+- **Nhường AI:** nhận tín hiệu `AiBusy` thì không phát trang mới; trang đang chạy được làm nốt (khoảng 2 đến 3 giây). Chạy tiếp 2 giây sau khi AI xong.
+- **Thứ tự:** trang đang xem và 5 trang kế được OCR ngay, không đợi gì. Phần OCR còn lại đợi trích xong chữ có sẵn của mọi file, rồi theo thứ tự: phần còn lại của file đang mở, **20 trang đầu của từng file khác**, phần còn lại theo thứ tự trong project. Bộ lập lịch là hàm thuần nhận danh sách trang và vị trí xem, trả về trang kế tiếp.
 - **Trait `OcrEngine`** (chữ ký ở `10` mục 5) nằm trong worker. M3 chỉ cài Tesseract.
 - **Lượt kỹ, sau M3:** PaddleOCR-VL-1.8 đọc lại trang kém bằng GPU khi máy rảnh, thay phiên VRAM với model dạy học; Tesseract vẫn cho hộp từng từ. Chỉ làm nếu trên máy Keishi dưới 20 giây mỗi trang. Cách chạy ở `10` mục 4.5. Trang giữ `state = ready` trong lúc chờ; có kết quả mới thì tăng `text_rev` và ghi lại FTS.
 
@@ -1150,7 +1150,7 @@ Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; c
 | Kết quả trả về của model | `03` bản 2: chép câu trích | Trỏ theo số câu | Mục 9.7, 9.8 |
 | Checkpoint | `03`: chỉ đặt số lượng | Thêm `--checkpoint-min-step 0` | Mặc định 8.192 dài hơn prompt của Zbook |
 | Thao tác AI | `03` bản 2: 4 thao tác, thang 3 bậc, kiểm một chiều | 3 thao tác, lượt dẫn đường, kiểm hai chiều | `05` v0.4 theo trọng tâm Keishi nêu 15:22 UTC. Schema ở mục 9.7 và 9.8 thay schema cùng tên trong `03` |
-| OCR cùng lúc | `05` mục 4.2: một trang mỗi lúc | 3 đến 4 khi cắm điện, vẫn dừng khi AI trả lời | Một trang mỗi lúc không đạt N23 của chính `05`; số đo ở `10` mục 4.2 |
+| OCR cùng lúc | `04`, và `05` trước 24/12 16:47: một trang mỗi lúc | 3 đến 4 khi cắm điện, vẫn dừng khi AI trả lời | Một trang mỗi lúc không đạt N23 của chính `05`; số đo ở `10` mục 4.2 |
 | Bảng AI | `03` bản 2: `ai_turns`, `attempts`, `key_points` | Hai bảng đầu ở `zbook.db`, `key_points` ở `text.db` | Lần diễn đạt không dựng lại được, ý chính thì được |
 
 ---

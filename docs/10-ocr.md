@@ -70,7 +70,7 @@ Phần phải nội suy: chia đều trong dòng do `Spotting:` trả về. Ch�
 | 2 | Tesseract cho trang quét | Tìm được dần, xem thứ tự dưới |
 | 3 | PaddleOCR-VL cho trang kém, khi máy rảnh | Trang mờ tìm đúng hơn |
 
-**Thứ tự ở chặng 2:** trang đang xem; 5 trang kế; phần còn lại của file đang mở; **20 trang đầu của từng file khác** (thường có mục lục); rồi phần còn lại. Bước in đậm là mới: tìm một thuật ngữ sẽ sớm chỉ ra cuốn nào có nó.
+**Thứ tự ở chặng 2:** trang đang xem và 5 trang kế chạy ngay, không đợi chặng 1; phần còn lại của file đang mở; **20 trang đầu của từng file khác** (thường có mục lục); rồi phần còn lại. Bước in đậm là mới: tìm một thuật ngữ sẽ sớm chỉ ra cuốn nào có nó.
 
 ### 4.2 Số trang chạy cùng lúc
 
@@ -99,7 +99,7 @@ Thêm vào `07` mục 5.2:
 1. **Trang chữ đã chuyển thành nét vẽ** không có chữ, không có ảnh, nên luật hiện tại coi là trang trắng và bỏ qua mãi mãi. Vẽ trang ở 50 dpi; có mực trên 0,5% diện tích thì cần OCR.
 2. **Trang quét có dấu tên phần mềm hoặc số trang** vượt mức 20 ký tự và bị coi là có chữ. Ảnh phủ trên 50% trang và dưới 200 ký tự thì vẫn OCR.
 3. Kiểm tỉ lệ âm tiết Việt hoặc từ Anh hợp lệ cho **mọi** trang có chữ, không chỉ trang chữ tàng hình. Trang toàn công thức hay bảng số có thể bị nhận nhầm, nên cần mẫu thử riêng.
-4. Vẽ theo độ phân giải thật của ảnh nhúng, từ 200 đến 300 dpi. Phóng to 1,5 lần ảnh vốn thấp không giúp ở 5 trang đã thử **[Đo]**, nên bỏ lượt chạy lại ở 300 dpi khi ảnh gốc dưới 200 dpi.
+4. Vẽ theo độ phân giải thật của ảnh nhúng, từ 200 đến 300 dpi. Phóng to 1,5 lần ảnh vốn thấp không giúp ở 5 trang đã thử **[Đo]**, nên bỏ hẳn lượt chạy lại ở 300 dpi.
 
 Ba ngưỡng 0,5%, 50% và 200 ký tự là điểm khởi đầu, cần chỉnh trên sách thật. Giữ `vie+eng` cho mọi file: tách riêng từng ngôn ngữ chỉ nhanh hơn khoảng 12% và không chính xác hơn đáng kể **[Đo]**.
 
@@ -151,7 +151,7 @@ pub struct OcrWord { pub text: String, pub bbox: Rect, pub conf: Option<f32> }
 | `05` 4.2, `07` 5.3 | 1 trang mỗi lúc, 2 khi rảnh | Bảng 4.2 |
 | `07` 5.3 | File khác theo thứ tự trong project | 20 trang đầu mỗi file trước |
 | `07` 5.2 | Không chữ, không ảnh là trang trắng | Kiểm mực |
-| `07` 5.3 | Chạy lại ở 300 dpi khi điểm thấp | Chỉ khi ảnh gốc đủ nét |
+| `07` 5.3 | Chạy lại ở 300 dpi khi điểm thấp | Bỏ lượt chạy lại; vẽ thẳng theo ảnh nhúng, 200 đến 300 dpi |
 
 ## 7. Cần đo trên máy Keishi
 
