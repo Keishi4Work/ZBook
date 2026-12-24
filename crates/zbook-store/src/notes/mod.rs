@@ -5,6 +5,8 @@
 //! sập không cản luồng kia. Giao diện chỉ dùng [`service`].
 
 pub mod drafts;
+#[cfg(test)]
+mod durability;
 pub mod engine;
 pub mod fs;
 mod leftovers;

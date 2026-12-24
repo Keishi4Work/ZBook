@@ -403,6 +403,11 @@ impl NoteService {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn crash_io_notes(&self) -> Result<()> {
+        wait(self.run(|_, _| panic!("test làm sập io-notes")))
+    }
+
     pub fn drafts_dir(&self) -> &Path {
         &self.drafts_dir
     }

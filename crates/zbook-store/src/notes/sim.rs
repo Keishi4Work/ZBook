@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::drafts::{DraftEngine, DraftInfo, DraftMsg};
@@ -313,7 +313,7 @@ impl World {
                     .root
                     .path()
                     .join("project")
-                    .join(format!("m{}.md", self.next_token));
+                    .join(format!("m{}.md", self.log.len()));
                 let _ = std::fs::rename(self.note.path(), to);
             }
             61..=62 => {
@@ -321,7 +321,7 @@ impl World {
                     .root
                     .path()
                     .join("away")
-                    .join(format!("d{}", self.now.as_nanos()));
+                    .join(format!("d{}", self.log.len()));
                 let _ = std::fs::rename(self.note.path(), to);
             }
             63..=70 => self.accept(),
