@@ -79,7 +79,7 @@ Ba mục: **Giao diện** (`SetLook`), **AI học tập** (`SetAi`, `SetAiDark`,
 
 - Menu "…" của model đã có: Khởi động lại AI, Mở thư mục, Xóa khỏi máy (hỏi lại, nêu dung lượng được giải phóng).
 - Chỉ nạp một model mỗi lúc. Đổi model khi đang trả lời thì đợi câu đó xong.
-- "Nên dùng" gắn với Bonsai 2 9B vì spec tạm chọn nó làm mặc định (Q3).
+- Nhãn "Nên dùng" thuộc về **Bolt E4B**, model mặc định Keishi chọn 24/12. Hình vẽ (cả `ai/S1`) còn gắn cho Bonsai vì vẽ trước đó; code đọc từ cấu hình, không theo hình.
 - token/giây chỉ hiện sau khi đã chạy trên chính máy đó. Trước khi tải chỉ ghi dung lượng và VRAM.
 - Kích thước file và VRAM trong hình là số Keishi đo. "GTX 1650 Ti" là chữ mẫu, app đọc tên GPU thật.
 - **Cần kiểm tra trước khi phát hành:** giấy phép của Bolt E4B. Nguồn thứ ba ghi OpenMDW-1.1, tôi chưa đọc bản gốc.
