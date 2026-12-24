@@ -376,9 +376,7 @@ impl Backend {
                 Located::Nowhere => (None, None),
                 Located::Unusable(why) => (None, Some(why)),
             };
-            let trouble = why.is_some();
-            self.rows.set_trouble(d.id, why);
-            if trouble {
+            if self.rows.set_trouble(d.id, why) {
                 self.tell_pdf(d.id)?;
             }
             if let Some(path) = path {

@@ -581,6 +581,9 @@ fn file_loop(rx: &Receiver<FileMsg>, paths: &Paths, log: &Log) {
         match rx.recv_timeout(BACKUP_CHECK_EVERY) {
             Ok(FileMsg::Projects(files)) => {
                 for c in files {
+                    if c.has_notes && project_file::looks_unmounted(&c.folder) {
+                        continue;
+                    }
                     let write = || project_file::write(&c.folder, &c.file, &c.removed);
                     if let Err(e) = guarded(write) {
                         log(&format!("không ghi được project.json: {e}"));

@@ -199,6 +199,11 @@ fn notes_metadata() {
     assert_eq!(doc::list(c, p).unwrap()[0].companion_note, Some(a));
     note::remove(c, a, NOW).unwrap();
     assert_eq!(doc::list(c, p).unwrap()[0].companion_note, None);
+    note::set_content_hash(c, a, [7; 32]).unwrap();
+    assert_eq!(note::revive(c, p, "ghi chú.md", [8; 32]).unwrap(), None);
+    assert_eq!(note::revive(c, p, "ghi chú.md", [7; 32]).unwrap(), Some(a));
+    assert_eq!(doc::list(c, p).unwrap()[0].companion_note, Some(a));
+    note::remove(c, a, NOW).unwrap();
 
     let again = note::create(c, p, "Ghi Chú.md", "Ghi Chú").unwrap();
     assert_ne!(again, a, "không hồi sinh note đã xóa");

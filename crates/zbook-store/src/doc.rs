@@ -280,7 +280,8 @@ pub fn list(conn: &Connection, project: ProjectId) -> Result<Vec<ProjectDoc>> {
     all(
         conn,
         &format!(
-            "SELECT {COLS}, pd.companion_note_id,
+            "SELECT {COLS},
+               (SELECT n.id FROM note n WHERE n.id = pd.companion_note_id AND n.removed_at IS NULL),
                (SELECT path FROM doc_path dp WHERE dp.doc_id = d.id ORDER BY seen_at DESC, path LIMIT 1),
                pd.sort_key
              FROM project_doc pd JOIN doc d ON d.id = pd.doc_id

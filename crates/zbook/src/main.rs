@@ -15,7 +15,7 @@ use zbook::library::{Backend, StoreLibrary};
 use zbook::log::Log;
 use zbook_ingest::WorkerCommand;
 use zbook_platform::dirs::{self, Dirs};
-use zbook_platform::single::{self, Claim, Request};
+use zbook_platform::single::{self, Claim, Instance, Request};
 use zbook_store::notes::trash_bin::OsTrash;
 use zbook_ui::fake::MemoryLibrary;
 use zbook_ui::service::LibraryService;
@@ -57,12 +57,15 @@ fn main() -> ExitCode {
         Ok(opened) => opened,
         Err(e) => {
             log.line(&format!("không mở được kho: {e:#}"));
+            // Cửa sổ báo lỗi không nhận file, nên lần mở sau phải tự chạy
+            drop(instance);
             return fatal(&format!("{e:#}"), &log);
         }
     };
     let service = Rc::new(StoreLibrary::new(backend.clone(), events));
-    let code = run(service, request, Some(instance.requests().clone()));
-    instance.stop_listening();
+    // Khóa giữ tới khi kho đóng xong
+    let instance = Rc::new(instance);
+    let code = run(service, request, Some(instance.clone()));
     backend.close();
     code
 }
@@ -79,11 +82,20 @@ fn open(
 fn run(
     service: Rc<dyn LibraryService>,
     first: Request,
-    requests: Option<flume::Receiver<Request>>,
+    instance: Option<Rc<Instance>>,
 ) -> ExitCode {
     let failed = Rc::new(RefCell::new(None));
     let seen = failed.clone();
     start(move |cx| {
+        let requests = instance.map(|instance| {
+            let requests = instance.requests().clone();
+            cx.on_app_quit(move |_| {
+                instance.stop_listening();
+                async {}
+            })
+            .detach();
+            requests
+        });
         let opened = open_window(cx, move |window, cx| {
             // Bản để chụp ảnh luôn vẽ nút cửa sổ, cho giống Windows
             let window_controls = cfg!(any(windows, feature = "driver"))

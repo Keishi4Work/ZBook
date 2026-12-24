@@ -85,7 +85,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Thả thư mục | Lấy mọi PDF bên trong, bỏ qua thư mục ẩn; file khác loại trong đó không nhắc tới. PDF có tên không phải UTF-8 thì tính vào số file bỏ qua |
 | Ghi chú trong project | Chỉ file `.md` nằm ngay trong thư mục project. Hai file chỉ khác hoa thường thì chỉ hiện một |
 | Ghi chú đổi tên ngoài app | Nhận ra bằng nội dung giống hệt; vừa đổi tên vừa sửa thì thành note mới. Lấy lại từ Thùng rác mà nội dung y nguyên thì vẫn là note cũ |
-| Thư mục project rỗng, thiếu cả `project.json` | Coi như ổ chưa gắn: giữ danh sách ghi chú |
+| Project có ghi chú mà thư mục trống trơn | Coi như ổ chưa gắn: giữ danh sách ghi chú, không ghi `project.json` vào đó |
 | File PDF đổi nội dung mà giữ tên | Không lấy chữ từ file mới; chưa đọc xong thì báo "File đã đổi nội dung". Chưa có hộp hỏi thay thế |
 | `project.json` từ nơi khác | Bỏ qua đường dẫn mạng (`\\máy\…`) và đường dẫn tương đối |
 | Kho không mở được | Hiện cửa sổ nêu lý do và chỗ log, không mở app với thư viện trống |

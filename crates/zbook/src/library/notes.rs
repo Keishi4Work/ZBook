@@ -109,10 +109,8 @@ impl Backend {
             };
             self.note_text(id, &n, &bytes)?;
         }
-        // Thiếu cả `project.json` là ổ chưa gắn vào, không phải người dùng xóa hết note
-        if !rows.is_empty() && !project_file::location(&p.folder).is_file() {
-            self.log
-                .line("thư mục project không có project.json, chưa gỡ ghi chú nào");
+        if !rows.is_empty() && project_file::looks_unmounted(&p.folder) {
+            self.log.line("thư mục project trống, chưa gỡ ghi chú nào");
             return Ok(());
         }
         for gone in rows {

@@ -23,12 +23,14 @@ impl Rows {
         }
     }
 
-    pub fn set_trouble(&self, id: DocId, why: Option<String>) {
+    /// `true` khi khác lần ghi trước.
+    pub fn set_trouble(&self, id: DocId, why: Option<String>) -> bool {
         let mut troubles = lock(&self.troubles);
-        match why {
+        let old = match why.clone() {
             Some(why) => troubles.insert(id, why),
             None => troubles.remove(&id),
         };
+        old != why
     }
 
     pub fn pdf(&self, project: ProjectId, id: DocId) -> Result<Option<PdfItem>> {
@@ -86,7 +88,7 @@ impl Rows {
         let found = paths
             .unwrap_or_default()
             .into_iter()
-            .find(|p| p.path.is_file());
+            .find(|p| std::fs::metadata(&p.path).is_ok_and(|m| m.is_file() && m.len() == p.size));
         found.map(|p| item.path = p.path).is_some()
     }
 }

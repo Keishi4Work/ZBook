@@ -110,21 +110,13 @@ pub fn set_content_hash(conn: &Connection, id: NoteId, hash: [u8; 32]) -> Result
     )?)
 }
 
-/// Gỡ mềm, để lần diễn đạt còn chỗ bám.
+/// Gỡ mềm, để lần diễn đạt và PDF mà nó đi kèm còn chỗ bám nếu file trở lại.
 pub fn remove(conn: &Connection, id: NoteId, now: i64) -> Result<()> {
-    atomic(conn, || {
-        changed(exec(
-            conn,
-            "UPDATE note SET removed_at = ?2 WHERE id = ?1",
-            (id.0, now),
-        )?)?;
-        exec(
-            conn,
-            "UPDATE project_doc SET companion_note_id = NULL WHERE companion_note_id = ?1",
-            [id.0],
-        )?;
-        Ok(())
-    })
+    changed(exec(
+        conn,
+        "UPDATE note SET removed_at = ?2 WHERE id = ?1",
+        (id.0, now),
+    )?)
 }
 
 /// Hoàn tác [`remove`] khi đúng file đó trở lại (lấy ra khỏi Thùng rác, cắm lại ổ): cùng tên và cùng nội dung.

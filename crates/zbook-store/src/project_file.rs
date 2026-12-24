@@ -4,8 +4,8 @@
 use crate::doc::{self, NewDoc};
 use crate::error::{Error, Result};
 use crate::order::DOCS;
-use crate::project;
 use crate::util::{all, atomic, clean_path, exec, first, path_key, write_atomic};
+use crate::{note, project};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -334,11 +334,18 @@ pub(crate) fn has_changes(conn: &Connection) -> Result<bool> {
     )
 }
 
-/// Một `project.json` cần ghi; các trường là tham số của [`write`].
+/// Project có ghi chú mà thư mục trống trơn: ổ của nó chưa gắn, chỉ còn điểm gắn. Không được ghi gì vào đó, cũng
+/// không được coi là người dùng đã xóa hết ghi chú.
+pub fn looks_unmounted(folder: &Path) -> bool {
+    fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+/// Một `project.json` cần ghi; ba trường đầu là tham số của [`write`].
 pub(crate) struct Change {
     pub folder: PathBuf,
     pub file: ProjectFile,
     pub removed: Vec<DocHash>,
+    pub has_notes: bool,
 }
 
 /// Lấy và xóa danh sách project đã đổi, kèm nội dung mới. Project đã gỡ thì để yên file của nó.
@@ -364,6 +371,7 @@ pub(crate) fn take_changes(conn: &Connection) -> Result<Vec<Change>> {
                         [id.0],
                         |r| r.get(0).map(DocHash),
                     )?,
+                    has_notes: !note::list(conn, id)?.is_empty(),
                 });
             }
         }

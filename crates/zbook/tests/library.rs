@@ -499,8 +499,13 @@ async fn an_unmounted_folder_does_not_delete_the_notes(cx: &mut TestAppContext) 
     std::fs::create_dir(&new.folder).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(titles(&now), ["Một"]);
+    // Qua cả lần tự ghi `project.json`: nó không được làm thư mục trống trông như thật
+    std::thread::sleep(Duration::from_millis(1500));
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(titles(&now), ["Một"]);
+    assert_eq!(std::fs::read_dir(&new.folder).unwrap().count(), 0);
 
-    std::fs::remove_dir_all(&new.folder).unwrap();
+    std::fs::remove_dir(&new.folder).unwrap();
     std::fs::rename(&away, &new.folder).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(now.notes[0].id, note.id);
