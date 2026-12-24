@@ -121,7 +121,7 @@ pub fn valid_word_ratio(text: &str) -> Option<f32> {
             good += usize::from(ok);
         }
     }
-    (all >= QUALITY_MIN_WORDS).then(|| good as f32 / all as f32)
+    (all >= QUALITY_MIN_WORDS).then_some(good as f32 / all as f32)
 }
 
 /// Dãy chữ và số, dạng NFC, đã nối từ gạch cuối dòng. Giữ chữ hoa để nhận ra từ viết tắt.
