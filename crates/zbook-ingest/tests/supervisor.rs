@@ -727,10 +727,16 @@ fn killed_worker_does_not_redo_finished_pages() {
         },
     )]);
     // Giết ba lần, mỗi lần khi đã xong thêm vài trang.
+    let mut killed = Vec::new();
     for target in [5, 12, 20] {
-        s.memory
-            .until("thêm vài trang", |r| r.pages.len() >= target);
-        kill(s.done().last().unwrap().0);
+        // Trên máy chậm, kết quả của worker đã chết có thể đủ số trang trước khi worker mới kịp làm.
+        let last = || s.done().last().map(|(pid, _)| *pid);
+        s.memory.until("worker mới làm thêm vài trang", |r| {
+            r.pages.len() >= target && last().is_some_and(|pid| !killed.contains(&pid))
+        });
+        let pid = last().unwrap();
+        kill(pid);
+        killed.push(pid);
     }
     s.memory.until("đủ 30 trang", |r| r.pages.len() == 30);
     s.finish();
