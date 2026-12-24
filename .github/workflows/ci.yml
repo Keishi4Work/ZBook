@@ -38,16 +38,16 @@ jobs:
           tar xzf pdfium.tgz
           echo "ZBOOK_PDFIUM=$PWD/lib/libpdfium.so" >> "$GITHUB_ENV"
           echo "ZBOOK_REQUIRE_RUNTIME=1" >> "$GITHUB_ENV"
-      - run: cargo fmt -p zbook-core -p zbook-store -p zbook-pdf -p zbook-ingest -p zbook-ui -p zbook -p xtask --check
+      - run: cargo fmt -p zbook-core -p zbook-platform -p zbook-store -p zbook-pdf -p zbook-ingest -p zbook-ui -p zbook -p xtask --check
       - name: Lõi không dính gpui
         run: |
-          for c in zbook-core zbook-store zbook-pdf zbook-ingest; do
+          for c in zbook-core zbook-platform zbook-store zbook-pdf zbook-ingest; do
             if cargo tree -p "$c" -e normal,build --prefix none | grep -q '^gpui'; then
               echo "::error::$c kéo theo gpui"; exit 1
             fi
           done
       - run: cargo run -q -p xtask -- gen-theme --check
-      - run: cargo clippy -p zbook-core -p zbook-store -p zbook-pdf -p zbook-ingest -p zbook-ui -p zbook -p xtask --all-targets -- -D warnings
+      - run: cargo clippy -p zbook-core -p zbook-platform -p zbook-store -p zbook-pdf -p zbook-ingest -p zbook-ui -p zbook -p xtask --all-targets -- -D warnings
       - run: cargo test --workspace
 
   windows:

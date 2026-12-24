@@ -9166,9 +9166,9 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "unicode-normalization",
- "windows 0.101.0",
  "zbook-core",
  "zbook-pdf",
+ "zbook-platform",
 ]
 
 [[package]]
@@ -9183,6 +9183,20 @@ dependencies = [
  "thiserror 2.0.24",
  "unicode-normalization",
  "zbook-core",
+]
+
+[[package]]
+name = "zbook-platform"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "dirs 6.0.0",
+ "flume",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows 0.101.0",
 ]
 
 [[package]]

@@ -15,6 +15,7 @@ license = "UNLICENSED"
 [workspace.dependencies]
 # Trong repo
 zbook-core = { path = "crates/zbook-core" }
+zbook-platform = { path = "crates/zbook-platform" }
 zbook-store = { path = "crates/zbook-store" }
 zbook-pdf = { path = "crates/zbook-pdf" }
 zbook-ingest = { path = "crates/zbook-ingest" }

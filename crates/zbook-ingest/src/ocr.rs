@@ -1,6 +1,5 @@
 //! Chạy Tesseract cho một trang và đổi kết quả sang chữ kèm tọa độ (07 mục 5.3).
 
-use crate::process;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -8,6 +7,7 @@ use std::time::{Duration, Instant};
 use unicode_normalization::UnicodeNormalization;
 use zbook_pdf::runtime::{self, Found};
 use zbook_pdf::{CharBox, GrayImage, to_unit};
+use zbook_platform::proc::{self, Priority};
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OcrError {
@@ -94,7 +94,6 @@ impl Tesseract {
         if let Some(dir) = &self.tessdata {
             cmd.env("TESSDATA_PREFIX", dir);
         }
-        process::quiet(&mut cmd);
         cmd
     }
 
@@ -125,14 +124,12 @@ fn run(
     cancel: Cancel<'_>,
 ) -> Result<String, OcrError> {
     let started = Instant::now();
-    let mut child = cmd
-        .stdin(Stdio::piped())
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| {
-            OcrError::Unavailable(format!("{}: {e}", cmd.get_program().to_string_lossy()))
-        })?;
+        .stderr(Stdio::piped());
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = proc::spawn(cmd, Priority::Idle)
+        .map_err(|e| OcrError::Unavailable(format!("{program}: {e}")))?;
     let mut stdin = child.stdin.take().expect("vừa mở ống");
     let mut stdout = child.stdout.take().expect("vừa mở ống");
     let mut stderr = child.stderr.take().expect("vừa mở ống");
