@@ -7,10 +7,13 @@
 # --runtime: nội dung chép vào lib/zbook (libpdfium.so, llama/...). App tìm nó ở
 #            <thư mục chứa binary>/../lib/zbook, giống nhau trong cả hai loại gói.
 # Biến:      VERSION (0.1.0), RELEASE (1), OUT (dist/).
-# Cần:       rpmbuild, patchelf, rsvg-convert, curl.
+# Cần:       rpmbuild, patchelf, rsvg-convert, curl, file.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+for need in rpmbuild patchelf rsvg-convert curl file; do
+    command -v $need >/dev/null || { echo "Thiếu lệnh: $need" >&2; exit 1; }
+done
 [[ $# -ge 2 ]] || { sed -n '2,11p' "$0" | cut -c3-; exit 2; }
 app=$1 binary=$(realpath "$2"); shift 2
 runtime=
