@@ -40,7 +40,7 @@ Cập nhật 24/12/2026: **Linux là môi trường chính** (Fedora, GNOME, fci
       │           ▼         ▼          │         ▼                  ▼ 127.0.0.1 + key
       │        zbook.db   text.db ◄────┘     <project>/*.md     llama-server (GTX)
       ▼
-  zbook --worker  (ưu tiên thấp; PDFium riêng) ──► tesseract (1 trang/lần)
+  zbook --worker  (ưu tiên thấp; PDFium riêng) ──► tesseract (0 đến 4 trang cùng lúc, mục 5.3)
 ```
 
 **App chết kiểu gì thì tiến trình con cũng phải chết theo:**
@@ -284,10 +284,12 @@ CREATE TABLE page(
   width REAL NOT NULL, height REAL NOT NULL,         -- point, sau khi xoay
   state TEXT NOT NULL CHECK(state IN ('pending','need_ocr','ready','failed')),
   source TEXT CHECK(source IN ('native','ocr')),
-  ocr_reason TEXT,                      -- no_text | broken_text
-  quality REAL,                         -- 0..1; dưới ngưỡng thì hiện "OCR mờ"
+  ocr_reason TEXT,                      -- no_text | outlined | broken_text
+  quality REAL,                         -- 0..1; dưới 0,85 thì hiện "OCR mờ"
   text TEXT,                            -- NFC, '\n' cuối dòng
   geom BLOB,                            -- zstd, xem 3.4
+  ocr_engine TEXT,                      -- 'tesseract-5', 'paddleocr-vl-1.8'; trang chữ có sẵn thì NULL
+  ocr_pass INTEGER NOT NULL DEFAULT 0,  -- 0 chưa, 1 lượt nhanh, 2 lượt kỹ
   word_count INTEGER, text_rev INTEGER NOT NULL DEFAULT 1,
   tries INTEGER NOT NULL DEFAULT 0, error TEXT
 ) STRICT;
@@ -405,15 +407,17 @@ Kết nối đọc mở `text.db` rồi `ATTACH` `zbook.db` ở chế độ ch�
 
 ## 5. Luồng 1: nhập PDF, trích chữ, OCR, chỉ mục
 
+Số đo, model đã so và lý do của phần OCR: [`10-ocr.md`](10-ocr.md). Là đề xuất, Keishi chưa duyệt.
+
 ```
 thả file ─► hiện ngay tên file ở sidebar (chưa cần đọc nội dung)
    └► băm BLAKE3 (2 file song song) ─► đã có hash? ── có ─► chỉ thêm project_doc
                                               └ chưa ─► doc + project_doc ─► worker
 worker: mở file ─► kích thước trang, outline ─► từng trang: trích chữ ─► chấm chất lượng
    ├ dùng được        ─► page.state = ready, ghi FTS
-   ├ không có chữ     ─► need_ocr (no_text)
+   ├ không có chữ     ─► need_ocr (no_text, hoặc outlined nếu là nét vẽ)
    └ lớp chữ hỏng     ─► need_ocr (broken_text)
-need_ocr ─► vẽ xám 200 dpi ─► tesseract ─► chữ, tọa độ, độ tin cậy ─► ready | failed
+need_ocr ─► vẽ xám 200 đến 300 dpi ─► tesseract ─► chữ, tọa độ, độ tin cậy ─► ready | failed
 ```
 
 **N1 (50 file trong 2 giây).** Danh sách hiện từ tên file trước khi băm. Hàng chưa có hash sống trong bộ nhớ và trong `meta.pending_import` (JSON), nên app sập giữa lúc nhập thì lần sau hỏi làm tiếp. Trùng nội dung chỉ biết sau khi băm: khi đó hàng tạm gộp vào hàng có sẵn, kèm báo "Đã có trong project".
@@ -435,21 +439,23 @@ need_ocr ─► vẽ xám 200 dpi ─► tesseract ─► chữ, tọa độ, đ
 
 Tính trên từng trang, hàm thuần trong `text::quality`:
 
-1. Dưới 20 ký tự chữ, và trang có ảnh phủ trên 50% diện tích: `no_text`. Trang trắng thật thì `ready` với chữ rỗng.
-2. `broken_text` nếu có một trong các dấu hiệu: tên font bắt đầu bằng `.Vn` (TCVN3) hoặc `VNI-`; trên 5% ký tự là U+FFFD hoặc vùng riêng; trên 15% từ chứa ký hiệu lạ giữa chữ cái (`®`, `¸`, `µ`, `¶`, `©`…).
-3. Trang chữ có sẵn do phần mềm scan nhúng (chữ tàng hình trên ảnh): chấm bằng tỉ lệ âm tiết tiếng Việt hoặc từ tiếng Anh hợp lệ, dưới 60% thì OCR lại.
+1. `no_text`: ảnh phủ trên 50% diện tích và trang có dưới 200 ký tự. Mức 200 để không bỏ sót trang quét có đóng thêm số trang hoặc tên phần mềm.
+2. `outlined`: dưới 20 ký tự và không rơi vào mục 1. Vẽ thử ở 50 dpi, có mực trên 0,5% diện tích thì cần OCR (chữ đã chuyển thành nét vẽ); không thì là trang trắng, `ready` với chữ rỗng.
+3. `broken_text` nếu có một trong các dấu hiệu: tên font bắt đầu bằng `.Vn` (TCVN3) hoặc `VNI-`; trên 5% ký tự là U+FFFD hoặc vùng riêng; trên 15% từ chứa ký hiệu lạ giữa chữ cái (`®`, `¸`, `µ`, `¶`, `©`…); hoặc tỉ lệ âm tiết tiếng Việt hay từ tiếng Anh hợp lệ dưới 60%. Dấu hiệu cuối áp dụng cho **mọi** trang có chữ, không chỉ chữ tàng hình do phần mềm scan nhúng; trang toàn công thức hoặc bảng số có thể bị nhận nhầm, nên phải có mẫu trong bộ thử.
 
 Các ngưỡng cần chỉnh bằng bộ giáo trình cũ của N24. TCVN3 và VNI là bảng mã cố định nên có thể **chuyển mã thẳng** thay vì OCR, vừa nhanh vừa đúng hơn; để P1, vì spec chốt OCR lại.
 
 ### 5.3 OCR
 
 - Thứ tự tìm file đi kèm (PDFium, llama.cpp, Tesseract): `<thư mục chứa binary>/../lib/zbook` (bản đã đóng gói, RPM và AppImage giống nhau), rồi `runtime/` (khi phát triển); riêng Tesseract tìm tiếp trong `PATH`. RPM khai `tesseract` và `tesseract-langpack-vie` ở mức Recommends: dnf cài kèm theo mặc định, thiếu thì app vẫn cài và chạy được. Thiếu hoặc không có `vie` trong `--list-langs`: hiện "Chưa đọc được bản scan" kèm lệnh cài; mọi thứ khác vẫn chạy.
-- Lệnh: `tesseract stdin stdout -l vie+eng --psm 3 --dpi 200 tsv`. Ảnh xám PNM đẩy qua stdin.
-- Khởi điểm 200 dpi vì `04` đo ở mức này. Độ tin cậy trung bình dưới 70 thì chạy lại một lần ở 300 dpi và giữ bản cao hơn.
-- `quality` = trung bình độ tin cậy theo từ, có trọng số độ dài. Dưới 0,70 thì gắn nhãn "OCR mờ".
-- Mặc định 1 trang mỗi lúc. Lên 2 khi người dùng không thao tác 2 phút và đang cắm điện.
+- Lệnh: `tesseract stdin stdout -l vie+eng --psm 3 --dpi <số đã vẽ> tsv`. Ảnh xám PNM đẩy qua stdin.
+- Độ phân giải theo ảnh nhúng, kẹp trong 200 đến 300 dpi; `--dpi` truyền đúng số đã vẽ. Không phóng to ảnh gốc dưới 200 dpi để chạy lại: 5 trang đã thử không tốt hơn.
+- `quality` = trung bình độ tin cậy theo từ, có trọng số độ dài, chia 100. **Dưới 0,85 gắn nhãn "OCR mờ"; dưới 0,91 vào hàng đợi lượt kỹ** khi có lượt đó. Hai số này lấy từ 20 trang, để trong cấu hình.
+- **Số trang cùng lúc:** cắm điện và AI không chạy là 3, lên 4 khi 30 giây không thao tác; dùng pin là 1; `AiBusy` hoặc tạm dừng là 0. Một worker điều phối các tiến trình `tesseract`; vẽ trang vẫn tuần tự vì PDFium chỉ có một luồng. Trên Linux các tiến trình này chạy `SCHED_IDLE`. Nếu cuộn trang không giữ được N3 trên máy Keishi thì hạ số này trước.
 - **Nhường AI:** nhận tín hiệu `AiBusy` thì không phát trang mới; trang đang chạy được làm nốt (khoảng 1 đến 1,5 giây). Chạy tiếp 2 giây sau khi AI xong.
-- **Thứ tự:** trang đang xem, 5 trang kế, phần còn lại của file đang mở, file khác theo thứ tự trong project. Bộ lập lịch là hàm thuần nhận danh sách trang và vị trí xem, trả về trang kế tiếp.
+- **Thứ tự:** trích chữ có sẵn của mọi file trước. Rồi OCR: trang đang xem, 5 trang kế, phần còn lại của file đang mở, **20 trang đầu của từng file khác**, phần còn lại theo thứ tự trong project. Bộ lập lịch là hàm thuần nhận danh sách trang và vị trí xem, trả về trang kế tiếp.
+- **Trait `OcrEngine`** (chữ ký ở `10` mục 5) nằm trong worker. M3 chỉ cài Tesseract.
+- **Lượt kỹ, sau M3:** PaddleOCR-VL-1.8 đọc lại trang kém bằng GPU khi máy rảnh, thay phiên VRAM với model dạy học; Tesseract vẫn cho hộp từng từ. Chỉ làm nếu trên máy Keishi dưới 20 giây mỗi trang. Cách chạy ở `10` mục 4.5. Trang giữ `state = ready` trong lúc chờ; có kết quả mới thì tăng `text_rev` và ghi lại FTS.
 
 ### 5.4 Trạng thái hiển thị
 
@@ -973,9 +979,9 @@ Khi khởi động, app đọc `Window::gpu_specs()` và tên card của model. 
 | Texture ảnh trang | Phần đang hiện, khoảng 40 MB cho 2 pane, cộng 64 MB GPUI tự giữ | **[Cần đo]** |
 | Cache ảnh trang trong RAM | 256 MB | |
 | RAM tiến trình chính | 700 MB khi mở 2 PDF | Gồm cache ảnh; nếu UI chạy trên GPU tích hợp thì texture cũng nằm trong RAM |
-| RAM worker cộng Tesseract | 400 MB | Tesseract khoảng 62 MB mỗi tiến trình (`04`) |
+| RAM worker cộng Tesseract | 400 MB | Tesseract khoảng 62 MB mỗi tiến trình (`04`), tối đa 4 tiến trình là khoảng 250 MB; cần đo lại cả cụm |
 | RAM của model | tới khoảng 6,5 GB với Bolt | File ánh xạ bộ nhớ, máy có 32 GB |
-| CPU nền | 1 luồng OCR, 1 luồng trích chữ, ưu tiên thấp | |
+| CPU nền | 0 đến 4 tiến trình OCR (mục 5.3), 1 luồng trích chữ, ưu tiên thấp | |
 | Đĩa cho 10.000 trang | khoảng 150 MB `text.db` | **[Cần đo]**; riêng FTS 30.000 trang là 170 MB **[Đo]** |
 
 ### 11.3 Thời gian
@@ -988,7 +994,7 @@ Khi khởi động, app đọc `Window::gpu_specs()` và tên card của model. 
 | N4 | 100 ms: hủy 5, SQL 50, dựng đoạn trích 15, vẽ 16 | S1 không xếp hạng |
 | N9 | 1,5 giây | Mục 8.2 |
 | N16 | 8 giây | Mục 9.9 |
-| N23 | 300 trang trong 10 phút, tức 2 giây mỗi trang gồm cả vẽ và ghi | Tesseract đo 0,8 đến 1,5 giây mỗi trang trên cloud |
+| N23 | 300 trang trong 10 phút, tức 2 giây mỗi trang gồm cả vẽ và ghi | Trang sách kín chữ trên cloud: 1 trang cùng lúc mất 2,46 giây (không đạt), 2 trang 1,13, 4 trang 0,66 (`10` mục 4.2) |
 
 ### 11.4 Wayland, không X11
 
@@ -1131,7 +1137,7 @@ Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; c
 
 ---
 
-## 15. Chỗ tài liệu này khác `03` và `04`
+## 15. Chỗ tài liệu này khác `03`, `04` và `05`
 
 | Chỗ | Tài liệu kia | Ở đây | Lý do |
 |---|---|---|---|
@@ -1144,6 +1150,7 @@ Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; c
 | Kết quả trả về của model | `03` bản 2: chép câu trích | Trỏ theo số câu | Mục 9.7, 9.8 |
 | Checkpoint | `03`: chỉ đặt số lượng | Thêm `--checkpoint-min-step 0` | Mặc định 8.192 dài hơn prompt của Zbook |
 | Thao tác AI | `03` bản 2: 4 thao tác, thang 3 bậc, kiểm một chiều | 3 thao tác, lượt dẫn đường, kiểm hai chiều | `05` v0.4 theo trọng tâm Keishi nêu 15:22 UTC. Schema ở mục 9.7 và 9.8 thay schema cùng tên trong `03` |
+| OCR cùng lúc | `05` mục 4.2: một trang mỗi lúc | 3 đến 4 khi cắm điện, vẫn dừng khi AI trả lời | Một trang mỗi lúc không đạt N23 của chính `05`; số đo ở `10` mục 4.2 |
 | Bảng AI | `03` bản 2: `ai_turns`, `attempts`, `key_points` | Hai bảng đầu ở `zbook.db`, `key_points` ở `text.db` | Lần diễn đạt không dựng lại được, ý chính thì được |
 
 ---

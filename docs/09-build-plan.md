@@ -78,8 +78,8 @@ Trên Windows, chưa thử: Tesseract chỉ có bộ cài `.exe`, chưa có gói
 
 Đọc: `07` mục 5.2 đến 5.4, 6; `05` mục 4.3; `ui/search.md`; `ui/system.md` mục 3. Hình: `search/`, `system/Job*`.
 
-- [ ] Engine OCR nằm sau một trait trả chữ kèm tọa độ từng từ. Bản đầu là Tesseract; engine đang được nghiên cứu lại theo yêu cầu của Keishi, có thể đổi.
-- [ ] Phát hiện trang cần OCR và lớp chữ hỏng, hàng đợi ưu tiên, tạm dừng nhớ qua lần mở sau.
+- [ ] Engine OCR nằm sau một trait trả chữ kèm tọa độ từng từ. M3 chỉ làm Tesseract. Lượt đọc lại bằng GPU (`10-ocr.md` mục 4.5) là sau M3, không thuộc mốc này.
+- [ ] Phát hiện trang cần OCR và lớp chữ hỏng, hàng đợi ưu tiên, số trang cùng lúc theo nguồn điện và AI (`07` mục 5.2, 5.3), tạm dừng nhớ qua lần mở sau.
 - [ ] Chỉ mục, ba bước tìm, đoạn trích, tô sáng, `Ctrl+F`, tìm mọi project.
 - [ ] Trung tâm việc nền, dựng lại chỉ mục khi hỏng.
 
