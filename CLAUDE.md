@@ -7,8 +7,6 @@ App desktop native bằng Rust để học quanh PDF, chạy local hoàn toàn. 
 
 Khi tài liệu lệch nhau: lời Keishi, rồi `docs/05-product-spec.md`, rồi `docs/08-handoff.md` mục 4, rồi `docs/07-architecture.md`, rồi phần còn lại.
 
-**`docs/03-ai-harness.md` đang cập nhật** (24/12/2026): bản trong repo còn 4 thao tác cũ và model cũ, bản mới sẽ tới bằng PR riêng. Chỉ cần từ M6; trước M6 kéo `main` mới nhất. Chỗ nào lệch thì theo `05` mục 4.5 và `07` mục 9. Giao diện AI (`docs/ui/ai.md`, hình `ai/`) đã đủ.
-
 ## Không được phá
 - Không mất chữ người dùng đã gõ. Mọi thay đổi ở đường lưu note phải qua D1 đến D13 (`07` mục 8.5).
 - Không sửa file PDF gốc. AI không bao giờ ghi vào note.
@@ -34,4 +32,4 @@ Khi tài liệu lệch nhau: lời Keishi, rồi `docs/05-product-spec.md`, rồ
 - Một nhánh và một PR cho mỗi mốc, không đẩy thẳng lên `main`. Keishi cho phép tự merge PR của mình (24/12/2026) khi CI xanh và đã có một agent khác soát. Không force-push `main`, không xóa lịch sử.
 - Test chạy trước khi báo xong. Ghi rõ từng tiêu chí: đạt trên máy build, chờ đo trên máy Keishi, chưa đạt. Không ghi "đạt" cho thứ chưa đo.
 - Hành vi chưa có trong tài liệu: chọn cách đơn giản nhất, ghi một dòng vào `docs/STATUS.md`. Chỉ hỏi Keishi khi nó đổi mục tiêu hoặc không quay lại được.
-- Dừng và chờ Keishi ở các cổng G1 đến G3 trong `docs/09-build-plan.md`.
+- Các cổng G1 đến G3 cần Keishi, việc làm trong lúc chờ ghi ở `docs/09-build-plan.md`. G1 không chặn mốc nào.

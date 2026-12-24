@@ -327,7 +327,7 @@ Người dùng chọn thao tác bằng nút; app không dùng model để đoán
 | Người dùng tắt AI | Mọi nút AI biến mất |
 
 **Model [K, Keishi chốt 24/12]**: hai model là **Bonsai 2 9B** và **Bolt E4B** (NVIDIA, finetune từ Gemma), đều đã được Keishi thử trên máy mình. Quyết định này thay đề xuất Qwen3.5 trong `03-ai-harness.md`.
-- Mặc định là Bonsai 2 9B, Bolt E4B chọn được trong cài đặt. [GĐ: theo số Keishi đo, Bonsai nằm trọn trên GPU, nhanh hơn và file nhỏ hơn; bộ thử tiếng Việt có thể đảo thứ tự]
+- **Mặc định là Bolt E4B, Bonsai 2 9B chọn được trong cài đặt** [K, thẻ quyết định 24/12]. Ở bộ thử tiếng Việt 34 lời, Bolt đúng 34, Bonsai đúng 27 và hay báo nhầm người hiểu đúng. Đổi lại Bolt chậm hơn (khoảng 27 so với 41 token/giây) và tốn thêm khoảng 3GB RAM.
 - Khi thiếu VRAM: giảm số lớp trên GPU, rồi chạy CPU.
 
 ### 4.6 Tiến độ đọc (`PRO`)
@@ -451,7 +451,7 @@ Mỗi lát dùng được độc lập, nên nếu AI chậm tiến độ thì Z
 |---|---|---|---|
 | Q1 | Hệ điều hành đầu tiên? | **[K, 24/12]** Linux là môi trường chính và được ưu tiên. Windows vẫn hỗ trợ, làm ngay sau Linux. macOS chưa làm | Đã chốt. Máy Keishi: Fedora, GNOME, fcitx5-unikey |
 | Q2 | PDF được tham chiếu hay chép vào project? | Tham chiếu | Keishi |
-| Q3 | Trong Bonsai 2 9B và Bolt E4B, model nào làm mặc định? | Bonsai 2 9B | Bộ thử tiếng Việt và Kiểm tra ý hiểu |
+| Q3 | Trong Bonsai 2 9B và Bolt E4B, model nào làm mặc định? | **[K, 24/12]** Bolt E4B | Đã chốt. Đổi bằng một dòng cấu hình |
 | Q4 | Gộp Gỡ khó và Hỏi nhanh thành một thao tác Hỏi? | **[ĐX]** Gộp | Keishi |
 | Q5 | "Giải thích bước này" nằm trong menu ở lượt 1, hiện rõ sau một lần thử hoặc từ lượt 2? | **[ĐX]** Đồng ý như vậy | Keishi |
 

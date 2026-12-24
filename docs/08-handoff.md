@@ -19,7 +19,7 @@ Hiện có: nghiên cứu, spec, kiến trúc, thiết kế giao diện. **Chưa
 
 ## 2. Việc của Keishi trước khi chạy
 
-Gói này đã nằm trên `main`. Giao diện AI đã có; bản mới của `03-ai-harness.md` tới sau bằng PR riêng, chỉ cần từ M6.
+Gói này đã nằm trên `main`. Tài liệu đã đủ cho mọi mốc.
 
 1. Chạy phiên build ngay trong Linux đang dùng hằng ngày, có desktop và bộ gõ thật.
 2. Cài sẵn: Git, [rustup](https://rustup.rs), Claude Code, driver NVIDIA có Vulkan (gói `akmod-nvidia` từ RPM Fusion; `vulkaninfo --summary` phải thấy GTX 1650 Ti), Tesseract kèm tiếng Việt (`sudo dnf install tesseract tesseract-langpack-vie vulkan-tools`). Thư viện để build GPUI do phiên build liệt kê ở M0. Chừa khoảng 15 GB đĩa trống.
@@ -47,13 +47,13 @@ Làm lần lượt từ M0. Mỗi mốc là một workflow riêng, một nhánh,
 3. Cho một agent không viết code đó soát lại, đối chiếu với spec và hình trong design/screens.
 4. Chạy test, cập nhật docs/STATUS.md với số đo thật, mở PR kèm ảnh chụp app, báo tôi trong vài dòng.
 
-DỪNG và chờ tôi ở ba chỗ:
+Ba chỗ cần tôi:
 - G1, cuối M0: chuẩn bị xong theo docs/m0-checklist.md rồi gọi tôi gõ thử tiếng Việt trên Linux. Trong lúc chờ cứ làm tiếp các mốc sau. NoteView chỉ viết khi phép thử gõ tự động đã xanh với hai bản vá.
-- G2, cuối M4: tôi dùng thử với PDF thật.
-- G3, cuối M7: tôi dùng thử phần AI.
+- G2, cuối M4: tôi dùng thử với PDF thật. Trong lúc chờ làm M5.
+- G3, cuối M7: tôi dùng thử phần AI. Trong lúc chờ làm M8.
 Ngoài ra chỉ hỏi tôi khi phải bỏ hoặc hạ một tính năng MVP, khi gõ tiếng Việt vẫn hỏng sau 3 vòng sửa, hoặc trước một việc không hoàn tác được. Còn lại thì tự chọn, ghi vào docs/STATUS.md và đi tiếp.
 
-Không ghi "đạt" cho thứ chưa đo. Bạn được tự merge PR của mình khi CI xanh và đã có agent khác soát. docs/03-ai-harness.md đang cập nhật, chỉ cần từ M6.
+Không ghi "đạt" cho thứ chưa đo. Bạn được tự merge PR của mình khi CI xanh và đã có agent khác soát.
 
 Bắt đầu với M0.
 ```
@@ -66,8 +66,7 @@ Các chỗ `05` mục 11 và `07` mục 15 đã nêu thì không lặp lại ở
 
 | Chỗ | Nói khác nhau | Làm theo |
 |---|---|---|
-| Schema và số thao tác AI | `03` có chỗ còn 4 thao tác, thang 3 bậc | `05` mục 4.5, `07` mục 9.7 và 9.8: 3 thao tác, 3 lượt, kiểm hai chiều |
-| Lịch sử hội thoại gửi model | `03` dành 600 token cho 2 lượt gần nhất | Không gửi. Mỗi câu hỏi là một `AskSession` riêng (`07` mục 9.5) |
+| Model mặc định | Hình cài đặt và `ai/S1`: Bonsai 2 9B | Bolt E4B, Keishi chọn 24/12 |
 | Số trang OCR cùng lúc | `04`: tối đa 3 | 1, lên 2 khi máy rảnh và cắm điện (`07` mục 5.3) |
 | Nhiều từ, đã có trang khớp đúng cụm | `ui/search` cũ: chỉ hiện cụm. Spec: cụm trước, rồi từng từ | Cụm trước; dưới 20 trang thì thêm nhóm "Có đủ các từ" ở cuối |
 | Trang xem trước khi bấm `↑↓` trong kết quả tìm | `07` cũ: trang nào đang hiện cũng tính. `ui/search`: không tính | Không tính cho tới khi `Enter`, bấm hoặc cuộn |

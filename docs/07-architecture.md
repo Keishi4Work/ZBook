@@ -17,10 +17,10 @@ Cập nhật 24/12/2026: **Linux là môi trường chính** (Fedora, GNOME, fci
 | A3 | Ba loại tiến trình con: `zbook --worker` (trích chữ, OCR), `tesseract`, `llama-server` | OCR lỗi hay tràn VRAM không kéo sập app; PDF hỏng được phát hiện ở worker trước (5.1) |
 | A4 | Hai file SQLite: `zbook.db` (không mất được) và `text.db` (dựng lại được) | Ghi OCR hàng loạt không chặn ghi tiến độ; hỏng index không đụng dữ liệu người dùng |
 | A5 | Note là file `.md`, DB chỉ giữ chỉ mục | Mở được bằng app khác |
-| A6 | UI vẽ bằng GPU tích hợp, model chạy trên GTX 1650 Ti | Bonsai đã dùng khoảng 3,2 trong 4 GB VRAM; tránh hai bên giành nhau |
+| A6 | UI vẽ bằng GPU tích hợp, model chạy trên GTX 1650 Ti | Model đã dùng khoảng 3,2 đến 3,3 trong 4 GB VRAM; tránh hai bên giành nhau |
 | A7 | AI là máy trạng thái bằng Rust; model chỉ điền JSON theo schema | Lượt dẫn đường, cổng đọc, kiểm trích dẫn và dòng kết luận phải do code giữ (`05` mục 4.5) |
 | A8 | Pane là kiểu dữ liệu chứa tối đa 2 phần tử, không dùng khung dock tổng quát | N8 đúng ngay từ kiểu dữ liệu |
-| A9 | Model: Bonsai 2 9B mặc định, Bolt E4B chọn được | Keishi chốt 24/12 |
+| A9 | Model: **Bolt E4B mặc định**, Bonsai 2 9B chọn được. Mặc định là một dòng `default` ở `models.toml` | Keishi chốt 24/12, 16:36 UTC. Kiểm tra ý hiểu đúng 34/34 lời thử, Bonsai 27/34; đổi lại chậm hơn (khoảng 27 so với 41 token/giây) và tốn thêm khoảng 3 GB RAM (`03`) |
 | A10 | Mọi khác biệt giữa Linux và Windows nằm sau trait `Platform` trong `zbook-platform` (2.3) | Linux làm trước, Windows thêm sau mà không sửa lõi |
 
 **Gõ tiếng Việt trong editor GPUI**, rủi ro lớn nhất trước đây, đã chạy đúng trên GNOME Wayland với fcitx5-unikey trong môi trường tự động, sau hai bản vá (mục 13, S1). Còn phải thử trên máy thật của Keishi.
@@ -47,7 +47,7 @@ Cập nhật 24/12/2026: **Linux là môi trường chính** (Fedora, GNOME, fci
 - **Linux:** đặt `PR_SET_PDEATHSIG = SIGKILL` trong `pre_exec`, rồi kiểm `getppid()` để tránh trường hợp cha đã chết trước đó. Tín hiệu này bắn khi **luồng** tạo ra tiến trình con kết thúc, không phải khi cả app kết thúc **[Đo]**, nên mọi tiến trình con phải được tạo từ một luồng sống suốt đời app (`proc-spawn`), không tạo từ pool. Worker tự làm vậy với `tesseract`. Thêm lớp thứ hai: worker thoát khi stdin đóng.
 - **Windows:** một Job Object có cờ kill-on-close. Tạo tiến trình ở trạng thái treo, gán vào Job, rồi mới cho chạy; **không** gán chính app vào Job, nếu không trình duyệt mở từ link trong note cũng bị đóng theo. Dùng cờ `CREATE_NO_WINDOW`.
 
-Chỉ một phiên bản app chạy cùng lúc. Lần mở thứ hai gửi tham số (`zbook://…`, đường dẫn PDF) cho bản đang chạy rồi thoát: Linux dùng khóa `flock` và Unix socket trong `$XDG_RUNTIME_DIR/zbook/`, Windows dùng named pipe. Trên Wayland, app không tự đưa mình lên trước được nếu thiếu `XDG_ACTIVATION_TOKEN`; bản mở sau phải chuyển token này sang bản đang chạy **[Cần thử]**. GNOME từ chối thì chỉ hiện thông báo "Zbook đã sẵn sàng", và như vậy là chấp nhận được.
+Chỉ một phiên bản app chạy cùng lúc cho mỗi `data_dir`. Đây là điều kiện an toàn dữ liệu, không chỉ là tiện lợi: hai tiến trình sẽ dọn nhầm file phụ và nháp của nhau, nên phải lấy được khóa trước khi mở DB. Lần mở thứ hai gửi tham số (`zbook://…`, đường dẫn PDF) cho bản đang chạy rồi thoát: Linux dùng khóa `flock` và Unix socket trong `$XDG_RUNTIME_DIR/zbook/`, Windows dùng named pipe. Trên Wayland, app không tự đưa mình lên trước được nếu thiếu `XDG_ACTIVATION_TOKEN`; bản mở sau phải chuyển token này sang bản đang chạy **[Cần thử]**. GNOME từ chối thì chỉ hiện thông báo "Zbook đã sẵn sàng", và như vậy là chấp nhận được.
 
 ### 2.1 Workspace Cargo
 
@@ -589,17 +589,17 @@ Mục tiêu: chữ người dùng đã gõ luôn nằm ở ít nhất một ch�
 **Nhịp.** Mỗi lần sửa, editor đưa bản chụp và `rev`. Lưu sau 500 ms ngừng gõ, và không quá 1,5 giây kể từ thay đổi đầu chưa lưu. "Đã sửa" tính bằng `rev`, không so nội dung.
 
 **Một lần ghi:**
-1. Đọc file trên đĩa, tính hash. Khác `base_hash` hoặc không còn file: sang 8.3, không ghi.
+1. Đọc file trên đĩa, tính hash. Khác `base_hash` hoặc không còn file: sang 8.3, không ghi. File người dùng đặt chỉ đọc: không ghi, sang `Blocked` với "Chưa lưu được". Phải tự kiểm, vì đổi tên đè được cả file chỉ đọc.
 2. Ghi file tạm `.~zbook-<uuid>.tmp` cùng thư mục, `sync_all`. Ghi cạnh nó file kèm `.~zbook-<uuid>.json` gồm tên note và `base_hash`.
 3. Thay file, giữ lại bản bị thay để kiểm.
-   - **Linux:** `renameat2(tạm, note, RENAME_EXCHANGE)` đổi chỗ hai file trong một bước; file tạm giờ mang nội dung cũ, chính là "bản sao lưu" nói dưới đây **[Đo: ext4, btrfs]**. Rồi `fsync` thư mục. Trước đó chép quyền (`mode`) của file gốc sang file tạm; note là symlink thì ghi vào file đích, không thay symlink. Hệ file không hỗ trợ (`EINVAL`: FAT, vài ổ mạng và FUSE) thì hash lại file gốc ngay trước rồi `rename`, chấp nhận khe hở vài mili giây.
+   - **Linux:** `renameat2(tạm, note, RENAME_EXCHANGE)` đổi chỗ hai file trong một bước; file tạm giờ mang nội dung cũ, chính là "bản sao lưu" nói dưới đây **[Đo: ext4, btrfs]**. Rồi `fsync` thư mục. Trước đó chép quyền (`mode`) của file gốc sang file tạm; note là symlink thì ghi vào file đích, không thay symlink. Hệ file không hỗ trợ (`EINVAL`: FAT, vài ổ mạng và FUSE) thì đổi tên file cũ sang `.bak`, rồi đưa bản mới vào bằng đổi tên **không đè** (`RENAME_NOREPLACE` hoặc tương đương). Không hash lại rồi `rename` đè, vì còn khe mất bản app khác vừa ghi. Đổi lại có một khoảnh khắc không có file; app chết đúng lúc đó thì file kèm lo phục hồi.
    - **Windows:** `ReplaceFileW` có tên file sao lưu. Lỗi 1177 nghĩa là file gốc đang mang tên bản sao lưu: đổi tên nó về ngay [Nguồn: tài liệu Win32 `ReplaceFileW`].
 
    Tính hash bản sao lưu. Khác `base_hash` nghĩa là app khác vừa ghi xen vào giữa bước 1 và 3: giữ bản sao lưu làm "bản trên đĩa" và sang `Conflict`. Trùng thì xóa bản sao lưu và file kèm.
 4. Thành công: `base_hash` = hash vừa ghi, `saved_rev` = `rev` của bản chụp, đọc lại danh tính file (thay file làm inode hoặc file ID đổi, mà 8.3 dùng nó để nhận ra đổi tên). Sau đó cập nhật `note_text`, `note_fts`, `note_link` ở nền.
 5. Thất bại: thử lại 3 lần trong 1 giây, rồi sang `Blocked`: hiện "Chưa lưu được", "Thử lại" và "Lưu nơi khác", và tự thử lại mỗi 5 giây, vì watcher không báo khi app khác nhả khóa.
 
-**Bản nháp** do luồng riêng `io-drafts` ghi, để ổ mạng hay ổ đang ngủ treo một lần ghi `.md` thì nháp vẫn chạy. Bản chụp nào sau 1,5 giây chưa được xác nhận nằm trong file `.md`, vì bất kì lý do gì (treo, lỗi, xung đột, mất file), đều được ghi vào nháp với cùng nhịp. Nháp cũng không ghi được (thường là hết đĩa) thì nói rõ "Chữ này chưa nằm trên đĩa" và chặn đóng app cho tới khi người dùng lưu nơi khác hoặc tự chọn bỏ.
+**Bản nháp** do luồng riêng `io-drafts` ghi, để ổ mạng hay ổ đang ngủ treo một lần ghi `.md` thì nháp vẫn chạy. Bản chụp nào sau **1,6 giây** (trễ hơn nhịp lưu 1,5 giây một chút, để lần lưu bình thường không ghi nháp thừa) chưa được xác nhận nằm trong file `.md`, vì bất kì lý do gì (treo, lỗi, xung đột, mất file), đều được ghi vào nháp với cùng nhịp. Nháp cũng không ghi được (thường là hết đĩa) thì nói rõ "Chữ này chưa nằm trên đĩa" và chặn đóng app cho tới khi người dùng lưu nơi khác hoặc tự chọn bỏ.
 
 Mỗi nháp là một file `drafts\<uuid>.json`: `project_uuid`, đường dẫn note, `base_hash`, đường dẫn bản sao lưu nếu có, lý do, giờ, nội dung. Nối về note bằng `project_uuid` và đường dẫn, không bằng `note_id`, vì id có thể bị cấp lại (3.6). Để ngoài SQLite vì nó phải ghi được cả khi DB hỏng, bị khóa hay vừa khôi phục từ sao lưu.
 - Chỉ `NoteBuffer` đã tạo ra nháp mới được tự xóa nó, khi `saved_rev` ≥ `rev` trong nháp và không ở `Conflict`. `rev` không so được giữa hai buffer.
@@ -608,7 +608,7 @@ Mỗi nháp là một file `drafts\<uuid>.json`: `project_uuid`, đường dẫn
 
 **File `.~zbook-*` còn sót** được xét khi mở project, theo file kèm: note đang thiếu file mà có bản sao lưu thì đổi tên về; bản sao lưu có hash bằng `base_hash` trong file kèm thì xóa; khác thì mở `Conflict` với nó là "bản trên đĩa". File tạm trùng nội dung file hiện tại thì xóa, khác thì chuyển thành nháp.
 
-**Đóng và thoát.** Đóng tab, đổi project, thoát app: kết thúc phần đang ghép dấu của bộ gõ, lấy bản chụp cuối, rồi **chờ** ghi xong file; quá 2 giây thì chờ nháp thay thế. GPUI chỉ cho tác vụ async 200 ms khi thoát [Nguồn: `gpui` `app.rs:85`], nên lúc thoát phải chờ đồng bộ trong hàm xử lý; đây là ngoại lệ duy nhất của luật 4.1. Tắt máy có thể không gọi hàm đó, khi ấy dựa vào nhịp 1,5 giây; trên Linux bắt thêm `SIGTERM` để ghi nốt.
+**Đóng và thoát.** Đóng tab, đổi project, thoát app: kết thúc phần đang ghép dấu của bộ gõ, lấy bản chụp cuối, rồi **chờ** ghi xong file; quá 2 giây thì chờ nháp thay thế. Khi đóng tab, `io-notes` tự ghi nháp cuối và giành quyền file nháp đó, nếu không `io-drafts` đang ghi dở có thể đè bản cũ lên. File đang bị khóa thì giữ buffer không có editor để thử lại tiếp. GPUI chỉ cho tác vụ async 200 ms khi thoát [Nguồn: `gpui` `app.rs:85`], nên lúc thoát phải chờ đồng bộ trong hàm xử lý; đây là ngoại lệ duy nhất của luật 4.1. Tắt máy có thể không gọi hàm đó, khi ấy dựa vào nhịp 1,5 giây; trên Linux bắt thêm `SIGTERM` để ghi nốt.
 
 **Note mới.** Dòng `note` có ngay, file chưa có (`content_hash` NULL) cho tới chữ đầu tiên. Ghi lần đầu bằng chế độ chỉ-tạo-mới; tên đã có thì thêm số, không bao giờ đè. Tạo bằng `Ctrl+N` thì con trỏ ở tiêu đề, file mang tên tạm `Ghi chú mới.md`, rồi đổi theo tiêu đề **một lần** khi con trỏ rời dòng đó; sau này sửa tiêu đề không đổi tên file. Tạo bằng nút `+` ở sidebar thì tên do người dùng gõ tại chỗ. Bỏ ký tự Windows cấm và tên dành riêng (`CON`, `NUL`…) trên cả hai hệ, để thư mục note chép qua lại được. Tên file tối đa 255 **byte** trên Linux, chữ có dấu chiếm 2 đến 3 byte, nên cắt theo byte ở ranh giới ký tự.
 
@@ -623,14 +623,14 @@ Mỗi nháp là một file `drafts\<uuid>.json`: `project_uuid`, đường dẫn
 | File trên đĩa | Trong app | Xử lý |
 |---|---|---|
 | bằng `base_hash` | bất kì | Lưu bình thường |
-| khác | chưa sửa | Nạp lại, giữ con trỏ theo dòng, là một bước Undo. Luồng UI chỉ nhận bản mới, cùng `base_hash` mới, nếu `rev` **vẫn bằng** lúc đọc file; người dùng vừa gõ thêm thì thành dòng dưới |
+| khác | chưa sửa | Nạp lại, giữ con trỏ theo dòng, là một bước Undo. Luồng UI chỉ nhận bản mới, cùng `base_hash` mới, nếu buffer sạch từ **trước** lúc bắt đầu đọc file và `rev` **vẫn bằng** khi đọc xong; người dùng vừa gõ thêm thì thành dòng dưới |
 | khác | đang sửa dở | `Conflict`: ngừng ghi file, chữ vào nháp, hỏi "Dùng bản nào?" |
 | không còn | chưa sửa | `Missing`: tab báo "File đã bị dời hoặc xóa", nội dung còn trên màn hình. Gõ tiếp thì thành dòng dưới |
 | không còn | đang sửa dở | Tìm xem có bị đổi tên không; không thấy thì chữ vào nháp và hỏi, không âm thầm tạo lại file |
 
 - `Missing` và `Blocked` tự hết khi file hoặc ổ đĩa trở lại và hash vẫn bằng `base_hash`; khi đó ghi luôn chữ đang chờ. Nhiều app lưu bằng cách xóa rồi tạo lại, và ổ USB có thể rút ra cắm vào.
 - **Giải quyết xung đột:** "Giữ cả hai" là nút chính: chép bản từ app khác ra `<tên> (2).md` (chỉ-tạo-mới, tên đã có thì tăng số), xong mới ghi bản trong Zbook vào file gốc. Chọn một bản thì ghi bản được chọn xong, đưa bản kia vào Thùng rác, rồi mới xóa nháp. Trước khi ghi vẫn kiểm hash, vì file có thể lại đổi trong lúc người dùng đang cân nhắc. Đóng tab khi chưa chọn thì nháp còn đó và lần mở sau hỏi lại.
-- Kiểm tra trong bảng chạy **ngay trước mỗi lần ghi**, không chỉ khi watcher báo. Note bị đổi tên từ ngoài được nhận lại theo cặp sự kiện đổi tên của watcher hoặc file ID của NTFS; `content_hash` chỉ dùng khi đúng một file khớp, vì note rỗng hay note mẫu trùng nhau.
+- Kiểm tra trong bảng chạy **ngay trước mỗi lần ghi**, không chỉ khi watcher báo. Note bị đổi tên từ ngoài được nhận lại theo cặp sự kiện đổi tên của watcher hoặc danh tính file (2.3); `content_hash` chỉ dùng khi đúng một file khớp, vì note rỗng hay note mẫu trùng nhau.
 
 ### 8.4 Trích dẫn hai chiều
 
@@ -638,6 +638,8 @@ Mỗi nháp là một file `drafts\<uuid>.json`: `project_uuid`, đường dẫn
 - Note sang PDF: `OpenLink("zbook://…")` đi qua `anchor::resolve`, mở ở pane còn lại và nháy sáng đoạn. Đang có một pane thì mở pane thứ hai: đây là hành động do người dùng bấm link, không phải app tự chia. Link `http(s)` mở trình duyệt; giao thức khác bị bỏ qua.
 - Dấu ở lề PDF: truy vấn `note_link` theo `doc_prefix` và trang.
 - Trang có trích dẫn được tính là đã đọc (`source = 'mark'`), ghi **một lần lúc trích**. Quét lại `note_link` không được đánh dấu lại, nếu không trang người học vừa đặt "chưa đọc" sẽ tự đổi về.
+
+*Mục 8.2 và 8.3 đã chỉnh theo bản cài đặt ở PR 7 (`notes/durability.rs`, lý do trong `docs/STATUS.md`).*
 
 ### 8.5 Test bắt buộc cho việc không mất chữ
 
@@ -716,7 +718,6 @@ llama-server -m <gguf> --host 127.0.0.1 --port <trống>
 # assets/models.toml
 [[model]]
 id = "bonsai2-9b-q2_0"
-default = true                      # có thể đảo sau phép thử tiếng Việt
 file = "Ternary-Bonsai-2-9B-Q2_0.gguf"
 sha256 = "1f884aa56aacd2bbbb2e4b7abaead2b1102b74a9c75a23fc33dab916813a384d"
 license = "Apache-2.0"
@@ -725,6 +726,7 @@ paraphrase_judge = true             # tắt nếu không đạt N13
 
 [[model]]
 id = "bolt-e4b-q4_k_m"
+default = true                      # Keishi chọn 24/12
 file = "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf"
 sha256 = "813360d24b7a366bd376f6ad479d4064d33c00568a9ca69eee514832f31f6514"
 license = "OpenMDW-1.1"
@@ -818,7 +820,7 @@ Có đoạn đang bôi đen thì dùng đoạn đó và bỏ qua mục này.
 - Từ đây, `right` là các câu `dung_huong`, `off` là các câu `lech` có `source` khác `none`; `lech` mà `source = none` thì bỏ, không hiện nhận xét.
 - **Vị trí nút** là hàm thuần `guide::explain_button(state) -> InMenu | Visible`: `Visible` khi đã có một lần thử hoặc `turn ≥ 2`. Không có trạng thái "khóa".
 - **Không hỏi lại câu cũ.** Danh sách `asked_questions` nằm trong prompt, và code so độ giống sau chuẩn hóa: từ 0,7 trở lên là lặp, sinh lại một lần. Vẫn lặp thì bỏ câu hỏi, chỉ hiện gợi ý.
-- **Kiểm lộ đáp án ở lượt 1 và 2.** Câu trích nguyên văn hiện ngay khi qua `verify`. Câu hỏi và gợi ý được giữ lại tới khi qua hai bước: code so với `answer_key` (trùng quá nửa cụm 2 âm tiết là lộ), rồi một lượt gọi ngắn `{ "reason", "gives_final_answer" }`. Bước này cần thật: 1 trong 6 câu hỏi của Bolt đã để lộ đáp án. Lộ thì sinh lại một lần; vẫn lộ thì chỉ hiện câu trích và nút "Gợi ý thêm". Người học vẫn thấy câu trích trong lúc chờ, nên bước kiểm không kéo dài N16.
+- **Kiểm lộ đáp án ở lượt 1 và 2.** Câu trích nguyên văn hiện ngay khi qua `verify`. Câu hỏi và gợi ý được giữ lại tới khi qua hai bước: code so với `answer_key` để bắt sớm trường hợp rõ (trùng quá nửa cụm 2 âm tiết), rồi **luôn** thêm một lượt gọi ngắn `{ "reason", "gives_final_answer" }`. `answer_key` có thể sai, nên không trùng với nó không có nghĩa là an toàn, và không dùng nó để chấm bài của người học. Bước này bắt buộc nhưng **chưa thử**: 2 trong 6 câu hỏi của Bolt và 1 trong 6 của Bonsai đã để lộ đáp án. Lộ thì sinh lại một lần; vẫn lộ thì chỉ hiện câu trích và nút "Gợi ý thêm". Người học vẫn thấy câu trích trong lúc chờ, nên bước kiểm không kéo dài N16.
 - `sources` rỗng, hoặc JSON hỏng sau một lần thử lại: `Unsure`, hiện các đoạn liên quan.
 - "Gợi ý thêm" chỉ có ở lượt 1, nên mỗi câu hỏi một lần, vì hỏi thêm câu cùng kiểu khi đang kẹt ít tác dụng (`01` mục 3A). Sau đó còn ô viết thử và nút giải thích.
 - **Điểm dừng sau lượt 2** do code chọn: có `off` hợp lệ thì `chua_khop`; không có `off` và có `right` hợp lệ thì `khop`. Không có cả hai thì hiện câu gốc với các nút của `chua_khop`, nhưng không ghi "chưa khớp" **[giả định của tài liệu này]**. "Thử lại" quay về ô viết của lượt 2.
@@ -846,14 +848,14 @@ B { "h1": { "source": "s1|…|none", "why": "…", "status": "khop|trai|khong_co
 C { "k1": { "covered_by": "h1|…|none", "status": "co|thieu|khong_chac" }, "k2": … }
 ```
 
-Schema của B và C sinh theo số câu thật, mọi khóa đều bắt buộc, giữ đúng thứ tự trường (`why` trước `status`). `maxLength` 160 cho `why` và 120 cho `wrong_phrase`, vì Bonsai từng viết lặp tới hết token. B đã thử trên 34 bài bằng cả hai model; A và C chưa thử (`ai-eval/README.md`, `03` mục 4.6 và 7.1).
+Schema của B và C sinh theo số câu thật, mọi khóa đều bắt buộc, giữ đúng thứ tự trường (`why` trước `status`). `maxLength` 160 cho `why` và 120 cho `wrong_phrase`, vì Bonsai từng viết lặp tới hết token. B đã thử trên 34 bài bằng cả hai model; A và C mới thử với Bolt: ý chính rút ra hợp lý ở 6/6 đoạn, đối chiếu đúng 24/25 ý (`ai-eval/README.md`, `03` mục 4.6 và 7.1).
 
 **Bước 5, code hạ nhãn.** Nhãn của model chỉ được giữ khi có đủ căn cứ; thiếu thì thành "Chưa chắc":
 
 | Nhãn | Giữ khi |
 |---|---|
 | Khớp (`khop`) | `source` khác `none` |
-| Chưa khớp (`trai`) | `source` khác `none`, và có `why` |
+| Chưa khớp (`trai`) | `source` khác `none`, và có `why`. `source = none` mà không câu gốc nào trùng chủ đề thì đổi thành "Không có trong đoạn này" |
 | Không có trong đoạn này (`khong_co`) | `source` là `none` |
 
 - `wrong_phrase` chỉ dùng để gạch chân. Không tìm thấy nguyên văn trong câu của người học thì gạch cả câu, không hạ nhãn.
@@ -903,7 +905,7 @@ Nếu mọi ý đều "Không có trong đoạn này" thì dòng 4 đổi thành
 - Thứ tự prompt: quy tắc cố định và đoạn trích trong `system`; câu hỏi, bài thử, lời người học trong `user`. `03` đã đo rằng để chung thì model phải đọc lại gần hết. B và C dùng chung đoạn trích nên nằm liền nhau.
 - Stream: bộ đọc JSON tăng dần phát ra từng phần tử mảng ngay khi phần tử đó đóng ngoặc; `verify` kiểm rồi mới hiện.
 
-**Câu đầu của Hỏi và Giải nghĩa** ≈ (token phải đọc ÷ tốc độ đọc) + (khoảng 80 token ÷ tốc độ sinh). Phần sau là khoảng 2 giây với Bonsai và 3 giây với Bolt, theo số Keishi đo. **Tốc độ đọc prompt trên GTX 1650 Ti chưa ai đo**; để đạt 8 giây (N16) với 1.700 token thì cần khoảng 280 token/giây với Bonsai và 340 với Bolt. Không đạt thì làm lần lượt: giảm còn 2 đoạn; đọc trước quy tắc cố định ngay khi mở thẻ; đổi giữa gói CUDA và Vulkan nếu chưa thử; cuối cùng nới N16.
+**Câu đầu của Hỏi và Giải nghĩa** ≈ (token phải đọc ÷ tốc độ đọc) + (khoảng 80 token ÷ tốc độ sinh). Phần sau là khoảng 2 giây với Bonsai và 3 giây với Bolt, theo số Keishi đo. **Tốc độ đọc prompt trên GTX 1650 Ti chưa ai đo**; để đạt 8 giây (N16) với 1.700 token thì cần khoảng 340 token/giây với Bolt (mặc định) và 280 với Bonsai. Không đạt thì làm lần lượt: giảm còn 2 đoạn; đọc trước quy tắc cố định ngay khi mở thẻ; đổi giữa gói CUDA và Vulkan nếu chưa thử; cuối cùng nới N16.
 
 **Kiểm tra ý hiểu** không theo ngưỡng 8 giây. Riêng phần sinh chữ của B và C, nếu dùng hết mức tối đa, mất khoảng 12 giây với Bonsai và 19 giây với Bolt; ra "Đúng với đoạn này" thì gấp đôi **[Tính]**. Vì vậy phải hiện dần, có nút Dừng, và đo trước khi đặt ngưỡng.
 
@@ -1118,8 +1120,8 @@ Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; c
 | R11 | Bản vá `gpui_platform_linux` phải bê theo mỗi lần nâng GPUI | Phép thử đổi cửa sổ trong CI đỏ | Gửi bản vá lên `zed-industries/gpui` khi Keishi đồng ý; giữ phép thử |
 | R12 | GNOME hoặc fcitx5 mới đổi cách gửi chữ | Phép thử gõ trên máy Keishi khác CI | Ghi phiên bản trong phiếu thử; chạy lại script với bản đó |
 | R2 | `zorite-editor` gần như do một người làm, 18.800 dòng | Lỗi khó sửa trong fork | Coi là code của mình; giữ 95 test gốc và test tiếng Việt chạy trong CI |
-| R3 | Đọc prompt chậm trên GTX 1650 Ti | S3 dưới 280 token/giây | Mục 9.9 |
-| R4 | Model nói "Đúng" cho ý sai, hoặc "Chưa khớp" cho ý đúng | N13, đo sớm ở M6 | Đổi model mặc định; sau đó `paraphrase_judge = false` |
+| R3 | Đọc prompt chậm trên GTX 1650 Ti | S3 dưới 340 token/giây với Bolt | Mục 9.9 |
+| R4 | Model nói "Đúng" cho ý sai, hoặc "Chưa khớp" cho ý đúng | N13, đo sớm ở M6 | Chỉnh prompt; sau đó `paraphrase_judge = false` |
 | R5 | Bộ dò lớp chữ hỏng báo nhầm, OCR đè chữ tốt | N24, đếm trang `broken_text` trên PDF bình thường | Giữ bản có tỉ lệ âm tiết hợp lệ cao hơn giữa hai bản |
 | R6 | GPUI 0.3 còn đổi API | | Khóa phiên bản, chỉ nâng ở mốc riêng |
 | R7 | Ngưỡng "đủ căn cứ" 0,5 sai | Tỉ lệ từ chối nhầm ở N21 | Chỉnh bằng bộ câu hỏi, không chỉnh bằng cảm giác |
@@ -1183,4 +1185,4 @@ P1 đã có chỗ đặt mà không phải đổi schema: thư mục con dùng `
 - Cú pháp gọi `driver` của `gpui-kit`, `ratex-render` và `pdfium-render` với `clip` mới đọc mã, chưa biên dịch cùng nhau.
 - Mọi ngưỡng trong `zbook-core::tuning` là giá trị khởi điểm.
 - Hai lượt phản biện độc lập đã đọc bản nháp và các lỗi họ tìm ra đã được sửa ở đây; bản đã sửa đã được đọc lại khi bàn giao (24/12): phần lưu note (8.2, 8.3, 8.5), `crash_pages` và cách tính trang đã đọc được viết lại. Các thay đổi này cũng chưa chạy thử.
-- Mục 9.4 đến 9.9 viết lại theo spec v0.4, chưa được phản biện lại. Bước B của 9.8 và lượt 1, 2 của Hỏi đã thử bằng tiếng Việt trên bộ nhỏ (`ai-eval/`); bước A, C, lượt 3 và Giải nghĩa thì chưa.
+- Mục 9.4 đến 9.9 viết lại theo spec v0.4, chưa được phản biện lại. Bước B của 9.8 và lượt 1, 2 của Hỏi đã thử bằng tiếng Việt trên bộ nhỏ (`ai-eval/`); bước A và C mới thử với Bolt; lượt 3, bước kiểm lộ đáp án và Giải nghĩa thì chưa.

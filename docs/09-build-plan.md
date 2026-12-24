@@ -9,7 +9,7 @@ Dành cho phiên Claude Code build app. Thứ tự và nội dung mốc theo `07
 - Windows: từ M0, CI phải build và chạy test lõi trên `windows-latest`. Phần giao diện, gõ thật và số đo trên Windows gom vào M8, không chặn mốc trước.
 - Mã riêng từng hệ nằm trong crate `zbook-platform` (`07` mục 2.3), không rải `cfg` ở nơi khác.
 
-**Ba cổng phải dừng chờ Keishi**
+**Ba cổng cần Keishi**
 
 | Cổng | Khi nào | Keishi làm gì | Trong lúc chờ |
 |---|---|---|---|
@@ -34,7 +34,7 @@ Dừng thêm khi: S1 hỏng ở cả hai ô sau 3 vòng sửa (hỏi về Tauri)
 - [ ] `xtask m0` đo S2, S3, S4 và ghi JSON.
 - [ ] **G1.** Kết quả vào `docs/spikes.md`, kèm quyết định theo bảng S1 ở `07` mục 13.
 
-**Xong khi:** hai bản vá đã áp và phép thử gõ xanh trong CI; S2 đến S4 có số đo trên Linux của Keishi (hoặc `chờ đo`). Gõ tay trên Fedora và S1 trên Windows ghi `chờ đo`. Tốc độ đọc prompt dưới 280 token/giây với Bonsai thì áp các bước giảm ở `07` mục 9.9 trước M6.
+**Xong khi:** hai bản vá đã áp và phép thử gõ xanh trong CI; S2 đến S4 có số đo trên Linux của Keishi (hoặc `chờ đo`). Gõ tay trên Fedora và S1 trên Windows ghi `chờ đo`. Tốc độ đọc prompt dưới 340 token/giây với Bolt (model mặc định) hoặc 280 với Bonsai thì áp các bước giảm ở `07` mục 9.9 trước M6.
 
 | Gói | Nguồn đã kiểm là tải được ngày 24/12/2026 | SHA-256 |
 |---|---|---|
@@ -111,6 +111,7 @@ Bắt đầu được khi hai bản vá bộ gõ đã áp và phép thử gõ xa
 
 - [ ] Vòng đời `llama-server`, chọn file có sẵn trước rồi mới tới tải, bậc thang VRAM, mọi trạng thái model.
 - [ ] `verify`, `gate`, `guide` là hàm thuần có test, viết trước khi nối model. Luồng chạy với `Scripted`.
+- [ ] **Thử bước kiểm lộ đáp án sớm**, trước khi dựng giao diện Hỏi. Đây là chỗ yếu nhất đã biết: chưa có bước này thì Bolt để lộ 2 trong 6 câu (`03` mục 7.1). Bắt đầu từ prompt và bộ câu thử ở `ai-eval/`.
 - [ ] Giải nghĩa, rồi Hỏi đủ 3 lượt, cổng mềm, Tóm tắt.
 - [ ] `xtask eval`: soạn bộ câu theo `03` mục 7.2 bằng tài liệu tự viết hoặc đã hết bản quyền; để chỗ cho Keishi thêm tài liệu thật.
 - [ ] **Đo N13 sớm** (`07` mục 13): chạy ba bước kiểm trên bộ 60 cặp với cả hai model, chưa cần giao diện.
