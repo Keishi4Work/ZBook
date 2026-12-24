@@ -269,6 +269,7 @@ fn quote_late(w: &Writing, page: u32, cx: &mut TestAppContext) {
     let quote = actions::QuotePassage {
         doc: DocId(1),
         span: (at(0), at(7)),
+        said: String::new(),
     };
     w.app.act(quote, cx);
 }

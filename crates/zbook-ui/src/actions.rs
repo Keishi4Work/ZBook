@@ -133,6 +133,8 @@ pub struct OpenPage {
 pub struct QuotePassage {
     pub doc: DocId,
     pub span: (TextPos, TextPos),
+    /// Lời của người học, đặt ngay dưới trích dẫn. Rỗng thì con trỏ chờ ở đó.
+    pub said: String,
 }
 
 /// Bấm liên kết `zbook://` trong ghi chú ở tab `from`. `quote` là chữ của khối trích chứa nó.

@@ -1,4 +1,4 @@
-//! Thanh nổi cạnh đoạn chọn và cạnh highlight. Nút AI có ở mốc sau (M6).
+//! Thanh nổi cạnh đoạn chọn và cạnh highlight.
 
 use super::PdfView;
 use super::marks::highlight_color;
@@ -7,11 +7,12 @@ use crate::service::PaperTheme;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
-use crate::ui::{IconButton, menu::float};
+use crate::ui::{Button, IconButton, menu::float};
+use crate::views::ai::Kind;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, Stateful, StatefulInteractiveElement, Styled, accesskit::Role,
-    div, point, px,
+    ParentElement, Pixels, Point, Stateful, StatefulInteractiveElement, Styled, Window,
+    accesskit::Role, div, point, px,
 };
 use gpui_kit::TestSupportExt;
 
@@ -47,18 +48,63 @@ impl PdfView {
                 view.update(cx, |v, cx| v.highlight_selection(window, cx))
             })
         };
-        let quote = {
+        let compact = f32::from(self.view.size.width) < metrics::CARD_DOCK;
+        // Nút có chữ, hoặc chỉ còn icon khi pane hẹp
+        let button = |id: &'static str,
+                      name: IconName,
+                      label: &'static str,
+                      full: &'static str,
+                      key: Option<&'static str>,
+                      act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let view = view.clone();
-            IconButton::new("quote", IconName::TextQuote, s::QUOTE_TO_NOTE)
-                .key(keys::QUOTE)
-                .on_click(move |_, window, cx| {
-                    view.update(cx, |v, cx| v.quote_selection(window, cx))
-                })
+            let act = move |_: &_, window: &mut Window, cx: &mut App| {
+                view.update(cx, |v, cx| act(v, window, cx))
+            };
+            if compact {
+                let button = IconButton::new(id, name, full).on_click(act);
+                match key {
+                    Some(key) => button.key(key),
+                    None => button,
+                }
+                .into_any_element()
+            } else {
+                (Button::new(id, label).ghost().icon(name).on_click(act)).into_any_element()
+            }
         };
-        let copy = IconButton::new("copy", IconName::Copy, s::COPY)
-            .key("ctrl-c")
-            .on_click(move |_, window, cx| view.update(cx, |v, cx| v.copy(window, cx)));
-        let width = size::BUTTON * 3.0 + space::S2 + line_width();
+        let quote = button(
+            "quote",
+            IconName::TextQuote,
+            s::QUOTE_SHORT,
+            s::QUOTE_TO_NOTE,
+            Some(keys::QUOTE),
+            Self::quote_selection,
+        );
+        let ai = self.models.ai.read(cx).shown();
+        let open: [fn(&mut Self, &mut Window, &mut Context<Self>); 3] = [
+            |v, window, cx| v.open_card(Kind::Define, window, cx),
+            |v, window, cx| v.open_card(Kind::Ask, window, cx),
+            |v, window, cx| v.open_card(Kind::Check, window, cx),
+        ];
+        let kinds = [Kind::Define, Kind::Ask, Kind::Check].into_iter();
+        let ai_buttons = (kinds.zip(["define", "ask", "check"]).zip(open)).filter(|_| ai);
+        let ai_buttons: Vec<_> = ai_buttons
+            .map(|((kind, id), act)| {
+                let label = kind.label();
+                button(id, kind.icon(), label, label, None, act)
+            })
+            .collect();
+        let copy = {
+            let view = view.clone();
+            IconButton::new("copy", IconName::Copy, s::COPY)
+                .key("ctrl-c")
+                .on_click(move |_, window, cx| view.update(cx, |v, cx| v.copy(window, cx)))
+        };
+        let icons = 3 + ai_buttons.len();
+        let width = match (compact, ai) {
+            (true, _) => (size::BUTTON + space::S2) * icons as f32 - space::S2 + line_width(),
+            (false, true) => metrics::SELECTION_BAR_AI_W,
+            (false, false) => metrics::SELECTION_BAR_W,
+        };
         self.shell(s::SELECTION_BAR, width, ends, cx)
             .child(
                 div().relative().child(highlight).child(
@@ -72,8 +118,9 @@ impl PdfView {
                         .bg(color),
                 ),
             )
-            .child(line(cx))
             .child(quote)
+            .children(ai_buttons)
+            .child(line(cx))
             .child(copy)
     }
 
@@ -150,7 +197,8 @@ impl PdfView {
             .role(Role::Toolbar)
             .aria_label(label)
             .absolute()
-            .left(at.x)
+            // Neo mép phải: bề rộng của nút có chữ chỉ là ước lượng
+            .right(px(pane.0 - bar.0) - at.x)
             .top(at.y)
             .p(px(metrics::BAR_PAD))
             .h_row()

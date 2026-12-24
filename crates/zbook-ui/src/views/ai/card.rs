@@ -1,0 +1,1124 @@
+//! Một thẻ neo vào một đoạn. Thẻ giữ phiên hỏi, chữ người học đang viết và lượt đang hiện; lượt nào được
+//! làm gì tiếp do `zbook_core::guide` quyết định.
+
+use super::look::{self, Verdict};
+use super::turn::Turn;
+use crate::actions::{Cancel, LIST, ListConfirm, ListDown, ListUp, keys};
+use crate::ai::{AiState, Selected};
+use crate::model::Models;
+use crate::strings as s;
+use crate::theme::tokens::{size, space, text};
+use crate::theme::{IconName, StyledExt, metrics, theme};
+use crate::ui::menu::{MenuEntry, MenuItem, float, menu_list};
+use crate::ui::{Button, IconButton, field, icon, spinner};
+use futures::StreamExt;
+use gpui::{
+    AnyElement, App, AppContext, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, accesskit::Role, div,
+    prelude::FluentBuilder, px,
+};
+use gpui_kit::TestSupportExt;
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use zbook_ai::backend::AiError;
+use zbook_ai::tutor::{
+    AskEvent, AskSession, CheckSession, ClaimResult, Outcome, Remark, Status, TurnEvent,
+    TurnStream, Tutor,
+};
+use zbook_core::DocId;
+use zbook_core::anchor::TextPos;
+use zbook_core::guide::{self, ExplainButton, Stop};
+use zbook_core::verdict::Label;
+use zbook_core::verify::Cited;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Ask,
+    Check,
+    Define,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ask => s::ASK,
+            Self::Check => s::CHECK,
+            Self::Define => s::DEFINE,
+        }
+    }
+
+    pub fn icon(self) -> IconName {
+        match self {
+            Self::Ask => IconName::MessagesSquare,
+            Self::Check => IconName::MessageSquareCheck,
+            Self::Define => IconName::BookA,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum CardEvent {
+    /// Thu thành chấm ở lề.
+    Fold,
+    /// Trích đoạn này sang ghi chú, kèm lời của người học nếu có.
+    ToNote(String),
+    /// Làm câu này sáng lên trên trang.
+    Show(Cited),
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    Ask(AskEvent),
+    Check {
+        /// Người học bấm "Vẫn kiểm tra" dù câu gần giống nguyên văn.
+        anyway: bool,
+    },
+    Dispute {
+        at: usize,
+    },
+    Define,
+}
+
+/// Vì sao lượt vừa rồi không có gì để hiện.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trouble {
+    Stopped,
+    Copied,
+    Other(&'static str),
+}
+
+/// Mục trong menu "…".
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum More {
+    Explain,
+    SaveWords,
+    CopyQuote,
+}
+
+pub struct Card {
+    kind: Kind,
+    doc: DocId,
+    span: (TextPos, TextPos),
+    models: Models,
+    focus: FocusHandle,
+    selected: Option<Selected>,
+    asking: Option<AskSession>,
+    checking: Option<CheckSession>,
+    turn: Turn,
+    /// Lượt trước lượt đang chạy: trả lại khi dừng hoặc hỏng.
+    before: Option<Turn>,
+    /// Bỏ đi là hủy lượt.
+    running: Option<Task<()>>,
+    last: Option<Step>,
+    /// Việc đang chờ AI dùng được.
+    waiting: Option<Step>,
+    trouble: Option<Trouble>,
+    input: Entity<TextareaState>,
+    /// Đang sửa lời đã kiểm.
+    editing: bool,
+    /// Lời ở lần kiểm trước đó, để biết câu nào vừa được kiểm lại.
+    earlier: Option<String>,
+    /// Ý đang bị phản đối, tính bằng chỗ bắt đầu của nó.
+    disputing: Option<usize>,
+    reason: Entity<InputState>,
+    /// Dòng đang sáng trong menu "…".
+    menu: Option<usize>,
+    menu_focus: FocusHandle,
+    ready: bool,
+    _events: Vec<Subscription>,
+}
+
+impl EventEmitter<CardEvent> for Card {}
+
+impl Focusable for Card {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Card {
+    pub fn new(
+        kind: Kind,
+        doc: DocId,
+        span: (TextPos, TextPos),
+        models: Models,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| {
+            let state = TextareaState::new(window, cx);
+            match kind {
+                Kind::Check => state.placeholder(s::OWN_WORDS).auto_grow(3, 8),
+                _ => (state.placeholder(s::TRY_ANSWER).auto_grow(2, 6)).submit_on_enter(true),
+            }
+        });
+        let reason = cx.new(|cx| InputState::new(window, cx).placeholder(s::WHY_DISAGREE));
+        let events = vec![
+            cx.subscribe_in(&input, window, |this, input, event, window, cx| {
+                if let InputEvent::PressEnter { secondary, shift } = event {
+                    let sends = match this.kind {
+                        Kind::Check => *secondary,
+                        _ => !*shift,
+                    };
+                    // Bộ gõ còn đang ghép dấu thì Enter là của bộ gõ
+                    if sends && !input.read(cx).is_composing() {
+                        this.send(window, cx);
+                    }
+                }
+                cx.notify();
+            }),
+            cx.subscribe_in(&reason, window, |this, _, event, window, cx| {
+                if let (InputEvent::PressEnter { .. }, Some(at)) = (event, this.disputing) {
+                    this.run(Step::Dispute { at }, window, cx);
+                }
+                cx.notify();
+            }),
+            cx.observe_in(&models.ai, window, |this, _, window, cx| {
+                let ready = this.models.ai.read(cx).info().state.can_ask();
+                let was = std::mem::replace(&mut this.ready, ready);
+                if ready
+                    && !was
+                    && let Some(step) = this.waiting.take()
+                {
+                    this.run(step, window, cx);
+                }
+                cx.notify();
+            }),
+        ];
+        let mut this = Self {
+            kind,
+            doc,
+            span,
+            ready: models.ai.read(cx).info().state.can_ask(),
+            models,
+            focus: cx.focus_handle(),
+            selected: None,
+            asking: None,
+            checking: None,
+            turn: Turn::default(),
+            before: None,
+            running: None,
+            last: None,
+            waiting: None,
+            trouble: None,
+            input,
+            editing: false,
+            earlier: None,
+            disputing: None,
+            reason,
+            menu: None,
+            menu_focus: cx.focus_handle(),
+            _events: events,
+        };
+        match kind {
+            Kind::Ask => this.run(Step::Ask(AskEvent::Start), window, cx),
+            Kind::Define => this.run(Step::Define, window, cx),
+            Kind::Check => {}
+        }
+        this
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    pub fn turn(&self) -> &Turn {
+        &self.turn
+    }
+
+    /// Ô viết của người học.
+    pub fn input(&self) -> &Entity<TextareaState> {
+        &self.input
+    }
+
+    /// Bàn phím vào ô viết nếu đang có, không thì vào thẻ.
+    pub fn enter(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.writing() {
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    fn words(&self, cx: &App) -> String {
+        self.input.read(cx).value().trim().to_owned()
+    }
+
+    fn turn_of_guide(&self) -> guide::Turn {
+        (self.asking.as_ref()).map_or(guide::Turn::New, AskSession::turn)
+    }
+
+    /// Có ô viết không.
+    fn writing(&self) -> bool {
+        self.running.is_none()
+            && self.waiting.is_none()
+            && match self.kind {
+                Kind::Ask => {
+                    matches!(
+                        self.turn_of_guide(),
+                        guide::Turn::Point | guide::Turn::Respond
+                    )
+                }
+                Kind::Check => self.turn.outcome.is_none() || self.editing,
+                Kind::Define => false,
+            }
+    }
+
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = self.words(cx);
+        if words.is_empty() || !self.writing() {
+            return;
+        }
+        let step = match self.kind {
+            Kind::Ask => Step::Ask(AskEvent::Attempt(words)),
+            Kind::Check => Step::Check { anyway: false },
+            Kind::Define => return,
+        };
+        self.run(step, window, cx);
+    }
+
+    fn run(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        (self.menu, self.trouble, self.disputing) = (None, None, None);
+        cx.notify();
+        let ai = self.models.ai.read(cx);
+        let Some(service) = ai.service().filter(|_| ai.info().state.can_ask()) else {
+            self.waiting = Some(step);
+            return;
+        };
+        self.waiting = None;
+        self.last = Some(step.clone());
+        let turn = match &step {
+            Step::Ask(AskEvent::Attempt(words) | AskEvent::Guess(words)) => {
+                Turn::new(Some(words.clone()))
+            }
+            Step::Check { .. } => Turn::new(Some(self.words(cx))),
+            Step::Dispute { .. } | Step::Ask(AskEvent::Retry) => self.turn.again(),
+            _ => Turn::default(),
+        };
+        let shown = std::mem::replace(&mut self.turn, turn);
+        // Lượt trước còn dở thì bản cần trả lại vẫn là bản đã giữ
+        if shown.outcome.is_some() {
+            self.before = Some(shown);
+        }
+        let selected = match &self.selected {
+            Some(selected) => Task::ready(Ok(selected.clone())),
+            None => service.selected(self.doc, self.span, cx),
+        };
+        self.running = Some(cx.spawn_in(window, async move |this, cx| {
+            let selected = selected.await;
+            let start = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                let selected = match selected {
+                    Ok(selected) if !selected.passages.is_empty() => selected,
+                    Ok(_) => return this.stop_with(Trouble::Other(s::NO_TEXT_HERE), window, cx),
+                    Err(error) => {
+                        eprintln!("zbook: không đọc được đoạn đang chọn: {error:#}");
+                        return this.stop_with(Trouble::Other(s::AI_FAILED), window, cx);
+                    }
+                };
+                Some(this.start(step, selected, &service.tutor(), cx))
+            };
+            let Ok(Some(mut stream)) = this.update_in(cx, start) else {
+                return;
+            };
+            while let Some(event) = stream.next().await {
+                let hear = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.hear(event, window, cx)
+                };
+                if this.update_in(cx, hear).is_err() {
+                    return;
+                }
+            }
+        }));
+        if self.focus.contains_focused(window, cx) {
+            // Ô viết vừa biến mất, bàn phím ở lại trong thẻ
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    fn start(&mut self, step: Step, selected: Selected, tutor: &Tutor, cx: &App) -> TurnStream {
+        let selected = &*self.selected.insert(selected);
+        match step {
+            Step::Ask(event) => {
+                let session = self.asking.get_or_insert_with(|| {
+                    AskSession::new(s::stuck_on(&selected.term), selected.passages.clone())
+                });
+                tutor.ask(session, event)
+            }
+            Step::Define => tutor.define(selected.passages.clone(), selected.term.clone()),
+            Step::Check { anyway } => {
+                let exact = || CheckSession::new(selected.exact.clone());
+                let session = self.checking.get_or_insert_with(exact);
+                let words = self.turn.said.clone().unwrap_or_default();
+                tutor.check(session, words, anyway)
+            }
+            Step::Dispute { at } => {
+                let exact = || CheckSession::new(selected.exact.clone());
+                let session = self.checking.get_or_insert_with(exact);
+                let reason = self.reason.read(cx).value().to_string();
+                tutor.dispute(session, at, reason)
+            }
+        }
+    }
+
+    fn hear(&mut self, event: TurnEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let TurnEvent::Done(outcome) = event else {
+            return self.turn.push(event);
+        };
+        let last = self.last.clone();
+        match outcome {
+            Outcome::Failed(error) => {
+                eprintln!("zbook: AI không trả lời được: {error}");
+                let why = match error {
+                    AiError::Unavailable(_) => {
+                        self.stop_with(Trouble::Stopped, window, cx);
+                        (self.trouble, self.waiting) = (None, last);
+                        return;
+                    }
+                    AiError::Rejected(_) => s::AI_REFUSED,
+                    AiError::Transport(_) | AiError::Source(_) => s::AI_FAILED,
+                };
+                self.stop_with(Trouble::Other(why), window, cx);
+            }
+            Outcome::Unsure => {
+                self.stop_with(Trouble::Other(s::AI_UNSURE), window, cx);
+            }
+            Outcome::Copied => {
+                self.stop_with(Trouble::Copied, window, cx);
+            }
+            Outcome::NotAllowed | Outcome::Superseded => {
+                self.stop_with(Trouble::Stopped, window, cx);
+                self.trouble = None;
+            }
+            done => {
+                self.running = None;
+                let before = self.before.take();
+                match last {
+                    Some(Step::Ask(AskEvent::Attempt(_) | AskEvent::Guess(_))) => {
+                        self.clear_words(window, cx);
+                    }
+                    Some(Step::Check { .. }) => self.earlier = before.and_then(|t| t.said),
+                    _ => {}
+                }
+                self.editing = false;
+                self.turn.push(TurnEvent::Done(done));
+                self.keep_focus(window, cx);
+            }
+        }
+    }
+
+    /// Lượt không xong: trở lại lượt trước, chữ đang viết còn nguyên trong ô.
+    fn stop_with(
+        &mut self,
+        trouble: Trouble,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TurnStream> {
+        self.running = None;
+        self.turn = self.before.take().unwrap_or_default();
+        self.trouble = Some(trouble);
+        self.keep_focus(window, cx);
+        cx.notify();
+        None
+    }
+
+    /// Bàn phím đang ở trong thẻ thì đưa nó vào ô viết vừa hiện. Đang gõ ở nơi khác thì để yên.
+    fn keep_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.contains_focused(window, cx) {
+            self.enter(window, cx);
+        }
+    }
+
+    fn clear_words(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// "Sửa và kiểm lại": con trỏ về lời đã viết, chọn sẵn cụm lệch.
+    fn fix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing = true;
+        let wrong = self.turn.first_wrong();
+        self.input.update(cx, |input, cx| {
+            let end = input.value().len();
+            let range = wrong.filter(|w| w.end <= end).unwrap_or(end..end);
+            input.focus(window, cx);
+            input.set_selected_range(range, cx);
+        });
+        cx.notify();
+    }
+
+    fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.menu.take().is_some() {
+            window.focus(&self.focus, cx);
+        } else if self.disputing.take().is_some() {
+            self.enter(window, cx);
+        } else {
+            cx.emit(CardEvent::Fold);
+        }
+    }
+
+    // Menu "…"
+
+    fn more(&self) -> Vec<More> {
+        let mut more = Vec::new();
+        let explain = |ask: &AskSession| {
+            ask.turn() != guide::Turn::New && ask.explain_button() == ExplainButton::InMenu
+        };
+        if self.running.is_none() && self.asking.as_ref().is_some_and(explain) {
+            more.push(More::Explain);
+        }
+        if self.kind == Kind::Check && self.turn.outcome.is_some() {
+            more.push(More::SaveWords);
+        }
+        if !self.turn.sources().is_empty() {
+            more.push(More::CopyQuote);
+        }
+        more
+    }
+
+    fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.more().get(index).copied();
+        self.menu = None;
+        window.focus(&self.focus, cx);
+        match chosen {
+            Some(More::Explain) => self.run(Step::Ask(AskEvent::ExplainStep), window, cx),
+            Some(More::SaveWords) => self.save_words(cx),
+            Some(More::CopyQuote) => {
+                let quotes = self.turn.sources();
+                let quotes: Vec<_> = quotes.iter().map(|q| s::quoted(q.text())).collect();
+                cx.write_to_clipboard(ClipboardItem::new_string(quotes.join("\n")));
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    fn save_words(&self, cx: &mut Context<Self>) {
+        cx.emit(CardEvent::ToNote(
+            self.turn.said.clone().unwrap_or_default(),
+        ));
+    }
+
+    fn move_in_menu(&mut self, by: isize, cx: &mut Context<Self>) {
+        let len = self.more().len();
+        if let Some(on) = self.menu.as_mut().filter(|_| len > 0) {
+            *on = (*on as isize + by).rem_euclid(len as isize) as usize;
+            cx.notify();
+        }
+    }
+
+    fn menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let on = self.menu?;
+        let entries: Vec<MenuEntry> = (self.more().into_iter())
+            .map(|more| {
+                let (icon, label) = match more {
+                    More::Explain => (IconName::TextQuote, s::EXPLAIN_STEP),
+                    More::SaveWords => (IconName::NotebookPen, s::SAVE_MY_WORDS),
+                    More::CopyQuote => (IconName::Copy, s::COPY_QUOTE),
+                };
+                MenuItem::new(icon, label, ListConfirm).into()
+            })
+            .collect();
+        let (hover, choose) = (cx.weak_entity(), cx.weak_entity());
+        let rows = menu_list(
+            &entries,
+            Some(on),
+            cx,
+            move |index, _, cx| {
+                let light = |this: &mut Self, cx: &mut Context<Self>| {
+                    if this.menu.is_some_and(|on| on != index) {
+                        this.menu = Some(index);
+                        cx.notify();
+                    }
+                };
+                hover.update(cx, light).ok();
+            },
+            move |index, window, cx| {
+                let done = choose.update(cx, |this, cx| this.choose(index, window, cx));
+                done.ok();
+            },
+        );
+        let menu = float(cx)
+            .id("card-menu")
+            .role(Role::Menu)
+            .aria_label(s::MORE_ACTIONS)
+            .key_context(LIST)
+            .track_focus(&self.menu_focus)
+            .on_action(cx.listener(|this, _: &ListUp, _, cx| this.move_in_menu(-1, cx)))
+            .on_action(cx.listener(|this, _: &ListDown, _, cx| this.move_in_menu(1, cx)))
+            .on_action(cx.listener(|this, _: &ListConfirm, window, cx| {
+                if let Some(on) = this.menu {
+                    this.choose(on, window, cx);
+                }
+            }))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.menu = None;
+                cx.notify();
+            }))
+            .absolute()
+            .top(px(metrics::CARD_HEAD - space::S2))
+            .right(px(space::S8))
+            .w(px(metrics::CARD_MENU_W))
+            .p(px(space::S4))
+            .occlude()
+            .children(rows);
+        Some(menu.into_any_element())
+    }
+
+    // Vẽ
+
+    fn head(&self, cx: &mut Context<Self>) -> Div {
+        let t = theme(cx);
+        let view = cx.entity();
+        let fold = {
+            let view = view.clone();
+            IconButton::new("fold", IconName::Minus, s::FOLD_CARD)
+                .small()
+                .key(keys::CANCEL)
+                .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(CardEvent::Fold)))
+        };
+        let more = (!self.more().is_empty()).then(|| {
+            IconButton::new("more", IconName::Ellipsis, s::MORE_ACTIONS)
+                .small()
+                .pressed(self.menu.is_some())
+                .on_click(move |_, window, cx| {
+                    view.update(cx, |this, cx| {
+                        this.menu = this.menu.is_none().then_some(0);
+                        window.focus(&this.menu_focus, cx);
+                        cx.notify();
+                    })
+                })
+        });
+        div()
+            .flex_none()
+            .h_row()
+            .gap(px(space::S8))
+            .h(px(metrics::CARD_HEAD))
+            .pl(px(space::S12))
+            .pr(px(space::S6))
+            .border_b_1()
+            .border_color(t.border_subtle)
+            .text(text::LABEL)
+            .medium()
+            .child(icon(self.kind.icon(), size::ICON, t.accent))
+            .child(div().flex_1().child(self.kind.label()))
+            .children(more)
+            .child(fold)
+    }
+
+    fn chip(&self, source: &Cited, id: &mut usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let at = source.source();
+        let label = if at.doc == self.doc {
+            s::page(at.page.display())
+        } else {
+            let title = self.models.library.read(cx).pdf(at.doc);
+            let title = title.map(|p| p.title.to_string()).unwrap_or_default();
+            s::file_page(&title, at.page.display())
+        };
+        *id += 1;
+        let (view, source) = (cx.weak_entity(), source.clone());
+        look::chip(("source", *id), label, cx, move |_, cx| {
+            let show = CardEvent::Show(source.clone());
+            view.update(cx, |_, cx| cx.emit(show)).ok();
+        })
+    }
+
+    fn cited(&self, source: &Cited, id: &mut usize, cx: &mut Context<Self>) -> Div {
+        div()
+            .v_stack()
+            .items_start()
+            .gap(px(space::S4))
+            .child(look::quote(source.text(), cx))
+            .child(self.chip(source, id, cx))
+    }
+
+    fn remark(&self, remark: &Remark, label: Label, id: &mut usize, cx: &mut Context<Self>) -> Div {
+        let block = div()
+            .v_stack()
+            .items_start()
+            .gap(px(space::S4))
+            .child(look::verdict(Verdict::Of(label), cx))
+            .child(remark.why.text().to_owned());
+        // Lần thử cuối thì cho thấy cả câu gốc
+        match self.turn.outcome {
+            Some(Outcome::Stopped(_)) => block.child(self.cited(&remark.source, id, cx)),
+            _ => block.child(self.chip(&remark.source, id, cx)),
+        }
+    }
+
+    fn claim(
+        &self,
+        claim: &ClaimResult,
+        id: &mut usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let said = self.turn.said.as_deref().unwrap_or_default();
+        let sentence = said.get(claim.span.clone()).unwrap_or_default();
+        let fresh = (self.earlier.as_ref()).is_some_and(|e| !e.contains(sentence));
+        let start = claim.span.start;
+        let note = match claim.label {
+            Label::NotInSource => Some(s::MAY_STILL_HOLD.to_owned()),
+            Label::Unsure if claim.source.is_some() => Some(s::CANNOT_TELL.to_owned()),
+            _ => claim.why.as_ref().map(|w| w.text().to_owned()),
+        };
+        let idle = self.running.is_none() && !self.editing;
+        let dispute = (idle && claim.label == Label::Conflict).then(|| {
+            if self.disputing == Some(start) {
+                self.dispute_box(start, window, cx).into_any_element()
+            } else {
+                let view = cx.entity();
+                Button::new(("disagree", start), s::DISAGREE)
+                    .ghost()
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| {
+                            this.disputing = Some(start);
+                            this.reason.update(cx, |reason, cx| {
+                                reason.set_value("", window, cx);
+                                reason.focus(window, cx);
+                            });
+                            cx.notify();
+                        })
+                    })
+                    .into_any_element()
+            }
+        });
+        div()
+            .v_stack()
+            .items_start()
+            .gap(px(space::S4))
+            .child(
+                div()
+                    .h_row()
+                    .gap(px(space::S8))
+                    .child(look::verdict(Verdict::Of(claim.label), cx))
+                    .when(fresh, |d| d.child(look::tag(s::JUST_CHECKED, cx))),
+            )
+            .child(look::own_words(said, &claim.span, claim.wrong.as_ref(), cx))
+            .children((claim.source.as_ref()).map(|source| self.cited(source, id, cx)))
+            .children(note)
+            .children(dispute)
+    }
+
+    fn dispute_box(&self, at: usize, window: &Window, cx: &mut Context<Self>) -> Div {
+        let view = cx.entity();
+        let send = {
+            let view = view.clone();
+            Button::new("read-again", s::READ_AGAIN).on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| this.run(Step::Dispute { at }, window, cx))
+            })
+        };
+        let stop =
+            Button::new("never-mind", s::NEVER_MIND)
+                .ghost()
+                .on_click(move |_, window, cx| {
+                    view.update(cx, |this, cx| {
+                        this.disputing = None;
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    })
+                });
+        div()
+            .v_stack()
+            .w_full()
+            .gap(px(space::S8))
+            .child(field(&self.reason, s::WHY_DISAGREE, None, window, cx))
+            .child(div().h_row().gap(px(space::S8)).child(send).child(stop))
+    }
+
+    fn event(
+        &self,
+        event: &TurnEvent,
+        last_of_source: bool,
+        id: &mut usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let said = self.turn.said.as_deref().unwrap_or_default();
+        let stack = || div().v_stack().items_start().gap(px(space::S4));
+        Some(match event {
+            TurnEvent::Quote(source) => self.cited(source, id, cx),
+            TurnEvent::OnTrack(r) => self.remark(r, Label::Match, id, cx),
+            TurnEvent::OffTrack(r) => self.remark(r, Label::Conflict, id, cx),
+            TurnEvent::Hint(hint) => div().child(hint.text().to_owned()),
+            // Câu hỏi dẫn: chỗ duy nhất cần trả lời
+            TurnEvent::Question(question) => div().medium().child(question.text().to_owned()),
+            TurnEvent::Step(step) => div()
+                .text(text::LABEL)
+                .text_color(theme(cx).text_secondary)
+                .child(s::this_step(step.text())),
+            TurnEvent::Sentence { source, text } => stack()
+                .child(text.text().to_owned())
+                .when(last_of_source, |d| d.child(self.chip(source, id, cx))),
+            TurnEvent::General(general) => stack()
+                .child(look::tag(s::GENERAL_KNOWLEDGE, cx))
+                .child(general.text().to_owned()),
+            TurnEvent::Claim(claim) => self.claim(claim, id, window, cx),
+            TurnEvent::Rechecking(span) => stack()
+                .child(look::verdict(Verdict::Checking, cx))
+                .child(look::own_words(said, span, None, cx)),
+            TurnEvent::Beside { span, source } => stack()
+                .child(look::own_words(said, span, None, cx))
+                .child(self.cited(source, id, cx)),
+            TurnEvent::Missing(sources) => {
+                let mut block = stack().child(look::verdict(Verdict::Missing, cx));
+                for source in sources {
+                    let words = source.text().split_whitespace().take(OPENING);
+                    let opening = words.collect::<Vec<_>>().join(" ");
+                    block = block
+                        .child(s::missing_at(&opening))
+                        .child(self.chip(source, id, cx));
+                }
+                block
+            }
+            TurnEvent::Headline(line) => div().text(text::DIALOG_TITLE).child(line.to_string()),
+            TurnEvent::LinkQuestion(question) => stack()
+                .child(look::small(s::LINK_IDEAS, cx))
+                .child(question.text().to_owned()),
+            TurnEvent::Status(_)
+            | TurnEvent::Done(_)
+            | TurnEvent::Outline(_)
+            | TurnEvent::AlsoUnread(_) => return None,
+        })
+    }
+
+    /// Phần của lượt đang hiện.
+    fn told(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = Vec::new();
+        let mut id = 0;
+        let term = self.selected.as_ref().map(|s| &s.term);
+        if self.kind == Kind::Define
+            && let Some(term) = term.filter(|t| t.chars().count() <= TERM_SHOWN)
+        {
+            out.push(div().semibold().child(term.clone()).into_any_element());
+        }
+        if self.kind == Kind::Ask
+            && let Some(said) = &self.turn.said
+        {
+            let words = div()
+                .v_stack()
+                .child(look::small(s::YOU_WROTE, cx))
+                .child(said.clone());
+            out.push(words.into_any_element());
+            out.push(look::line(cx).into_any_element());
+        }
+        // Kết luận không kèm nhận xét nào hiện được thì vẫn phải nói ra
+        let has = |f: fn(&TurnEvent) -> bool| self.turn.lines.iter().any(f);
+        let verdict = match &self.turn.outcome {
+            Some(Outcome::Stopped(Stop::NotYet))
+                if !has(|l| matches!(l, TurnEvent::OffTrack(_))) =>
+            {
+                Some(s::NOT_MATCHED)
+            }
+            Some(Outcome::Stopped(Stop::Unjudged)) => Some(s::NOT_JUDGED),
+            Some(Outcome::Kept) => Some(s::STILL_NOT_MATCHED),
+            Some(Outcome::SideBySide) => Some(s::COMPARE_YOURSELF),
+            _ => None,
+        };
+        out.extend(verdict.map(|line| div().child(line).into_any_element()));
+        if self.turn.outcome == Some(Outcome::Stopped(Stop::Match))
+            && !has(|l| matches!(l, TurnEvent::OnTrack(_)))
+        {
+            let label = Verdict::Of(Label::Match);
+            out.push(look::verdict(label, cx).into_any_element());
+        }
+        let next_source = |at: usize| match self.turn.lines.get(at + 1) {
+            Some(TurnEvent::Sentence { source, .. }) => Some(source.clone()),
+            _ => None,
+        };
+        for (at, event) in self.turn.lines.iter().enumerate() {
+            let last = match event {
+                TurnEvent::Sentence { source, .. } => next_source(at).as_ref() != Some(source),
+                _ => true,
+            };
+            let block = self.event(event, last, &mut id, window, cx);
+            out.extend(block.map(IntoElement::into_any_element));
+        }
+        out
+    }
+
+    fn body(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.waiting.is_some() {
+            return self.not_ready(cx);
+        }
+        let mut out = Vec::new();
+        let words = self.writing().then(|| {
+            let label = match self.kind {
+                Kind::Check => s::OWN_WORDS,
+                _ => s::YOUR_ANSWER,
+            };
+            look::area(&self.input, label, window, cx).into_any_element()
+        });
+        let first = self.kind == Kind::Check;
+        if first && self.writing() && !self.editing {
+            out.push(div().child(s::HOW_DO_YOU_SEE_IT).into_any_element());
+        }
+        // Kiểm tra: ô viết ở trên, nhãn cũ còn nguyên bên dưới trong lúc sửa. Hỏi: ô viết dưới câu dẫn.
+        if first {
+            out.extend(words);
+            out.extend(self.trouble_line(cx));
+            out.extend(self.told(window, cx));
+        } else {
+            out.extend(self.told(window, cx));
+            out.extend(words);
+            out.extend(self.trouble_line(cx));
+        }
+        if self.running.is_some() {
+            out.push(self.status(cx).into_any_element());
+        }
+        out
+    }
+
+    fn trouble_line(&self, cx: &App) -> Option<AnyElement> {
+        let line = match self.trouble? {
+            // Đã trở lại lượt trước thì không cần nói thêm
+            Trouble::Stopped if self.writing() || !self.turn.is_empty() => return None,
+            Trouble::Stopped => s::STOPPED,
+            Trouble::Copied => s::TOO_CLOSE,
+            Trouble::Other(why) => why,
+        };
+        let line = div()
+            .id("card-trouble")
+            .role(Role::Status)
+            .text_color(theme(cx).text_secondary)
+            .child(line);
+        Some(line.into_any_element())
+    }
+
+    fn status(&self, cx: &App) -> impl IntoElement + use<> {
+        let line: String = match self.turn.status {
+            Some(Status::Starting) if !self.models.ai.read(cx).info().state.is_up() => {
+                s::AI_STARTING.into()
+            }
+            None | Some(Status::Starting | Status::FindingSource) => s::AI_READING.into(),
+            Some(Status::CheckingHint) => s::AI_CHECKING_HINT.into(),
+            Some(Status::KeyPoints) => s::AI_KEY_POINTS.into(),
+            Some(Status::Comparing { done, total }) => s::comparing(done + 1, total),
+            Some(Status::Coverage) => s::AI_COVERAGE.into(),
+            Some(Status::SecondCheck) => s::AI_SECOND_CHECK.into(),
+        };
+        waiting_line(line, cx)
+    }
+
+    /// AI chưa dùng được: nói vì sao, câu hỏi vẫn được giữ.
+    fn not_ready(&self, cx: &App) -> Vec<AnyElement> {
+        let ai = self.models.ai.read(cx);
+        let secondary = theme(cx).text_secondary;
+        let mut out: Vec<AnyElement> = Vec::new();
+        match ai.info().state {
+            AiState::NoModel => {
+                out.push(div().child(s::NEEDS_MODEL).into_any_element());
+                let names = (zbook_ai::model::models().iter())
+                    .map(|m| &*m.name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let names = div()
+                    .text(text::LABEL)
+                    .text_color(secondary)
+                    .child(s::supported_models(&names));
+                out.push(names.into_any_element());
+            }
+            AiState::Checking => {
+                out.push(waiting_line(s::CHECKING_MODEL.into(), cx).into_any_element())
+            }
+            AiState::Failed | AiState::Off | AiState::NoRuntime => {
+                out.push(div().child(s::AI_DOWN).into_any_element())
+            }
+            _ => out.push(div().child(s::AI_WAITING).into_any_element()),
+        }
+        if let Some(problem) = ai.problem() {
+            let problem = div().text_color(theme(cx).danger).child(s::failed(problem));
+            out.push(problem.into_any_element());
+        }
+        out
+    }
+
+    fn buttons(&self, cx: &mut Context<Self>) -> Vec<Button> {
+        let view = cx.entity();
+        let button = |id: &'static str,
+                      label: &'static str,
+                      act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let view = view.clone();
+            Button::new(id, label)
+                .on_click(move |_, window, cx| view.update(cx, |this, cx| act(this, window, cx)))
+        };
+        if self.waiting.is_some() {
+            return match self.models.ai.read(cx).info().state {
+                AiState::NoModel => {
+                    let pick = button("pick-model", s::PICK_MODEL, |this, _, cx| {
+                        let ai = this.models.ai.clone();
+                        ai.update(cx, |ai, cx| ai.pick_model(cx));
+                    });
+                    vec![pick.primary().icon(IconName::FolderOpen)]
+                }
+                AiState::Checking => Vec::new(),
+                _ => vec![
+                    button("restart-ai", s::RETRY, |this, window, cx| {
+                        let ai = this.models.ai.read(cx);
+                        if ai.info().state.can_ask() {
+                            if let Some(step) = this.waiting.take() {
+                                this.run(step, window, cx);
+                            }
+                        } else if let Some(service) = ai.service() {
+                            service.retry();
+                        }
+                    })
+                    .icon(IconName::RotateCw),
+                ],
+            };
+        }
+        if self.running.is_some() {
+            return vec![button("stop", s::STOP, |this, window, cx| {
+                this.stop_with(Trouble::Stopped, window, cx);
+            })];
+        }
+        let ask = |id, label, event: fn() -> AskEvent| {
+            let view = view.clone();
+            Button::new(id, label).on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| this.run(Step::Ask(event()), window, cx))
+            })
+        };
+        let explain = || ask("explain", s::EXPLAIN_STEP, || AskEvent::ExplainStep);
+        let rewrite = || {
+            button("rewrite", s::REWRITE, |_, _, cx| {
+                cx.emit(CardEvent::ToNote(String::new()))
+            })
+            .icon(IconName::PenLine)
+        };
+        let filled = !self.words(cx).is_empty();
+        let send = |label| {
+            let send = button("send", label, Self::send).disabled(!filled);
+            if filled { send.primary() } else { send }
+        };
+        let again = || {
+            button("ask-again", s::ASK_AGAIN, |this, window, cx| {
+                if let Some(step) = this.last.take() {
+                    this.run(step, window, cx);
+                }
+            })
+        };
+        match self.kind {
+            Kind::Ask => match self.turn_of_guide() {
+                guide::Turn::New => vec![again()],
+                guide::Turn::Point => vec![
+                    send(s::SEND),
+                    ask("more-hint", s::MORE_HINT, || AskEvent::MoreHint).ghost(),
+                ],
+                guide::Turn::Respond => vec![send(s::SEND), explain().ghost()],
+                guide::Turn::Stop(Stop::Match) => vec![rewrite()],
+                guide::Turn::Stop(_) => vec![
+                    explain(),
+                    ask("try-again", s::RETRY, || AskEvent::Retry).ghost(),
+                ],
+                guide::Turn::Explain => vec![
+                    rewrite(),
+                    ask("next-step", s::NEXT_STEP, || AskEvent::NextStep).ghost(),
+                ],
+            },
+            Kind::Check if self.trouble == Some(Trouble::Copied) => vec![
+                send(s::RUN_CHECK).key(keys::CONFIRM_BESIDE),
+                button("anyway", s::CHECK_ANYWAY, |this, window, cx| {
+                    this.run(Step::Check { anyway: true }, window, cx)
+                })
+                .ghost(),
+            ],
+            Kind::Check if self.editing => {
+                vec![send(s::CHECK_AGAIN).key(keys::CONFIRM_BESIDE)]
+            }
+            Kind::Check if self.turn.outcome.is_none() => {
+                vec![send(s::RUN_CHECK).key(keys::CONFIRM_BESIDE)]
+            }
+            Kind::Check if self.turn.headline().is_some_and(|h| h.is_correct()) => {
+                let save = button("save-words", s::SAVE_MY_WORDS, |this, _, cx| {
+                    this.save_words(cx)
+                });
+                vec![save.icon(IconName::NotebookPen)]
+            }
+            Kind::Check => vec![button("fix", s::FIX_AND_CHECK, Self::fix).icon(IconName::PenLine)],
+            Kind::Define if self.trouble.is_some() => vec![again()],
+            Kind::Define => Vec::new(),
+        }
+    }
+}
+
+/// Số từ đầu câu được nhắc để chỉ chỗ của ý còn thiếu.
+const OPENING: usize = 5;
+/// Đoạn bôi đen dài hơn mức này thì không phải một thuật ngữ, không nhắc lại ở đầu thẻ.
+const TERM_SHOWN: usize = 80;
+
+fn waiting_line(line: String, cx: &App) -> impl IntoElement + use<> {
+    let ink = theme(cx).text_secondary;
+    div()
+        .id("card-status")
+        .role(Role::Status)
+        .h_row()
+        .gap(px(space::S8))
+        .text_color(ink)
+        .child(spinner("card-spinner", size::ICON, ink, cx))
+        .child(line)
+}
+
+impl Render for Card {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let slower = self.running.is_some() && self.models.ai.read(cx).info().slower;
+        let (body, buttons) = (self.body(window, cx), self.buttons(cx));
+        let (head, menu) = (self.head(cx), self.menu(cx));
+        let t = theme(cx);
+        float(cx)
+            .id("ai-card")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(self.kind.label())
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::cancel))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .occlude()
+            .relative()
+            .v_stack()
+            .w_full()
+            .max_h_full()
+            .text(text::UI)
+            .child(head)
+            .when(slower, |d| {
+                let banner = div()
+                    .flex_none()
+                    .h_row()
+                    .gap(px(space::S8))
+                    .px(px(space::S12))
+                    .py(px(space::S8))
+                    .bg(t.warning_soft)
+                    .text(text::LABEL)
+                    .child(icon(IconName::Gauge, size::ICON, t.warning))
+                    .child(s::AI_SLOWER);
+                d.child(banner)
+            })
+            .child(
+                div()
+                    .id("card-body")
+                    .flex_shrink(1.0)
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .v_stack()
+                            .gap(px(metrics::CARD_GAP))
+                            .p(px(space::S12))
+                            .children(body),
+                    ),
+            )
+            .when(!buttons.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .h_row()
+                        .flex_wrap()
+                        .gap(px(space::S8))
+                        .px(px(space::S12))
+                        .pb(px(space::S12))
+                        .children(buttons),
+                )
+            })
+            .children(menu)
+    }
+}

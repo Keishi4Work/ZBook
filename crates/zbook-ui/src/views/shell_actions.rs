@@ -1410,13 +1410,22 @@ impl Shell {
         let Some(project) = self.project(cx) else {
             return;
         };
-        let QuotePassage { doc, span } = *action;
+        let QuotePassage {
+            doc,
+            span,
+            ref said,
+        } = *action;
+        let said = said.trim().to_owned();
         let task = self.models.service.excerpt(project, doc, span, cx);
         self.run(task, window, cx, move |this, excerpt, window, cx| {
             if this.project(cx) != Some(project) {
                 return;
             }
             this.show_pdfs(project, excerpt.changed, cx);
+            let mut block = excerpt.block;
+            if !said.is_empty() {
+                block = format!("{block}\n\n{said}");
+            }
             let layout = this.models.layout.read(cx);
             // Ghi chú đang hiện, ở pane kia
             let shown = (0..layout.panes().len())
@@ -1426,8 +1435,8 @@ impl Shell {
                     _ => None,
                 });
             match shown {
-                Some((tab, note)) => this.quote_here(tab, note, &excerpt.block, window, cx),
-                None => this.quote_to_companion(project, doc, excerpt.block, window, cx),
+                Some((tab, note)) => this.quote_here(tab, note, &block, window, cx),
+                None => this.quote_to_companion(project, doc, block, window, cx),
             }
         });
     }

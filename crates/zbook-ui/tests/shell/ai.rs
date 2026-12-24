@@ -1,0 +1,589 @@
+//! Thẻ Hỏi, Kiểm tra ý hiểu và Giải nghĩa trên trang PDF, với `Tutor` thật và model soạn sẵn câu trả lời.
+
+use crate::harness::Zbook;
+use crate::note::{self, Writing};
+use crate::pdf::{self, LINE, sweep};
+use anyhow::Result;
+use gpui::{App, Bounds, EntityInputHandler, Pixels, Task, TestAppContext, WeakEntity, Window};
+use gpui_kit::test::{ClickOptions, TestQueryExt, TestWindowExt};
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use zbook_ai::backend::{AiError, Op, Reason};
+use zbook_ai::retrieve::PassageSource;
+use zbook_ai::scripted::Scripted;
+use zbook_ai::tutor::{Outcome, TurnEvent, Tutor};
+use zbook_core::anchor::TextPos;
+use zbook_core::gate::{Passage, PassageSet, SourceRef};
+use zbook_core::guide::Stop;
+use zbook_core::workspace::Tab;
+use zbook_core::{DocId, ProjectId};
+use zbook_ui::actions;
+use zbook_ui::ai::{AiInfo, AiService, AiState, Selected};
+use zbook_ui::model::Models;
+use zbook_ui::views::ai::Card;
+use zbook_ui::views::pdf::{PdfContent, PdfView};
+use zbook_ui::views::placeholder::{ContentProvider, TabContent};
+
+const POINT: &str =
+    r#"{"answer_key":"Trung bình","sources":["s1"],"question":"Biết Y rồi thì lấy gì của X?"}"#;
+const SMALLER: &str = r#"{"answer_key":"Trung bình","sources":["s2"],"hint":"Thử với một giá trị trước.","question":"Khi Y bằng 1 thì sao?"}"#;
+const SOLVE: &str = r#"{"steps":"Đọc câu 1","answer":"Trung bình của X theo Y"}"#;
+const SAFE: &str = r#"{"quote":"","status":"khong"}"#;
+const SAME: &str = r#"{"quote":"trung bình","status":"khop"}"#;
+const OFF: &str = r#"{"h1":{"source":"s2","why":"Câu gốc nói tới điều kiện","status":"lech"},"question":"Điều kiện ở đây là gì?"}"#;
+const OFF_TWICE: &str = r#"{"h1":{"source":"s2","why":"Câu gốc nói tới điều kiện","status":"lech"},"h2":{"source":"s2","why":"Câu gốc nói tới điều kiện","status":"lech"},"question":"Điều kiện ở đây là gì?"}"#;
+const GOOD: &str = r#"{"h1":{"source":"s1","why":"Đã nói tới điều kiện","status":"dung_huong"}}"#;
+const EXPLAIN: &str = r#"{"step":"vì sao có điều kiện","sentences":[{"source":"s1","text":"Biết Y thì phân phối của X đổi."}]}"#;
+const POINTS: &str = r#"{"points":[{"source":"s1","idea":"Kỳ vọng tính theo điều kiện"}]}"#;
+const TWO: &str = r#"{"h1":{"source":"s1","why":"Khớp","status":"khop","wrong_phrase":""},"h2":{"source":"s2","why":"Câu gốc nói nó đổi theo điều kiện","status":"trai","wrong_phrase":"con số cố định"}}"#;
+const FIXED: &str =
+    r#"{"h2":{"source":"s2","why":"Cùng nghĩa","status":"khop","wrong_phrase":""}}"#;
+const BOTH: &str = r#"{"h1":{"source":"s1","why":"","status":"khop","wrong_phrase":""},"h2":{"source":"s2","why":"","status":"khop","wrong_phrase":""}}"#;
+const COVERED: &str = r#"{"k1":{"covered_by":"h1","status":"co"}}"#;
+const LINK: &str = r#"{"question":"Vì sao nó đổi theo điều kiện?"}"#;
+
+struct Ai {
+    info: RefCell<AiInfo>,
+    say: flume::Sender<()>,
+    hear: flume::Receiver<()>,
+    llm: Arc<Scripted>,
+    /// Lượt đọc đoạn chờ tới khi được thả.
+    held: RefCell<Option<flume::Receiver<()>>>,
+    retried: Cell<bool>,
+    chosen: RefCell<Vec<PathBuf>>,
+}
+
+impl Ai {
+    fn new(replies: Vec<(Op, &'static str)>) -> Rc<Self> {
+        Self::with(Scripted::new(replies))
+    }
+
+    fn with(llm: Scripted) -> Rc<Self> {
+        let (say, hear) = flume::unbounded();
+        Rc::new(Self {
+            info: RefCell::new(AiInfo {
+                state: AiState::Ready,
+                ..AiInfo::default()
+            }),
+            say,
+            hear,
+            llm: Arc::new(llm),
+            held: RefCell::default(),
+            retried: Cell::default(),
+            chosen: RefCell::default(),
+        })
+    }
+
+    fn set(&self, state: AiState) {
+        self.info.borrow_mut().state = state;
+        self.say.send(()).unwrap();
+    }
+
+    fn calls(&self) -> usize {
+        self.llm.requests().len()
+    }
+}
+
+struct Shared(Rc<Ai>);
+
+impl AiService for Shared {
+    fn info(&self) -> AiInfo {
+        self.0.info.borrow().clone()
+    }
+
+    fn changes(&self) -> Option<flume::Receiver<()>> {
+        Some(self.0.hear.clone())
+    }
+
+    fn tutor(&self) -> Tutor {
+        Tutor::new(self.0.llm.clone(), true)
+    }
+
+    fn library(&self, _: ProjectId) -> Arc<dyn PassageSource> {
+        unimplemented!("chưa dùng ở đây")
+    }
+
+    fn selected(
+        &self,
+        doc: DocId,
+        (start, _): (TextPos, TextPos),
+        cx: &App,
+    ) -> Task<Result<Selected>> {
+        let text = format!("{LINE}\n{LINE} theo y.");
+        let source = SourceRef {
+            doc,
+            page: start.page,
+            is_read: true,
+        };
+        let passages = PassageSet::from_selection(Passage { source, text });
+        let selected = Selected {
+            exact: passages.clone(),
+            passages,
+            term: "ky vong".into(),
+        };
+        let held = self.0.held.take();
+        cx.background_executor().spawn(async move {
+            if let Some(held) = held {
+                held.recv_async().await.ok();
+            }
+            Ok(selected)
+        })
+    }
+
+    fn choose_model(&self, path: PathBuf, _: &App) -> Task<Result<()>> {
+        self.0.chosen.borrow_mut().push(path);
+        self.0.set(AiState::Idle);
+        Task::ready(Ok(()))
+    }
+
+    fn set_enabled(&self, on: bool) {
+        self.0.set(if on { AiState::Idle } else { AiState::Off });
+    }
+
+    fn retry(&self) {
+        self.0.retried.set(true);
+        self.0.set(AiState::Idle);
+    }
+}
+
+/// Nhớ `PdfView` được mở gần nhất.
+struct Watched {
+    content: PdfContent,
+    seen: Rc<RefCell<Option<WeakEntity<PdfView>>>>,
+}
+
+impl ContentProvider for Watched {
+    fn open(&self, tab: Tab, models: &Models, window: &mut Window, cx: &mut App) -> TabContent {
+        let content = self.content.open(tab, models, window, cx);
+        if let Ok(view) = content.body.clone().downcast::<PdfView>() {
+            self.seen.borrow_mut().get_or_insert(view.downgrade());
+        }
+        content
+    }
+}
+
+struct Reading {
+    w: Writing,
+    seen: Rc<RefCell<Option<WeakEntity<PdfView>>>>,
+    ai: Rc<Ai>,
+}
+
+/// Giáo trình ở pane trái, ghi chú ở pane phải, bàn phím ở PDF.
+fn reading(ai: Rc<Ai>, cx: &mut TestAppContext) -> Reading {
+    let fake = note::Fake::default();
+    fake.disk().file = "# Kỳ vọng\n\nmột".into();
+    let seen = Rc::default();
+    let content = Watched {
+        content: PdfContent::new(Rc::new(pdf::Fake::default())),
+        seen: Rc::clone(&seen),
+    };
+    let service = Rc::new(Shared(ai.clone()));
+    let w = Writing::with_ai(Rc::new(content), fake, Some(service), cx);
+    w.app.act(actions::ContinueReading, cx);
+    w.app.act(actions::FocusLeftPane, cx);
+    w.app.press("home", cx);
+    Reading { w, seen, ai }
+}
+
+impl Reading {
+    fn app(&self) -> &Zbook {
+        &self.w.app
+    }
+
+    /// Bôi đen dòng `line` rồi bấm một nút AI.
+    fn open(&self, line: usize, button: &'static str, cx: &mut TestAppContext) {
+        sweep(self.app(), line, 7, cx);
+        self.w.press_button(button, cx);
+    }
+
+    fn card<T>(&self, cx: &mut TestAppContext, f: impl FnOnce(&Card) -> T) -> Option<T> {
+        let view = self.seen.borrow().as_ref()?.upgrade()?;
+        self.app().on(cx, |_, cx| {
+            let card = view.read(cx).card()?.clone();
+            Some(f(card.read(cx)))
+        })
+    }
+
+    /// Lời người học ở lượt đang hiện, và lượt đó xong ra sao.
+    fn turn(&self, cx: &mut TestAppContext) -> (Option<String>, Option<Outcome>) {
+        let turn = |c: &Card| (c.turn().said.clone(), c.turn().outcome.clone());
+        self.card(cx, turn).expect("thẻ đang mở")
+    }
+
+    fn asks(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.card(cx, |c| {
+            c.turn().lines.iter().find_map(|l| match l {
+                TurnEvent::Question(q) => Some(q.text().to_owned()),
+                _ => None,
+            })
+        })?
+    }
+
+    /// Bộ gõ trên Linux: chữ đang ghép, rồi chữ đã chốt.
+    fn compose(&self, text: &str, done: bool, cx: &mut TestAppContext) {
+        let input = self.card(cx, |c| c.input().clone()).expect("thẻ đang mở");
+        self.app().on(cx, |window, cx| {
+            input.update(cx, |input, cx| {
+                let end = text.encode_utf16().count();
+                if done {
+                    input.replace_text_in_range(None, text, window, cx);
+                } else {
+                    input.replace_and_mark_text_in_range(None, text, Some(end..end), window, cx);
+                }
+            })
+        });
+        self.app().settle(cx);
+    }
+
+    fn has(&self, id: &'static str, cx: &mut TestAppContext) -> bool {
+        (self.app()).on(cx, |window, _| window.try_find(id).is_some())
+    }
+
+    fn says(&self, label: &str, cx: &mut TestAppContext) -> bool {
+        (self.app()).on(cx, |window, _| window.try_find_by_label(label).is_some())
+    }
+
+    fn card_bounds(&self, cx: &mut TestAppContext) -> Bounds<Pixels> {
+        (self.app()).on(cx, |window, _| window.find("ai-card").bounds())
+    }
+}
+
+fn first_turn() -> Vec<(Op, &'static str)> {
+    vec![
+        (Op::AskPoint, POINT),
+        (Op::Solve, SOLVE),
+        (Op::LeakCheck, SAFE),
+    ]
+}
+
+#[gpui::test]
+fn asking_leads_step_by_step(cx: &mut TestAppContext) {
+    let mut replies = first_turn();
+    replies.extend([
+        (Op::AskRespond, OFF),
+        (Op::LeakCheck, SAFE),
+        (Op::AskRespond, GOOD),
+        (Op::AttemptCheck, SAME),
+    ]);
+    let r = reading(Ai::new(replies), cx);
+    r.open(0, "ask", cx);
+    assert_eq!(r.asks(cx).as_deref(), Some("Biết Y rồi thì lấy gì của X?"));
+    // Lượt 1: phần giải thích chỉ nằm trong menu
+    assert!(r.has("more-hint", cx) && !r.has("explain", cx));
+    // Bàn phím đã ở ô viết; Enter khi chưa có chữ thì không gửi gì
+    let before = r.ai.calls();
+    r.app().press("enter", cx);
+    assert_eq!(r.ai.calls(), before);
+    r.app().typed("Lấy X", cx);
+    r.app().press("enter", cx);
+    let (said, outcome) = r.turn(cx);
+    assert_eq!(
+        (said.as_deref(), outcome),
+        (Some("Lấy X"), Some(Outcome::Answered))
+    );
+    assert_eq!(r.asks(cx).as_deref(), Some("Điều kiện ở đây là gì?"));
+    assert!(r.has("explain", cx) && !r.has("more-hint", cx));
+    // Ô viết đã trống cho lần thử sau
+    r.app().typed("Trung bình của X khi biết Y", cx);
+    r.app().press("enter", cx);
+    let (said, outcome) = r.turn(cx);
+    assert_eq!(said.as_deref(), Some("Trung bình của X khi biết Y"));
+    assert_eq!(outcome, Some(Outcome::Stopped(Stop::Match)));
+    // Điểm dừng: viết lại một câu trong ghi chú, model không viết hộ
+    r.w.press_button("rewrite", cx);
+    assert!(r.card(cx, |_| ()).is_none());
+    let text = r.w.text(cx);
+    assert!(
+        text.contains("> [Giáo trình Xác suất, tr. 1](zbook://"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("điều kiện"),
+        "chữ của model lọt vào ghi chú: {text}"
+    );
+}
+
+#[gpui::test]
+fn a_smaller_hint_then_the_explanation(cx: &mut TestAppContext) {
+    let mut replies = first_turn();
+    replies.extend([
+        (Op::AskSmaller, SMALLER),
+        (Op::LeakCheck, SAFE),
+        (Op::AskExplain, EXPLAIN),
+    ]);
+    let r = reading(Ai::new(replies), cx);
+    r.open(0, "ask", cx);
+    r.app().typed("đang nghĩ dở", cx);
+    r.w.press_button("more-hint", cx);
+    assert_eq!(r.asks(cx).as_deref(), Some("Khi Y bằng 1 thì sao?"));
+    // Chữ đang viết dở còn nguyên: gửi được luôn
+    assert_eq!(r.turn(cx).0, None);
+    r.w.press_button("explain", cx);
+    let lines = r.card(cx, |c| c.turn().lines.clone()).unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|l| matches!(l, TurnEvent::Sentence { .. })),
+        "{lines:?}"
+    );
+    assert!(r.has("next-step", cx));
+}
+
+#[gpui::test]
+fn enter_while_composing_belongs_to_the_input_method(cx: &mut TestAppContext) {
+    let mut replies = first_turn();
+    replies.extend([(Op::AskRespond, OFF_TWICE), (Op::LeakCheck, SAFE)]);
+    let r = reading(Ai::new(replies), cx);
+    r.open(0, "ask", cx);
+    let before = r.ai.calls();
+    r.compose("nghĩ", false, cx);
+    r.app().press("enter", cx);
+    assert_eq!(r.ai.calls(), before, "gửi khi từ còn đang ghép dấu");
+    r.compose("nghĩa là", true, cx);
+    // Shift+Enter xuống dòng
+    r.app().press("shift-enter", cx);
+    r.app().typed("lấy X", cx);
+    r.app().press("enter", cx);
+    assert_eq!(r.turn(cx).0.as_deref(), Some("nghĩa là\nlấy X"));
+}
+
+#[gpui::test]
+fn ai_buttons_follow_the_setting(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    sweep(r.app(), 0, 7, cx);
+    assert!(["define", "ask", "check"].iter().all(|id| r.has(id, cx)));
+    r.w.press_button("ask", cx);
+    assert!(r.has("ai-card", cx));
+    // Tắt AI: thẻ và các nút biến mất, phần đọc và trích vẫn đủ
+    r.ai.set(AiState::Off);
+    r.app().settle(cx);
+    assert!(!r.has("ai-card", cx) && !r.has("card-dot", cx));
+    sweep(r.app(), 2, 7, cx);
+    assert!(!["define", "ask", "check"].iter().any(|id| r.has(id, cx)));
+    assert!(
+        ["highlight", "quote", "copy"]
+            .iter()
+            .all(|id| r.has(id, cx))
+    );
+    r.app().press("escape", cx);
+    r.ai.set(AiState::Ready);
+    r.app().settle(cx);
+    assert!(r.has("ai-card", cx));
+}
+
+#[gpui::test]
+fn the_question_waits_for_a_model(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    r.ai.set(AiState::NoModel);
+    r.app().settle(cx);
+    r.open(0, "ask", cx);
+    assert!(r.has("pick-model", cx));
+    assert_eq!(r.ai.calls(), 0);
+    r.app().on(cx, |_, cx| {
+        let ai = r.app().shell.read(cx).models.ai.clone();
+        ai.update(cx, |ai, cx| ai.use_model("/m/bolt.gguf".into(), cx));
+    });
+    r.app().settle(cx);
+    // Có model rồi thì câu hỏi tự chạy tiếp
+    assert_eq!(r.ai.chosen.borrow().len(), 1);
+    assert!(r.asks(cx).is_some());
+}
+
+#[gpui::test]
+fn stopping_and_failing_keep_what_was_written(cx: &mut TestAppContext) {
+    let mut replies = first_turn();
+    replies.extend([(Op::AskRespond, OFF), (Op::LeakCheck, SAFE)]);
+    let ai = Ai::new(replies);
+    let (_hold, held) = flume::unbounded();
+    ai.held.replace(Some(held));
+    let r = reading(ai, cx);
+    r.open(0, "ask", cx);
+    assert!(r.has("stop", cx));
+    r.w.press_button("stop", cx);
+    assert_eq!(r.ai.calls(), 0, "dừng rồi thì không gọi model nữa");
+    // Dừng ngay lượt đầu: hỏi lại được
+    r.w.press_button("ask-again", cx);
+    assert!(r.asks(cx).is_some());
+}
+
+#[gpui::test]
+fn a_dead_model_gives_the_words_back(cx: &mut TestAppContext) {
+    let down = || AiError::Unavailable(Reason::Failed);
+    let mut replies = first_turn();
+    replies.extend([(Op::LeakCheck, SAFE)]);
+    let llm = Scripted::new(replies).then_fail(Op::AskRespond, down());
+    let r = reading(Ai::with(llm), cx);
+    r.open(0, "ask", cx);
+    r.app().typed("Lấy X", cx);
+    r.app().press("enter", cx);
+    r.ai.set(AiState::Failed);
+    r.app().settle(cx);
+    assert!(r.has("restart-ai", cx));
+    // Khởi động lại thì chính câu vừa gửi được gửi lại. Model soạn sẵn đã hết câu trả lời nên lượt này hỏng,
+    // và chữ về lại ô viết dưới câu dẫn cũ.
+    r.w.press_button("restart-ai", cx);
+    assert!(r.ai.retried.get());
+    assert_eq!(r.asks(cx).as_deref(), Some("Biết Y rồi thì lấy gì của X?"));
+    assert!(r.has("send", cx));
+    let sent = r.ai.calls();
+    r.app().press("enter", cx);
+    assert!(r.ai.calls() > sent, "chữ đã viết bị mất khỏi ô");
+}
+
+const SAID: &str = "Lấy trung bình của X khi biết Y. Nó là một con số cố định.";
+
+#[gpui::test]
+fn checking_compares_every_idea_and_rechecks_only_the_fix(cx: &mut TestAppContext) {
+    let r = reading(
+        Ai::new(vec![
+            (Op::KeyPoints, POINTS),
+            (Op::CheckClaims, TWO),
+            (Op::CheckCoverage, COVERED),
+            (Op::CheckClaims, FIXED),
+            (Op::CheckClaims, BOTH),
+            (Op::CheckCoverage, COVERED),
+            (Op::LinkQuestion, LINK),
+        ]),
+        cx,
+    );
+    r.open(0, "check", cx);
+    assert_eq!(r.ai.calls(), 0, "chưa viết gì thì chưa gọi model");
+    r.app().typed(SAID, cx);
+    r.app().press("ctrl-enter", cx);
+    let line = |r: &Reading, cx: &mut TestAppContext| {
+        r.card(cx, |c| c.turn().headline().map(|h| h.to_string()))
+            .flatten()
+            .unwrap_or_default()
+    };
+    assert_eq!(line(&r, cx), "Có 1 chỗ chưa khớp với tài liệu.");
+    assert!(r.has("fix", cx) && !r.has("save-words", cx));
+    // Cụm lệch được chọn sẵn: gõ là thay đúng cụm đó
+    r.w.press_button("fix", cx);
+    r.app().typed("đại lượng đổi theo Y", cx);
+    r.app().press("ctrl-enter", cx);
+    let fixed = SAID.replace("con số cố định", "đại lượng đổi theo Y");
+    assert_eq!(r.turn(cx).0.as_deref(), Some(&*fixed));
+    assert_eq!(line(&r, cx), "Đúng với đoạn này.");
+    // Lời của người học vào ghi chú, dưới trích dẫn, không kèm chữ nào của model
+    r.w.press_button("save-words", cx);
+    let text = r.w.text(cx);
+    assert!(text.contains(&format!("\n\n{fixed}")), "{text}");
+    assert!(
+        !text.contains("Vì sao") && !text.contains("Đúng với"),
+        "{text}"
+    );
+}
+
+#[gpui::test]
+fn disagreeing_rereads_the_source(cx: &mut TestAppContext) {
+    let r = reading(
+        Ai::new(vec![
+            (Op::KeyPoints, POINTS),
+            (Op::CheckClaims, TWO),
+            (Op::CheckCoverage, COVERED),
+            (
+                Op::Dispute,
+                r#"{"h1":{"source":"s2","why":"Vẫn khác","status":"trai","wrong_phrase":""}}"#,
+            ),
+        ]),
+        cx,
+    );
+    r.open(0, "check", cx);
+    r.app().typed(SAID, cx);
+    r.app().press("ctrl-enter", cx);
+    let second = SAID.find("Nó là").unwrap();
+    let id = ("disagree", second);
+    let at = (r.app()).on(cx, |window, _| window.find(id).bounds().center());
+    r.app().click(at, ClickOptions::default(), cx);
+    // Bàn phím đã ở ô lý do
+    r.app().typed("Vì tính ra được một số", cx);
+    r.app().press("enter", cx);
+    assert_eq!(r.turn(cx), (Some(SAID.into()), Some(Outcome::Kept)));
+    let claims = r.card(cx, |c| c.turn().claims().count());
+    assert_eq!(claims, Some(2), "các ý khác vẫn còn trên thẻ");
+}
+
+#[gpui::test]
+fn copying_the_source_is_caught_before_the_model(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![(Op::KeyPoints, POINTS)]), cx);
+    r.open(0, "check", cx);
+    r.app().typed(LINE, cx);
+    r.app().press("ctrl-enter", cx);
+    assert_eq!(r.ai.calls(), 0);
+    assert!(r.has("anyway", cx));
+    r.w.press_button("anyway", cx);
+    assert!(r.ai.calls() > 0);
+}
+
+#[gpui::test]
+fn folded_cards_wait_in_the_margin(cx: &mut TestAppContext) {
+    let mut replies = first_turn();
+    replies.push((
+        Op::Define,
+        r#"{"sentences":[{"source":"s1","text":"Trung bình có trọng số."}]}"#,
+    ));
+    let r = reading(Ai::new(replies), cx);
+    r.open(0, "ask", cx);
+    r.app().typed("đang viết", cx);
+    r.open(3, "define", cx);
+    // Mở thẻ khác thì thẻ trước thành chấm
+    assert!(r.asks(cx).is_none());
+    let calls = r.ai.calls();
+    let dot = (r.app()).on(cx, |window, _| {
+        window.find(("card-dot", 0usize)).bounds().center()
+    });
+    r.app().click(dot, ClickOptions::default(), cx);
+    assert!(r.asks(cx).is_some());
+    assert_eq!(r.ai.calls(), calls, "mở lại không gọi model");
+    assert!(r.has("send", cx));
+    // Esc trong ô viết: thu thẻ, bàn phím về trang, chữ đang viết còn đó
+    r.app().press("escape", cx);
+    assert!(r.card(cx, |_| ()).is_none());
+    r.open(0, "ask", cx);
+    assert_eq!(r.ai.calls(), calls, "cùng đoạn thì mở lại thẻ cũ");
+    r.app().press("enter", cx);
+    assert!(r.ai.calls() > calls, "chữ đang viết bị mất khi thu thẻ");
+}
+
+#[gpui::test]
+fn the_card_stays_off_the_passage(cx: &mut TestAppContext) {
+    for line in [0, 4, 8] {
+        let r = reading(Ai::new(first_turn()), cx);
+        r.open(line, "ask", cx);
+        let (card, pane) = (r.card_bounds(cx), r.app().pane(0, cx));
+        assert!(
+            card.top() >= pane.top() && card.bottom() <= pane.bottom(),
+            "dòng {line}: thẻ {card:?} tràn khỏi pane {pane:?}"
+        );
+        assert!(card.left() >= pane.left() && card.right() <= pane.right());
+        // Bấm chip nguồn thì đoạn sáng lên, thẻ vẫn mở
+        let chip = ("source", 1usize);
+        let chip = (r.app()).on(cx, |window, _| window.find(chip).bounds());
+        assert!(chip.top() > card.top() && chip.bottom() < card.bottom());
+        r.app().click(chip.center(), ClickOptions::default(), cx);
+        assert!(r.has("ai-card", cx));
+    }
+}
+
+#[gpui::test]
+fn the_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
+    let mut replies = first_turn();
+    replies.push((Op::AskExplain, EXPLAIN));
+    let r = reading(Ai::new(replies), cx);
+    r.open(0, "ask", cx);
+    r.w.press_button("more", cx);
+    r.app().press("down", cx);
+    r.app().press("enter", cx);
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied, Some(format!("“{LINE}”")));
+    r.w.press_button("more", cx);
+    // Esc đóng menu trước, thẻ vẫn mở
+    r.app().press("escape", cx);
+    assert!(!r.has("card-menu", cx) && r.has("ai-card", cx));
+    r.w.press_button("more", cx);
+    r.app().press("enter", cx);
+    assert!(r.has("next-step", cx));
+    assert!(!r.says("Gợi ý thêm", cx));
+}

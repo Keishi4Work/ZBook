@@ -312,7 +312,7 @@ impl AiService for StoreAi {
                 .filter(|p| p.read)
                 .map(|p| p.page)
                 .collect();
-            let (mut passages, mut term) = (Vec::new(), Vec::new());
+            let (mut passages, mut exact, mut term) = (Vec::new(), Vec::new(), Vec::new());
             for ix in (start.page.0..=end.page.0).take(around::PAGES).map(PageIx) {
                 let Some(text) = page::text(c, doc, ix)? else {
                     continue;
@@ -330,11 +330,16 @@ impl AiService for StoreAi {
                     page: ix,
                     is_read: read.contains(&ix),
                 };
-                let text = text.text[around::sentences(&text.text, chosen)].to_owned();
-                passages.push(Passage { source, text });
+                let part = |range: std::ops::Range<usize>| Passage {
+                    source,
+                    text: text.text[range].to_owned(),
+                };
+                exact.push(part(around::sentences(&text.text, chosen.clone())));
+                passages.push(part(around::context(&text.text, chosen)));
             }
             Ok(Selected {
                 passages: PassageSet::from_selections(passages),
+                exact: PassageSet::from_selections(exact),
                 term: term.join(" "),
             })
         });

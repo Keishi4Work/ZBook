@@ -34,6 +34,11 @@ impl AiState {
     pub fn can_ask(self) -> bool {
         matches!(self, Self::Idle | Self::Starting | Self::Ready | Self::Busy)
     }
+
+    /// Model đã nằm trong bộ nhớ.
+    pub fn is_up(self) -> bool {
+        matches!(self, Self::Ready | Self::Busy)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,10 +55,13 @@ pub struct AiInfo {
     pub slower: bool,
 }
 
-/// Đoạn đang bôi đen, đã nới ra tới ranh giới câu.
+/// Đoạn đang bôi đen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Selected {
+    /// Các câu chạm vào vùng bôi đen, thêm câu hai bên khi còn ngắn: đủ ngữ cảnh để hỏi.
     pub passages: PassageSet,
+    /// Chỉ các câu chạm vào vùng bôi đen: phần người học nhờ kiểm. Ngoài phần này thì không tính là "còn thiếu".
+    pub exact: PassageSet,
     /// Đúng chữ người dùng bôi đen, gọn thành một dòng.
     pub term: String,
 }

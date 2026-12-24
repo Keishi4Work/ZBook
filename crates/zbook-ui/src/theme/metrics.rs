@@ -190,6 +190,40 @@ pub const HL_STROKE_INSET: f32 = 6.0;
 /// Nền highlight và vùng chọn nới ra trên dưới chữ, để dòng tô không cụt dấu.
 pub const MARK_PAD: f32 = 2.0;
 
+// Thẻ AI
+pub const CARD_MIN_W: f32 = 320.0;
+pub const CARD_NARROW_W: f32 = 280.0;
+/// Khe giữa cột chữ và thẻ ở bên phải, và lề của thẻ với mép pane.
+pub const CARD_SIDE_GAP: f32 = 12.0;
+/// Thẻ nằm dưới đoạn cách bấy nhiêu.
+pub const CARD_BELOW: f32 = 10.0;
+/// Chiều cao phải có cho thẻ nằm dưới đoạn; thiếu thì trang cuộn lên.
+pub const CARD_ROOM: f32 = 320.0;
+/// Pane hẹp hơn mức này thì thẻ dính đáy pane, và thanh đoạn chọn chỉ còn icon.
+pub const CARD_DOCK: f32 = 480.0;
+pub const CARD_HEAD: f32 = 36.0;
+pub const CARD_GAP: f32 = 10.0;
+pub const CARD_MENU_W: f32 = 200.0;
+pub const CHIP_H: f32 = 20.0;
+pub const TAG_H: f32 = 18.0;
+/// Nền của chip và nhãn: màu của loại file ở mức này.
+pub const CHIP_TINT: f32 = 0.10;
+pub const CARD_QUOTE: TextStep = TextStep {
+    size: 14.0,
+    line: 22.0,
+    weight: 400.0,
+};
+/// Ngoặc ở lề trái đoạn nguồn.
+pub const BRACKET_W: f32 = 6.0;
+pub const BRACKET_GAP: f32 = 16.0;
+/// Chấm của thẻ đã thu, cách cột chữ.
+pub const DOT_GAP: f32 = 46.0;
+/// Nét gạch dưới câu trích đang được hỏi, và cụm lệch.
+pub const FOCUS_UNDER: f32 = 2.0;
+/// Bề rộng thanh đoạn chọn khi có chữ trên nút.
+pub const SELECTION_BAR_W: f32 = 176.0;
+pub const SELECTION_BAR_AI_W: f32 = 484.0;
+
 // Kéo thả
 pub const GHOST_DX: f32 = 10.0;
 pub const GHOST_DY: f32 = 8.0;

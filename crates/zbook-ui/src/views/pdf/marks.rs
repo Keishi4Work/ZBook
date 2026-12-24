@@ -25,7 +25,7 @@ const NOTICE: Duration = Duration::from_millis(1800);
 const EDGE_SPEED: f64 = 8.0;
 
 impl PdfView {
-    fn chars(&self, page: PageIx) -> Option<&PageText> {
+    pub(super) fn chars(&self, page: PageIx) -> Option<&PageText> {
         self.texts.get(&page)?.ready()
     }
 
@@ -64,6 +64,7 @@ impl PdfView {
                 highlights.flat_map(|h| paint(h.into(), highlight_color(h.color, paper, colors))),
             )
             .chain(self.match_marks(page, rects, paper, colors))
+            .chain(self.card_marks(rects, page, colors, cx))
             .chain(self.selection.into_iter().flat_map(|s| paint(s, selected)))
             .collect()
     }
@@ -271,11 +272,22 @@ impl PdfView {
         self.bar = false;
         self.keep_tab(cx);
         cx.notify();
-        let doc = self.doc;
-        self.models.dispatch(QuotePassage { doc, span }, window, cx);
+        self.to_note(span, String::new(), window, cx);
     }
 
-    fn error(&self, message: String, window: &mut Window, cx: &mut App) {
+    pub(super) fn to_note(
+        &self,
+        span: (TextPos, TextPos),
+        said: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let doc = self.doc;
+        self.models
+            .dispatch(QuotePassage { doc, span, said }, window, cx);
+    }
+
+    pub(super) fn error(&self, message: String, window: &mut Window, cx: &mut App) {
         self.models.dispatch(ShowError(message), window, cx);
     }
 
@@ -351,8 +363,11 @@ impl PdfView {
         }));
     }
 
-    /// `Esc` đóng thanh và bỏ chọn; không có gì để đóng thì để khung lo.
-    pub(super) fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+    /// `Esc` thu thẻ, rồi đóng thanh và bỏ chọn; không có gì để đóng thì để khung lo.
+    pub(super) fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fold_card(window, cx) {
+            return;
+        }
         let edited = self.editing.take().is_some();
         let selected = self.selection.take().is_some();
         if !edited && !selected {
@@ -391,7 +406,7 @@ fn copy_text<'a>(selection: Selection, chars: impl Fn(PageIx) -> Option<&'a Page
     }
 }
 
-fn on_page(r: [f32; 4], whole: Bounds<Pixels>) -> Bounds<Pixels> {
+pub(super) fn on_page(r: [f32; 4], whole: Bounds<Pixels>) -> Bounds<Pixels> {
     let x = |v: f32| whole.origin.x + whole.size.width * v;
     let y = |v: f32| whole.origin.y + whole.size.height * v;
     Bounds::from_corners(point(x(r[0]), y(r[1])), point(x(r[2]), y(r[3])))

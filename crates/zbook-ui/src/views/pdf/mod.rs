@@ -2,6 +2,7 @@
 
 mod bar;
 mod cache;
+mod cards;
 mod flash;
 mod found;
 mod geometry;
@@ -32,6 +33,7 @@ use crate::strings as s;
 use crate::theme::tokens::{space, text};
 use crate::theme::{StyledExt, metrics, theme, tokens};
 use crate::ui::Button;
+use cards::Cards;
 use flash::Flash;
 use found::{Found, ticks, words};
 use gpui::{
@@ -242,6 +244,7 @@ pub struct PdfView {
     /// Đoạn đang ghi xuống kho, để bấm hai lần không tô hai lần.
     saving: Option<Selection>,
     copying: Option<Task<()>>,
+    cards: Cards,
     color: Rc<Cell<u8>>,
     views: Rc<RefCell<Views>>,
     /// Đang hiện câu "Trang này đang được nhận dạng chữ".
@@ -304,6 +307,7 @@ impl PdfView {
         })
         .detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.ai, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.search, |this, _, cx| this.follow_search(cx))
             .detach();
         cx.subscribe(&models.search, |this, _, event, cx| {
@@ -367,6 +371,7 @@ impl PdfView {
             editing: None,
             saving: None,
             copying: None,
+            cards: Cards::default(),
             color: shared.color.clone(),
             views: shared.views.clone(),
             notice: None,
@@ -1133,6 +1138,7 @@ impl Render for PdfView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overlay = self.bars(cx);
         let undrawn = self.undrawn(cx);
+        let cards = self.card_layer(cx);
         let t = theme(cx);
         let (sunken, edge, read) = (t.bg_sunken, t.border_subtle, t.read);
         let bg = paper_bg(self.models.prefs.read(cx).paper(t.dark));
@@ -1267,6 +1273,7 @@ impl Render for PdfView {
                     )
                     .children(ticks)
                     .children(undrawn)
+                    .children(cards)
                     .children(overlay),
             })
     }
