@@ -266,6 +266,7 @@ impl PdfView {
             }
         };
         self.write(task, done, window, cx);
+        self.keep_tab(cx);
     }
 
     pub(super) fn recolor(&mut self, color: u8, window: &mut Window, cx: &mut Context<Self>) {

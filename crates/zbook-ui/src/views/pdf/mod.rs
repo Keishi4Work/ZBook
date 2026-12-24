@@ -124,6 +124,8 @@ pub struct PdfView {
     center: ViewAnchor,
     /// Trang cần đưa lên mép trên; chờ tới khi biết chiều cao vùng nhìn.
     jump: Option<PageIx>,
+    /// Chỗ vừa mở hoặc vừa nhảy tới, để biết khi nào người dùng đã đọc tiếp. `None`: đã giữ tab.
+    landed: Option<ViewAnchor>,
     /// Dời ngang so với chính giữa, khi trang rộng hơn pane.
     pan: f64,
     /// Quãng con lăn còn phải trôi.
@@ -197,7 +199,7 @@ impl PdfView {
         cx.observe(&models.layout, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
         let item = models.library.read(cx).pdf(doc);
-        let jump = item.and_then(|p| p.last_page);
+        let first = item.and_then(|p| p.last_page).unwrap_or(PageIx(0));
         let path = item.map(|p| p.path.clone()).unwrap_or_default();
         let source = shared.source.clone();
         let opened = source.open(doc, path, None, cx);
@@ -241,7 +243,11 @@ impl PdfView {
             sizes: Vec::new(),
             zoom: None,
             center: ViewAnchor::START,
-            jump: Some(jump.unwrap_or(PageIx(0))),
+            jump: Some(first),
+            landed: Some(ViewAnchor {
+                page: first,
+                ..ViewAnchor::START
+            }),
             pan: 0.0,
             glide: 0.0,
             glided_at: None,
@@ -314,11 +320,28 @@ impl PdfView {
     pub fn go_to(&mut self, page: PageIx, cx: &mut Context<Self>) {
         self.jump = Some(PageIx(page.0.min(self.page_count().saturating_sub(1))));
         self.glide = 0.0;
+        if self.landed.is_some() {
+            self.landed = Some(ViewAnchor {
+                page,
+                ..ViewAnchor::START
+            });
+        }
         cx.notify();
     }
 
     pub fn turn(&mut self, by: i32, cx: &mut Context<Self>) {
+        let landed = self.landed;
         self.go_to(PageIx(self.page().0.saturating_add_signed(by)), cx);
+        // Lật trang là đọc tiếp, không phải một cú nhảy.
+        self.landed = landed;
+    }
+
+    /// Đọc quá một trang hoặc đã tô thì tab xem trước thành tab giữ lại (ui/pdf.md mục 3).
+    fn keep_tab(&mut self, cx: &mut Context<Self>) {
+        self.landed = None;
+        let (layout, tab) = (self.models.layout.clone(), self.tab.id);
+        // Có thể đang giữa lúc dựng khung hình.
+        cx.defer(move |cx| layout.update(cx, |layout, cx| layout.keep(tab, cx)));
     }
 
     /// Cuộn trôi: con lăn và phím. Tắt chuyển động thì tới ngay.
@@ -454,6 +477,13 @@ impl PdfView {
         self.lay_out(bounds, cx);
         self.advance_glide(window, cx);
         self.follow_pointer(window, cx);
+        if let Some(landed) = self.landed {
+            let far = |a: ViewAnchor| f64::from(a.page.0) + a.y_frac;
+            let top = self.pages.offset(self.center) - self.height() / 2.0;
+            if (far(self.pages.anchor(top)) - far(landed)).abs() > 1.0 {
+                self.keep_tab(cx);
+            }
+        }
         if self.page() != before {
             // Thanh dưới đã dựng xong với số trang cũ.
             Self::again(window, cx);

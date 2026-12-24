@@ -1,6 +1,6 @@
 //! `PdfView` với nguồn trang giả: yêu cầu vẽ, cuộn, zoom, chọn chữ, highlight.
 
-use crate::harness::Zbook;
+use crate::harness::{SLIDES, Zbook};
 use gpui::{App, Bounds, Pixels, Point, RenderImage, Task, TestAppContext, point, px};
 use gpui_kit::test::{ClickOptions, TestWindowExt};
 use std::cell::{Cell, RefCell};
@@ -273,4 +273,23 @@ fn failed_highlight_is_reported_and_keeps_the_selection(cx: &mut TestAppContext)
     assert!(said.contains("ổ đĩa đầy"), "{said}");
     app.press("ctrl-c", cx);
     assert_eq!(clipboard(cx).as_deref(), Some("ky vong"));
+}
+
+#[gpui::test]
+fn reading_on_keeps_a_preview_tab(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    app.click(app.row(SLIDES, cx), ClickOptions::default(), cx);
+    let title = app.panes(cx)[0].clone();
+    assert!(
+        title.contains("*~"),
+        "mở bằng một lần bấm là xem trước: {title}"
+    );
+    app.act(zbook_ui::actions::FocusLeftPane, cx);
+    app.press("down", cx);
+    assert!(
+        app.panes(cx)[0].contains("*~"),
+        "cuộn một chút thì chưa giữ"
+    );
+    app.press("pagedown pagedown", cx);
+    assert!(!app.panes(cx)[0].contains("*~"), "{:?}", app.panes(cx));
 }
