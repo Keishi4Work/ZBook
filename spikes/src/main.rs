@@ -284,7 +284,8 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // Không dùng `super::*`: nó kéo theo macro `test` của gpui.
+    use super::{BUOC, fcitx_cu, khop, san};
 
     #[test]
     fn cau_mau_dat_dung_cho() {
