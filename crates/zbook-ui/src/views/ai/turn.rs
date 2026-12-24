@@ -1,5 +1,6 @@
 //! Những gì một lượt đã nói, dựng từ luồng sự kiện của `Tutor`.
 
+use std::ops::Range;
 use zbook_ai::tutor::{ClaimResult, Outcome, Status, TurnEvent};
 use zbook_core::verdict::{Headline, Label};
 use zbook_core::verify::Cited;
@@ -108,9 +109,15 @@ impl Turn {
     }
 
     /// Phần cần chọn sẵn khi bấm "Sửa và kiểm lại": cụm lệch đầu tiên.
-    pub fn first_wrong(&self) -> Option<std::ops::Range<usize>> {
-        let mut off = self.claims().filter(|c| c.label == Label::Conflict);
-        off.find_map(|c| c.wrong.clone().or(Some(c.span.clone())))
+    pub fn first_wrong(&self) -> Option<Range<usize>> {
+        self.wrong().into_iter().next()
+    }
+
+    /// Mọi cụm lệch. Model không chỉ ra được cụm nào thì là cả ý.
+    pub fn wrong(&self) -> Vec<Range<usize>> {
+        let off = self.claims().filter(|c| c.label == Label::Conflict);
+        off.map(|c| c.wrong.clone().unwrap_or(c.span.clone()))
+            .collect()
     }
 }
 

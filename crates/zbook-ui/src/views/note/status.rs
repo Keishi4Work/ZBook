@@ -1,9 +1,11 @@
 //! Thanh dưới của pane ghi chú: đã lưu hay chưa, và số từ (docs/ui/note.md, Thanh dưới).
 
 use super::{Load, NoteView, SaveState};
+use crate::actions::{NoteCheck, keys};
 use crate::strings as s;
-use crate::theme::tokens::{space, text};
-use crate::theme::{StyledExt, theme};
+use crate::theme::tokens::{radius, size, space, text};
+use crate::theme::{IconName, StyledExt, metrics, theme};
+use crate::ui::{Tip, icon};
 use gpui::{
     Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Window, accesskit::Role, div, px,
@@ -59,6 +61,30 @@ impl Render for Status {
                 .text_color(color)
                 .child(label),
         )
+        .children(body.offers_check(cx).then(|| {
+            let (view, hover) = (self.body.clone(), t.bg_hover);
+            div()
+                .id("check-words")
+                .test_support()
+                .role(Role::Button)
+                .aria_label(s::CHECK)
+                .h_row()
+                .gap(px(metrics::GAP_TIGHT))
+                .h(px(size::HIT_MIN))
+                .px(px(space::S6))
+                .rounded(px(radius::CONTROL))
+                .hover(move |d| d.bg(hover))
+                .tooltip(Tip::build(s::CHECK, Some(keys::CONFIRM_BESIDE)))
+                .on_click(move |_, window, cx| {
+                    view.update(cx, |v, cx| v.check_here(&NoteCheck, window, cx))
+                })
+                .child(icon(
+                    IconName::MessageSquareCheck,
+                    size::ICON,
+                    t.text_tertiary,
+                ))
+                .child(s::CHECK)
+        }))
         .child(s::words(body.words))
     }
 }

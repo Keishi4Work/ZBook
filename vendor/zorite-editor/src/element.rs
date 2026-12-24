@@ -231,6 +231,7 @@ impl Element for EditorElement {
                 for (i, h) in heights.iter().enumerate() {
                     let tbl = tables.get(i).and_then(Option::as_ref);
                     let (top, bot) = line_pads(backgrounds[i], tbl);
+                    let bot = bot + editor.shape_caches.gap_below(i);
                     y += top;
                     new_tops.push(y);
                     let row_h = *h * rows[i] as f32;
@@ -469,6 +470,7 @@ impl Element for EditorElement {
         // own space (no overlap with the adjacent line, no blank line required).
         let mut line_tops = Vec::with_capacity(wrapped.len());
         let mut y = px(0.);
+        let mut gap_top = None;
         for (idx, lh) in line_heights.iter().enumerate() {
             // Code-box pads plus the table gutter rows (see `line_pads`) — baked
             // into line_tops so the caret / click / paint all shift with them,
@@ -479,8 +481,14 @@ impl Element for EditorElement {
             );
             y += top_pad;
             line_tops.push(y);
-            y += *lh * wrap_rows[idx] as f32 + bot_pad;
+            y += *lh * wrap_rows[idx] as f32;
+            let gap = editor.shape_caches.gap_below(idx);
+            if editor.shape_caches.gap.get().is_some_and(|g| g.0 == idx) {
+                gap_top = Some(bounds.origin.y + y);
+            }
+            y += gap + bot_pad;
         }
+        editor.shape_caches.gap_top.set(gap_top);
 
         // Right-to-left rows (#66): direction from the SOURCE line — the same
         // `base_direction` the reader uses, so the two views can never disagree
@@ -1710,7 +1718,8 @@ impl Element for EditorElement {
                 // the reader's `border_r_2` (see `zorite-markdown`'s blockquote).
                 let bx = origin.x + rtl.map_or(px(0.), |_| content_w - px(2.));
                 window.paint_quad(fill(
-                    Bounds::new(point(bx, origin.y), size(px(2.), *lh)),
+                    // Zbook: down every wrap row, not just the first
+                    Bounds::new(point(bx, origin.y), size(px(2.), advance)),
                     bar,
                 ));
             }
@@ -3175,6 +3184,7 @@ fn shape_document(
         if idx > 0 {
             let (tp, bp) = line_pads(out.backgrounds[idx - 1], out.tables[idx - 1].as_ref());
             y_acc += tp + bp + out.heights[idx - 1] * out.wrap_rows[idx - 1] as f32;
+            y_acc += caches.gap_below(idx - 1);
         }
 
         // A ready mermaid block renders as its diagram (on the first line) with the

@@ -1308,6 +1308,23 @@ impl EditorState {
         self.last_bounds
     }
 
+    /// Zbook: keep `height` free under the row holding byte `at`, for something
+    /// the host draws there. It is not text: the caret steps over it. Rows shift
+    /// when the text changes, so the host sets it again after each edit.
+    pub fn set_gap(&mut self, gap: Option<(usize, Pixels)>, cx: &mut Context<Self>) {
+        let gap = gap.map(|(at, height)| (self.row_col(at.min(self.content.len())).0, height));
+        if self.shape_caches.gap.replace(gap) != gap {
+            cx.notify();
+        }
+    }
+
+    /// Zbook: window-space top of the free space from [`Self::set_gap`]. Known
+    /// from prepaint on, so an element after this one can place itself there in
+    /// the same frame.
+    pub fn gap_top(&self) -> Option<Pixels> {
+        self.shape_caches.gap_top.get()
+    }
+
     /// Zbook: put the caret at the text nearest to a window position, for a click
     /// in the host's margins.
     pub fn move_caret_near(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
@@ -1378,6 +1395,11 @@ impl EditorState {
         // the memo so the next shape re-keys affected lines.
         *self.shape_caches.row_keys.borrow_mut() = (None, Vec::new());
         cx.notify();
+    }
+
+    /// Zbook: the spans flagged right now.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
     }
 
     /// Set how diagnostics are drawn (default: a red wavy underline). A host
@@ -1921,6 +1943,18 @@ impl EditorState {
             offset -= 1;
         }
         self.move_to(offset, cx);
+    }
+
+    /// Zbook: select `range` (bytes, clamped like [`Self::set_cursor`]), caret at
+    /// its end.
+    pub fn set_selection(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.set_cursor(range.start, cx);
+        let mut end = range.end.min(self.content.len());
+        while !self.content.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.selection_reversed = false;
+        self.select_to(end.max(self.selected_range.start), cx);
     }
 
     /// Per logical line, from the last paint: its top offset within the
@@ -7584,6 +7618,21 @@ struct ShapeCaches {
     /// hashes three u64s per line instead of every line's bytes. Diagnostics
     /// changes invalidate explicitly (see `set_diagnostics`).
     row_keys: std::cell::RefCell<RowKeys>,
+    /// Zbook: see [`EditorState::set_gap`]. Lives here because every walk over
+    /// the rows already has the caches at hand.
+    gap: std::cell::Cell<Option<(usize, Pixels)>>,
+    /// Where that space starts in window space, from the latest prepaint.
+    gap_top: std::cell::Cell<Option<Pixels>>,
+}
+
+impl ShapeCaches {
+    /// Zbook: the space the host keeps free under `row`.
+    fn gap_below(&self, row: usize) -> Pixels {
+        match self.gap.get() {
+            Some((at, height)) if at == row => height,
+            _ => px(0.),
+        }
+    }
 }
 
 /// A hash of the inputs shared by every line's run build (font + palette) —

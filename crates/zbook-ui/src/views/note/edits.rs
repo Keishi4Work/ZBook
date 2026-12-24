@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use zbook_core::anchor::{NoteLink, scan_note};
 
 /// Đoạn khác nhau giữa hai bản: thay `range` của `old` bằng phần trả về thì được `new`.
 pub fn patch<'a>(old: &str, new: &'a str) -> (Range<usize>, &'a str) {
@@ -319,6 +320,49 @@ pub fn set_block(text: &str, typed: Range<usize>, block: Block) -> (Range<usize>
     (start..end, new, start + caret)
 }
 
+/// Đoạn người học tự viết ngay dưới một trích dẫn PDF.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnWords {
+    /// Khoảng của đoạn trong ghi chú, không tính khoảng trắng hai đầu.
+    pub at: Range<usize>,
+    pub source: NoteLink,
+}
+
+/// `at` nằm trong đoạn có chữ ngay dưới một trích dẫn PDF.
+pub fn own_words(text: &str, at: usize) -> Option<OwnWords> {
+    // Tiêu đề, khối trích, khối code và công thức không phải lời kể lại
+    let plain = |line: &&str| {
+        let line = line.trim();
+        let marked = line.starts_with('>') || after_hashes(line).is_some();
+        !line.is_empty() && !marked && fence_mark(line).is_none()
+    };
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    Some(&text[start..end]).filter(plain)?;
+    let above = text[..start].split_terminator('\n').rev().take_while(plain);
+    let below = text[end..].split('\n').skip(1).take_while(plain);
+    let start = start - above.map(|l| l.len() + 1).sum::<usize>();
+    let end = end + below.map(|l| l.len() + 1).sum::<usize>();
+    let whole = &text[start..end];
+    let from = start + whole.len() - whole.trim_start().len();
+    Some(OwnWords {
+        at: from..from + whole.trim().len(),
+        source: source_above(text, start)?,
+    })
+}
+
+/// Trích dẫn PDF ngay trên dòng có `at`, chỉ cách bằng dòng trống.
+pub fn source_above(text: &str, at: usize) -> Option<NoteLink> {
+    let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let above = text[..line].trim_end();
+    let quoted = |l: &&str| l.trim_start().starts_with('>');
+    let lines = above.split('\n').rev().take_while(quoted);
+    let len = lines.map(|l| l.len() + 1).sum::<usize>();
+    let block = &above[(above.len() + 1).checked_sub(len).filter(|_| len > 0)?..];
+    let link = scan_note(block).pop()?;
+    (!link.quote.is_empty()).then_some(link)
+}
+
 /// Con trỏ ở dòng trống ngay dưới một trích dẫn PDF: mời viết lại bằng lời của mình.
 pub fn wants_own_words(text: &str, caret: usize) -> bool {
     if !on_blank_line(text, caret) {
@@ -424,6 +468,33 @@ fn column(blocks: &[String], same: impl Iterator<Item = usize>) -> Vec<Part> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_words_are_the_paragraph_right_under_a_quote() {
+        const QUOTE: &str =
+            "> Kỳ vọng.\n> [Sách, tr. 4](zbook://doc/00000000000000a1?p=4&s=0&e=9&r=1)";
+        let own = |text: &str, part: &str| {
+            let at = text.find(part).unwrap() + part.len();
+            own_words(text, at).map(|own| (text[own.at].to_owned(), own.source.quote))
+        };
+        let quoted = |words: &str| Some((words.to_owned(), "Kỳ vọng.".to_owned()));
+        let text = format!("{QUOTE}\n\nmột  \nhai\n\nba");
+        assert_eq!(own(&text, "một"), quoted("một  \nhai"));
+        assert_eq!(own(&text, "hai"), quoted("một  \nhai"));
+        assert_eq!(own(&text, "ba"), None, "không nằm ngay dưới trích dẫn");
+        assert_eq!(own(&text, "> Kỳ"), None);
+        assert_eq!(own(&text, "&r=1)\n"), None, "dòng trống");
+        // Dính liền dưới trích dẫn, hay cách nhiều dòng trống, cũng là lời của mình
+        assert_eq!(own(&format!("x\n\n{QUOTE}\n một"), "một"), quoted("một"));
+        let list = format!("{QUOTE}\n\n\n\n- một\n- hai");
+        assert_eq!(own(&list, "hai"), quoted("- một\n- hai"));
+        for other in ["# một", "$$\nmột", "```\nmột"] {
+            assert_eq!(own(&format!("{QUOTE}\n\n{other}"), "một"), None, "{other}");
+        }
+        // Trích dẫn không phải từ PDF, hoặc là lời của AI
+        assert_eq!(own("> Kỳ vọng.\n\nmột", "một"), None);
+        assert_eq!(own(&format!("> [!ai] AI\n{QUOTE}\n\nmột"), "một"), None);
+    }
 
     #[test]
     fn a_patch_touches_only_what_changed() {

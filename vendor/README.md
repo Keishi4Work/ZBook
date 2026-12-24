@@ -23,6 +23,8 @@ Khác bản gốc:
   - `Esc` khi không có menu nào mở thì chuyển tiếp cho app.
   - Ghi chú dài: cùng một khung hình không xếp chữ hai lần ở cùng bề rộng, dòng ngoài vùng nhìn không gọi lại bộ xếp chữ và không dò liên kết.
   - Nhảy xa trong ghi chú dài: vẽ thêm một khung hình để chỗ mới không trống; dòng có con trỏ luôn được xếp chữ để nơi dùng biết con trỏ ở đâu.
+  - `set_gap` và `gap_top`: chừa một khoảng trống dưới một dòng để nơi dùng vẽ khối của mình vào đó (Kiểm tra ý hiểu). Khoảng trống không phải chữ. Thêm `set_selection`, `diagnostics`.
+  - Vạch của khối trích chạy hết các dòng đã xuống, không chỉ dòng đầu.
 - `gpui_platform_linux`: giữ chữ chốt khi cửa sổ mất focus lúc đang ghép dấu. Dùng qua `[patch.crates-io]`.
 
 Hai bản vá dạng file và phép thử nằm ở `prototypes/linux-ime-gpui/`. Mỗi lần sửa mã ở đây thì ghi thêm một dòng vào danh sách trên. Giữ nguyên file giấy phép.

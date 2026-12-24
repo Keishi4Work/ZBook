@@ -90,6 +90,18 @@ pub fn own_words(said: &str, span: &Range<usize>, wrong: Option<&Range<usize>>, 
     div().child(StyledText::new(words).with_highlights(wrong))
 }
 
+/// Hai cột bằng nhau: lời của người học, và tài liệu.
+pub fn halves(mine: Div, theirs: Option<Div>) -> Div {
+    let half = || div().flex_1().flex_basis(px(0.0)).min_w_0();
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap(px(space::S20))
+        .child(half().child(mine))
+        .child(half().children(theirs))
+}
+
 pub enum Verdict {
     Of(Label),
     Missing,

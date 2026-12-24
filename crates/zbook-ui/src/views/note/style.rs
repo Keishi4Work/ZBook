@@ -2,8 +2,10 @@
 
 use crate::strings as s;
 use crate::theme::Colors;
+use crate::theme::metrics;
 use crate::theme::tokens::{font, text};
-use zorite_editor::{Labels, SyntaxStyle, TypeScale, set_type_scale};
+use gpui::{UnderlineStyle, px};
+use zorite_editor::{DiagnosticStyle, Labels, SyntaxStyle, TypeScale, set_type_scale};
 
 /// Tỷ lệ của các cỡ tiêu đề và dòng so với cỡ chữ ghi chú, vì cỡ này người dùng đổi được.
 pub fn scale() -> TypeScale {
@@ -24,6 +26,18 @@ pub fn scale() -> TypeScale {
 
 pub fn init() {
     set_type_scale(scale());
+}
+
+/// Cụm lệch với tài liệu trong đoạn vừa kiểm tra.
+pub fn wrong_words(t: &Colors) -> DiagnosticStyle {
+    DiagnosticStyle {
+        color: None,
+        underline: Some(UnderlineStyle {
+            thickness: px(metrics::FOCUS_UNDER),
+            color: Some(t.warning),
+            wavy: false,
+        }),
+    }
 }
 
 pub fn syntax(t: &Colors) -> SyntaxStyle {

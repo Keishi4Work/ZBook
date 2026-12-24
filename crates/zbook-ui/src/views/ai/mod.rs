@@ -5,4 +5,4 @@ mod look;
 pub mod turn;
 mod typed;
 
-pub use card::{Card, CardEvent, Kind};
+pub use card::{CHECK_BLOCK, Card, CardEvent, Kind};

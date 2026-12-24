@@ -36,15 +36,15 @@ const OFF: &str = r#"{"h1":{"source":"s2","why":"Câu gốc nói tới điều k
 const OFF_TWICE: &str = r#"{"h1":{"source":"s2","why":"Câu gốc nói tới điều kiện","status":"lech"},"h2":{"source":"s2","why":"Câu gốc nói tới điều kiện","status":"lech"},"question":"Điều kiện ở đây là gì?"}"#;
 const GOOD: &str = r#"{"h1":{"source":"s1","why":"Đã nói tới điều kiện","status":"dung_huong"}}"#;
 const EXPLAIN: &str = r#"{"step":"vì sao có điều kiện","sentences":[{"source":"s1","text":"Biết Y thì phân phối của X đổi."}]}"#;
-const POINTS: &str = r#"{"points":[{"source":"s1","idea":"Kỳ vọng tính theo điều kiện"}]}"#;
-const TWO: &str = r#"{"h1":{"source":"s1","why":"Khớp","status":"khop","wrong_phrase":""},"h2":{"source":"s2","why":"Câu gốc nói nó đổi theo điều kiện","status":"trai","wrong_phrase":"con số cố định"}}"#;
-const FIXED: &str =
+pub const POINTS: &str = r#"{"points":[{"source":"s1","idea":"Kỳ vọng tính theo điều kiện"}]}"#;
+pub const TWO: &str = r#"{"h1":{"source":"s1","why":"Khớp","status":"khop","wrong_phrase":""},"h2":{"source":"s2","why":"Câu gốc nói nó đổi theo điều kiện","status":"trai","wrong_phrase":"con số cố định"}}"#;
+pub const FIXED: &str =
     r#"{"h2":{"source":"s2","why":"Cùng nghĩa","status":"khop","wrong_phrase":""}}"#;
-const BOTH: &str = r#"{"h1":{"source":"s1","why":"","status":"khop","wrong_phrase":""},"h2":{"source":"s2","why":"","status":"khop","wrong_phrase":""}}"#;
-const COVERED: &str = r#"{"k1":{"covered_by":"h1","status":"co"}}"#;
-const LINK: &str = r#"{"question":"Vì sao nó đổi theo điều kiện?"}"#;
+pub const BOTH: &str = r#"{"h1":{"source":"s1","why":"","status":"khop","wrong_phrase":""},"h2":{"source":"s2","why":"","status":"khop","wrong_phrase":""}}"#;
+pub const COVERED: &str = r#"{"k1":{"covered_by":"h1","status":"co"}}"#;
+pub const LINK: &str = r#"{"question":"Vì sao nó đổi theo điều kiện?"}"#;
 
-struct Ai {
+pub struct Ai {
     info: RefCell<AiInfo>,
     say: flume::Sender<()>,
     hear: flume::Receiver<()>,
@@ -95,7 +95,7 @@ impl PassageSource for Shelf {
 }
 
 impl Ai {
-    fn new(replies: Vec<(Op, &'static str)>) -> Rc<Self> {
+    pub fn new(replies: Vec<(Op, &'static str)>) -> Rc<Self> {
         Self::with(Scripted::new(replies))
     }
 
@@ -117,12 +117,12 @@ impl Ai {
         })
     }
 
-    fn set(&self, state: AiState) {
+    pub fn set(&self, state: AiState) {
         self.info.borrow_mut().state = state;
         self.say.send(()).unwrap();
     }
 
-    fn calls(&self) -> usize {
+    pub fn calls(&self) -> usize {
         self.llm.requests().len()
     }
 }
@@ -206,16 +206,21 @@ impl ContentProvider for Watched {
     }
 }
 
-struct Reading {
-    w: Writing,
+pub struct Reading {
+    pub w: Writing,
     seen: Rc<RefCell<Option<WeakEntity<PdfView>>>>,
-    ai: Rc<Ai>,
+    pub ai: Rc<Ai>,
 }
 
 /// Giáo trình ở pane trái, ghi chú ở pane phải, bàn phím ở PDF.
 fn reading(ai: Rc<Ai>, cx: &mut TestAppContext) -> Reading {
+    reading_beside("# Kỳ vọng\n\nmột", ai, cx)
+}
+
+/// Như [`reading`], ghi chú có sẵn `text`.
+pub fn reading_beside(text: &str, ai: Rc<Ai>, cx: &mut TestAppContext) -> Reading {
     let fake = note::Fake::default();
-    fake.disk().file = "# Kỳ vọng\n\nmột".into();
+    fake.disk().file = text.into();
     let seen = Rc::default();
     let content = Watched {
         content: PdfContent::new(Rc::new(pdf::Fake::default())),
@@ -230,7 +235,7 @@ fn reading(ai: Rc<Ai>, cx: &mut TestAppContext) -> Reading {
 }
 
 impl Reading {
-    fn app(&self) -> &Zbook {
+    pub fn app(&self) -> &Zbook {
         &self.w.app
     }
 
@@ -279,15 +284,15 @@ impl Reading {
         self.app().settle(cx);
     }
 
-    fn has(&self, id: &'static str, cx: &mut TestAppContext) -> bool {
+    pub fn has(&self, id: &'static str, cx: &mut TestAppContext) -> bool {
         (self.app()).on(cx, |window, _| window.try_find(id).is_some())
     }
 
-    fn says(&self, label: &str, cx: &mut TestAppContext) -> bool {
+    pub fn says(&self, label: &str, cx: &mut TestAppContext) -> bool {
         (self.app()).on(cx, |window, _| window.try_find_by_label(label).is_some())
     }
 
-    fn card_bounds(&self, cx: &mut TestAppContext) -> Bounds<Pixels> {
+    pub fn card_bounds(&self, cx: &mut TestAppContext) -> Bounds<Pixels> {
         (self.app()).on(cx, |window, _| window.find("ai-card").bounds())
     }
 }
@@ -474,7 +479,7 @@ fn a_dead_model_gives_the_words_back(cx: &mut TestAppContext) {
     assert!(r.ai.calls() > sent, "chữ đã viết bị mất khỏi ô");
 }
 
-const SAID: &str = "Lấy trung bình của X khi biết Y. Nó là một con số cố định.";
+pub const SAID: &str = "Lấy trung bình của X khi biết Y. Nó là một con số cố định.";
 
 #[gpui::test]
 fn checking_compares_every_idea_and_rechecks_only_the_fix(cx: &mut TestAppContext) {

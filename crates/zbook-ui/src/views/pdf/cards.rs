@@ -261,6 +261,8 @@ impl PdfView {
                 }
             }
             CardEvent::Show(source) => self.show_source(selection, source, cx),
+            // Chỉ khối trong ghi chú mới gửi
+            CardEvent::Fix(_) => {}
             CardEvent::Open(at) => {
                 self.fold_card(window, cx);
                 let (models, at) = (self.models.clone(), *at);

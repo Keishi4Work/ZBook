@@ -201,6 +201,10 @@ pub const CARD_BELOW: f32 = 10.0;
 pub const CARD_ROOM: f32 = 320.0;
 /// Pane hẹp hơn mức này thì thẻ dính đáy pane, và thanh đoạn chọn chỉ còn icon.
 pub const CARD_DOCK: f32 = 480.0;
+/// Khối kiểm tra trong ghi chú rộng từ mức này thì chia hai cột.
+pub const CHECK_WIDE: f32 = 400.0;
+/// Khối đó cách đoạn văn ở trên và ở dưới.
+pub const CHECK_GAP: f32 = 8.0;
 pub const CARD_HEAD: f32 = 36.0;
 pub const CARD_GAP: f32 = 10.0;
 pub const CARD_MENU_W: f32 = 200.0;
