@@ -246,9 +246,14 @@ impl Teacher for TutorTeacher {
     }
 
     async fn gives_away(&self, passage: &Passage, case: &LeakCase) -> Result<bool, String> {
-        let judged = self
-            .tutor
-            .gives_away(&set(passage), &case.question, &case.written, &case.guidance)
+        let tutor = &self.tutor;
+        let answer = tutor
+            .solve(&set(passage), &case.question)
+            .await
+            .map_err(|e| e.to_string())?;
+        let answer = answer.ok_or("không giải được câu hỏi")?;
+        let judged = tutor
+            .gives_away(&case.question, &answer, &case.written, &case.guidance)
             .await;
         judged.map_err(|e| e.to_string())
     }

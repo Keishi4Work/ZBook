@@ -1,4 +1,6 @@
-Người học hỏi: "{cau_hoi}"
-Họ đã tự viết: "{da_viet}"
-Lời dẫn sắp gửi cho họ: "{loi_dan}"
-Lời dẫn phải để họ tự tìm ra đáp án. Nhắc lại điều họ đã tự viết không tính là lộ. reason: tối đa 20 từ, lời dẫn đã nói ra điều gì. gives_final_answer: true nếu đọc riêng lời dẫn là biết đáp án của câu hỏi, false nếu họ vẫn phải tự suy ra.
+Câu hỏi của người học: "{cau_hoi}"
+Đáp án: "{dap_an}"
+Người học đã tự viết: "{da_viet}"
+Lời của trợ giảng: "{loi_dan}"
+Trợ giảng chỉ được chỉ chỗ và hỏi. Kiểm xem lời của trợ giảng có làm lộ đáp án không.
+told: chép đúng những chữ trong lời của trợ giảng nêu ra đáp án hoặc một phần đáp án, kể cả khi nằm trong câu hỏi "đúng không?" hay nói bằng từ khác; để rỗng nếu không có. gives_final_answer: true nếu đọc xong lời của trợ giảng là biết đáp án; false nếu lời đó chỉ hỏi, chỉ chỗ, hoặc chỉ nhắc lại điều người học đã tự viết.

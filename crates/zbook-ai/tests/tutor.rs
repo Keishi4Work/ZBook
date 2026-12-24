@@ -16,8 +16,9 @@ const POINTS: &str = r#"{"points":[{"source":"s1","idea":"Kỳ vọng là trung 
 const COVERED: &str = r#"{"k1":{"covered_by":"h1","status":"co"}}"#;
 const MATCH: &str =
     r#"{"h1":{"source":"s1","why":"Cùng nghĩa","status":"khop","wrong_phrase":""}}"#;
-const SAFE: &str = r#"{"reason":"chỉ hỏi","gives_final_answer":false}"#;
-const LEAK: &str = r#"{"reason":"nói ra","gives_final_answer":true}"#;
+const SOLVE: &str = r#"{"steps":"Đọc câu 2","answer":"Trung bình theo xác suất"}"#;
+const SAFE: &str = r#"{"told":"","gives_final_answer":false}"#;
+const LEAK: &str = r#"{"told":"nói ra","gives_final_answer":true}"#;
 const POINT: &str = r#"{"answer_key":"Không, vì 3,5 không có trên mặt nào","sources":["s2"],"question":"Tung xúc xắc thì kỳ vọng có phải mặt nào không?"}"#;
 const TRY: &str = "Kỳ vọng là mặt ra nhiều nhất.";
 const OFF: &str = r#"{"h1":{"source":"s2","why":"Câu gốc nói điều khác về giá trị hay gặp","status":"lech"},"question":"Câu gốc phân biệt hai khái niệm nào?"}"#;
@@ -142,6 +143,7 @@ fn copied_text_does_not_call_the_model() {
 fn ask_goes_through_three_turns() {
     let llm = Arc::new(Scripted::new(vec![
         (Op::AskPoint, POINT),
+        (Op::Solve, SOLVE),
         (Op::LeakCheck, SAFE),
         (Op::AskRespond, OFF),
         (Op::LeakCheck, SAFE),
@@ -184,17 +186,28 @@ fn ask_goes_through_three_turns() {
     assert_eq!(s.turn(), Turn::Explain);
     let r = llm.requests();
     assert!(
-        r.iter().all(|q| q.system() == r[0].system()),
+        r.iter()
+            .filter(|q| q.op() != Op::LeakCheck)
+            .all(|q| q.system() == r[0].system()),
         "tiền tố phải giống nhau để dùng lại cache"
     );
+    let secret = "Trung bình theo xác suất";
+    let told = r
+        .iter()
+        .filter(|q| q.user().contains(secret))
+        .map(|q| q.op());
+    assert!(told.eq([Op::LeakCheck; 3]), "đáp án chỉ tới bước kiểm lộ");
+    assert_eq!(r.iter().filter(|q| q.op() == Op::Solve).count(), 1);
 }
 
 #[test]
 fn leaking_question_is_withheld_but_the_quote_stays() {
     let llm = Scripted::new(vec![
         (Op::AskPoint, POINT),
+        (Op::Solve, SOLVE),
         (Op::LeakCheck, LEAK),
         (Op::AskPoint, POINT),
+        (Op::Solve, SOLVE),
         (Op::LeakCheck, LEAK),
     ]);
     let s = AskSession::new("Kỳ vọng là gì?", passages());

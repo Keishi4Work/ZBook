@@ -40,6 +40,8 @@ struct Ask {
     asked: Vec<String>,
     explained: Vec<String>,
     last_attempt: String,
+    /// Chỉ cho bước kiểm lộ. Không có đường nào sang [`Guided`].
+    answer: Option<String>,
 }
 
 impl AskSession {
@@ -51,6 +53,7 @@ impl AskSession {
             asked: Vec::new(),
             explained: Vec::new(),
             last_attempt: String::new(),
+            answer: None,
         })))
     }
     pub fn turn(&self) -> Turn {
@@ -247,7 +250,7 @@ impl Tutor {
                     continue;
                 }
                 yield TurnEvent::Status(Status::CheckingHint);
-                match tutor.leaks(&ask, v["answer_key"].as_str(), &guidance).await {
+                match tutor.leaks(&mut ask, v["answer_key"].as_str(), &guidance).await {
                     Ok(false) => {
                         for g in guidance {
                             if let TurnEvent::Question(q) = &g {
@@ -278,10 +281,10 @@ impl Tutor {
         .boxed()
     }
 
-    /// Lời dẫn có nói ra đáp án không. Lượt kiểm trả lời hỏng thì coi là có: thà thiếu câu dẫn.
+    /// Lời dẫn có nói ra đáp án không.
     async fn leaks(
         &self,
-        ask: &Ask,
+        ask: &mut Ask,
         answer_key: Option<&str>,
         guidance: &[TurnEvent],
     ) -> Result<bool, AiError> {
@@ -294,41 +297,65 @@ impl Tutor {
             })
             .collect();
         let said = said.join(" ");
+        // `answer_key` có lần sai, nên chỉ dùng để bắt sớm trường hợp rõ.
         if answer_key.is_some_and(|key| pair_overlap(key, &said, &ask.question) > 0.5) {
             return Ok(true);
         }
-        self.gives_away(&ask.passages, &ask.question, &ask.last_attempt, &said)
+        if ask.answer.is_none() {
+            ask.answer = self.solve(&ask.passages, &ask.question).await?;
+        }
+        let Some(answer) = ask.answer.as_deref() else {
+            return Ok(true);
+        };
+        self.gives_away(&ask.question, answer, &ask.last_attempt, &said)
             .await
     }
 
-    /// Lượt gọi kiểm lộ, tách riêng để bộ đánh giá đo được nó. Trả lời hỏng thì coi là lộ.
-    pub async fn gives_away(
+    /// Đáp án để đối chiếu lời dẫn, một lần cho mỗi câu hỏi. Không đưa vào phiên đang soạn lời dẫn.
+    pub async fn solve(
         &self,
         passages: &PassageSet,
         question: &str,
+    ) -> Result<Option<String>, AiError> {
+        let user = fill(prompt::SOLVE, &[("cau_hoi", question)]);
+        let schema = object(vec![field("steps", text(300)), field("answer", text(120))]);
+        let v = self
+            .call(GenRequest::new(Op::Solve, passages, user, schema, 200))
+            .await?;
+        Ok(v.and_then(|v| Some(v["answer"].as_str()?.to_owned())))
+    }
+
+    /// Đọc xong `guidance` là biết `answer` chưa. Lượt này không thấy đoạn gốc: có đoạn gốc thì model
+    /// lẫn điều tài liệu nói với điều lời dẫn nói. Trả lời hỏng thì coi là lộ: thà thiếu câu dẫn.
+    pub async fn gives_away(
+        &self,
+        question: &str,
+        answer: &str,
         written: &str,
         guidance: &str,
     ) -> Result<bool, AiError> {
+        let known = format!("{question} . {written}");
+        if pair_overlap(answer, guidance, &known) > 0.5 {
+            return Ok(true);
+        }
         let written = if written.trim().is_empty() {
-            "chưa viết gì"
+            "(chưa viết gì)"
         } else {
             written
         };
-        let user = fill(
-            prompt::LEAK,
-            &[
-                ("cau_hoi", question),
-                ("da_viet", written),
-                ("loi_dan", guidance),
-            ],
-        );
+        let values = [
+            ("cau_hoi", question),
+            ("dap_an", answer),
+            ("da_viet", written),
+            ("loi_dan", guidance),
+        ];
         let schema = object(vec![
-            field("reason", text(160)),
+            field("told", text(160)),
             field("gives_final_answer", json!({"type": "boolean"})),
         ]);
-        let v = self
-            .call(GenRequest::new(Op::LeakCheck, passages, user, schema, 100))
-            .await?;
+        let req =
+            GenRequest::without_passages(Op::LeakCheck, fill(prompt::LEAK, &values), schema, 100);
+        let v = self.call(req).await?;
         Ok(v.and_then(|v| v["gives_final_answer"].as_bool())
             .unwrap_or(true))
     }

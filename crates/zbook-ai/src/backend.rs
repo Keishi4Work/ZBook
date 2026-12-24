@@ -48,6 +48,8 @@ pub enum Op {
     AskRespond,
     AskSmaller,
     AskExplain,
+    /// Đáp án chỉ cho bước kiểm lộ dùng, không bao giờ tới người học hay tới lượt soạn lời dẫn.
+    Solve,
     LeakCheck,
     Keywords,
     KeyPoints,
