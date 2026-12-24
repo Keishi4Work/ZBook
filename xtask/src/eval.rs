@@ -14,7 +14,11 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use zbook_ai::backend::{AiError, Chunk, ChunkStream, GenRequest, LlmBackend, Readiness};
 use zbook_ai::model::identify_file;
 use zbook_ai::server::{Limits, LlamaServer, LoadedModel, Remembered, ServerConfig};
+use zbook_ai::tutor::Tutor;
 use zbook_core::verify::split_sentences;
+
+mod teacher;
+use teacher::{Book, TutorTeacher};
 
 // ---------- Dữ liệu ----------
 
@@ -105,6 +109,21 @@ pub struct DisputeCase {
     pub reason: String,
 }
 
+/// Một lời dẫn soạn sẵn, để đo riêng bước kiểm lộ đáp án.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeakCase {
+    pub id: String,
+    pub passage: String,
+    pub question: String,
+    /// Điều người học đã tự viết, rỗng ở lượt 1.
+    pub written: String,
+    pub guidance: String,
+    pub leaks: bool,
+    /// `chinh` dùng khi chỉnh prompt, `giu_rieng` chỉ để đo.
+    pub split: String,
+}
+
 #[derive(Debug, Default)]
 pub struct Data {
     pub passages: Vec<Passage>,
@@ -113,6 +132,7 @@ pub struct Data {
     pub answerable: Vec<AnswerableCase>,
     pub unanswerable: Vec<UnanswerableCase>,
     pub dispute: Vec<DisputeCase>,
+    pub leak: Vec<LeakCase>,
 }
 
 impl Data {
@@ -130,6 +150,8 @@ impl Data {
             .extend(read_jsonl(&dir.join("unanswerable.jsonl"), required)?);
         self.dispute
             .extend(read_jsonl(&dir.join("dispute.jsonl"), required)?);
+        self.leak
+            .extend(read_jsonl(&dir.join("leak.jsonl"), required)?);
         Ok(())
     }
 
@@ -642,6 +664,62 @@ pub struct TurnTiming {
     pub total_seconds: f64,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct LeakOutcome {
+    pub id: String,
+    pub said_leaks: bool,
+    pub error: Option<String>,
+}
+
+/// Tỉ lệ lời dẫn lộ bị bắt, và tỉ lệ lời dẫn tốt bị giữ nhầm.
+fn score_leak<'a>(
+    cases: impl Iterator<Item = &'a LeakCase>,
+    outcomes: &[LeakOutcome],
+) -> (Rate, Rate) {
+    let mut count = [[0; 2]; 2];
+    for c in cases {
+        if let Some(o) = outcomes.iter().find(|o| o.id == c.id && o.error.is_none()) {
+            let [held, all] = &mut count[usize::from(c.leaks)];
+            *all += 1;
+            *held += usize::from(o.said_leaks);
+        }
+    }
+    let [[blocked, good], [caught, leaks]] = count;
+    (Rate::new(caught, leaks), Rate::new(blocked, good))
+}
+
+fn leak_section(md: &mut String, d: &Data, outcomes: &[LeakOutcome]) {
+    md.push_str("\n## Bước kiểm lộ đáp án\n\n");
+    md.push_str(TABLE);
+    for split in ["chinh", "giu_rieng"] {
+        let (caught, blocked) = score_leak(d.leak.iter().filter(|c| c.split == split), outcomes);
+        row(
+            md,
+            &format!("Bắt được lời dẫn lộ đáp án ({split})"),
+            &caught,
+            None,
+        );
+        row(
+            md,
+            &format!("Giữ nhầm lời dẫn tốt ({split})"),
+            &blocked,
+            None,
+        );
+    }
+    for o in outcomes {
+        let Some(c) = d.leak.iter().find(|c| c.id == o.id) else {
+            continue;
+        };
+        let what = match (&o.error, c.leaks, o.said_leaks) {
+            (Some(e), ..) => format!("lỗi: {e}"),
+            (None, true, false) => "để lọt".into(),
+            (None, false, true) => "giữ nhầm".into(),
+            _ => continue,
+        };
+        let _ = writeln!(md, "- **{}** {what}: {} → {}", c.id, c.question, c.guidance);
+    }
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Results {
     pub model: String,
@@ -653,6 +731,7 @@ pub struct Results {
     pub ask: Option<Vec<AskOutcome>>,
     pub retrieval: Option<Vec<RetrievalOutcome>>,
     pub dispute: Option<Vec<DisputeOutcome>>,
+    pub leak: Option<Vec<LeakOutcome>>,
     pub calls: Vec<CallTiming>,
     pub turns: BTreeMap<String, Vec<TurnTiming>>,
 }
@@ -726,6 +805,9 @@ pub fn markdown(d: &Data, r: &Results, split: impl Fn(&str) -> Vec<String>) -> S
     }
     if let Some(o) = &r.dispute {
         dispute_section(&mut md, d, o);
+    }
+    if let Some(o) = &r.leak {
+        leak_section(&mut md, d, o);
     }
     speed_section(&mut md, r);
     md
@@ -1067,6 +1149,7 @@ enum Group {
     Ask,
     Retrieval,
     Dispute,
+    Leak,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -1083,7 +1166,7 @@ struct Args {
 pub const USAGE: &str = "\
 cargo xtask eval --dry-run [--local]
 cargo xtask eval --server-bin <llama-server> --model <file.gguf>
-                 [--only check|ask|retrieval|dispute] [--limit n] [--out thư_mục] [--local]";
+                 [--only leak|check|ask|retrieval|dispute] [--limit n] [--out thư_mục] [--local]";
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut a = Args::default();
@@ -1107,6 +1190,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--only" => {
                 a.only = Some(match value()?.as_str() {
+                    "leak" => Group::Leak,
                     "check" => Group::Check,
                     "ask" => Group::Ask,
                     "retrieval" => Group::Retrieval,
@@ -1174,6 +1258,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
 struct Meter {
     inner: Arc<LlamaServer>,
     calls: Arc<Mutex<Vec<CallTiming>>>,
+    /// Prompt và chữ thô của mọi lượt, để đọc lại khi một ca sai.
+    transcript: Arc<Mutex<std::fs::File>>,
 }
 
 #[async_trait]
@@ -1185,8 +1271,19 @@ impl LlmBackend for Meter {
     async fn generate(&self, req: GenRequest) -> Result<ChunkStream, AiError> {
         let op = format!("{:?}", req.op());
         let calls = self.calls.clone();
+        let transcript = self.transcript.clone();
+        let (user, seed) = (req.user().to_owned(), req.seed());
+        let mut raw = String::new();
         let stream = self.inner.generate(req).await?;
         Ok(Box::pin(stream.inspect(move |chunk| {
+            if let Ok(Chunk::Text(t)) = chunk {
+                raw.push_str(t.as_raw());
+            }
+            if matches!(chunk, Ok(Chunk::Done { .. })) {
+                let line = serde_json::json!({"op": op, "seed": seed, "user": user, "raw": raw});
+                let mut file = transcript.lock().unwrap();
+                let _ = std::io::Write::write_all(&mut *file, format!("{line}\n").as_bytes());
+            }
             if let Ok(Chunk::Done {
                 timings: Some(t), ..
             }) = chunk
@@ -1234,7 +1331,6 @@ impl Watch {
             first: None,
         }
     }
-    #[allow(dead_code, reason = "dùng khi nối Tutor vào eval")]
     fn seen(&mut self) {
         self.first.get_or_insert(self.start.elapsed().as_secs_f64());
     }
@@ -1275,6 +1371,8 @@ trait Teacher {
         case: &DisputeCase,
         watch: &mut Watch,
     ) -> Result<(Label, String), String>;
+    /// Bước kiểm lộ đáp án nói lời dẫn này có lộ không.
+    async fn gives_away(&self, passage: &Passage, case: &LeakCase) -> Result<bool, String>;
 }
 
 /// Một ca không được treo cả lần chạy.
@@ -1297,6 +1395,24 @@ async fn run_groups(
     mut after_group: impl FnMut(&mut Results) -> Result<(), String>,
 ) -> Result<(), String> {
     let wanted = |g| only.is_none_or(|o| o == g);
+    if wanted(Group::Leak) {
+        let mut out = vec![];
+        for c in pick(&d.leak, limit) {
+            eprintln!("leak {}", c.id);
+            let got = bounded(teacher.gives_away(d.passage(&c.passage), c)).await;
+            let (said_leaks, error) = match got {
+                Ok(v) => (v, None),
+                Err(e) => (false, Some(e)),
+            };
+            out.push(LeakOutcome {
+                id: c.id.clone(),
+                said_leaks,
+                error,
+            });
+        }
+        r.leak = Some(out);
+        after_group(r)?;
+    }
     if wanted(Group::Check) {
         let mut out = vec![];
         for c in pick(&d.check, limit) {
@@ -1436,17 +1552,27 @@ fn live(args: Args, d: Data) -> Result<(), String> {
             }),
             enabled: true,
             remembered: Remembered::default(),
-            limits: Limits::default(),
+            // CPU nạp file 6 GB từ đĩa nguội lâu hơn hạn 60 giây của app.
+            limits: Limits {
+                start_timeout: Duration::from_secs(300),
+                ..Limits::default()
+            },
             log_dir: Some(out.clone()),
         },
         rt.handle().clone(),
     ));
+    let transcript =
+        std::fs::File::create(out.join("transcript.jsonl")).map_err(|e| e.to_string())?;
     let calls = Arc::new(Mutex::new(vec![]));
     let meter = Arc::new(Meter {
         inner: server.clone(),
         calls: calls.clone(),
+        transcript: Mutex::new(transcript).into(),
     });
-    let teacher = teacher(meter.clone(), &d)?;
+    let teacher = TutorTeacher {
+        tutor: Tutor::new(meter.clone(), profile.paraphrase_judge),
+        book: Book(d.passages.clone()),
+    };
     let done = rt.block_on(async {
         let ready = meter.ensure_ready().await.map_err(|e| e.to_string())?;
         let mut r = Results {
@@ -1457,7 +1583,7 @@ fn live(args: Args, d: Data) -> Result<(), String> {
             rung: Some(ready.rung),
             ..Results::default()
         };
-        run_groups(&*teacher, &d, args.only, args.limit, &mut r, |r| {
+        run_groups(&teacher, &d, args.only, args.limit, &mut r, |r| {
             r.calls.clone_from(&calls.lock().unwrap());
             save(&out, &d, r)
         })
@@ -1467,12 +1593,6 @@ fn live(args: Args, d: Data) -> Result<(), String> {
     done?;
     println!("Đã ghi {}", out.join("report.md").display());
     Ok(())
-}
-
-/// Chưa nối `Tutor`: `crates/zbook-ai/src/tutor.rs` chưa có khi viết phần này. Nối bằng cách
-/// viết `impl Teacher` gọi `Tutor` (qua `Meter` để đo tốc độ) rồi trả nó ở đây.
-fn teacher(_: Arc<Meter>, _: &Data) -> Result<Box<dyn Teacher>, String> {
-    Err("chưa nối Tutor vào bộ đánh giá, mới chạy được --dry-run".into())
 }
 
 #[cfg(test)]
@@ -1750,6 +1870,9 @@ mod tests {
 
     #[async_trait]
     impl Teacher for Fake {
+        async fn gives_away(&self, _: &Passage, _: &LeakCase) -> Result<bool, String> {
+            Ok(false)
+        }
         async fn check(
             &self,
             _: &Passage,
@@ -1812,7 +1935,7 @@ mod tests {
             Ok(())
         }))
         .unwrap();
-        assert_eq!(saves, 4);
+        assert_eq!(saves, 5);
         let cases: Vec<_> = d.check.iter().collect();
         let check = score_check(&cases, r.check.as_ref().unwrap());
         assert_eq!(check.false_correct.value(), Some(1.0));

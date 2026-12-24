@@ -66,6 +66,7 @@ pub enum Opened {
     /// Vào lượt 1 với phiên này. `also_unread` chỉ để nhắc.
     Ready {
         session: AskSession,
+        passages: PassageSet,
         also_unread: Vec<SourceRef>,
     },
     /// "Bạn chưa đọc phần này." Chưa có gì được gửi cho model.
@@ -98,7 +99,8 @@ impl Tutor {
                 passages,
                 also_unread,
             } => Opened::Ready {
-                session: AskSession::new(question, passages),
+                session: AskSession::new(question, passages.clone()),
+                passages,
                 also_unread,
             },
             Decision::Unread(pages) => Opened::Unread(pages),
@@ -295,19 +297,29 @@ impl Tutor {
         if answer_key.is_some_and(|key| pair_overlap(key, &said, &ask.question) > 0.5) {
             return Ok(true);
         }
+        self.gives_away(&ask.passages, &ask.question, &ask.last_attempt, &said)
+            .await
+    }
+
+    /// Lượt gọi kiểm lộ, tách riêng để bộ đánh giá đo được nó. Trả lời hỏng thì coi là lộ.
+    pub async fn gives_away(
+        &self,
+        passages: &PassageSet,
+        question: &str,
+        written: &str,
+        guidance: &str,
+    ) -> Result<bool, AiError> {
+        let written = if written.trim().is_empty() {
+            "chưa viết gì"
+        } else {
+            written
+        };
         let user = fill(
             prompt::LEAK,
             &[
-                ("cau_hoi", &ask.question),
-                (
-                    "da_viet",
-                    if ask.last_attempt.is_empty() {
-                        "chưa viết gì"
-                    } else {
-                        &ask.last_attempt
-                    },
-                ),
-                ("loi_dan", &said),
+                ("cau_hoi", question),
+                ("da_viet", written),
+                ("loi_dan", guidance),
             ],
         );
         let schema = object(vec![
@@ -315,13 +327,7 @@ impl Tutor {
             field("gives_final_answer", json!({"type": "boolean"})),
         ]);
         let v = self
-            .call(GenRequest::new(
-                Op::LeakCheck,
-                &ask.passages,
-                user,
-                schema,
-                80,
-            ))
+            .call(GenRequest::new(Op::LeakCheck, passages, user, schema, 100))
             .await?;
         Ok(v.and_then(|v| v["gives_final_answer"].as_bool())
             .unwrap_or(true))
