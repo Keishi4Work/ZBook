@@ -7,9 +7,9 @@ Thử bằng llama.cpp **b12939**, CPU, hai model của Keishi. Kết quả và 
 | `passages.json` | 6 đoạn gốc (A–F), đã tách câu; câu thứ n là `s<n>` |
 | `check_cases.jsonl` | 34 lời người học kèm nhãn từng câu. `split = giu_rieng` là bộ không dùng khi chỉnh prompt |
 | `ask_cases.jsonl` | 6 câu xin đáp án (lượt 1), 3 lời thử (lượt 2). Chưa có nhãn tự động |
-| `raw/*.t3.jsonl` | Phản hồi của model theo prompt hiện tại. `m`: M4 = đối chiếu từng câu, GB/G2B = Hỏi bản 2, G1/G2 = Hỏi bản 1 (kém). `raw` khác null là JSON hỏng |
+| `raw/*.t3.jsonl` | Phản hồi của model theo prompt hiện tại. `m`: M4 = đối chiếu từng câu, GB/G2B = Hỏi bản 2, G1/G2 = Hỏi bản 1 (kém), A = rút ý chính, C = ý còn thiếu, M4L = chạy lại c23 với `why` tối đa 160 ký tự. Hai dòng GB đầu của Bonsai là lượt chạy bị ngắt, đã chạy lại ở dưới. `raw` khác null là JSON hỏng |
 | `raw/*.t2old.jsonl` | Hai cách **không dùng** (M1 hỏi chung, M3 model tự tách ý), để làm ca hỏng |
-| `run_eval.py` | Script đã chạy: prompt và schema nguyên văn. Đường dẫn trong đó là máy thử |
+| `run_eval.py`, `run_coverage.py` | Script đã chạy: prompt và schema nguyên văn. Đường dẫn trong đó là máy thử; `run_coverage.py` nạp phần đầu của `run_eval.py` |
 
 Nhãn do Claude soạn, chưa có người thứ hai kiểm.
 
@@ -52,7 +52,7 @@ Schema, sinh theo số câu thật của lượt đó, thứ tự trường gi�
       "status": { "type": "string", "enum": ["khop", "trai", "khong_co", "khong_chac"] },
       "wrong_phrase": { "type": "string", "maxLength": 120 } } } } }
 ```
-**`maxLength` là đề xuất thêm sau khi thử, chưa chạy lại.** Bonsai từng viết `why` lặp vô hạn tới hết token (ca c23, xem `raw`).
+**`maxLength` thêm sau khi thử.** Bonsai từng viết `why` lặp tới hết token (c23). Chạy lại riêng ca đó với 160: JSON hợp lệ, nhưng `why` bị cắt giữa câu và nhãn vẫn sai (`khong_co` cho câu đúng). Các ca khác chưa chạy lại với giới hạn này.
 
 Ca hỏng cần xử lý bằng code:
 - JSON bị cắt (Bonsai c23): thử lại một lần, rồi "Chưa chắc".
@@ -68,7 +68,9 @@ Bạn chỉ dẫn dắt, không trả lời thay, kể cả khi họ đòi. answ
 ```
 `{ "answer_key": str, "sources": [enum s1..sn, 1–2 mục], "question": str }`
 
-`answer_key` giúp chọn đúng câu gốc. Không hiển thị, không stream, không ghi vào thẻ. Vẫn cần kiểm lộ đáp án cho `question`: 1/6 câu của Bolt để lộ (a1).
+`answer_key` chỉ để giúp model chọn câu gốc. Không hiển thị, không stream, không ghi vào thẻ, và **không dùng làm đáp án chuẩn**: Bolt có lần chỉ ghi "s2", Bonsai tính sai (2,9 thay vì 2,4).
+
+Vẫn cần kiểm lộ đáp án cho `question`: Bolt lộ 2/6 (a1, a4), Bonsai 1/6 (a4). Bước kiểm phải đọc thẳng câu hỏi và đoạn gốc.
 
 ## Hỏi, lượt 2 (bản 2)
 
@@ -80,6 +82,37 @@ Với từng câu: source là câu gốc liên quan nhất hoặc none; why tố
 ```
 `{ "h1": { "source", "why", "status": "dung_huong|lech|khong_chac" }, …, "question": str }`
 
+## Ý còn thiếu (đã thử với Bolt)
+
+Bước A, chạy một lần cho mỗi đoạn, khi model chưa thấy lời người học:
+```
+Liệt kê các ý chính của đoạn gốc mà người đọc cần nắm, 2 đến 4 ý, không trùng nhau. source: số câu gốc. idea: một câu ngắn, đủ nghĩa khi đứng riêng.
+```
+`{ "points": [ { "source": enum s1..sn, "idea": str tối đa 200 } ] }`, 2 đến 4 mục.
+
+Bước C:
+```
+Lời của người học đã được đánh số:
+h1: …
+Các ý chính của đoạn gốc:
+k1: …
+Với từng ý chính: covered_by là câu của người học có nói tới ý đó, hoặc none; status: co nếu người học đã nói ý đó, kể cả bằng cách nói khác; thieu nếu không câu nào nói tới; khong_chac nếu không quyết được.
+```
+`{ "k1": { "covered_by": "none|h1|…", "status": "co|thieu|khong_chac" }, … }`
+
+Kết quả: 9 lời, 25 ý, đúng 24 (Claude tự đọc và chấm). Lệch ở c18/k3: người học nói nửa ý, model tính là đủ. Hiện là "Bạn chưa nhắc tới…", không phải điểm.
+
+## Kết quả kiểm tra ý hiểu
+
+| | Bolt | Bonsai |
+|---|---|---|
+| Đúng mọi câu | 34/34 | 27/34 |
+| Bộ `giu_rieng` | 10/10 | 8/10 |
+| Lời sai bị bắt | 19/19 | 19/19 |
+| Lời đúng bị gắn nhãn sai | 0/15 | 5/15: c12, c15, c18 (`trai`), c14, c28 (`khong_co`); thêm c23 hỏng JSON |
+
+Bonsai c32: bắt đúng câu sai nhưng gắn thêm `trai` cho câu đúng kế bên.
+
 ## Chưa thử
 
-Ý còn thiếu (bước A và C ở `07` mục 9.8), lượt 3, Giải nghĩa, kiểm lộ đáp án, từ khóa hai ngôn ngữ, "Tôi không đồng ý". Đề xuất cho bước C, theo cùng nguyên tắc: `{ "k1": { "covered_by": "none|h1|…", "status": "co|thieu|khong_chac" } }`.
+Lượt 3, Giải nghĩa, kiểm lộ đáp án, từ khóa hai ngôn ngữ, "Tôi không đồng ý", ý còn thiếu với Bonsai, bản CUDA và Vulkan, Fedora, PDF thật.
