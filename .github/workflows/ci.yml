@@ -25,6 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Lượt đỏ vẫn đã biên dịch xong: giữ lại, để lượt sau khỏi mất 25 phút trên Windows
+          cache-on-failure: true
       - name: Thư viện hệ thống
         run: |
           sudo apt-get update -qq
@@ -56,6 +59,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Lượt đỏ vẫn đã biên dịch xong: giữ lại, để lượt sau khỏi mất 25 phút trên Windows
+          cache-on-failure: true
       - name: PDFium
         shell: bash
         run: |
