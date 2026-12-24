@@ -83,6 +83,8 @@ pub enum Reached {
     Other,
     /// Chưa nêu kết luận nào.
     NotYet,
+    /// Không giải được bài hoặc lượt so hỏng.
+    Unknown,
 }
 
 impl Tutor {
@@ -149,7 +151,6 @@ impl Tutor {
     pub fn ask(&self, session: &AskSession, event: AskEvent) -> TurnStream {
         let (tutor, session) = (self.clone(), session.clone());
         stream! {
-            let (turn, mut ask) = session.0.begin();
             let (kind, attempt) = match event {
                 AskEvent::Start => (guide::Event::Start, None),
                 AskEvent::Guess(t) => (guide::Event::Guess, Some(t)),
@@ -159,17 +160,16 @@ impl Tutor {
                 AskEvent::NextStep => (guide::Event::NextStep, None),
                 AskEvent::Retry => (guide::Event::Retry, None),
             };
-            let Some((state, action)) = guide::next(ask.state, kind) else {
+            let blank = attempt.as_ref().is_some_and(|t| verify::split_sentences(t).is_empty());
+            let begun = session.0.begin(|a| !blank && guide::next(a.state, kind).is_some());
+            let Some((turn, mut ask)) = begun else {
                 yield TurnEvent::Done(Outcome::NotAllowed);
                 return;
             };
+            let Some((state, action)) = guide::next(ask.state, kind) else { return };
             ask.state = state;
             if let Some(t) = attempt {
                 ask.last_attempt = t;
-                if ask.attempt_spans().is_empty() {
-                    yield TurnEvent::Done(Outcome::NotAllowed);
-                    return;
-                }
             }
             if action != Action::Nothing {
                 yield TurnEvent::Status(Status::Starting);
@@ -183,6 +183,8 @@ impl Tutor {
             let mut answered = action == Action::Nothing;
             let mut outcome = Outcome::Answered;
             let mut was_off = false;
+            // Lời khen chỉ được miễn bước kiểm lộ khi người học đã tự nói ra đáp án.
+            let mut solved = false;
             // Lần hai chỉ chạy khi lời dẫn lộ đáp án, lặp câu cũ hoặc không qua kiểm.
             let rounds = if action == Action::Nothing { 0 } else { 2 };
             for seed in 1..=rounds {
@@ -215,12 +217,15 @@ impl Tutor {
                     behind = r.sources;
                     // Model đối chiếu từng câu với đoạn gốc có lúc khen cả lời thử sai. Chỉ khen khi kết luận
                     // của người học còn trùng với đáp án giải riêng; hai nguồn trái nhau thì không phán.
-                    if !r.right.is_empty() && r.off_count == 0 {
+                    if !r.right.is_empty() {
                         yield TurnEvent::Status(Status::CheckingHint);
                         let keep = match tutor.reaches(&mut ask).await {
-                            Ok(Reached::Same) => true,
+                            Ok(Reached::Same) => {
+                                solved = true;
+                                true
+                            }
                             Ok(Reached::NotYet) => action == Action::Respond,
-                            Ok(Reached::Other) => false,
+                            Ok(Reached::Other | Reached::Unknown) => false,
                             Err(e) => {
                                 yield TurnEvent::Done(Outcome::Failed(e));
                                 return;
@@ -235,7 +240,7 @@ impl Tutor {
                     was_off |= r.off_count > 0;
                     if action == Action::Judge {
                         let mut stop = guide::stop(r.right.len(), r.off_count);
-                        if stop == Stop::Match && ask.has_unread_sentences() {
+                        if stop == Stop::Match && (r.doubt || ask.has_unread_sentences()) {
                             stop = Stop::Unjudged;
                         }
                         ask.state.turn = Turn::Stop(stop);
@@ -273,7 +278,7 @@ impl Tutor {
                 let mut withheld = guidance.is_empty();
                 if !withheld {
                     yield TurnEvent::Status(Status::CheckingHint);
-                    withheld = match tutor.leaks(&mut ask, v["answer_key"].as_str(), &guidance).await {
+                    withheld = match tutor.leaks(&mut ask, v["answer_key"].as_str(), &guidance, solved).await {
                         Ok(leaks) => leaks,
                         Err(e) => {
                             yield TurnEvent::Done(Outcome::Failed(e));
@@ -310,11 +315,13 @@ impl Tutor {
             {
                 yield TurnEvent::Quote(q);
             }
-            let current = session.0.commit(turn, ask);
-            yield TurnEvent::Done(match (current, answered) {
-                (false, _) => Outcome::Superseded,
-                (true, true) => outcome,
-                (true, false) => Outcome::Unsure,
+            // Không có gì để hiện thì phiên đứng yên: lượt hỏng không được ăn mất một lần thử.
+            yield TurnEvent::Done(if !answered {
+                Outcome::Unsure
+            } else if session.0.commit(turn, ask) {
+                outcome
+            } else {
+                Outcome::Superseded
             });
         }
         .boxed()
@@ -326,14 +333,16 @@ impl Tutor {
         ask: &mut Ask,
         answer_key: Option<&str>,
         guidance: &[TurnEvent],
+        solved: bool,
     ) -> Result<bool, AiError> {
-        // Lời xác nhận ý người học tự viết ra thì chỉ so bằng code: model hay coi "bạn đúng" là lộ đáp án.
+        // Người học đã tới đáp án thì lời xác nhận chỉ so bằng code: model hay coi "bạn đúng" là lộ đáp án.
         let (mut said, mut praise) = (Vec::new(), Vec::new());
         for g in guidance {
             match g {
                 TurnEvent::Hint(t) | TurnEvent::Question(t) => said.push(t.text()),
                 TurnEvent::OffTrack(r) => said.push(r.why.text()),
-                TurnEvent::OnTrack(r) => praise.push(r.why.text()),
+                TurnEvent::OnTrack(r) if solved => praise.push(r.why.text()),
+                TurnEvent::OnTrack(r) => said.push(r.why.text()),
                 _ => {}
             }
         }
@@ -363,10 +372,10 @@ impl Tutor {
         Ok(ask.answer.clone())
     }
 
-    /// Lời thử đã tới đáp án chưa. Không giải được bài hay trả lời hỏng thì coi là chưa.
+    /// Lời thử đã tới đáp án chưa.
     async fn reaches(&self, ask: &mut Ask) -> Result<Reached, AiError> {
         let Some(answer) = self.answer(ask).await? else {
-            return Ok(Reached::NotYet);
+            return Ok(Reached::Unknown);
         };
         self.conclusion(&ask.question, &answer, &ask.last_attempt)
             .await
@@ -393,7 +402,8 @@ impl Tutor {
         Ok(match v.as_ref().and_then(|v| v["status"].as_str()) {
             Some("khop") => Reached::Same,
             Some("khac") => Reached::Other,
-            _ => Reached::NotYet,
+            Some("chua_noi") => Reached::NotYet,
+            _ => Reached::Unknown,
         })
     }
 
@@ -505,7 +515,12 @@ impl Ask {
                 if action == Action::Respond {
                     fields.push(field("question", text(300)));
                 }
-                (Op::AskRespond, prompt::RESPOND, fields, 450)
+                (
+                    Op::AskRespond,
+                    prompt::RESPOND,
+                    fields,
+                    250 + 70 * spans.len().max(3) as u32,
+                )
             }
             Action::Explain { .. } => (
                 Op::AskExplain,
@@ -557,6 +572,8 @@ impl Ask {
                 continue;
             }
             let Some(source) = h["source"].as_str().and_then(|s| cite(&self.passages, s)) else {
+                // Lệch mà không chỉ được câu gốc: không đủ để chê, nhưng cũng không được báo "Khớp".
+                out.doubt |= h["status"] == "lech";
                 continue;
             };
             if !out.sources.contains(&source) {
@@ -583,13 +600,19 @@ struct Remarks {
     right: Vec<Remark>,
     off: Vec<Remark>,
     off_count: usize,
+    doubt: bool,
     sources: Vec<Cited>,
 }
 
 /// Tỉ lệ cụm hai âm tiết của `key` có trong `said`, không tính cụm người học đã nêu trong câu hỏi.
+/// Đáp án là một con số thì so chính con số đó; một từ thường như "có" thì để model xét.
 fn pair_overlap(key: &str, said: &str, question: &str) -> f32 {
     let [k, s, q] = [key, said, question].map(verify::words);
     let has = |text: &[String], pair: &[String]| text.windows(2).any(|x| x == pair);
+    if let [one] = &k[..] {
+        let is_number = one.chars().any(|c| c.is_ascii_digit());
+        return f32::from(is_number && s.contains(one) && !q.contains(one));
+    }
     let new: Vec<&[String]> = k.windows(2).filter(|w| !has(&q, w)).collect();
     if new.is_empty() {
         return 0.0;

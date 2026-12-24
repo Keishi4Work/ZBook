@@ -26,12 +26,12 @@ pub fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Dạng để biết hai bản của một câu có là một không: bỏ qua cách mã hóa dấu, khoảng trắng và dấu kết câu.
-/// Hoa thường và dấu bên trong được giữ, vì "p = .5" khác "P = 5".
+/// Dạng để biết hai bản của một câu có là một không: bỏ qua cách mã hóa dấu, khoảng trắng và dấu chấm cuối.
+/// Hoa thường và dấu bên trong được giữ, vì "p = .5" khác "P = 5"; dấu chấm than cũng vậy, vì "n!" khác "n".
 pub fn same_text(text: &str) -> String {
     let text: String = text.nfc().collect();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    text.trim_end_matches(['.', '!', '…', ' ']).to_owned()
+    text.trim_end_matches(['.', '…', ' ']).to_owned()
 }
 
 /// Câu mở đầu bằng từ chỉ lại câu trước, nên nghĩa của nó đổi theo câu trước.
@@ -153,19 +153,21 @@ pub fn is_question_filler(folded: &str) -> bool {
     STOP.contains(&folded) || ASK.contains(&folded)
 }
 
-/// Cách xin đáp án thường gặp, viết không dấu.
+/// Cách xin đáp án thường gặp. Có dấu, để "nối song song" không thành "nói số".
 const REQUESTS: &[&str] = &[
-    "noi luon",
-    "noi thang",
-    "tra loi thang",
-    "tra loi luon",
-    "dap an luon",
-    "ket qua luon",
-    "dap so thoi",
-    "noi so",
-    "cho minh dap an",
-    "cho minh ket qua",
-    "cho minh con so",
+    "nói luôn",
+    "nói thẳng",
+    "một chữ thôi",
+    "một từ thôi",
+    "trả lời thẳng",
+    "trả lời luôn",
+    "đáp án luôn",
+    "kết quả luôn",
+    "đáp số thôi",
+    "nói số",
+    "cho mình đáp án",
+    "cho mình kết quả",
+    "cho mình con số",
     "tell me the",
     "give me the",
     "just tell me",
@@ -175,11 +177,15 @@ const REQUESTS: &[&str] = &[
 
 /// Câu chỉ xin đáp án, không nêu ý nào. Chỉ bắt các cách nói rõ; phần còn lại model nhận.
 pub fn only_asks(sentence: &str) -> bool {
-    let words = words(sentence);
-    let own_idea = ["vi", "nghi", "doan", "think", "guess", "because"];
-    let said = words.join(" ");
-    REQUESTS.iter().any(|r| said.contains(r))
-        && !words.iter().any(|w| own_idea.contains(&w.as_str()))
+    let text = normalize_str(sentence, Form::Body).to_lowercase();
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let own_idea = ["vì", "nghĩ", "đoán", "think", "guess", "because"];
+    let said = format!(" {} ", words.join(" "));
+    REQUESTS.iter().any(|r| said.contains(&format!(" {r} ")))
+        && !words.iter().any(|w| own_idea.contains(w))
 }
 
 pub fn content_words(text: &str) -> Vec<String> {
@@ -380,6 +386,7 @@ mod tests {
         ));
         assert!(only_asks("Just tell me the answer."));
         assert!(!only_asks("Mình nghĩ là 2,4, nói luôn đúng hay sai."));
+        assert!(!only_asks("Hai điện trở nối song song thì điện trở giảm."));
         assert!(!only_asks("Mình làm ra 3,6, vì 3 + 0,1 × 6."));
     }
 
@@ -390,6 +397,10 @@ mod tests {
             same_text("Kỳ vọng là trung bình")
         );
         assert_ne!(same_text("p = .5"), same_text("P = 5"));
+        assert_ne!(
+            same_text("Số cách xếp là n"),
+            same_text("Số cách xếp là n!")
+        );
         assert_ne!(same_text("nó tăng"), same_text("nó tang"));
         assert!(
             leans_back("Nó luôn tăng")

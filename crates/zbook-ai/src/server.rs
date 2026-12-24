@@ -949,7 +949,11 @@ impl Inner {
             if let Some(old) = old {
                 let _ = old.exited.clone().wait_for(|gone| *gone).await;
             }
-            let device = self.device().await;
+            // Tắt AI hay đóng app không phải chờ `--list-devices` treo vì driver.
+            let device = tokio::select! {
+                d = self.device() => d,
+                _ = halt.changed() => continue,
+            };
             if halt.has_changed().unwrap_or(false) {
                 continue;
             }
@@ -965,6 +969,9 @@ impl Inner {
                         let process = Arc::new(process);
                         *lock(&self.process) = Some(process.clone());
                         match self.on(Event::Healthy { run }) {
+                            Action::Accept if *process.exited.borrow() => {
+                                self.on(Event::Died { run })
+                            }
                             Action::Accept => return Ok(process),
                             other => {
                                 process.stop.send_replace(Stop::Asked);
@@ -1140,6 +1147,10 @@ async fn watchdog(
         inner.on(Event::Died { run });
     }
     exited.send_replace(true);
+    // Chết đúng lúc đang chuyển sang sẵn sàng thì lần báo trên bị bỏ qua; `start_if_needed` xem `exited`.
+    if died && let Some(inner) = inner.upgrade() {
+        inner.on(Event::Died { run });
+    }
 }
 
 /// Tiến trình `llama-server`. Drop là tắt; app bị giết thì `zbook-platform` lo cho nó chết theo.

@@ -543,7 +543,11 @@ fn judge(reply: &'static str, extra: Vec<(Op, &'static str)>, attempt: &str) -> 
 fn an_off_remark_is_never_turned_into_a_match() {
     // Lời giải thích lẫn chữ Trung: bỏ lời, giữ kết luận "chưa khớp".
     let garbled = r#"{"h1":{"source":"s1","why":"Đúng hướng","status":"dung_huong"},"h2":{"source":"s2","why":"不对","status":"lech"}}"#;
-    let events = judge(garbled, vec![], "Là trung bình. Là mặt hay ra nhất.");
+    let events = judge(
+        garbled,
+        vec![(Op::AttemptCheck, SAME)],
+        "Là trung bình. Là mặt hay ra nhất.",
+    );
     assert_eq!(
         events.last(),
         Some(&TurnEvent::Done(Outcome::Stopped(Stop::NotYet)))
@@ -579,6 +583,116 @@ fn a_wrong_attempt_is_not_praised() {
         events.last(),
         Some(&TurnEvent::Done(Outcome::Stopped(Stop::Match)))
     );
+}
+
+#[test]
+fn praise_needs_the_attempt_to_reach_the_answer_even_beside_an_off_remark() {
+    let mixed = r#"{"h1":{"source":"s1","why":"Hợp lý","status":"dung_huong"},"h2":{"source":"s2","why":"Câu gốc nói khác","status":"lech"}}"#;
+    let other = r#"{"quote":"ba sáu","status":"khac"}"#;
+    let events = judge(
+        mixed,
+        vec![(Op::AttemptCheck, other), (Op::LeakCheck, SAFE)],
+        "Kết quả là ba sáu. Vì cộng hết lại.",
+    );
+    assert!(!events.iter().any(|e| matches!(e, TurnEvent::OnTrack(_))));
+    assert!(events.iter().any(|e| matches!(e, TurnEvent::OffTrack(_))));
+    // Lệch mà không chỉ được câu gốc thì không chê, nhưng cũng không báo "Khớp".
+    let unfounded = r#"{"h1":{"source":"s1","why":"Hợp lý","status":"dung_huong"},"h2":{"source":"none","why":"Không có căn cứ","status":"lech"}}"#;
+    let events = judge(
+        unfounded,
+        vec![(Op::AttemptCheck, SAME)],
+        "Là trung bình. Vì tổng xác suất bằng ba.",
+    );
+    assert_eq!(
+        events.last(),
+        Some(&TurnEvent::Done(Outcome::Stopped(Stop::Unjudged)))
+    );
+}
+
+/// Lần thử đầu tiên, sau một lượt 1 bình thường.
+fn first_attempt(replies: Vec<(Op, &'static str)>) -> (Vec<TurnEvent>, Turn) {
+    let mut all = vec![
+        (Op::AskPoint, POINT),
+        (Op::Solve, r#"{"steps":"","answer":"36"}"#),
+        (Op::LeakCheck, SAFE),
+    ];
+    all.extend(replies);
+    let (tutor, s) = (
+        Tutor::new(Arc::new(Scripted::new(all)), true),
+        AskSession::new("Kỳ vọng là gì?", passages()),
+    );
+    run(tutor.ask(&s, AskEvent::Start));
+    let events = run(tutor.ask(&s, AskEvent::Attempt("Mình sẽ nhân với xác suất.".into())));
+    (events, s.turn())
+}
+
+#[test]
+fn praise_goes_through_the_leak_check_too() {
+    let praise = r#"{"h1":{"source":"s1","why":"Đúng, nhân rồi cộng sẽ ra 36","status":"dung_huong"},"question":"Cộng gì với gì?"}"#;
+    let not_yet = r#"{"quote":"","status":"chua_noi"}"#;
+    let (events, _) = first_attempt(vec![
+        (Op::AskRespond, praise),
+        (Op::AttemptCheck, not_yet),
+        (Op::AskRespond, praise),
+        (Op::AttemptCheck, not_yet),
+    ]);
+    assert!(!format!("{events:?}").contains("36"));
+}
+
+#[test]
+fn a_failed_comparison_is_not_praise() {
+    let praise = r#"{"h1":{"source":"s1","why":"Hợp lý","status":"dung_huong"},"question":"Cộng gì với gì?"}"#;
+    let (events, _) = first_attempt(vec![
+        (Op::AskRespond, praise),
+        (Op::AttemptCheck, ""),
+        (Op::AttemptCheck, ""),
+        (Op::LeakCheck, SAFE),
+    ]);
+    assert!(!events.iter().any(|e| matches!(e, TurnEvent::OnTrack(_))) && has_question(&events));
+}
+
+#[test]
+fn a_broken_turn_does_not_use_up_an_attempt() {
+    let (events, turn) = first_attempt(vec![(Op::AskRespond, ""), (Op::AskRespond, "")]);
+    assert_eq!(events.last(), Some(&TurnEvent::Done(Outcome::Unsure)));
+    assert_eq!(turn, Turn::Point);
+}
+
+#[test]
+fn a_refused_action_leaves_the_running_turn_alone() {
+    let llm = Scripted::new(vec![
+        (Op::AskPoint, POINT),
+        (Op::Solve, SOLVE),
+        (Op::LeakCheck, SAFE),
+    ]);
+    let (tutor, s) = (
+        Tutor::new(Arc::new(llm), true),
+        AskSession::new("Kỳ vọng là gì?", passages()),
+    );
+    let mut start = tutor.ask(&s, AskEvent::Start);
+    block_on(start.next());
+    assert_eq!(
+        run(tutor.ask(&s, AskEvent::MoreHint)),
+        [TurnEvent::Done(Outcome::NotAllowed)]
+    );
+    assert_eq!(run(start).last(), Some(&TurnEvent::Done(Outcome::Answered)));
+    assert_eq!(s.turn(), Turn::Point);
+}
+
+#[test]
+fn nothing_is_called_missing_while_a_sentence_is_unread() {
+    let learner: Vec<String> = (1..=9).map(|i| format!("Ý số {i} của mình đây.")).collect();
+    let b: Vec<_> = (1..=8).map(|i| (i, "khop")).collect();
+    let absent = r#"{"k1":{"covered_by":"none","status":"thieu"},"k2":{"covered_by":"none","status":"thieu"}}"#;
+    let (events, ..) = check(
+        vec![
+            (Op::KeyPoints, POINTS),
+            (Op::CheckClaims, labels(&b)),
+            (Op::CheckCoverage, absent),
+        ],
+        &learner.join(" "),
+    );
+    assert!(!events.iter().any(|e| matches!(e, TurnEvent::Missing(_))));
 }
 
 #[test]

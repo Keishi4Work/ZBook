@@ -115,8 +115,7 @@ impl Tutor {
     ) -> TurnStream {
         let (tutor, session) = (self.clone(), session.clone());
         stream! {
-            let (turn, mut check) = session.0.begin();
-            let passages = check.passages.clone();
+            let passages = session.0.read(|c| c.passages.clone());
             let source: Vec<&str> = passages.passages().iter().map(|p| p.text.as_str()).collect();
             if !even_if_copied && verify::overlap(&learner, &source.join("\n")) > verify::COPIED {
                 yield TurnEvent::Done(Outcome::Copied);
@@ -127,6 +126,7 @@ impl Tutor {
                 yield TurnEvent::Done(Outcome::NotAllowed);
                 return;
             }
+            let Some((turn, mut check)) = session.0.begin(|_| true) else { return };
             check.learner.clone_from(&learner);
             if !tutor.judges {
                 for span in spans {
@@ -243,7 +243,8 @@ impl Tutor {
             }
             let coverage = missing.as_ref().map_or(Coverage::Unknown, |m| Coverage::Known(m.absent.len()));
             let absent = missing.map(|m| m.absent).unwrap_or_default();
-            if !absent.is_empty() {
+            // Còn câu chưa đọc thì ý "thiếu" có thể nằm ở đó.
+            if !absent.is_empty() && extra.is_empty() {
                 yield TurnEvent::Missing(absent.iter().map(|&i| check.points[i].source.clone()).collect());
             }
             if !session.0.commit(turn, check) {
@@ -273,7 +274,7 @@ impl Tutor {
     pub fn dispute(&self, session: &CheckSession, at: usize, reason: String) -> TurnStream {
         let (tutor, session) = (self.clone(), session.clone());
         stream! {
-            let (turn, mut check) = session.0.begin();
+            let mut check = session.0.read(Clone::clone);
             let spans = verify::split_sentences(&check.learner);
             let keys = keys(&check.learner, &spans[..spans.len().min(MAX_CLAIMS)]);
             let found = spans.iter().zip(&keys).find(|(r, _)| r.contains(&at)).and_then(|(r, key)| {
@@ -283,6 +284,10 @@ impl Tutor {
             });
             let Some((said, old, key)) = found else {
                 yield TurnEvent::Done(Outcome::NotAllowed);
+                return;
+            };
+            let Some((turn, _)) = session.0.begin(|now| now.learner == check.learner) else {
+                yield TurnEvent::Done(Outcome::Superseded);
                 return;
             };
             yield TurnEvent::Status(Status::Starting);

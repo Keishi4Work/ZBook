@@ -144,10 +144,14 @@ impl<T: Clone> Shared<T> {
     fn new(value: T) -> Self {
         Self(Arc::new(Mutex::new((0, value))))
     }
-    fn begin(&self) -> (u64, T) {
+    /// Mở lượt mới, lượt đang chạy thành lượt cũ. `None` khi thao tác không hợp lệ: lượt cũ không bị đụng tới.
+    fn begin(&self, allowed: impl FnOnce(&T) -> bool) -> Option<(u64, T)> {
         let mut inner = self.0.lock().unwrap();
+        if !allowed(&inner.1) {
+            return None;
+        }
         inner.0 += 1;
-        inner.clone()
+        Some(inner.clone())
     }
     #[must_use]
     fn commit(&self, turn: u64, value: T) -> bool {

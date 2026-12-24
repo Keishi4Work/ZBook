@@ -267,6 +267,7 @@ impl Teacher for TutorTeacher {
             Reached::Same => Conclusion::Khop,
             Reached::Other => Conclusion::Khac,
             Reached::NotYet => Conclusion::ChuaNoi,
+            Reached::Unknown => return Err("lượt so hỏng".into()),
         })
     }
 }
