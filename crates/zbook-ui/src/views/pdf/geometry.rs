@@ -72,6 +72,20 @@ impl Pages {
         start as u32..end.max(start) as u32
     }
 
+    /// Trang chiếm nhiều chỗ nhất trong khoảng `[from, to)`; bằng nhau thì trang trên.
+    ///
+    /// Không lấy trang ở giữa: slide thấp hơn nửa màn hình thì trang ở giữa là trang kế tiếp.
+    pub fn main_page(&self, from: f64, to: f64) -> Option<PageIx> {
+        let seen = |p: u32| {
+            let (top, height) = self.rows[p as usize];
+            (top + height).min(to) - top.max(from)
+        };
+        // Lệch dưới một pixel coi như bằng nhau.
+        self.visible(from, to)
+            .reduce(|best, p| if seen(p) > seen(best) + 1.0 { p } else { best })
+            .map(PageIx)
+    }
+
     /// Giữ vùng nhìn trong tài liệu. `center` là điểm giữa vùng nhìn cao `view`.
     pub fn clamp_center(&self, center: f64, view: f64) -> f64 {
         let half = view / 2.0;
@@ -136,6 +150,19 @@ mod tests {
         assert_eq!(p.clamp_center(9999.0, 600.0), 2140.0);
         assert_eq!(p.clamp_center(9999.0, 5000.0), 2500.0);
         assert_eq!(Pages::new(&[], 1.0, 10.0).visible(0.0, 100.0), 0..0);
+    }
+
+    #[test]
+    fn main_page_of_short_slides_is_the_top_one() {
+        let slide = PageSize {
+            width: 960.0,
+            height: 300.0,
+        };
+        let p = Pages::new(&[slide; 5], 1.0, 10.0);
+        // Màn hình cao 900, đang đứng ở đầu trang 1: thấy trọn trang 1 và 2.
+        assert_eq!(p.main_page(310.0, 1210.0), Some(PageIx(1)));
+        assert_eq!(p.main_page(600.0, 900.0), Some(PageIx(2)));
+        assert_eq!(Pages::new(&[], 1.0, 10.0).main_page(0.0, 9.0), None);
     }
 
     #[test]

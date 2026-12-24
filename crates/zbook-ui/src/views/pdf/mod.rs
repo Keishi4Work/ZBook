@@ -204,9 +204,13 @@ impl PdfView {
         self.models.layout.read(cx).content_width(self.tab.id)
     }
 
-    /// Trang đang xem: trang nằm giữa vùng nhìn.
+    /// Trang đang xem.
     pub fn page(&self) -> PageIx {
-        self.jump.unwrap_or(self.center.page)
+        let half = self.height() / 2.0;
+        let at = self.pages.offset(self.center);
+        self.jump
+            .or_else(|| self.pages.main_page(at - half, at + half))
+            .unwrap_or(self.center.page)
     }
 
     pub fn page_count(&self) -> u32 {

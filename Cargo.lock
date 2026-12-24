@@ -9190,6 +9190,7 @@ dependencies = [
  "flume",
  "gpui",
  "gpui-kit",
+ "image",
  "jiff 0.2.46",
  "nucleo-matcher",
  "serde",
