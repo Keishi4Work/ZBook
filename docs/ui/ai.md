@@ -110,4 +110,4 @@ Trạng thái của một thẻ, do code giữ: `luot1`, `luot2`, `khop`, `chua_
 
 - Lời văn trong artboard là mẫu viết tay, không phải đầu ra của Bonsai hay Bolt. Khó nhất với model nhỏ: câu dẫn của Hỏi và câu "vì sao lệch".
 - Chọn đúng cụm lệch cần model trả về cụm trích nguyên văn từ lời người học; code phải so khớp trước khi gạch chân. Không khớp thì gạch cả ý.
-- Khối phản hồi chiếm chỗ giữa văn bản phụ thuộc khả năng chèn khối của editor chọn ở `04`. Không làm được thì dùng thẻ như `K11`.
+- Khối phản hồi chiếm chỗ giữa văn bản: đã làm được bằng `EditorState::set_gap` (`views/note/check.rs`).
