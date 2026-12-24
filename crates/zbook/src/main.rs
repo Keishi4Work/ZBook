@@ -63,7 +63,7 @@ fn open_main(cx: &mut App) {
             ..Options::default()
         };
         // Không dựng được luồng vẽ thì vẫn mở app với khung chờ.
-        match pdf::Pdfium::start(&std::env::temp_dir().join("zbook-pdf-render.mark")) {
+        match pdf::Pdfium::start(&std::env::temp_dir().join("zbook-pdf-render.mark"), None) {
             Ok(source) => options.content = Rc::new(PdfContent::new(Rc::new(source))),
             Err(error) => eprintln!("zbook: không mở được luồng vẽ PDF: {error}"),
         }

@@ -130,6 +130,8 @@ item_actions! {
     SearchContent(String);
     /// Danh sách file không phải PDF vừa bị bỏ qua.
     ShowSkipped(Vec<PathBuf>);
+    /// Báo một việc không làm được.
+    ShowError(String);
 }
 
 pub const SHELL: &str = "Zbook";
@@ -227,6 +229,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("home", PdfStart, pdf),
         KeyBinding::new("end", PdfEnd, pdf),
         KeyBinding::new("ctrl-c", PdfCopy, pdf),
+        KeyBinding::new("ctrl-z", UndoLast, pdf),
     ]);
     for context in [list, list_input] {
         cx.bind_keys([

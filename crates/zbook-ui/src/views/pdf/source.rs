@@ -5,6 +5,7 @@ use gpui::{App, RenderImage, SharedString, Task};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use zbook_core::anchor::TextPos;
 use zbook_core::{DocId, PageIx};
 
 /// Chiều cao một dải ảnh, theo pixel thiết bị.
@@ -63,6 +64,15 @@ pub struct PageText {
     pub boxes: Vec<CharBox>,
 }
 
+/// Đoạn đã tô. `color` là chỉ số trong bảng 4 màu: vàng, xanh lá, xanh dương, hồng.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Highlight {
+    pub id: SharedString,
+    pub start: TextPos,
+    pub end: TextPos,
+    pub color: u8,
+}
+
 /// Bỏ [`Task`] là rút yêu cầu, trang chưa vẽ thì không vẽ nữa.
 pub trait PdfSource: 'static {
     fn open(
@@ -73,6 +83,7 @@ pub trait PdfSource: 'static {
         cx: &App,
     ) -> Task<Result<Vec<PageSize>, OpenError>>;
 
+    /// Ảnh phải trong suốt ở chỗ là giấy: highlight và vùng chọn nằm dưới ảnh trang.
     fn render(
         &self,
         doc: DocId,
@@ -82,4 +93,18 @@ pub trait PdfSource: 'static {
 
     /// `None`: trang chưa trích hoặc chưa nhận dạng chữ xong.
     fn text(&self, doc: DocId, page: PageIx, cx: &App) -> Task<anyhow::Result<Option<PageText>>>;
+
+    fn highlights(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<Highlight>>>;
+    fn add_highlight(
+        &self,
+        doc: DocId,
+        start: TextPos,
+        end: TextPos,
+        color: u8,
+        cx: &App,
+    ) -> Task<anyhow::Result<Highlight>>;
+    fn recolor_highlight(&self, id: &str, color: u8, cx: &App) -> Task<anyhow::Result<()>>;
+    fn remove_highlight(&self, id: &str, cx: &App) -> Task<anyhow::Result<()>>;
+    /// Hoàn tác [`Self::remove_highlight`] trong cùng phiên.
+    fn restore_highlight(&self, id: &str, cx: &App) -> Task<anyhow::Result<()>>;
 }

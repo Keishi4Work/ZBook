@@ -13,6 +13,7 @@ gpui-kit.workspace = true
 image = { version = "0.25", default-features = false }
 zbook-core.workspace = true
 zbook-pdf.workspace = true
+zbook-store.workspace = true
 zbook-ui.workspace = true
 
 [features]
@@ -20,6 +21,8 @@ zbook-ui.workspace = true
 driver = ["gpui-kit/driver"]
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -149,7 +149,17 @@ pub const FILE_MISSING: &str = "Không tìm thấy file";
 pub const PDF_LOCKED: &str = "File này có mật khẩu";
 pub const PDF_WRONG_PASSWORD: &str = "Mật khẩu chưa đúng";
 pub const PDF_BROKEN: &str = "Không mở được file này";
-pub const ZOOM_FIT: &str = "Vừa bề rộng";
+pub const PAGE_NOT_READY: &str = "Trang này đang được nhận dạng chữ";
+pub const HIGHLIGHT: &str = "Highlight";
+pub const HIGHLIGHT_COLORS: [&str; 4] = ["vàng", "xanh lá", "xanh dương", "hồng"];
+pub const REMOVE_HIGHLIGHT: &str = "Xóa highlight";
+pub const COPY: &str = "Copy";
+pub const SELECTION_BAR: &str = "Thao tác với đoạn chọn";
+pub const HIGHLIGHT_BAR: &str = "Sửa highlight";
+
+pub fn recolor(name: &str) -> String {
+    format!("Đổi sang {name}")
+}
 
 // Cài đặt
 pub const LOOK: &str = "Giao diện";

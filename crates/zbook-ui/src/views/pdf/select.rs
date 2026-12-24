@@ -1,6 +1,6 @@
 //! Chọn chữ trên trang: hàm thuần trên hộp ký tự (07 mục 7.2). PDF có chữ và trang OCR dùng chung.
 
-use super::source::PageText;
+use super::source::{Highlight, PageText};
 use std::ops::Range;
 use zbook_core::PageIx;
 use zbook_core::anchor::TextPos;
@@ -14,7 +14,20 @@ pub struct Selection {
     pub head: TextPos,
 }
 
+impl From<&Highlight> for Selection {
+    fn from(mark: &Highlight) -> Self {
+        Self {
+            anchor: mark.start,
+            head: mark.end,
+        }
+    }
+}
+
 impl Selection {
+    pub fn is_empty(self) -> bool {
+        self.anchor == self.head
+    }
+
     pub fn at(pos: TextPos) -> Self {
         Self {
             anchor: pos,
@@ -56,6 +69,38 @@ pub fn hit(text: &PageText, at: [f32; 2], aspect: f32) -> Option<u32> {
         })?;
     let middle = (f32::from(b[0]) + f32::from(b[2])) / 2.0;
     Some(ix as u32 + u32::from(x > middle))
+}
+
+/// Điểm có nằm trong một khung của đoạn không.
+pub fn contains(text: &PageText, range: Range<u32>, [x, y]: [f32; 2]) -> bool {
+    line_rects(text, range)
+        .iter()
+        .any(|r| (r[0]..=r[2]).contains(&x) && (r[1]..=r[3]).contains(&y))
+}
+
+/// Từ chứa khe `ch`: nhấn đúp.
+pub fn word_at(text: &PageText, ch: u32) -> Range<u32> {
+    let is_word = |i: usize| text.chars.get(i).is_some_and(|c| c.is_alphanumeric());
+    span_at(text, ch, is_word)
+}
+
+/// Dòng chứa khe `ch`: nhấn ba lần.
+pub fn line_at(text: &PageText, ch: u32) -> Range<u32> {
+    span_at(text, ch, |i| text.chars.get(i).is_some_and(|c| *c != '\n'))
+}
+
+fn span_at(text: &PageText, ch: u32, inside: impl Fn(usize) -> bool) -> Range<u32> {
+    let at = (ch as usize).min(text.chars.len());
+    let start = (0..at)
+        .rev()
+        .take_while(|i| inside(*i))
+        .last()
+        .unwrap_or(at);
+    let end = (at..text.chars.len())
+        .take_while(|i| inside(*i))
+        .last()
+        .map_or(at, |i| i + 1);
+    start as u32..end as u32
 }
 
 /// Khung của vùng chọn, mỗi dòng một khung, theo phần của trang.
@@ -148,6 +193,19 @@ mod tests {
         assert_eq!(hit(&p, [0.95, 0.05], 0.7), Some(2));
         assert_eq!(hit(&p, [0.95, 0.25], 0.7), Some(5));
         assert_eq!(hit(&PageText::default(), [0.5, 0.5], 0.7), None);
+    }
+
+    #[test]
+    fn double_and_triple_click_spans() {
+        let p = PageText {
+            chars: "kỳ vọng, có\nđiều".chars().collect(),
+            boxes: vec![[0; 4]; 16],
+        };
+        assert_eq!(word_at(&p, 4), 3..7);
+        assert_eq!(word_at(&p, 0), 0..2);
+        assert_eq!(word_at(&p, 7), 3..7);
+        assert_eq!(line_at(&p, 4), 0..11);
+        assert_eq!(line_at(&p, 16), 12..16);
     }
 
     #[test]

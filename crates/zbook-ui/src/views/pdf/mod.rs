@@ -1,7 +1,9 @@
 //! Màn hình đọc PDF (07 mục 7). Bố cục có trước, ảnh tới sau: trang chưa vẽ là khung trống đúng cỡ nên không nhảy.
 
+mod bar;
 mod cache;
 mod geometry;
+mod marks;
 mod select;
 mod source;
 mod status;
@@ -9,8 +11,10 @@ mod status;
 pub use cache::{Key, LIMIT, PageCache};
 pub use geometry::{Pages, ViewAnchor, fit_zoom, step_zoom};
 pub use select::{Selection, hit, line_rects, selected_text};
+use select::{contains, line_at, word_at};
 pub use source::{
-    CharBox, OpenError, PageRequest, PageSize, PageStrip, PageText, PdfSource, STRIP, Urgency,
+    CharBox, Highlight, OpenError, PageRequest, PageSize, PageStrip, PageText, PdfSource, STRIP,
+    Urgency,
 };
 
 use super::placeholder::{ContentProvider, Placeholders, TabContent};
@@ -24,12 +28,13 @@ use crate::strings as s;
 use crate::theme::tokens::text;
 use crate::theme::{StyledExt, metrics, theme, tokens};
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, Corners, FocusHandle, Hsla,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render,
-    RenderImage, ScrollDelta, ScrollEvent, Size, StatefulInteractiveElement, Styled, Task, Window,
-    accesskit::Role, canvas, div, fill, point, prelude::FluentBuilder, px, relative, size,
+    App, AppContext, Bounds, Context, Corners, DispatchPhase, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
+    Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, Task, Window, accesskit::Role, canvas, div, fill, point,
+    prelude::FluentBuilder, px, relative, size,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -48,6 +53,8 @@ const GLIDE: f64 = 0.06;
 pub struct PdfContent {
     source: Rc<dyn PdfSource>,
     cache: Rc<RefCell<PageCache>>,
+    /// Màu tô gần nhất, chung cho mọi tab (PDF-08).
+    color: Rc<Cell<u8>>,
 }
 
 impl PdfContent {
@@ -55,6 +62,7 @@ impl PdfContent {
         Self {
             source,
             cache: Rc::new(RefCell::new(PageCache::new(LIMIT))),
+            color: Rc::default(),
         }
     }
 }
@@ -64,13 +72,28 @@ impl ContentProvider for PdfContent {
         let TabKind::Pdf(doc) = tab.kind else {
             return Placeholders.open(tab, models, window, cx);
         };
-        let (source, cache) = (self.source.clone(), self.cache.clone());
-        let body = cx.new(|cx| PdfView::new(tab, doc, models.clone(), source, cache, cx));
+        let body = cx.new(|cx| PdfView::new(tab, doc, models.clone(), self, cx));
         let status = cx.new(|cx| status::Status::new(body.clone(), cx));
         TabContent {
             focus: body.read(cx).focus.clone(),
             status: status.into(),
             body: body.into(),
+        }
+    }
+}
+
+enum PageChars {
+    Ready(PageText),
+    /// Chưa trích hoặc chưa nhận dạng xong: hỏi lại khi thư viện báo có thay đổi.
+    Waiting,
+    Failed,
+}
+
+impl PageChars {
+    fn ready(&self) -> Option<&PageText> {
+        match self {
+            Self::Ready(text) => Some(text),
+            _ => None,
         }
     }
 }
@@ -116,23 +139,46 @@ pub struct PdfView {
     failed: HashSet<Key>,
     /// Ảnh có mặt ở khung hình trước, tức đã nằm trên GPU.
     painted: HashSet<gpui::ImageId>,
-    /// `None` bên trong: trang chưa có chữ.
-    texts: HashMap<PageIx, Option<PageText>>,
+    texts: HashMap<PageIx, PageChars>,
     text_tasks: HashMap<PageIx, Task<()>>,
     selection: Option<Selection>,
     selecting: bool,
+    /// Con trỏ trong lúc kéo chọn, để cuộn theo khi ra khỏi mép.
+    pointer: Point<Pixels>,
+    dragged_at: Option<Instant>,
+    /// Thanh thao tác của đoạn chọn đang hiện.
+    bar: bool,
+    highlights: Vec<Highlight>,
+    /// Highlight đang mở thanh sửa.
+    editing: Option<SharedString>,
+    /// Đã xóa trong phiên này, để `Ctrl+Z`.
+    removed: Vec<Highlight>,
+    color: Rc<Cell<u8>>,
+    /// Đang hiện câu "Trang này đang được nhận dạng chữ".
+    notice: Option<Task<()>>,
+    /// Số pixel thiết bị trên một pixel logic, ở khung hình gần nhất.
+    scale: f64,
     _open: Task<()>,
 }
 
 /// Thứ sẽ vẽ trong một khung hình.
 struct Frame {
     pages: Vec<PageFrame>,
-    marks: Vec<Bounds<Pixels>>,
+    selecting: bool,
 }
 
 struct PageFrame {
     bounds: Bounds<Pixels>,
-    strips: Vec<(Bounds<Pixels>, Arc<RenderImage>)>,
+    /// Nằm dưới ảnh trang.
+    marks: Vec<(Bounds<Pixels>, Hsla)>,
+    strips: Vec<Piece>,
+}
+
+/// Một dải ảnh, chỉ hiện phần nằm trong `clip`.
+struct Piece {
+    clip: Bounds<Pixels>,
+    bounds: Bounds<Pixels>,
+    image: Arc<RenderImage>,
 }
 
 impl PdfView {
@@ -140,17 +186,22 @@ impl PdfView {
         tab: Tab,
         doc: DocId,
         models: Models,
-        source: Rc<dyn PdfSource>,
-        cache: Rc<RefCell<PageCache>>,
+        shared: &PdfContent,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.library, |this, _, cx| {
+            this.texts.retain(|_, t| !matches!(t, PageChars::Waiting));
+            cx.notify();
+        })
+        .detach();
         cx.observe(&models.layout, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
         let item = models.library.read(cx).pdf(doc);
         let jump = item.and_then(|p| p.last_page);
         let path = item.map(|p| p.path.clone()).unwrap_or_default();
+        let source = shared.source.clone();
         let opened = source.open(doc, path, None, cx);
+        let marks = source.highlights(doc, cx);
         let open = cx.spawn(async move |this, cx| {
             let result = opened.await;
             this.update(cx, |this, cx| {
@@ -164,13 +215,27 @@ impl PdfView {
                 cx.notify();
             })
             .ok();
+            let marks = marks.await;
+            this.update(cx, |this, cx| {
+                match marks {
+                    // Đoạn vừa tô trong lúc chờ thì giữ lại.
+                    Ok(marks) => {
+                        for mark in std::mem::replace(&mut this.highlights, marks) {
+                            this.put_highlight(mark);
+                        }
+                    }
+                    Err(error) => eprintln!("zbook: không đọc được highlight: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
         });
         Self {
             tab,
             doc,
             models,
             source,
-            cache,
+            cache: shared.cache.clone(),
             focus: cx.focus_handle(),
             load: Load::Loading,
             sizes: Vec::new(),
@@ -192,6 +257,15 @@ impl PdfView {
             text_tasks: HashMap::new(),
             selection: None,
             selecting: false,
+            pointer: Point::default(),
+            dragged_at: None,
+            bar: false,
+            highlights: Vec::new(),
+            editing: None,
+            removed: Vec::new(),
+            color: shared.color.clone(),
+            notice: None,
+            scale: 1.0,
             _open: open,
         }
     }
@@ -271,6 +345,7 @@ impl PdfView {
         }
         self.settle_jump();
         self.down = dy > 0.0;
+        self.close_bars();
         let at = self.pages.offset(self.center) + dy;
         self.center = self
             .pages
@@ -375,14 +450,16 @@ impl PdfView {
         cx: &mut Context<Self>,
     ) -> Frame {
         let before = self.page();
+        self.scale = f64::from(window.scale_factor());
         self.lay_out(bounds, cx);
         self.advance_glide(window, cx);
+        self.follow_pointer(window, cx);
         if self.page() != before {
             // Thanh dưới đã dựng xong với số trang cũ.
             Self::again(window, cx);
         }
         let paper = self.models.prefs.read(cx).paper(theme(cx).dark);
-        let scale = f64::from(window.scale_factor());
+        let scale = self.scale;
         let height = self.height();
         let top = self.pages.offset(self.center) - height / 2.0;
         let visible = self.pages.visible(top, top + height);
@@ -396,7 +473,7 @@ impl PdfView {
         };
         let mut frame = Frame {
             pages: Vec::new(),
-            marks: Vec::new(),
+            selecting: self.selecting,
         };
         let mut painted = HashSet::new();
         let mut budget = NEW_STRIPS_PER_FRAME;
@@ -414,14 +491,14 @@ impl PdfView {
                 &mut wanted,
                 cx,
             );
-            let whole = at.bounds(at.top, at.height, scale);
+            let whole = at.band(at.top, f64::from(at.height), scale);
             let strips = self.strips(key, &at, scale, &mut budget, &mut painted);
+            self.load_text(page, cx);
             frame.pages.push(PageFrame {
                 bounds: whole,
+                marks: self.marks(page, whole, paper, theme(cx)),
                 strips,
             });
-            self.load_text(page, cx);
-            frame.marks.extend(self.marks(page, whole));
         }
         // Một màn hình kế tiếp theo hướng cuộn.
         let next = if self.down {
@@ -557,7 +634,9 @@ impl PdfView {
         );
     }
 
-    /// Dải ảnh của một trang: bản thay thế nằm dưới, bản đúng nét đè lên.
+    /// Dải ảnh của một trang. Chỗ chưa có bản đúng nét thì lấy bản khác phóng tạm.
+    ///
+    /// Ảnh trong suốt ở phần giấy nên hai bản không được chồng lên nhau: chữ sẽ đậm gấp đôi.
     fn strips(
         &self,
         key: Key,
@@ -565,45 +644,67 @@ impl PdfView {
         scale: f64,
         budget: &mut usize,
         painted: &mut HashSet<gpui::ImageId>,
-    ) -> Vec<(Bounds<Pixels>, Arc<RenderImage>)> {
+    ) -> Vec<Piece> {
         let mut cache = self.cache.borrow_mut();
         let view_top = f64::from(f32::from(self.view.origin.y)) * scale;
         let view_end = view_top + self.height() * scale;
-        let mut place = |from: Key, cache: &mut PageCache| {
-            let ratio = f64::from(at.width) / f64::from(from.width);
-            let mut missing = false;
-            let mut out = Vec::new();
-            for strip in cache.strips(from) {
-                let tall = f64::from(i32::from(strip.image.size(0).height)) * ratio;
-                let top = at.top + f64::from(strip.index * STRIP) * ratio;
-                if top + tall <= view_top || top >= view_end {
-                    continue;
+        let seen = |top: f64, tall: f64| top + tall > view_top && top < view_end;
+        let mut admit = |image: &RenderImage| {
+            if !self.painted.contains(&image.id) {
+                if *budget == 0 {
+                    return false;
                 }
-                let id = strip.image.id;
-                if !self.painted.contains(&id) {
-                    if *budget == 0 {
-                        missing = true;
-                        continue;
-                    }
-                    *budget -= 1;
-                }
-                painted.insert(id);
-                out.push((
-                    Bounds::new(
-                        point(device(at.left, scale), device(top, scale)),
-                        size(device(f64::from(at.width), scale), device(tall, scale)),
-                    ),
-                    strip.image,
-                ));
+                *budget -= 1;
             }
-            (out, missing || !covers(cache, from, at, view_top, view_end))
+            painted.insert(image.id);
+            true
         };
-        let (sharp, incomplete) = place(key, &mut cache);
         let mut out = Vec::new();
-        if incomplete && let Some(other) = cache.stand_in(key) {
-            out = place(other, &mut cache).0;
+        let mut done = HashSet::new();
+        for strip in cache.strips(key) {
+            let tall = strip_height(&strip.image);
+            let top = at.top + f64::from(strip.index * STRIP);
+            if seen(top, tall) && admit(&strip.image) {
+                let bounds = at.band(top, tall, scale);
+                done.insert(strip.index);
+                out.push(Piece {
+                    clip: bounds,
+                    bounds,
+                    image: strip.image,
+                });
+            }
         }
-        out.extend(sharp);
+        let gaps: Vec<_> = (0..at.height.div_ceil(STRIP))
+            .filter(|i| !done.contains(i))
+            .map(|i| {
+                let y = i * STRIP;
+                let tall = STRIP.min(at.height - y);
+                (at.top + f64::from(y), f64::from(tall))
+            })
+            .filter(|(top, tall)| seen(*top, *tall))
+            .collect();
+        let Some(other) = cache.stand_in(key).filter(|_| !gaps.is_empty()) else {
+            return out;
+        };
+        let ratio = f64::from(at.width) / f64::from(other.width);
+        for strip in cache.strips(other) {
+            let tall = strip_height(&strip.image) * ratio;
+            let top = at.top + f64::from(strip.index * STRIP) * ratio;
+            let touched: Vec<_> = gaps
+                .iter()
+                .filter(|(y, h)| *y < top + tall && *y + *h > top)
+                .collect();
+            if touched.is_empty() || !seen(top, tall) || !admit(&strip.image) {
+                continue;
+            }
+            for (y, h) in touched {
+                out.push(Piece {
+                    clip: at.band(*y, *h, scale),
+                    bounds: at.band(top, tall, scale),
+                    image: strip.image.clone(),
+                });
+            }
+        }
         out
     }
 
@@ -613,7 +714,14 @@ impl PdfView {
         }
         let text = self.source.text(self.doc, page, cx);
         let task = cx.spawn(async move |this, cx| {
-            let text = text.await.ok().flatten();
+            let text = match text.await {
+                Ok(Some(text)) => PageChars::Ready(text),
+                Ok(None) => PageChars::Waiting,
+                Err(error) => {
+                    eprintln!("zbook: không đọc được chữ của trang: {error:#}");
+                    PageChars::Failed
+                }
+            };
             this.update(cx, |this, cx| {
                 this.text_tasks.remove(&page);
                 this.texts.insert(page, text);
@@ -624,52 +732,9 @@ impl PdfView {
         self.text_tasks.insert(page, task);
     }
 
-    fn marks(&self, page: PageIx, whole: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
-        let (Some(selection), Some(Some(text))) = (self.selection, self.texts.get(&page)) else {
-            return Vec::new();
-        };
-        let Some(range) = selection.on_page(page, text.chars.len() as u32) else {
-            return Vec::new();
-        };
-        line_rects(text, range)
-            .into_iter()
-            .map(|r| on_page(r, whole))
-            .collect()
-    }
-
-    /// Ký tự gần con trỏ nhất.
-    fn position_at(
-        &mut self,
-        at: Point<Pixels>,
-        scale: f64,
-    ) -> Option<zbook_core::anchor::TextPos> {
-        let scroll = self.pages.offset(self.center) - self.height() / 2.0;
-        let y = scroll + f64::from(f32::from(at.y - self.view.origin.y));
-        let page = self.pages.anchor(y).page;
-        let whole = {
-            let b = self.page_box(page, scale)?;
-            b.bounds(b.top, b.height, scale)
-        };
-        let unit = |v: Pixels, from: Pixels, len: Pixels| {
-            (f32::from(v - from) / f32::from(len).max(1.0)).clamp(0.0, 1.0)
-        };
-        let text = self.texts.get(&page)?.as_ref()?;
-        let ch = hit(
-            text,
-            [
-                unit(at.x, whole.origin.x, whole.size.width),
-                unit(at.y, whole.origin.y, whole.size.height),
-            ],
-            f32::from(whole.size.width) / f32::from(whole.size.height).max(1.0),
-        )?;
-        Some(zbook_core::anchor::TextPos { page, ch })
-    }
-
-    pub fn selected_text(&self) -> Option<String> {
-        let text = selected_text(self.selection?, |page| {
-            self.texts.get(&page).and_then(Option::as_ref)
-        });
-        (!text.is_empty()).then_some(text)
+    fn page_bounds(&mut self, page: PageIx) -> Option<Bounds<Pixels>> {
+        let at = self.page_box(page, self.scale)?;
+        Some(at.band(at.top, f64::from(at.height), self.scale))
     }
 
     fn message(&self, error: &OpenError, cx: &App) -> impl IntoElement + use<> {
@@ -712,34 +777,21 @@ struct PageBox {
 }
 
 impl PageBox {
-    fn bounds(&self, top: f64, height: u32, scale: f64) -> Bounds<Pixels> {
+    /// Một dải ngang của trang.
+    fn band(&self, top: f64, height: f64, scale: f64) -> Bounds<Pixels> {
         Bounds::new(
             point(device(self.left, scale), device(top, scale)),
-            Size {
-                width: device(f64::from(self.width), scale),
-                height: device(f64::from(height), scale),
-            },
+            size(device(f64::from(self.width), scale), device(height, scale)),
         )
     }
 }
 
+fn strip_height(image: &RenderImage) -> f64 {
+    f64::from(i32::from(image.size(0).height))
+}
+
 fn device(v: f64, scale: f64) -> Pixels {
     px((v / scale) as f32)
-}
-
-/// Cache có đủ dải cho phần trang đang nhìn thấy.
-fn covers(cache: &PageCache, key: Key, at: &PageBox, from: f64, to: f64) -> bool {
-    let strip = f64::from(STRIP);
-    let count = at.height.div_ceil(STRIP);
-    let first = ((from - at.top) / strip).floor().max(0.0) as u32;
-    let last = (((to - at.top) / strip).ceil().max(0.0) as u32).min(count);
-    (first..last).all(|i| cache.has(key, i))
-}
-
-fn on_page(r: [f32; 4], whole: Bounds<Pixels>) -> Bounds<Pixels> {
-    let x = |v: f32| whole.origin.x + whole.size.width * v;
-    let y = |v: f32| whole.origin.y + whole.size.height * v;
-    Bounds::from_corners(point(x(r[0]), y(r[1])), point(x(r[2]), y(r[3])))
 }
 
 fn paper_bg(paper: PaperTheme) -> Hsla {
@@ -752,27 +804,43 @@ fn paper_bg(paper: PaperTheme) -> Hsla {
 
 impl Render for PdfView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let overlay = self.bars(cx);
         let t = theme(cx);
-        let (sunken, edge, read, selection) =
-            (t.bg_sunken, t.border_subtle, t.read, t.accent.opacity(0.25));
+        let (sunken, edge, read) = (t.bg_sunken, t.border_subtle, t.read);
         let bg = paper_bg(self.models.prefs.read(cx).paper(t.dark));
         let ranges = self.item(cx).map(|p| p.read.clone()).unwrap_or_default();
         let total = self.page_count().max(1) as f32;
         let view = cx.entity();
+        let follow = view.clone();
         let paint = move |_: Bounds<Pixels>, frame: Frame, window: &mut Window, _: &mut App| {
             for page in frame.pages {
                 window.paint_quad(fill(page.bounds.dilate(px(1.0)), edge));
                 window.paint_quad(fill(page.bounds, bg));
-                for (bounds, image) in page.strips {
-                    let square = Corners::default();
-                    if let Err(error) = window.paint_image(bounds, bounds, square, image, 0, false)
+                for (mark, color) in page.marks {
+                    window.paint_quad(fill(mark, color).corner_radii(px(metrics::MARK_PAD)));
+                }
+                for piece in page.strips {
+                    let (clip, square) = (piece.clip, Corners::default());
+                    if let Err(error) =
+                        window.paint_image(clip, piece.bounds, square, piece.image, 0, false)
                     {
                         eprintln!("zbook: không đưa được ảnh trang lên màn hình: {error}");
                     }
                 }
             }
-            for mark in frame.marks {
-                window.paint_quad(fill(mark, selection));
+            if frame.selecting {
+                let view = follow.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        view.update(cx, |v, cx| v.drag_to(event, cx));
+                    }
+                });
+                let view = follow.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        view.update(cx, |v, cx| v.release(event.position, cx));
+                    }
+                });
             }
         };
         div()
@@ -805,44 +873,12 @@ impl Render for PdfView {
                 v.glide = 0.0;
                 v.scroll_by(v.pages.total, cx);
             }))
-            .on_action(cx.listener(|v, _: &PdfCopy, _, cx| {
-                if let Some(text) = v.selected_text() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                }
-            }))
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|v, event: &gpui::MouseDownEvent, window, cx| {
-                    let at = v.position_at(event.position, f64::from(window.scale_factor()));
-                    v.selection = match (v.selection, at) {
-                        (Some(old), Some(head)) if event.modifiers.shift => {
-                            Some(Selection { head, ..old })
-                        }
-                        (_, at) => at.map(Selection::at),
-                    };
-                    v.selecting = at.is_some();
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(cx.listener(|v, event: &gpui::MouseMoveEvent, window, cx| {
-                if !v.selecting {
-                    return;
-                }
-                if event.pressed_button != Some(MouseButton::Left) {
-                    v.selecting = false;
-                    return;
-                }
-                let head = v.position_at(event.position, f64::from(window.scale_factor()));
-                if let (Some(selection), Some(head)) = (&mut v.selection, head) {
-                    selection.head = head;
-                    cx.notify();
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|v, _: &gpui::MouseUpEvent, _, _| v.selecting = false),
-            )
+            .on_action(cx.listener(|v, _: &PdfCopy, _, cx| v.copy(cx)))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::cancel))
+            .on_scroll(cx.listener(Self::on_scroll))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .cursor_text()
             .map(|d| match &self.load {
                 Load::Loading => d,
                 Load::Failed(error) => d.child(self.message(error, cx)),
@@ -872,7 +908,8 @@ impl Render for PdfView {
                                     .h(relative((r.end - r.start) as f32 / total))
                                     .bg(read)
                             })),
-                    ),
+                    )
+                    .children(overlay),
             })
     }
 }

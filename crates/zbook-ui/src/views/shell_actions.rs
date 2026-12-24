@@ -83,6 +83,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         MarkFinished => mark_finished,
         LocatePdf => locate_pdf,
         ShowSkipped => show_skipped,
+        ShowError => show_error,
         RowOpenBeside => row_beside,
         RowRename => row_rename,
         RowRemove => row_remove,
@@ -878,6 +879,10 @@ impl Shell {
         let task = self.models.service.remove_pdf(project, id, cx);
         self.run(task, window, cx, |_, (), _, _| {});
         self.say(Toast::new(text).action(s::UNDO, UndoLast), cx);
+    }
+
+    fn show_error(&mut self, action: &ShowError, _: &mut Window, cx: &mut Context<Self>) {
+        self.say(Toast::error(s::failed(&action.0)), cx);
     }
 
     fn undo_last(&mut self, _: &UndoLast, window: &mut Window, cx: &mut Context<Self>) {

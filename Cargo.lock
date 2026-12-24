@@ -9118,8 +9118,10 @@ dependencies = [
  "gpui",
  "gpui-kit",
  "image",
+ "tempfile",
  "zbook-core",
  "zbook-pdf",
+ "zbook-store",
  "zbook-ui",
 ]
 
