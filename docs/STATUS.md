@@ -8,7 +8,8 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 | Mốc | Trạng thái | PR | Ghi chú |
 |---|---|---|---|
-| M0 | Chưa làm | | |
+| M0 | Đang làm | [5](https://github.com/Keishi4Work/ZBook/pull/5) | App thử gõ `spikes/`. Phần còn lại ở PR khác |
+| M8 | Làm trước phần gói Linux | [5](https://github.com/Keishi4Work/ZBook/pull/5) | Job "Gói cài Linux". Thử lại khi có app `zbook` thật; giấy phép bên thứ ba và Windows chưa làm |
 | M5, phần đường lưu note | Xong phần không giao diện; `NoteView` chưa làm | nhánh `claude/project-thread-m57ygd` | `crates/zbook-store/src/notes/`. Chưa nối DB |
 
 ## Tiêu chí
@@ -25,6 +26,12 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 
 | Ngày | Chỗ tài liệu chưa nói | Đã chọn | Lý do |
 |---|---|---|---|
+| 24/12/2026 | Tên app_id | `io.github.keishi4work.Zbook`, app thử gõ `…ZbookSpikes` | Trùng tên file `.desktop`, GNOME mới hiện icon |
+| 24/12/2026 | Chỗ đặt PDFium, llama.cpp khi cài | `<thư mục chứa binary>/../lib/zbook` | Giống nhau trong `.rpm` và AppImage |
+| 24/12/2026 | Icon app | Bản tạm: hai trang cạnh nhau, một dòng tô vàng | Chưa có thiết kế, Keishi chưa duyệt |
+| 24/12/2026 | Chỗ lưu kết quả thử gõ | Thư mục Tải về, không phải `spikes/out/` | AppImage không chạy trong repo |
+| 24/12/2026 | Màu và cỡ chữ của `spikes/` | Ghi thẳng trong mã | App thử, bỏ sau M0 |
+| 24/12/2026 | Khi nào chạy job "Gói cài Linux" | Bấm tay, hoặc PR sửa phần đóng gói | Mỗi lần 11 phút. Phép thử gõ cho mỗi lần sửa editor (M0) vẫn phải có trong CI chính |
 | 24/12/2026 | Nháp ghi sau 1,5 giây thì trùng lúc với lần lưu file | Nháp ghi sau 1,6 giây nếu file chưa nhận chữ | Lưu bình thường thì không phải ghi nháp thừa, vẫn dưới 2 giây |
 | 24/12/2026 | Đóng tab khi file đang bị khóa | Giữ buffer không editor để thử lại tiếp, không cần mở lại note | Khóa nhả ra là chữ vào file, nháp tự hết |
 | 24/12/2026 | Hệ file không có `RENAME_EXCHANGE` | Dời file cũ sang tên phụ, rồi đổi tên bản mới vào mà không đè, thay cho "hash lại rồi rename" | Không có khe nào để đè mất bản app khác vừa ghi; đổi lại có một khoảnh khắc không có file, file kèm lo phục hồi |
