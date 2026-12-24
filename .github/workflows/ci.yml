@@ -1,0 +1,69 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  PDFIUM: https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230
+
+jobs:
+  # Linux là môi trường chính: đủ mọi kiểm tra.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Thư viện hệ thống
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev \
+            tesseract-ocr tesseract-ocr-vie
+      - name: PDFium
+        run: |
+          mkdir -p "$RUNNER_TEMP/pdfium" && cd "$RUNNER_TEMP/pdfium"
+          curl -sSfL -o pdfium.tgz "$PDFIUM/pdfium-linux-x64.tgz"
+          echo "c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8  pdfium.tgz" | sha256sum -c
+          tar xzf pdfium.tgz
+          echo "ZBOOK_PDFIUM=$PWD/lib/libpdfium.so" >> "$GITHUB_ENV"
+          echo "ZBOOK_REQUIRE_RUNTIME=1" >> "$GITHUB_ENV"
+      - run: cargo fmt -p zbook-core -p zbook-store -p zbook-pdf -p zbook-ingest -p zbook-ui -p zbook -p xtask --check
+      - name: Lõi không dính gpui
+        run: |
+          for c in zbook-core zbook-store zbook-pdf zbook-ingest; do
+            if cargo tree -p "$c" -e normal,build --prefix none | grep -q '^gpui'; then
+              echo "::error::$c kéo theo gpui"; exit 1
+            fi
+          done
+      - run: cargo run -q -p xtask -- gen-theme --check
+      - run: cargo clippy -p zbook-core -p zbook-store -p zbook-pdf -p zbook-ingest -p zbook-ui -p zbook -p xtask --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: PDFium
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pdfium" && cd "$RUNNER_TEMP/pdfium"
+          curl -sSfL -o pdfium.tgz "$PDFIUM/pdfium-win-x64.tgz"
+          echo "87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa  pdfium.tgz" | sha256sum -c
+          tar xzf pdfium.tgz
+          echo "ZBOOK_PDFIUM=$(cygpath -w "$PWD/bin/pdfium.dll")" >> "$GITHUB_ENV"
+      # Tesseract bản Windows chưa có gói giải nén sẵn, nên test OCR tự bỏ qua ở đây (09 mục M0).
+      - run: cargo test --workspace
+      - run: cargo build -p zbook

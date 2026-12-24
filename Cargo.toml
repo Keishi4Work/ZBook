@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "vendor/*", "spikes", "xtask"]
+members = ["crates/*", "vendor/gpui-bidi", "vendor/zorite-editor", "vendor/zorite-markdown", "xtask"]
+# spikes là app thử, có workspace riêng
+exclude = ["spikes", "vendor/gpui_platform_linux"]
 default-members = ["crates/zbook-core"]
 
 [workspace.package]
@@ -23,6 +25,7 @@ zorite-markdown = { path = "vendor/zorite-markdown", default-features = false }
 # Giao diện: khóa đúng bản, không thêm crate nào kéo `gpui-pre` (CLAUDE.md)
 gpui = "=0.3.0"
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
 
 # Lõi
 anyhow = "1"
@@ -58,3 +61,7 @@ strip = "debuginfo"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+
+# Bản vá: giữ chữ đang ghép khi chuyển cửa sổ trên GNOME Wayland (vendor/README.md)
+[patch.crates-io]
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }

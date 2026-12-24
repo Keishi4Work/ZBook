@@ -45,7 +45,7 @@ fn open_main(cx: &mut App) {
         }),
         window_min_size: Some(window_min()),
         window_decorations: Some(WindowDecorations::Client),
-        app_id: Some("zbook".into()),
+        app_id: Some("io.github.keishi4work.Zbook".into()),
         ..WindowOptions::default()
     };
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {

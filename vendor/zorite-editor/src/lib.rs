@@ -5740,13 +5740,30 @@ impl EntityInputHandler for EditorState {
         // diff can't reconstruct when the selection starts with the typed char.
         self.last_replaced =
             (range.start < range.end).then(|| self.content[range.clone()].to_string());
-        self.record_edit(&range, new_text);
+        // Zbook: a composition already pushed its undo step when it started (see
+        // `replace_and_mark_text_in_range`). Recording again here would snapshot
+        // the composed text and leave undo stuck on it.
+        if self.marked_range.is_some() {
+            self.content_gen += 1;
+            self.last_edit = EditKind::Other;
+            self.last_edit_keystroke = false;
+        } else {
+            self.record_edit(&range, new_text);
+        }
         self.content =
             self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
         let caret = range.start + new_text.len();
         self.selected_range = caret..caret;
         self.selection_reversed = false;
-        self.marked_range = None;
+        if self.marked_range.take().is_some()
+            && self
+                .undo_stack
+                .last()
+                .is_some_and(|step| step.content == self.content)
+        {
+            // The composition was cancelled: nothing to undo.
+            self.undo_stack.pop();
+        }
         self.goal_x = None;
         // Keep unaffected diagnostics valid across the edit (shift those after
         // it, drop those it overlapped); the host recomputes the edited region.
@@ -5771,7 +5788,13 @@ impl EntityInputHandler for EditorState {
             .map(|r| self.range_from_utf16(r))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
-        self.content_gen += 1;
+        // Zbook: one undo step per composition, taken before its first character.
+        if self.marked_range.is_none() && !new_text.is_empty() {
+            self.record_edit(&range, new_text);
+            self.last_edit = EditKind::Other;
+        } else {
+            self.content_gen += 1;
+        }
         self.content =
             self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
         self.marked_range =
@@ -7903,6 +7926,33 @@ mod tests {
             let _ = window.draw(cx);
         })
         .unwrap();
+    }
+
+    /// Zbook: a composed word is one undo step, taken before its first letter;
+    /// a cancelled composition leaves no step behind.
+    #[gpui::test]
+    fn zbook_undo_composition(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|window, cx| EditorState::new(window, cx));
+        window
+            .update(cx, |e, win, cx| {
+                for word in [["t", "tiế", "tiếng"], ["v", "việ", "việt"]] {
+                    for part in word {
+                        e.replace_and_mark_text_in_range(None, part, None, win, cx);
+                    }
+                    e.replace_text_in_range(None, &format!("{} ", word[2]), win, cx);
+                }
+                e.replace_and_mark_text_in_range(None, "x", None, win, cx);
+                let marked = e.marked_text_range(win, cx);
+                e.replace_text_in_range(marked, "", win, cx);
+                assert_eq!(e.content, "tiếng việt ");
+                e.undo(&super::Undo, win, cx);
+                assert_eq!(e.content, "tiếng ");
+                e.undo(&super::Undo, win, cx);
+                assert_eq!(e.content, "");
+                e.redo(&super::Redo, win, cx);
+                assert_eq!(e.content, "tiếng ");
+            })
+            .unwrap();
     }
 
     /// Zbook: replays what Unikey sends (Backspace x n, then Unicode text) and

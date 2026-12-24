@@ -27,5 +27,14 @@ zorite-markdown = { path = "../zorite-markdown", default-features = false }
 # every caret/click lookup in this crate goes through `VisualMap` on RTL rows.
 gpui-bidi = { path = "../gpui-bidi" }
 
+# The standalone demo needs a platform backend to open a real window (the `gpui`
+# crate alone has no app entry point in this setup — it's split into
+# `gpui_platform`, same as the host app).
 [dev-dependencies]
+# `#[gpui::test]` + a headless window, for the IME input-handler tests.
 gpui = { version = "=0.3.0", features = ["test-support"] }
+
+# The demo wires the editor to the real OS spell checker (M6). Dev-only, so the
+# editor crate itself stays host-agnostic and free of any OS-FFI dependency.
+
+# A runnable, standalone demo window: `cargo run -p zorite-editor --example demo`.
