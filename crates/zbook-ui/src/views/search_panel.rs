@@ -252,7 +252,8 @@ impl SearchPanel {
                 rows.push(Row::AllTerms);
             }
             all_terms = group.all_terms;
-            if self.scope == SearchScope::All && project.replace(group.project) != Some(group.project)
+            if self.scope == SearchScope::All
+                && project.replace(group.project) != Some(group.project)
             {
                 rows.push(Row::Project(g));
             }
@@ -771,10 +772,7 @@ impl SearchPanel {
                                 )
                             })
                             .children(hit.heading.clone().map(|heading| {
-                                div()
-                                    .truncate()
-                                    .text_color(t.text_tertiary)
-                                    .child(heading)
+                                div().truncate().text_color(t.text_tertiary).child(heading)
                             }))
                             .child(div().line_clamp(2).child(words)),
                     ),

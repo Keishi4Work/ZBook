@@ -1,5 +1,6 @@
 //! Nội dung giữ chỗ của M1. `PdfView` (M2) và `NoteView` (M3) thay vào qua [`ContentProvider`].
 
+use super::progress::ProgressView;
 use crate::model::Models;
 use crate::model::search::SearchEvent;
 use crate::service::{DocStatus, PdfItem};
@@ -31,6 +32,9 @@ pub struct Placeholders;
 
 impl ContentProvider for Placeholders {
     fn open(&self, tab: Tab, models: &Models, _: &mut Window, cx: &mut App) -> TabContent {
+        if tab.kind == TabKind::Progress {
+            return progress_tab(tab, models, cx);
+        }
         let body = cx.new(|cx| Placeholder::new(tab, models.clone(), cx));
         let status = cx.new(|cx| {
             cx.observe(&body, |_, _, cx| cx.notify()).detach();
@@ -41,6 +45,30 @@ impl ContentProvider for Placeholders {
             status: status.into(),
             body: body.into(),
         }
+    }
+}
+
+/// Tab Tiến độ, dùng chung cho mọi [`ContentProvider`].
+pub fn progress_tab(tab: Tab, models: &Models, cx: &mut App) -> TabContent {
+    let body = cx.new(|cx| ProgressView::new(tab.id, models.clone(), cx));
+    TabContent {
+        focus: body.read(cx).focus.clone(),
+        status: cx.new(|_| ProgressStatus).into(),
+        body: body.into(),
+    }
+}
+
+struct ProgressStatus;
+
+impl Render for ProgressStatus {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .h_row()
+            .px(px(space::S12))
+            .text(text::SMALL)
+            .text_color(theme(cx).text_tertiary)
+            .child(s::PROGRESS_FOOT)
     }
 }
 
@@ -227,25 +255,6 @@ impl Placeholder {
                 ),
         )
     }
-
-    fn progress(&self, cx: &App) -> impl IntoElement + use<> {
-        let t = theme(cx);
-        let library = self.models.library.read(cx);
-        let (read, total) = library.totals();
-        div().size_full().flex().justify_center().child(
-            div()
-                .w_full()
-                .max_w(px(metrics::HOME_W))
-                .px(px(metrics::NOTE_PAD_X))
-                .py(px(metrics::NOTE_PAD_Y))
-                .child(div().text(text::NOTE_H2).child(s::PROGRESS_TAB))
-                .child(div().tabular().text_color(t.text_secondary).child(format!(
-                    "{}. {}",
-                    s::read_of(read, total),
-                    s::PROGRESS_LATER
-                ))),
-        )
-    }
 }
 
 /// Cỡ chữ ghi chú, giãn dòng theo tỷ lệ của token.
@@ -274,7 +283,8 @@ impl Render for Placeholder {
             .map(|d| match self.tab.kind {
                 TabKind::Pdf(_) => d.child(self.paper(cx)),
                 TabKind::Note(_) => d.child(self.note(cx)),
-                TabKind::Progress => d.child(self.progress(cx)),
+                // `open` đã trao tab này cho `ProgressView`
+                TabKind::Progress => d,
             })
     }
 }

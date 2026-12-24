@@ -8,6 +8,7 @@ pub mod home;
 pub mod panes;
 pub mod placeholder;
 pub mod popup;
+pub mod progress;
 pub mod project_menu;
 pub mod quick_open;
 pub mod search_panel;

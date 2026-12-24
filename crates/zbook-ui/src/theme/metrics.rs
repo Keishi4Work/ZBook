@@ -22,6 +22,18 @@ pub const TRAFFIC_LIGHTS: f32 = 72.0;
 pub const SIDE_SEARCH_H: f32 = 44.0;
 pub const SIDE_PROGRESS_H: f32 = 40.0;
 pub const GROUP_H: f32 = 28.0;
+pub const PROGRESS_W: f32 = 1080.0;
+/// Từ bề rộng này tab Tiến độ có hai cột.
+pub const PROGRESS_WIDE: f32 = 900.0;
+pub const PROGRESS_SIDE_W: f32 = 304.0;
+pub const PROGRESS_GAP: f32 = 48.0;
+pub const PROGRESS_ROW: f32 = 32.0;
+pub const PROGRESS_NAME_X: f32 = 52.0;
+pub const PROGRESS_MAP_W: f32 = 176.0;
+pub const PROGRESS_MAP_NARROW: f32 = 88.0;
+pub const PROGRESS_PAGES_W: f32 = 72.0;
+pub const PROGRESS_COUNT_W: f32 = 62.0;
+pub const PROGRESS_COUNT_NARROW: f32 = 40.0;
 /// Cột số trang của kết quả tìm, chữ bắt đầu ngay sau.
 pub const SEARCH_TEXT_X: f32 = 40.0;
 pub const SEARCH_OVERDRAW: f32 = 200.0;

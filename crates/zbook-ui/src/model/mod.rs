@@ -4,6 +4,7 @@ pub mod drag;
 pub mod layout;
 pub mod library;
 pub mod prefs;
+pub mod progress;
 pub mod search;
 
 pub use drag::Drag;

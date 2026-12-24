@@ -4,6 +4,8 @@ mod drag;
 mod files;
 mod harness;
 mod panes;
+mod progress;
 mod projects;
 mod quick_open;
+mod search;
 mod settings;

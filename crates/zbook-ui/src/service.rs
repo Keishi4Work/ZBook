@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use zbook_core::workspace::{TabKind, Workspace};
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 
+use crate::model::progress::ProgressData;
 use crate::model::search::{GroupKey, SearchHit, SearchRequest, SearchResults};
 use crate::theme::ThemeMode;
 
@@ -332,6 +333,15 @@ pub trait LibraryService: 'static {
         key: String,
         cx: &App,
     ) -> Task<Result<()>>;
+
+    /// Chương và các đoạn đã đánh dấu, cho tab Tiến độ.
+    fn progress(&self, _: ProjectId, _: &App) -> Task<Result<ProgressData>> {
+        Task::ready(Ok(ProgressData::default()))
+    }
+    /// Đánh dấu hoặc gỡ "còn vướng" của một đoạn.
+    fn set_stuck(&self, _passage: i64, _stuck: bool, _: &App) -> Task<Result<()>> {
+        Task::ready(Err(anyhow::anyhow!("chưa nối dữ liệu tiến độ")))
+    }
 
     /// Tìm trong nội dung. Bỏ [`Task`] là hủy truy vấn.
     fn search(&self, _: SearchRequest, _: &App) -> Task<Result<SearchResults>> {

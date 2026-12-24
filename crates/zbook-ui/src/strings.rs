@@ -144,7 +144,17 @@ pub const ZOOM_IN: &str = "Phóng to";
 pub const SAVED: &str = "Đã lưu";
 pub const NOTE_HINT: &str = "Viết gì đó…";
 pub const PROGRESS_TAB: &str = "Tiến độ";
-pub const PROGRESS_LATER: &str = "Bảng tiến độ theo chương có ở bản sau.";
+pub const DOCUMENT: &str = "Tài liệu";
+pub const PAGE_COLUMN: &str = "Trang";
+pub const SAID: &str = "Diễn đạt";
+pub const STUCK: &str = "Vướng";
+pub const STILL_STUCK: &str = "Còn vướng";
+pub const HAVE_SAID: &str = "Đã diễn đạt";
+pub const NOW_CLEAR: &str = "Đã rõ";
+pub const ALL_PAGES_READ: &str = "Đã đọc hết các trang.";
+pub const MARK_FINISHED: &str = "Đánh dấu đã xong";
+pub const PROGRESS_FOOT: &str = "Tự ghi khi bạn đọc, sửa tay được";
+pub const PROGRESS_OCR: &str = "Trang chưa nhận dạng chữ vẫn được tính tiến độ.";
 pub const FILE_MISSING: &str = "Không tìm thấy file";
 
 // Cài đặt
@@ -210,7 +220,10 @@ pub fn more_hits(n: u32) -> String {
 }
 
 pub fn pending_pages(n: u32) -> String {
-    format!("Còn {} trang đang nhận dạng, kết quả có thể thiếu", number(n))
+    format!(
+        "Còn {} trang đang nhận dạng, kết quả có thể thiếu",
+        number(n)
+    )
 }
 
 pub fn failed_pages(n: u32) -> String {
@@ -219,11 +232,19 @@ pub fn failed_pages(n: u32) -> String {
 
 /// Không có gì ở loại đang lọc nhưng loại kia thì có. `pdf`: loại kia là PDF.
 pub fn elsewhere(n: u32, pdf: bool) -> String {
-    format!("Có {} chỗ trong {}", number(n), if pdf { "PDF" } else { "ghi chú" })
+    format!(
+        "Có {} chỗ trong {}",
+        number(n),
+        if pdf { "PDF" } else { "ghi chú" }
+    )
 }
 
 pub fn see_kind(pdf: bool) -> &'static str {
-    if pdf { "Xem trong PDF" } else { "Xem trong ghi chú" }
+    if pdf {
+        "Xem trong PDF"
+    } else {
+        "Xem trong ghi chú"
+    }
 }
 
 pub fn follow_system() -> &'static str {
@@ -251,6 +272,29 @@ pub fn number(n: u32) -> String {
 
 pub fn read_of(read: u32, total: u32) -> String {
     format!("Đã đọc {}/{} trang", number(read), number(total))
+}
+
+pub fn read_part(read: u32, total: u32, percent: u32) -> String {
+    format!(
+        "Đã đọc {} trên {} trang, {percent}%",
+        number(read),
+        number(total)
+    )
+}
+
+pub fn continue_at(title: &str, page: u32) -> String {
+    format!("Đọc tiếp {title}, trang {page}")
+}
+
+pub fn chapters_of(title: &str) -> String {
+    format!("Các chương của {title}")
+}
+
+pub fn passages(n: usize) -> String {
+    match n {
+        0 => "Chưa có đoạn nào".to_owned(),
+        n => format!("{n} đoạn"),
+    }
 }
 
 pub fn pages(n: u32) -> String {

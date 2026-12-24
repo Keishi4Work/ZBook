@@ -1,6 +1,8 @@
 //! Bản giả của [`LibraryService`] trong bộ nhớ, dữ liệu đúng như hình thiết kế. Dùng cho test, ảnh chụp và chạy thử
 //! khung khi `zbook-store` chưa nối vào. Không đọc ghi đĩa.
 
+use crate::model::progress::{Chapter, Passage, ProgressData};
+use crate::model::search::*;
 use crate::service::*;
 use anyhow::{Result, anyhow, bail};
 use gpui::{App, SharedString, Task};
@@ -26,6 +28,9 @@ struct State {
     settings: Settings,
     next_id: i64,
     calls: Vec<String>,
+    recent: Vec<SharedString>,
+    /// Đoạn đã bấm "Đã rõ".
+    cleared: Vec<i64>,
 }
 
 pub struct MemoryLibrary {
@@ -206,6 +211,239 @@ const SAMPLE_PDFS: [Sample; 6] = [
 
 fn known_pages(title: &str) -> Option<u32> {
     SAMPLE_PDFS.iter().find(|p| p.0 == title).map(|p| p.1)
+}
+
+fn sample_progress() -> ProgressData {
+    let mut at = 0;
+    let chapters = [
+        ("1. Không gian xác suất", 47),
+        ("2. Biến ngẫu nhiên", 44),
+        ("3. Phân phối đồng thời", 29),
+        ("4. Kỳ vọng", 39),
+        ("5. Bất đẳng thức", 28),
+        ("6. Luật số lớn", 38),
+        ("7. Định lý giới hạn trung tâm", 45),
+        ("8. Xích Markov", 47),
+        ("9. Quá trình Poisson", 52),
+        ("Phụ lục", 22),
+        ("Lời giải chọn lọc", 29),
+    ]
+    .map(|(title, pages)| {
+        let start = at;
+        at += pages;
+        Chapter {
+            title: title.into(),
+            pages: start..at,
+        }
+    });
+    let passages = [
+        (
+            1,
+            142,
+            "Xét kết quả lần tung đầu tiên, ta có E[N] = 1 + ½ · E[N]",
+        ),
+        (
+            1,
+            71,
+            "Khi n lớn và np không đổi, phân phối nhị thức tiến về phân phối Poisson",
+        ),
+        (
+            4,
+            23,
+            "Tính số lần gieo trung bình bằng cách xét kết quả lần gieo đầu tiên",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (doc, page, text))| Passage {
+        id: i as i64 + 1,
+        doc: DocId(doc),
+        page: PageIx(page - 1),
+        text: text.into(),
+        said: i == 0,
+        stuck: true,
+    })
+    .collect();
+    ProgressData {
+        chapters: vec![(DocId(1), chapters.into())],
+        passages,
+    }
+}
+
+/// Chữ mẫu: file (theo tên), trang đếm từ 1 (0 là ghi chú), mục chứa đoạn, đoạn chữ.
+const SAMPLE_TEXT: [(&str, u32, &str, &str); 19] = [
+    (
+        "Giáo trình Xác suất",
+        142,
+        "",
+        "4.3 Kỳ vọng có điều kiện. Cho hai biến ngẫu nhiên rời rạc X và Y. Khi y thay đổi, giá trị này cũng thay đổi. Vì vậy, kỳ vọng có điều kiện E[X | Y] là một biến ngẫu nhiên.",
+    ),
+    (
+        "Giáo trình Xác suất",
+        145,
+        "",
+        "Tính chất tháp của kỳ vọng có điều kiện khi thêm thông tin.",
+    ),
+    (
+        "Giáo trình Xác suất",
+        147,
+        "",
+        "Phương sai có điều kiện định nghĩa qua kỳ vọng có điều kiện.",
+    ),
+    (
+        "Giáo trình Xác suất",
+        151,
+        "",
+        "Bài tập: tính kỳ vọng có điều kiện của tổng hai con xúc xắc.",
+    ),
+    (
+        "Giáo trình Xác suất",
+        71,
+        "",
+        "Khi n lớn và np không đổi, phân phối nhị thức tiến về phân phối Poisson.",
+    ),
+    (
+        "Bài giảng tuần 5",
+        14,
+        "",
+        "Kỳ vọng có điều kiện là trung bình của X trong nhóm Y = y.",
+    ),
+    (
+        "Bài giảng tuần 5",
+        21,
+        "",
+        "Dự báo tốt nhất theo sai số bình phương là kỳ vọng có điều kiện.",
+    ),
+    (
+        "Bài tập có lời giải",
+        23,
+        "",
+        "Tuần 5. Kỳ vọng có điều kiện",
+    ),
+    (
+        "Bài tập có lời giải",
+        31,
+        "",
+        "Dùng kỳ vọng có điều kiện theo lần gieo đầu tiên.",
+    ),
+    (
+        "Bài tập có lời giải",
+        40,
+        "",
+        "Điều kiện để kỳ vọng tồn tại là tổng hội tụ tuyệt đối.",
+    ),
+    (
+        "Đề thi các năm (scan)",
+        57,
+        "",
+        "Câu 2 (2 điểm). Tính kỳ vọng có điều kiện của X khi biết Y.",
+    ),
+    (
+        "Đề thi các năm (scan)",
+        91,
+        "mờ",
+        "Câu 3. Tinh ky vong co điều kiên cua X khi biết Y",
+    ),
+    (
+        "Probability notes",
+        47,
+        "",
+        "The conditional expectation E[X | Y] is a random variable.",
+    ),
+    (
+        "Thống kê nhập môn",
+        12,
+        "",
+        "Độ lệch chuẩn đo mức phân tán quanh trung bình.",
+    ),
+    (
+        "Kỳ vọng có điều kiện",
+        0,
+        "Kỳ vọng có điều kiện",
+        "Kỳ vọng có điều kiện là một biến ngẫu nhiên, không phải một số.",
+    ),
+    (
+        "Kỳ vọng có điều kiện",
+        0,
+        "Ví dụ",
+        "Xét kết quả lần tung đầu tiên rồi dùng kỳ vọng có điều kiện.",
+    ),
+    (
+        "Các phân phối hay gặp",
+        0,
+        "Poisson",
+        "Phân phối Poisson đếm số lần xảy ra trong một khoảng.",
+    ),
+    (
+        "Câu hỏi chưa rõ",
+        0,
+        "Tuần 5",
+        "Vì sao kỳ vọng có điều kiện lại là biến ngẫu nhiên?",
+    ),
+    (
+        "Giải tích 1",
+        30,
+        "",
+        "Đạo hàm và điều kiện khả vi. Giá trị kỳ vọng được dùng ở chương sau.",
+    ),
+];
+
+/// Số chỗ trả về ngay cho mỗi file; phần còn lại qua `search_more`.
+const SAMPLE_PER_DOC: usize = 3;
+
+impl State {
+    /// Mọi nhóm khớp trong phạm vi, chưa cắt bớt và chưa lọc loại file.
+    fn found(&self, request: &SearchRequest, all_terms: bool) -> Vec<HitGroup> {
+        let mut projects: Vec<&Project> = self.projects.iter().collect();
+        projects.sort_by_key(|p| p.data.summary.id != request.project);
+        if request.scope != SearchScope::All {
+            projects.truncate(1);
+        }
+        let mut out = Vec::new();
+        for project in projects {
+            let data = &project.data;
+            let pdfs = data.pdfs.iter().map(|d| (ItemId::Pdf(d.id), &d.title));
+            let notes = data.notes.iter().map(|n| (ItemId::Note(n.id), &n.title));
+            for (item, title) in pdfs.chain(notes) {
+                if matches!(request.scope, SearchScope::File(one) if one != item) {
+                    continue;
+                }
+                let mut hits = Vec::new();
+                for (file, page, heading, text) in SAMPLE_TEXT {
+                    if file != title.as_ref() || item.is_pdf() != (page > 0) {
+                        continue;
+                    }
+                    let found = request.query.find_in(text);
+                    let phrase = found.iter().any(|h| h.phrase);
+                    let every = request.query.terms.iter().all(|t| {
+                        let one = zbook_core::query::Query::parse(&t.fold);
+                        !one.find_in(text).is_empty()
+                    });
+                    if found.is_empty() || phrase == all_terms || (all_terms && !every) {
+                        continue;
+                    }
+                    let count = if all_terms { 1 } else { found.len() };
+                    hits.extend((0..count).map(|focus| SearchHit {
+                        heading: (page == 0).then(|| heading.into()),
+                        blurry: page > 0 && !heading.is_empty(),
+                        ..search_hit(text, &found, focus, PageIx::from_display(page))
+                    }));
+                }
+                if !hits.is_empty() {
+                    out.push(HitGroup {
+                        project: data.summary.id,
+                        project_name: data.summary.name.clone(),
+                        item,
+                        title: title.clone(),
+                        all_terms,
+                        total: hits.len() as u32,
+                        hits,
+                    });
+                }
+            }
+        }
+        out
+    }
 }
 
 fn keys(n: usize) -> Vec<String> {
@@ -662,6 +900,89 @@ impl LibraryService for MemoryLibrary {
                     }
                 }
             }
+            Ok(())
+        })
+    }
+
+    fn progress(&self, project: ProjectId, _: &App) -> Task<Result<ProgressData>> {
+        if project != ProjectId(1) {
+            return Task::ready(Ok(ProgressData::default()));
+        }
+        let mut data = sample_progress();
+        for passage in &mut data.passages {
+            passage.stuck &= !self.state.borrow().cleared.contains(&passage.id);
+        }
+        Task::ready(Ok(data))
+    }
+
+    fn set_stuck(&self, passage: i64, stuck: bool, _: &App) -> Task<Result<()>> {
+        self.write("set_stuck", |s| {
+            s.cleared.retain(|id| *id != passage);
+            if !stuck {
+                s.cleared.push(passage);
+            }
+            Ok(())
+        })
+    }
+
+    fn search(&self, request: SearchRequest, _: &App) -> Task<Result<SearchResults>> {
+        let state = self.state.borrow();
+        let mut groups = state.found(&request, false);
+        if request.step == SearchStep::Ranked && !request.query.exact {
+            groups.extend(state.found(&request, true));
+        }
+        let filtered_out = (groups.iter())
+            .filter(|g| !request.kind.takes(g.item))
+            .map(|g| g.total)
+            .sum();
+        groups.retain(|g| request.kind.takes(g.item));
+        for group in &mut groups {
+            group.hits.truncate(SAMPLE_PER_DOC);
+        }
+        let current = (state.projects.iter()).find(|p| p.data.summary.id == request.project);
+        let pending_pages = (current.iter().flat_map(|p| &p.data.pdfs))
+            .map(|d| match d.status {
+                DocStatus::Ocr { done, total } => total - done,
+                _ => 0,
+            })
+            .sum();
+        Task::ready(Ok(SearchResults {
+            groups,
+            filtered_out,
+            pending_pages,
+            ..SearchResults::default()
+        }))
+    }
+
+    fn search_more(
+        &self,
+        request: SearchRequest,
+        key: GroupKey,
+        offset: usize,
+        _: &App,
+    ) -> Task<Result<Vec<SearchHit>>> {
+        let groups = self.state.borrow().found(&request, key.1);
+        let group = groups.into_iter().find(|g| g.key() == key);
+        Task::ready(Ok(
+            group.map_or(Vec::new(), |g| g.hits.into_iter().skip(offset).collect())
+        ))
+    }
+
+    fn recent_searches(&self, _: &App) -> Task<Result<Vec<SharedString>>> {
+        Task::ready(Ok(self.state.borrow().recent.clone()))
+    }
+
+    fn remember_search(&self, query: String, _: &App) -> Task<Result<()>> {
+        self.write("remember_search", |s| {
+            s.recent.retain(|q| q.as_ref() != query);
+            s.recent.insert(0, query.into());
+            Ok(())
+        })
+    }
+
+    fn forget_search(&self, query: String, _: &App) -> Task<Result<()>> {
+        self.write("forget_search", |s| {
+            s.recent.retain(|q| q.as_ref() != query);
             Ok(())
         })
     }

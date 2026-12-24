@@ -122,7 +122,11 @@ impl SearchResults {
             };
             let new = found.remove(at);
             for hit in new.hits {
-                if !old.hits.iter().any(|h| (h.page, h.at) == (hit.page, hit.at)) {
+                if !old
+                    .hits
+                    .iter()
+                    .any(|h| (h.page, h.at) == (hit.page, hit.at))
+                {
                     old.hits.push(hit);
                 }
             }
