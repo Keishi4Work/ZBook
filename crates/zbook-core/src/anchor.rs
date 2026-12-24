@@ -76,7 +76,7 @@ pub struct PageText {
 }
 
 /// Kết quả tìm lại đoạn. Ba dạng đầu cho biết đã qua bước nào.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Resolved {
     /// Đúng vị trí cũ.
     Exact { start: TextPos, end: TextPos },
