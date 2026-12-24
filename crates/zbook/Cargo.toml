@@ -12,6 +12,7 @@ gpui.workspace = true
 gpui-kit.workspace = true
 image = { version = "0.25", default-features = false }
 zbook-core.workspace = true
+zbook-ingest.workspace = true
 zbook-pdf.workspace = true
 zbook-store.workspace = true
 zbook-ui.workspace = true

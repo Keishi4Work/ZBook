@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Zbook
+GenericName=PDF Study App
+GenericName[vi]=Học cùng PDF
+Comment=Read PDFs, take notes and check your understanding, offline
+Comment[vi]=Đọc PDF, ghi chú và kiểm tra ý hiểu, chạy hoàn toàn trên máy
+Exec=zbook %u
+Icon=io.github.keishi4work.Zbook
+Terminal=false
+Categories=Education;
+Keywords=pdf;note;study;học;ghi chú;
+MimeType=x-scheme-handler/zbook;
+StartupNotify=true
+StartupWMClass=io.github.keishi4work.Zbook

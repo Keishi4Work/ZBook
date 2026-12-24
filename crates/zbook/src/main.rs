@@ -8,6 +8,7 @@ use gpui::{
     App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions,
 };
 use gpui::{px, size};
+use std::process::ExitCode;
 use std::rc::Rc;
 use zbook_ui::fake::MemoryLibrary;
 use zbook_ui::views::shell::{Options, Shell, window_min};
@@ -16,7 +17,11 @@ use zbook_ui::{actions, assets, strings};
 /// Cỡ cửa sổ lần mở đầu tiên.
 const FIRST_SIZE: (f32, f32) = (1440.0, 900.0);
 
-fn main() {
+fn main() -> ExitCode {
+    // Tiến trình con trích chữ và OCR (07 mục 5.1): rẽ trước khi đụng tới giao diện
+    if std::env::args().nth(1).as_deref() == Some("--worker") {
+        return zbook_ingest::run_worker();
+    }
     gpui_kit::application()
         .with_assets(assets::Assets)
         .run(|cx: &mut App| {
@@ -29,6 +34,7 @@ fn main() {
             open_main(cx);
             cx.activate(true);
         });
+    ExitCode::SUCCESS
 }
 
 fn open_main(cx: &mut App) {

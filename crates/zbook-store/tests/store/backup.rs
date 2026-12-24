@@ -149,8 +149,28 @@ fn no_usable_backup_starts_empty_and_says_so() {
     let UserDb::Lost { kept } = &db.report.user else {
         panic!("{:?}", db.report.user);
     };
-    assert!(kept.exists());
+    assert!(kept.as_ref().unwrap().exists());
     assert!(project::list(&db.user).unwrap().is_empty());
+}
+
+/// Phiên trước sập nên còn `-wal`, rồi file chính bị xóa: WAL cũ không được áp lên bản sao lưu.
+#[test]
+fn a_stale_wal_is_not_replayed_onto_the_backup() {
+    let db = Db::new();
+    db.project("trong sao lưu");
+    backup::create(&db.user, &db.paths.backups, BackupKind::Daily, NOW).unwrap();
+    db.project("chỉ có trong WAL");
+    let paths = db.paths.clone();
+    let wal = paths.user_db.with_file_name("zbook.db-wal");
+    let stale = fs::read(&wal).unwrap();
+    assert!(!stale.is_empty());
+    let dir = db.close();
+    fs::remove_file(&paths.user_db).unwrap();
+    fs::write(&wal, stale).unwrap();
+    let db = Db::at(dir);
+    assert!(matches!(db.report.user, UserDb::Restored { .. }));
+    let names: Vec<_> = project::list(&db.user).unwrap();
+    assert_eq!(names.len(), 1);
 }
 
 /// Khôi phục bị ngắt sau khi dời file hỏng: lần sau vẫn thấy bản sao lưu.
