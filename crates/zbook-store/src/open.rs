@@ -38,6 +38,8 @@ pub enum UserDb {
         taken_at: Option<i64>,
         /// File hỏng được giữ lại ở đây; `None` khi file cũ đã biến mất.
         kept: Option<PathBuf>,
+        /// Bản sao lưu mới hơn mà không đọc được. Phải báo người dùng.
+        unread: Option<PathBuf>,
     },
     /// File cũ hỏng hoặc mất, và không bản sao lưu nào dùng được: đang là kho trống. Phải báo người dùng.
     Lost {
@@ -143,9 +145,10 @@ fn open_user(paths: &Paths, now: i64) -> Result<(Connection, UserDb)> {
     reset_store_uuid(&conn)?;
     let state = match (restored, kept) {
         (Some(b), kept) => UserDb::Restored {
-            taken_at: b.taken_at_ms(),
-            backup: b.path,
+            taken_at: b.file.taken_at_ms(),
+            backup: b.file.path,
             kept,
+            unread: b.unread,
         },
         (None, kept) => UserDb::Lost { kept },
     };

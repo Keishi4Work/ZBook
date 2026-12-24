@@ -10,7 +10,7 @@
 
 use crate::error::{Error, Result};
 use crate::open::{OpenReport, Paths, mark_closed, open_connections};
-use crate::project_file::{self, ProjectFile};
+use crate::project_file::{self, Change};
 use crate::util::{atomic, now_ms};
 use crate::{backup, index, schema};
 use flume::{Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -91,7 +91,7 @@ enum ReadMsg {
 }
 
 enum FileMsg {
-    Projects(Vec<(PathBuf, ProjectFile)>),
+    Projects(Vec<Change>),
     Backup(Sender<Result<PathBuf>>),
     Stop,
 }
@@ -580,8 +580,9 @@ fn file_loop(rx: &Receiver<FileMsg>, paths: &Paths, log: &Log) {
     loop {
         match rx.recv_timeout(BACKUP_CHECK_EVERY) {
             Ok(FileMsg::Projects(files)) => {
-                for (folder, file) in files {
-                    if let Err(e) = guarded(|| project_file::write(&folder, &file)) {
+                for c in files {
+                    let write = || project_file::write(&c.folder, &c.file, &c.removed);
+                    if let Err(e) = guarded(write) {
                         log(&format!("không ghi được project.json: {e}"));
                     }
                 }

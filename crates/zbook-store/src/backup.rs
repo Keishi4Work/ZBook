@@ -203,29 +203,49 @@ fn usable(path: &Path) -> Result<()> {
 /// Chép bản sao lưu lành mới nhất vào `target`. `None` khi không còn bản nào dùng được.
 ///
 /// Nơi gọi phải dời file hỏng cùng `-wal`, `-shm` của nó đi trước.
-pub(crate) fn restore_latest(backups_dir: &Path, target: &Path) -> Result<Option<BackupFile>> {
+pub(crate) fn restore_latest(backups_dir: &Path, target: &Path) -> Result<Option<Restored>> {
+    let mut unread: Option<(PathBuf, Error)> = None;
     for b in list(backups_dir)? {
         let tmp = tmp_beside(target);
-        let copied = fs::copy(&b.path, &tmp)
-            .map_err(Error::io(&b.path))
-            .and_then(|_| usable(&tmp))
+        let copied = copy_bytes(&b.path, &tmp)
+            .and_then(|()| usable(&tmp))
             .and_then(|()| sync(&tmp));
         match copied {
             Ok(()) => {
                 fs::rename(&tmp, target).map_err(Error::io(target))?;
-                return Ok(Some(b));
+                return Ok(Some(Restored {
+                    file: b,
+                    unread: unread.map(|(path, _)| path),
+                }));
             }
-            // Chỉ bỏ qua bản hỏng thật. Lỗi đọc ghi có thể là tạm thời: mở kho trống lúc này rồi lần sau
-            // thấy kho trống "lành" thì không bao giờ khôi phục nữa.
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
                 if !matches!(e, Error::Corrupt(_) | Error::NewerSchema { .. }) {
-                    return Err(e);
+                    unread.get_or_insert((b.path, e));
                 }
             }
         }
     }
-    Ok(None)
+    // Không bản nào dùng được mà có bản chưa đọc nổi: lỗi có thể là tạm thời. Mở kho trống lúc này rồi lần
+    // sau thấy kho trống "lành" thì không bao giờ khôi phục nữa.
+    match unread {
+        Some((_, e)) => Err(e),
+        None => Ok(None),
+    }
+}
+
+pub(crate) struct Restored {
+    pub file: BackupFile,
+    /// Bản mới hơn đã phải bỏ qua vì không đọc được, vẫn còn ở chỗ cũ.
+    pub unread: Option<PathBuf>,
+}
+
+/// Khác `fs::copy` ở chỗ không chép quyền: bản sao lưu chỉ đọc vẫn phải ra một file ghi được.
+fn copy_bytes(from: &Path, to: &Path) -> Result<()> {
+    let mut source = fs::File::open(from).map_err(Error::io(from))?;
+    let mut out = fs::File::create_new(to).map_err(Error::io(to))?;
+    std::io::copy(&mut source, &mut out).map_err(Error::io(from))?;
+    Ok(())
 }
 
 /// Nội dung `userdata.json`: đọc được khi không có app, khóa theo hash của PDF.

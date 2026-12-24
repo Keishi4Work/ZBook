@@ -322,7 +322,7 @@ fn project_json_rebuilds_a_project_elsewhere() {
     db.doc(p, "a", &["x"]);
     let file = project_file::build(&db.user, p).unwrap();
     let folder = project::get(&db.user, p).unwrap().unwrap().folder;
-    project_file::write(&folder, &file).unwrap();
+    project_file::write(&folder, &file, &[]).unwrap();
     assert_eq!(project_file::read(&folder).unwrap(), Some(file.clone()));
 
     // Máy khác: DB trống.
@@ -377,6 +377,48 @@ fn project_json_edge_cases() {
         name: "n".into(),
         docs: vec![],
     };
-    assert!(project_file::write(&dir.path().join("da xoa"), &f).is_err());
+    assert!(project_file::write(&dir.path().join("da xoa"), &f, &[]).is_err());
     assert!(!dir.path().join("da xoa").exists());
+
+    // File lạ: tên trống, đường dẫn mạng và đường dẫn tương đối.
+    let db = Db::new();
+    let docs = [r"\\may-la\chia-se\a.pdf", "//may-la/b.pdf", "../c.pdf"];
+    let f = project_file::ProjectFile {
+        name: "  ".into(),
+        docs: docs
+            .iter()
+            .map(|p| project_file::DocRef {
+                hash: hash(p),
+                title: "x".into(),
+                path: (*p).into(),
+                size: 1,
+            })
+            .collect(),
+        ..f
+    };
+    let folder = Path::new("/noi/thu muc la");
+    let (id, _) = project_file::open_folder(&db.user, folder, Some(&f), |_| true, NOW).unwrap();
+    assert_eq!(
+        project::get(&db.user, id).unwrap().unwrap().name,
+        "thu muc la"
+    );
+    let got = doc::list(&db.user, id).unwrap();
+    assert_eq!(got.len(), 3);
+    assert!(got.iter().all(|d| d.path.is_none()));
+}
+
+/// Không đọc được `project.json` thì không biết sắp đè lên cái gì.
+#[test]
+fn an_unreadable_project_json_is_not_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = project_file::location(dir.path());
+    std::fs::create_dir_all(at.join("con")).unwrap();
+    let f = project_file::ProjectFile {
+        format: 1,
+        id: "x".into(),
+        name: "n".into(),
+        docs: vec![],
+    };
+    assert!(project_file::write(dir.path(), &f, &[]).is_err());
+    assert!(at.join("con").is_dir());
 }
