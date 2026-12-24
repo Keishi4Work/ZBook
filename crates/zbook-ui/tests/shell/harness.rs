@@ -41,6 +41,15 @@ impl Zbook {
     }
 
     pub fn with(library: MemoryLibrary, view: (f32, f32), cx: &mut TestAppContext) -> Self {
+        Self::with_options(library, Options::default(), view, cx)
+    }
+
+    pub fn with_options(
+        library: MemoryLibrary,
+        shell_options: Options,
+        view: (f32, f32),
+        cx: &mut TestAppContext,
+    ) -> Self {
         let service = Rc::new(library);
         let shared = service.clone();
         let opened = cx.update(|cx| {
@@ -54,7 +63,7 @@ impl Zbook {
                 ..WindowOptions::default()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Shell::new(shared, Options::default(), window, cx))
+                cx.new(|cx| Shell::new(shared, shell_options, window, cx))
             })
         });
         cx.run_until_parked();

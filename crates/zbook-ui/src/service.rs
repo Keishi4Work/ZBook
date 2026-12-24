@@ -210,7 +210,7 @@ pub struct AddReport {
     pub skipped: Vec<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaperTheme {
     #[default]
@@ -248,6 +248,8 @@ impl Default for Settings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobStatus {
     pub label: SharedString,
+    /// Lý do và cách sửa, hiện khi rê chuột. `None` thì chỉ lặp lại `label` cho đủ chữ.
+    pub detail: Option<SharedString>,
     /// 0 đến 1, `None` khi không có việc nào.
     pub progress: Option<f32>,
 }

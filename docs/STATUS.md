@@ -2,11 +2,11 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 17:35 UTC):** app chạy với **kho thật**: tạo project từ file hoặc thư mục, băm, trích chữ, OCR nền, ghi chú là file `.md`, mở lại thấy đúng chỗ cũ. Nội dung tab PDF và ghi chú còn là khung giữ chỗ.
+**Đang ở (24/12/2026, 18:40 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, mở lại thấy đúng chỗ cũ. Nội dung tab ghi chú còn là khung giữ chỗ.
 
 **Làm tiếp theo thứ tự này:**
 
-1. Ghép các PR đang mở: 12 (màn hình đọc PDF), 10 (bảng tìm, tab Tiến độ), 14 (lõi AI). Các PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (PR 14: `gate`, `guide`, `verdict`, `verify`).
+1. Ghép các PR đang mở: 10 (bảng tìm, tab Tiến độ), 14 (lõi AI). Các PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (PR 14: `gate`, `guide`, `verdict`, `verify`).
 2. Bản cài thử cho Fedora với app `zbook` thật.
 3. `NoteView` theo `docs/ui/note.md`, dùng `NoteService` đã chạy sẵn trong `Backend` (`crates/zbook/src/library.rs`). Xem mục "Cách dùng đường lưu note".
 4. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
@@ -21,7 +21,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 |---|---|---|
 | M0 | Gần xong | Editor và `gpui_platform_linux` đã vá trong `vendor/`; app thử gõ ở `spikes/`. Còn: phần llama.cpp của `xtask fetch-runtime`, `xtask m0` đo S2 đến S4 |
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
-| M2 | Phần lõi xong | Mở, vẽ, trích chữ, mục lục, luồng vẽ, worker, nối vào app. Còn: `PdfView` (PR 12), chọn chữ, highlight, `gen-corpus`, `bench` |
+| M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight; mới chạy trên X11 của máy build. Còn: mục lục, ô nhập số trang, nhập mật khẩu, chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
 | M3 | Phần lõi xong | OCR, lập lịch, chỉ mục, tìm ba bước, OCR nền chạy trong app. Còn: giao diện tìm (PR 10), trung tâm việc nền |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux". Còn: đóng app `zbook` thật, giấy phép bên thứ ba, Windows |
 | M5 | Đường lưu ghi chú xong | `crates/zbook-store/src/notes/`, đã nối DB. Chưa có `NoteView` |
@@ -72,6 +72,13 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Đường lưu ghi chú: hệ file không có `RENAME_EXCHANGE` | Dời file cũ sang tên phụ, rồi đổi tên bản mới vào mà không đè, thay cho "hash lại rồi rename" |
 | Đường lưu ghi chú: file người dùng đặt chỉ đọc | Không ghi, báo "Chưa lưu được" |
 | Đường lưu ghi chú: hai cửa sổ Zbook chạy cùng lúc | Không xảy ra: `zbook-platform::single` giữ một tiến trình cho mỗi `data_dir` |
+| Zoom PDF | Vừa bề rộng tính theo trang rộng nhất, trong khoảng 40% đến 125%; các nấc từ 25% đến 400% |
+| "Trang đang xem" | Trang chiếm nhiều chỗ nhất trong vùng nhìn |
+| Khổ giấy quá lớn | Trang không vẽ rộng quá 8192 pixel, nên mức zoom cao nhất có thể dưới 400% |
+| Chép đoạn dài có trang chưa nhận dạng chữ | Không chép, báo "đang được nhận dạng chữ", thay vì chép thiếu |
+| Trang làm sập app hai lần | "Không hiện được trang này" và "Thử lại"; bấm rồi thì xóa hẳn dấu đã đếm |
+| File hỏng theo việc nền | Tab báo lý do, không đưa file cho PDFium trong tiến trình của app |
+| Highlight dài hơn 16 trang | Không tô, nói rõ giới hạn (`ANCHOR_MAX_PAGES`) |
 | Tên `app_id` | `io.github.keishi4work.Zbook`, app thử gõ `…ZbookSpikes`: trùng tên file `.desktop` thì GNOME mới hiện icon |
 | Chỗ đặt PDFium, llama.cpp khi cài | `runtime/` cạnh binary, ở `/usr/lib/zbook`; `/usr/bin/zbook` là symlink, giống nhau trong `.rpm` và AppImage |
 | Icon app | Bản tạm: hai trang cạnh nhau, một dòng tô vàng. Keishi chưa duyệt |
@@ -81,6 +88,8 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Khi nào chạy CI | Gắn nhãn `ci` hoặc `ci-windows` vào PR ngay trước khi merge; push không chạy gì. Phép thử gõ cũng chạy ở máy của phiên mỗi khi sửa editor |
 | Hạn giờ OCR một trang | 50 giây CPU của Tesseract, không phải giờ đồng hồ: máy bận hay ngủ không làm hỏng trang |
 | Mở app lần hai | Linux: bản đang chạy nhận file và lên trước; đang đóng dở thì chờ tới 10 giây. Windows: bản thứ hai chỉ thoát, chưa chuyển file (M8) |
+| Thiếu Tesseract | Chân sidebar ghi "Chưa đọc được bản scan", rê chuột thấy lệnh cài (dnf hoặc apt). Cài xong phải mở lại Zbook |
+| Đăng xuất, tắt máy, `kill` | Thoát như bấm nút đóng: ghi chú và bố cục kịp xuống đĩa. Tín hiệu tới sau 5 giây thì giết ngay |
 | Thêm nhiều PDF | Trả kết quả sau tối đa 400 ms (một file thì chờ tới 10 giây), file băm xong sau đó hiện dần. Thứ tự giữ như lúc thả |
 | Thả thư mục | Lấy mọi PDF bên trong, bỏ qua thư mục ẩn; file khác loại trong đó không nhắc tới. PDF có tên không phải UTF-8 thì tính vào số file bỏ qua |
 | Ghi chú trong project | Chỉ file `.md` nằm ngay trong thư mục project. Hai file chỉ khác hoa thường thì chỉ hiện một |
@@ -95,7 +104,6 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 
 | Chỗ | Lỗi | Sửa trước khi |
 |---|---|---|
-| `zbook-pdf/src/render_thread.rs`, `Drop` | `join()` không hạn giờ, PDFium kẹt thì app treo lúc thoát | nối `PdfView` |
 | `zbook-store/src/backup.rs` | "Sao lưu ngay" đẩy mất bản của các ngày trước, vì giữ 7 file chứ không phải 7 ngày | có nút Sao lưu |
 | `zbook-ingest/src/supervisor.rs`, `waiting_on_time()` | Có thể thức 4 lần mỗi giây sau một lần worker chết | M8 |
 

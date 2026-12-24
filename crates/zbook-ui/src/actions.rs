@@ -68,6 +68,18 @@ actions!(
         ListDown,
         ListConfirm,
         ListConfirmBeside,
+        // Trang PDF
+        PdfZoomIn,
+        PdfZoomOut,
+        /// Vừa bề rộng.
+        PdfFit,
+        PdfLineUp,
+        PdfLineDown,
+        PdfScreenUp,
+        PdfScreenDown,
+        PdfStart,
+        PdfEnd,
+        PdfCopy,
     ]
 );
 
@@ -118,12 +130,15 @@ item_actions! {
     SearchContent(String);
     /// Danh sách file không phải PDF vừa bị bỏ qua.
     ShowSkipped(Vec<PathBuf>);
+    /// Báo một việc không làm được.
+    ShowError(String);
 }
 
 pub const SHELL: &str = "Zbook";
 pub const SIDEBAR: &str = "Sidebar";
 /// Mọi lớp nổi có danh sách: mở nhanh, menu.
 pub const LIST: &str = "List";
+pub const PDF: &str = "Pdf";
 
 /// Phím dùng ở cả bảng phím lẫn nhãn trên menu.
 pub mod keys {
@@ -200,6 +215,21 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(keys::MOVE_DOWN, RowMoveDown, side),
         KeyBinding::new("shift-f10", RowMenu, side),
         KeyBinding::new("menu", RowMenu, side),
+    ]);
+    let pdf = Some(PDF);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-=", PdfZoomIn, pdf),
+        KeyBinding::new("ctrl-+", PdfZoomIn, pdf),
+        KeyBinding::new("ctrl--", PdfZoomOut, pdf),
+        KeyBinding::new("ctrl-0", PdfFit, pdf),
+        KeyBinding::new("up", PdfLineUp, pdf),
+        KeyBinding::new("down", PdfLineDown, pdf),
+        KeyBinding::new("pageup", PdfScreenUp, pdf),
+        KeyBinding::new("pagedown", PdfScreenDown, pdf),
+        KeyBinding::new("home", PdfStart, pdf),
+        KeyBinding::new("end", PdfEnd, pdf),
+        KeyBinding::new("ctrl-c", PdfCopy, pdf),
+        KeyBinding::new("ctrl-z", UndoLast, pdf),
     ]);
     for context in [list, list_input] {
         cx.bind_keys([

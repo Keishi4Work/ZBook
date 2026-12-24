@@ -70,6 +70,28 @@ pub const PAPER_LINE_GAP: f32 = 15.0;
 pub const PAPER_GAP: f32 = 12.0;
 pub const READ_MAP_W: f32 = 3.0;
 
+// Trang PDF
+/// Trang hở ra ít hơn mức này thì chưa hiện câu "Không hiện được trang này".
+pub const PAGE_ERROR_H: f32 = 80.0;
+/// Người dùng tự phóng thì không bị chặn ở trần của "vừa bề rộng".
+pub const PDF_ZOOMS: [f32; 13] = [
+    0.25, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0,
+];
+/// Một dòng của con lăn, và một lần bấm mũi tên.
+pub const PDF_LINE: f32 = 36.0;
+/// Phần màn hình giữ lại khi sang màn hình kế.
+pub const PDF_OVERLAP: f32 = 48.0;
+/// Thanh nổi cách đoạn chọn và mép pane.
+pub const BAR_GAP: f32 = 8.0;
+pub const BAR_PAD: f32 = 4.0;
+pub const BAR_LINE_H: f32 = 18.0;
+pub const SWATCH: f32 = 16.0;
+/// Vạch dưới icon cho biết màu sẽ tô.
+pub const HL_STROKE: f32 = 3.0;
+pub const HL_STROKE_INSET: f32 = 6.0;
+/// Nền highlight và vùng chọn nới ra trên dưới chữ, để dòng tô không cụt dấu.
+pub const MARK_PAD: f32 = 2.0;
+
 // Kéo thả
 pub const GHOST_DX: f32 = 10.0;
 pub const GHOST_DY: f32 = 8.0;

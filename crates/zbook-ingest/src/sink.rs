@@ -90,8 +90,10 @@ pub enum Activity {
     WaitingForAi,
     /// Người dùng tạm dừng và còn trang chờ.
     Paused,
-    /// Không làm tiếp được: thiếu Tesseract hoặc PDFium, hết đĩa, worker không chạy.
+    /// Không làm tiếp được: thiếu PDFium, hết đĩa, worker không chạy.
     Blocked(String),
+    /// Chỉ trang quét là không đọc được, vì không chạy được Tesseract hoặc thiếu tiếng Việt.
+    OcrBlocked(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]

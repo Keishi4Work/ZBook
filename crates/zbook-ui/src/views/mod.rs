@@ -7,6 +7,7 @@ pub mod drag_layer;
 pub mod fatal;
 pub mod home;
 pub mod panes;
+pub mod pdf;
 pub mod placeholder;
 pub mod popup;
 pub mod project_menu;

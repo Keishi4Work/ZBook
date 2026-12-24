@@ -110,6 +110,10 @@ mod sys {
                 if libc::getppid() as u32 != app {
                     return Err(io::Error::from_raw_os_error(libc::ESRCH));
                 }
+                // App chặn tín hiệu thoát để tự đóng êm (`quit`); tiến trình con không được thừa hưởng việc đó.
+                let mut none = std::mem::zeroed::<libc::sigset_t>();
+                libc::sigemptyset(&mut none);
+                libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
                 if priority != Priority::Normal {
                     // Không hạ được ưu tiên thì vẫn chạy.
                     libc::setpriority(libc::PRIO_PROCESS, 0, NICE);
