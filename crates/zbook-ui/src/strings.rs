@@ -146,6 +146,10 @@ pub const NOTE_HINT: &str = "Viết gì đó…";
 pub const PROGRESS_TAB: &str = "Tiến độ";
 pub const PROGRESS_LATER: &str = "Bảng tiến độ theo chương có ở bản sau.";
 pub const FILE_MISSING: &str = "Không tìm thấy file";
+pub const PDF_LOCKED: &str = "File này có mật khẩu";
+pub const PDF_WRONG_PASSWORD: &str = "Mật khẩu chưa đúng";
+pub const PDF_BROKEN: &str = "Không mở được file này";
+pub const ZOOM_FIT: &str = "Vừa bề rộng";
 
 // Cài đặt
 pub const LOOK: &str = "Giao diện";
