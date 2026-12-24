@@ -19,7 +19,7 @@ Hiện có: nghiên cứu, spec, kiến trúc, thiết kế giao diện. **Chưa
 
 ## 2. Việc của Keishi trước khi chạy
 
-Gói này đã nằm trên `main`. Phần giao diện AI tới sau bằng PR riêng, chỉ cần từ M6.
+Gói này đã nằm trên `main`. Giao diện AI đã có; bản mới của `03-ai-harness.md` tới sau bằng PR riêng, chỉ cần từ M6.
 
 1. Trên máy Legion, chạy phiên build trong Windows (PowerShell), **không dùng WSL**, vì app và bộ gõ phải là Windows thật.
 2. Cài sẵn: Git, [rustup](https://rustup.rs), Visual Studio Build Tools với mục "Desktop development with C++", 7-Zip, Claude Code. Chừa khoảng 15 GB đĩa trống.
@@ -53,7 +53,7 @@ DỪNG và chờ tôi ở ba chỗ:
 - G3, cuối M7: tôi dùng thử phần AI.
 Ngoài ra chỉ hỏi tôi khi phải bỏ hoặc hạ một tính năng MVP, khi gõ tiếng Việt vẫn hỏng sau 3 vòng sửa, hoặc trước một việc không hoàn tác được. Còn lại thì tự chọn, ghi vào docs/STATUS.md và đi tiếp.
 
-Không ghi "đạt" cho thứ chưa đo. Bạn được tự merge PR của mình khi CI xanh và đã có agent khác soát. Phần giao diện AI trong repo đang cập nhật, chỉ cần từ M6.
+Không ghi "đạt" cho thứ chưa đo. Bạn được tự merge PR của mình khi CI xanh và đã có agent khác soát. docs/03-ai-harness.md đang cập nhật, chỉ cần từ M6.
 
 Bắt đầu với M0.
 ```

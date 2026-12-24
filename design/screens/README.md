@@ -163,7 +163,59 @@ Chụp từ canvas thiết kế, mỗi hình một trạng thái. Chỉ mở hì
 
 ## AI học tập
 
-Đang vẽ lại, sẽ bổ sung.
+| Hình | Nội dung |
+|---|---|
+| [`ai/Ask`](ai/Ask.png) | Hỏi: AI trích câu gốc và hỏi một câu dẫn, không trả lời hộ |
+| [`ai/Check`](ai/Check.png) | Kiểm tra ý hiểu: trả lời thẳng một dòng, rồi so từng ý với câu gốc |
+| [`ai/Gate`](ai/Gate.png) | Hỏi về phần chưa đọc: nhắc nhẹ, vẫn hỏi được |
+| [`ai/AskDark`](ai/AskDark.png) | Hỏi, tối |
+| [`ai/CheckDark`](ai/CheckDark.png) | Kiểm tra ý hiểu, tối |
+| [`ai/GateDark`](ai/GateDark.png) | Hỏi về phần chưa đọc, tối |
+| [`ai/H0`](ai/H0.png) | 1. Bôi đen đoạn vướng, chọn Hỏi |
+| [`ai/H1`](ai/H1.png) | 2. Lượt 1: câu gốc và một câu dẫn. Giải thích nằm trong menu |
+| [`ai/H2`](ai/H2.png) | 3a. Lượt 2, đã viết thử: chỗ đúng, chỗ lệch, gợi bước kế |
+| [`ai/H3`](ai/H3.png) | 3b. Lượt 2, chưa viết gì: tách câu hỏi nhỏ hơn |
+| [`ai/H6`](ai/H6.png) | 4a. Tự trả lời được: xác nhận bằng câu gốc, mời viết lại |
+| [`ai/H4`](ai/H4.png) | 4b. Giải thích bước này: chỉ bước đang vướng, có nguồn |
+| [`ai/H5`](ai/H5.png) | 5. Esc: thẻ thu thành chấm ở lề, đọc tiếp đúng dòng |
+| [`ai/K0`](ai/K0.png) | 1. Sau khi trích: mời viết, không ép |
+| [`ai/K1`](ai/K1.png) | 2. Đang so với đoạn gốc |
+| [`ai/K2`](ai/K2.png) | 3. Bấm Sửa và kiểm lại: con trỏ về đúng cụm lệch |
+| [`ai/K3`](ai/K3.png) | 4. Chỉ phần vừa sửa được kiểm lại |
+| [`ai/K4`](ai/K4.png) | 5. Mọi ý khớp, đủ ý chính, hai lần kiểm giống nhau |
+| [`ai/K5`](ai/K5.png) | Ý tự thêm mà tài liệu không nói: không coi là sai |
+| [`ai/K12`](ai/K12.png) | Mọi ý đều nằm ngoài đoạn |
+| [`ai/K6`](ai/K6.png) | Hai lần kiểm khác nhau: nói rõ chưa chắc ý nào |
+| [`ai/K13`](ai/K13.png) | Khớp, nhưng chưa biết có thiếu ý không |
+| [`ai/K7`](ai/K7.png) | Không kiểm được: đặt câu gốc cạnh lời của mình |
+| [`ai/K8`](ai/K8.png) | Tôi không đồng ý: đọc lại nguồn, đổi hay giữ đều theo câu gốc |
+| [`ai/K9`](ai/K9.png) | Gần như chép nguyên văn: nhắc ngay, chưa gọi AI |
+| [`ai/K10`](ai/K10.png) | Gọi từ PDF khi chưa mở ghi chú: viết ngay trong thẻ |
+| [`ai/K11`](ai/K11.png) | Phản hồi trong thẻ: cùng thứ tự, xếp dọc |
+| [`ai/Q0`](ai/Q0.png) | Ctrl J khi đang chọn một đoạn |
+| [`ai/Q1`](ai/Q1.png) | Trang đã đọc: vào thẳng lượt 1 |
+| [`ai/Q2`](ai/Q2.png) | Câu tra cứu: câu trích đã là câu trả lời |
+| [`ai/Q3`](ai/Q3.png) | Phần chưa đọc, bấm Vẫn hỏi: vào lượt 1, không ra lời giải |
+| [`ai/Q4`](ai/Q4.png) | Phần chưa đọc, bấm Viết phỏng đoán |
+| [`ai/Q5`](ai/Q5.png) | Phỏng đoán tính là một lần thử: vào lượt 2 |
+| [`ai/Q6`](ai/Q6.png) | Có ở cả phần đã đọc và chưa đọc |
+| [`ai/Q7`](ai/Q7.png) | Không có trong tài liệu |
+| [`ai/Q8`](ai/Q8.png) | Nhờ tóm tắt: dàn ý trước, vẫn tóm tắt được |
+| [`ai/X1`](ai/X1.png) | Bài tập, lượt 1: chỉ vào đề bài, không lộ đáp án |
+| [`ai/X2`](ai/X2.png) | Bài tập, giải thích: mỗi lần một bước, không giải hộ cả bài |
+| [`ai/D1`](ai/D1.png) | Giải nghĩa: trả lời ngay, không hỏi ngược |
+| [`ai/Narrow`](ai/Narrow.png) | Pane dưới 480 px: thẻ dính đáy, không che đoạn |
+| [`ai/TwoCol`](ai/TwoCol.png) | PDF hai cột: thẻ nằm dưới đoạn, rộng bằng cột |
+| [`ai/S1`](ai/S1.png) | Chưa có model |
+| [`ai/S2`](ai/S2.png) | Đang tải model |
+| [`ai/S3`](ai/S3.png) | Đang khởi động: câu hỏi được giữ |
+| [`ai/S4`](ai/S4.png) | Đang tìm nguồn |
+| [`ai/S5`](ai/S5.png) | Câu trích hiện ngay khi tìm thấy, câu dẫn đến sau |
+| [`ai/S6`](ai/S6.png) | Lời dẫn không khớp nguồn sau một lần thử lại |
+| [`ai/S7`](ai/S7.png) | Thiếu VRAM: vẫn chạy, báo sẽ chậm hơn |
+| [`ai/S8`](ai/S8.png) | AI dừng nhiều lần liên tiếp |
+| [`ai/S9`](ai/S9.png) | Trang chưa nhận dạng xong: nút mờ kèm lý do |
+| [`ai/S10`](ai/S10.png) | Người dùng tắt AI: nút AI biến mất |
 
 ## Tiến độ, việc nền, cài đặt
 

@@ -7,7 +7,7 @@ App desktop native bằng Rust để học quanh PDF, chạy local hoàn toàn. 
 
 Khi tài liệu lệch nhau: lời Keishi, rồi `docs/05-product-spec.md`, rồi `docs/08-handoff.md` mục 4, rồi `docs/07-architecture.md`, rồi phần còn lại.
 
-**Phần AI đang cập nhật** (24/12/2026): `docs/ui/ai.md`, hình `ai/` và một phần `docs/03-ai-harness.md` sẽ tới bằng PR riêng. Chúng chỉ cần từ M6; M0 đến M5 không phụ thuộc. Trước M6, kéo `main` mới nhất. Chưa có thì hỏi, đừng tự vẽ giao diện AI.
+**`docs/03-ai-harness.md` đang cập nhật** (24/12/2026): bản trong repo còn 4 thao tác cũ và model cũ, bản mới sẽ tới bằng PR riêng. Chỉ cần từ M6; trước M6 kéo `main` mới nhất. Chỗ nào lệch thì theo `05` mục 4.5 và `07` mục 9. Giao diện AI (`docs/ui/ai.md`, hình `ai/`) đã đủ.
 
 ## Không được phá
 - Không mất chữ người dùng đã gõ. Mọi thay đổi ở đường lưu note phải qua D1 đến D13 (`07` mục 8.5).
