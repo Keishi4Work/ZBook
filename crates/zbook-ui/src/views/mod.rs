@@ -10,6 +10,7 @@ pub mod placeholder;
 pub mod popup;
 pub mod project_menu;
 pub mod quick_open;
+pub mod search_panel;
 pub mod settings;
 pub mod shell;
 pub mod shell_actions;

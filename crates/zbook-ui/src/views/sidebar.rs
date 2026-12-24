@@ -1,3 +1,4 @@
+use super::search_panel::{PanelEvent, SearchPanel};
 use crate::actions::*;
 use crate::model::drag::Source;
 use crate::model::library::Group;
@@ -21,6 +22,7 @@ use gpui_kit::base::ObservedElement;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
 use std::collections::HashMap;
+use zbook_core::ProjectId;
 
 pub enum SidebarEvent {
     /// Mở menu ngữ cảnh của một hàng.
@@ -33,6 +35,8 @@ pub enum SidebarEvent {
     },
     /// Bỏ hoặc chốt tên bằng Esc: trả focus.
     Done,
+    /// Chuyển bàn phím sang tài liệu.
+    Read,
 }
 
 struct Editing {
@@ -65,6 +69,9 @@ pub struct Sidebar {
     folds: [Option<Tween<f32>>; 2],
     scroll: [UniformListScrollHandle; 2],
     items: [Vec<ItemId>; 2],
+    /// Bảng tìm; giữ lại sau khi đóng để lần sau còn chữ cũ.
+    panel: Option<(ProjectId, Entity<SearchPanel>, Subscription)>,
+    searching: bool,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -99,6 +106,8 @@ impl Sidebar {
             folds: [None, None],
             scroll: Default::default(),
             items: Default::default(),
+            panel: None,
+            searching: false,
             models,
         };
         this.sync(cx);
@@ -107,6 +116,11 @@ impl Sidebar {
 
     fn sync(&mut self, cx: &mut Context<Self>) {
         let library = self.models.library.read(cx);
+        // Sang project khác thì kết quả cũ không còn nghĩa
+        if (self.panel.as_ref()).is_some_and(|p| Some(p.0) != library.project_id()) {
+            self.panel = None;
+            self.searching = false;
+        }
         self.items = Group::ALL.map(|g| library.items(g));
         let all = |i: &ItemId| self.items[Group::of(*i).index()].contains(i);
         self.cursor = self.cursor.filter(all);
@@ -276,6 +290,53 @@ impl Sidebar {
             cx.notify();
         }
         was
+    }
+
+    /// Mở bảng tìm trong nội dung, đặt bàn phím vào ô tìm.
+    pub fn open_search(
+        &mut self,
+        query: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.models.library.read(cx).project_id() else {
+            return;
+        };
+        self.editing = None;
+        self.searching = true;
+        let (_, panel, _) = self.panel.get_or_insert_with(|| {
+            let models = self.models.clone();
+            let panel = cx.new(|cx| SearchPanel::new(models, window, cx));
+            let events = cx.subscribe(&panel, |this, _, event, cx| match event {
+                PanelEvent::Close => {
+                    this.searching = false;
+                    cx.emit(SidebarEvent::Done);
+                    cx.notify();
+                }
+                PanelEvent::Read => cx.emit(SidebarEvent::Read),
+            });
+            (project, panel, events)
+        });
+        panel
+            .clone()
+            .update(cx, |panel, cx| panel.enter(query, window, cx));
+        cx.notify();
+    }
+
+    pub fn search_panel(&self) -> Option<&Entity<SearchPanel>> {
+        self.panel.as_ref().map(|p| &p.1).filter(|_| self.searching)
+    }
+
+    /// Esc khi bàn phím đang ở trong bảng tìm.
+    pub fn cancel_search(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = self.search_panel().cloned() else {
+            return false;
+        };
+        let here = self.focus.contains_focused(window, cx);
+        if here {
+            panel.update(cx, |panel, cx| panel.escape(cx));
+        }
+        here
     }
 
     pub fn is_editing(&self) -> bool {
@@ -775,13 +836,18 @@ impl Sidebar {
             .text(text::SMALL)
             .text_color(t.text_tertiary)
             .children(jobs.progress.map(|part| ring(part, metrics::ICON_SM, cx)))
-            .child(
-                div()
+            .child(match self.search_panel() {
+                Some(panel) => div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(panel.read(cx).hints(cx)),
+                None => div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .child(jobs.label.clone()),
-            )
+            })
             .child(
                 IconButton::new("settings", IconName::Settings, s::SETTINGS)
                     .small()
@@ -906,16 +972,17 @@ impl Render for Sidebar {
                 let group = this.cursor.map_or(Group::Pdf, Group::of);
                 this.set_fold(group, false, cx);
             }))
-            .child(self.search(cx))
-            .children(summary)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .v_stack()
-                    .overflow_hidden()
-                    .children(groups),
-            )
+            .map(|d| match self.search_panel() {
+                Some(panel) => d.child(div().flex_1().min_h_0().child(panel.clone())),
+                None => d.child(self.search(cx)).children(summary).child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .v_stack()
+                        .overflow_hidden()
+                        .children(groups),
+                ),
+            })
             .child(self.foot(cx))
     }
 }

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use zbook_core::workspace::{TabKind, Workspace};
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 
+use crate::model::search::{GroupKey, SearchHit, SearchRequest, SearchResults};
 use crate::theme::ThemeMode;
 
 /// Một hàng trong sidebar.
@@ -331,6 +332,31 @@ pub trait LibraryService: 'static {
         key: String,
         cx: &App,
     ) -> Task<Result<()>>;
+
+    /// Tìm trong nội dung. Bỏ [`Task`] là hủy truy vấn.
+    fn search(&self, _: SearchRequest, _: &App) -> Task<Result<SearchResults>> {
+        Task::ready(Err(anyhow::anyhow!("chưa nối chỉ mục tìm kiếm")))
+    }
+    /// Các chỗ khớp tiếp theo của một file, nối đúng thứ tự `hits` của [`Self::search`].
+    fn search_more(
+        &self,
+        _: SearchRequest,
+        _: GroupKey,
+        _offset: usize,
+        _: &App,
+    ) -> Task<Result<Vec<SearchHit>>> {
+        Task::ready(Err(anyhow::anyhow!("chưa nối chỉ mục tìm kiếm")))
+    }
+    /// Các lần tìm đã mở ít nhất một kết quả, mới nhất trước.
+    fn recent_searches(&self, _: &App) -> Task<Result<Vec<SharedString>>> {
+        Task::ready(Ok(Vec::new()))
+    }
+    fn remember_search(&self, _query: String, _: &App) -> Task<Result<()>> {
+        Task::ready(Ok(()))
+    }
+    fn forget_search(&self, _query: String, _: &App) -> Task<Result<()>> {
+        Task::ready(Ok(()))
+    }
 
     fn save_layout(&self, project: ProjectId, layout: SavedLayout, cx: &App) -> Task<Result<()>>;
     fn save_settings(&self, settings: Settings, cx: &App) -> Task<Result<()>>;

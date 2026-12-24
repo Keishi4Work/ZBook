@@ -177,7 +177,54 @@ pub const NOTE_SAMPLE: &[(&str, bool)] = &[
 // Thông báo
 pub const UNDO: &str = "Hoàn tác";
 pub const VIEW: &str = "Xem";
-pub const SEARCH_LATER: &str = "Tìm trong nội dung có ở bản sau.";
+
+// Tìm trong nội dung
+pub const ALL_KINDS: &str = "Tất cả";
+pub const EXACT_PHRASE: &str = "Đúng cụm từ";
+pub const CLOSE_SEARCH: &str = "Đóng tìm kiếm";
+pub const SEARCH_RESULTS: &str = "Kết quả tìm";
+pub const SCOPE: &str = "Phạm vi tìm";
+pub const SCOPE_FILE: &str = "File này";
+pub const SCOPE_PROJECT: &str = "Project này";
+pub const SCOPE_ALL: &str = "Mọi project";
+pub const RECENT_SEARCHES: &str = "Tìm gần đây";
+pub const SEARCH_INTRO: &str = "Tìm chữ trong mọi PDF và ghi chú. Gõ không dấu cũng được.";
+pub const FORGET: &str = "Xóa khỏi danh sách";
+pub const NO_RESULT: &str = "Không có kết quả";
+pub const NO_RESULT_HINT: &str = "Thử ít từ hơn, hoặc tìm trong mọi project.";
+pub const SEARCH_EVERYWHERE: &str = "Tìm trong mọi project";
+pub const LOOSE: &str = "Không có đúng cụm này. Đây là các trang có đủ các từ.";
+pub const ALL_TERMS: &str = "Có đủ các từ";
+pub const REBUILDING: &str = "Đang dựng lại chỉ mục, kết quả sẽ có dần.";
+pub const OCR_BLURRY: &str = "OCR mờ";
+pub const HINT_LOOK: &str = "Xem";
+pub const HINT_BESIDE: &str = "Bên cạnh";
+
+pub fn search_totals(count: u32, files: usize, loose: bool) -> String {
+    let what = if loose { "trang" } else { "chỗ" };
+    format!("{} {what}, {files} tài liệu", number(count))
+}
+
+pub fn more_hits(n: u32) -> String {
+    format!("Xem thêm {} kết quả", number(n))
+}
+
+pub fn pending_pages(n: u32) -> String {
+    format!("Còn {} trang đang nhận dạng, kết quả có thể thiếu", number(n))
+}
+
+pub fn failed_pages(n: u32) -> String {
+    format!("{} trang không nhận dạng được chữ", number(n))
+}
+
+/// Không có gì ở loại đang lọc nhưng loại kia thì có. `pdf`: loại kia là PDF.
+pub fn elsewhere(n: u32, pdf: bool) -> String {
+    format!("Có {} chỗ trong {}", number(n), if pdf { "PDF" } else { "ghi chú" })
+}
+
+pub fn see_kind(pdf: bool) -> &'static str {
+    if pdf { "Xem trong PDF" } else { "Xem trong ghi chú" }
+}
 
 pub fn follow_system() -> &'static str {
     if cfg!(windows) {

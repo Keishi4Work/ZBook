@@ -22,6 +22,17 @@ pub const TRAFFIC_LIGHTS: f32 = 72.0;
 pub const SIDE_SEARCH_H: f32 = 44.0;
 pub const SIDE_PROGRESS_H: f32 = 40.0;
 pub const GROUP_H: f32 = 28.0;
+/// Cột số trang của kết quả tìm, chữ bắt đầu ngay sau.
+pub const SEARCH_TEXT_X: f32 = 40.0;
+pub const SEARCH_OVERDRAW: f32 = 200.0;
+/// Ngừng gõ chừng này thì xếp hạng (07 mục 6.1).
+pub const SEARCH_REST_MS: u64 = 150;
+/// Số chỗ hiện sẵn ở mỗi file.
+pub const SEARCH_FIRST_HITS: usize = 3;
+/// Tách id của hàng ở hai nhóm khác nhau.
+pub const SEARCH_ID_STEP: usize = 100_000;
+/// Nền chỗ khớp trong danh sách ở theme tối.
+pub const MATCH_DARK: f32 = 0.24;
 pub const GROUP_GAP: f32 = 11.0;
 /// Bước hàng: 28 cộng khe 1.
 pub const ROW_STEP: f32 = 29.0;

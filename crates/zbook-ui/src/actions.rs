@@ -124,6 +124,8 @@ pub const SHELL: &str = "Zbook";
 pub const SIDEBAR: &str = "Sidebar";
 /// Mọi lớp nổi có danh sách: mở nhanh, menu.
 pub const LIST: &str = "List";
+/// Bảng tìm trong nội dung, nằm trong sidebar.
+pub const SEARCH: &str = "Search";
 
 /// Phím dùng ở cả bảng phím lẫn nhãn trên menu.
 pub mod keys {
@@ -201,7 +203,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f10", RowMenu, side),
         KeyBinding::new("menu", RowMenu, side),
     ]);
-    for context in [list, list_input] {
+    for context in [list, list_input, Some("Search > Input"), Some("Search")] {
         cx.bind_keys([
             KeyBinding::new("up", ListUp, context),
             KeyBinding::new("down", ListDown, context),

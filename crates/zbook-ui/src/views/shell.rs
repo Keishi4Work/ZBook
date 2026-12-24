@@ -16,7 +16,7 @@ use crate::model::drag::{Dropped, SharedGeometry};
 use crate::model::layout::Layout;
 use crate::model::library::{Library, RemovedPdf};
 use crate::model::prefs::{Prefs, SaveFailed};
-use crate::model::{Drag, Models};
+use crate::model::{Drag, Models, Search};
 use crate::service::{JobStatus, LibraryService, ProjectData, SavedLayout, Settings};
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
@@ -130,6 +130,7 @@ impl Shell {
             layout,
             prefs,
             drag: cx.new(|_| Drag::default()),
+            search: cx.new(|_| Search::default()),
             geometry: SharedGeometry::default(),
             service,
             root: cx.focus_handle(),
@@ -496,6 +497,10 @@ impl Shell {
                 then_open,
             } => self.rename(*item, name, *then_open, window, cx),
             SidebarEvent::Done => window.focus(&self.sidebar.focus_handle(cx), cx),
+            SidebarEvent::Read => {
+                self.peek = false;
+                self.focus_main(window, cx);
+            }
         }
     }
 

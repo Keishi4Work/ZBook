@@ -1,0 +1,312 @@
+//! Tìm trong nội dung (07 mục 6, docs/ui/search.md): hợp đồng dữ liệu, và mối nối giữa bảng tìm với nội dung pane.
+
+use crate::service::ItemId;
+use gpui::{Context, EventEmitter, SharedString};
+use std::ops::Range;
+use zbook_core::query::{Hit, Query, snippet};
+use zbook_core::tuning::SNIPPET_CHARS;
+use zbook_core::workspace::TabId;
+use zbook_core::{PageIx, ProjectId};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KindFilter {
+    #[default]
+    All,
+    Pdf,
+    Note,
+}
+
+impl KindFilter {
+    pub fn takes(self, item: ItemId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Pdf => item.is_pdf(),
+            Self::Note => !item.is_pdf(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchScope {
+    File(ItemId),
+    #[default]
+    Project,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchStep {
+    /// Sau mỗi phím: chưa xếp hạng (S1).
+    First,
+    /// Khi ngừng gõ: xếp hạng, đếm đủ, thêm nhóm "Có đủ các từ" (S2 và S3).
+    Ranked,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchRequest {
+    pub project: ProjectId,
+    pub query: Query,
+    pub kind: KindFilter,
+    pub scope: SearchScope,
+    pub step: SearchStep,
+}
+
+/// Một chỗ khớp.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchHit {
+    /// Ghi chú thì không có trang.
+    pub page: Option<PageIx>,
+    /// Vị trí ký tự của chỗ khớp trong chữ của trang hoặc ghi chú.
+    pub at: u32,
+    /// Mục chứa chỗ khớp, chỉ có ở ghi chú.
+    pub heading: Option<SharedString>,
+    pub text: SharedString,
+    /// Khoảng byte trong `text` cần tô.
+    pub marks: Vec<Range<usize>>,
+    /// Trang OCR mờ.
+    pub blurry: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HitGroup {
+    pub project: ProjectId,
+    pub project_name: SharedString,
+    pub item: ItemId,
+    pub title: SharedString,
+    /// Trang có đủ các từ nhưng không thành cụm. Các nhóm này đứng sau mọi nhóm khớp cụm.
+    pub all_terms: bool,
+    /// Tổng số chỗ, hoặc số trang khi `all_terms`. Có thể nhiều hơn `hits`.
+    pub total: u32,
+    pub hits: Vec<SearchHit>,
+}
+
+impl HitGroup {
+    pub fn key(&self) -> GroupKey {
+        (self.item, self.all_terms)
+    }
+}
+
+pub type GroupKey = (ItemId, bool);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SearchResults {
+    pub groups: Vec<HitGroup>,
+    /// Số chỗ khớp ở loại file đang bị lọc bỏ.
+    pub filtered_out: u32,
+    /// Trang trong phạm vi còn chờ nhận dạng.
+    pub pending_pages: u32,
+    pub failed_pages: u32,
+    /// Chỉ mục đang được dựng lại.
+    pub rebuilding: bool,
+}
+
+impl SearchResults {
+    /// Có kết quả nhưng không có đúng cụm.
+    pub fn loose(&self) -> bool {
+        !self.groups.is_empty() && self.groups.iter().all(|g| g.all_terms)
+    }
+
+    /// Số chỗ (hoặc trang khi [`Self::loose`]) và số tài liệu.
+    pub fn totals(&self) -> (u32, usize) {
+        let loose = self.loose();
+        let shown = || self.groups.iter().filter(|g| g.all_terms == loose);
+        (shown().map(|g| g.total).sum(), shown().count())
+    }
+
+    /// Nhận kết quả mới khi người dùng đã chọn một mục: chỗ cũ giữ nguyên thứ tự, chỗ mới vào cuối (07 mục 6.4).
+    pub fn extend(&mut self, next: Self) {
+        let mut found = next.groups;
+        for old in &mut self.groups {
+            let Some(at) = found.iter().position(|g| g.key() == old.key()) else {
+                continue;
+            };
+            let new = found.remove(at);
+            for hit in new.hits {
+                if !old.hits.iter().any(|h| (h.page, h.at) == (hit.page, hit.at)) {
+                    old.hits.push(hit);
+                }
+            }
+            old.total = new.total.max(old.hits.len() as u32);
+        }
+        self.groups.extend(found);
+        // Nhóm khớp cụm vẫn đứng trước; sắp xếp ổn định nên thứ tự trong mỗi phần không đổi
+        self.groups.sort_by_key(|g| g.all_terms);
+        self.filtered_out = next.filtered_out;
+        self.pending_pages = next.pending_pages;
+        self.failed_pages = next.failed_pages;
+        self.rebuilding = next.rebuilding;
+    }
+}
+
+/// Dựng một hàng kết quả từ chỗ khớp `focus` trong `hits`.
+pub fn search_hit(text: &str, hits: &[Hit], focus: usize, page: Option<PageIx>) -> SearchHit {
+    let cut = snippet(text, hits, focus, SNIPPET_CHARS);
+    let mut bytes: Vec<usize> = cut.text.char_indices().map(|(at, _)| at).collect();
+    bytes.push(cut.text.len());
+    let byte = |at: u32| bytes[(at as usize).min(bytes.len() - 1)];
+    SearchHit {
+        page,
+        at: hits.get(focus).map_or(0, |h| h.range.start),
+        heading: None,
+        marks: cut
+            .marks
+            .iter()
+            .map(|m| byte(m.start)..byte(m.end))
+            .collect(),
+        text: cut.text.into(),
+        blurry: false,
+    }
+}
+
+/// Chỗ nội dung của một tab phải nhảy tới và tô.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reveal {
+    pub tab: TabId,
+    pub page: Option<PageIx>,
+    pub at: u32,
+    pub query: Query,
+    /// Tăng mỗi lần, để bấm lại đúng chỗ cũ vẫn nhảy tới.
+    pub seq: u64,
+}
+
+/// Mối nối giữa bảng tìm và nội dung pane. Nội dung đọc [`Search::reveal_in`] khi dựng và mỗi khi entity này báo đổi.
+#[derive(Default)]
+pub struct Search {
+    reveals: Vec<Reveal>,
+    /// Tab đang xem trước: chưa tính vào tiến độ đọc.
+    preview: Option<TabId>,
+    seq: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchEvent {
+    /// Về chỗ đang đọc trước lần xem trước đầu tiên.
+    Restore(TabId),
+    /// Người dùng ở lại chỗ mới: quên chỗ cũ.
+    Commit(TabId),
+}
+
+impl EventEmitter<SearchEvent> for Search {}
+
+impl Search {
+    pub fn reveal_in(&self, tab: TabId) -> Option<&Reveal> {
+        self.reveals.iter().find(|r| r.tab == tab)
+    }
+
+    pub fn previewing(&self, tab: TabId) -> bool {
+        self.preview == Some(tab)
+    }
+
+    pub fn reveal(
+        &mut self,
+        tab: TabId,
+        query: Query,
+        hit: &SearchHit,
+        preview: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.seq += 1;
+        self.reveals.retain(|r| r.tab != tab);
+        self.reveals.push(Reveal {
+            tab,
+            page: hit.page,
+            at: hit.at,
+            query,
+            seq: self.seq,
+        });
+        self.preview = preview.then_some(tab);
+        cx.notify();
+    }
+
+    pub fn restore(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        self.reveals.retain(|r| r.tab != tab);
+        self.preview = None;
+        cx.emit(SearchEvent::Restore(tab));
+        cx.notify();
+    }
+
+    pub fn commit(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        self.preview = None;
+        cx.emit(SearchEvent::Commit(tab));
+        cx.notify();
+    }
+
+    /// Đóng bảng tìm: mọi dấu tô biến mất.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.reveals.clear();
+        self.preview = None;
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zbook_core::DocId;
+
+    fn hit(page: u32) -> SearchHit {
+        SearchHit {
+            page: Some(PageIx(page)),
+            at: 0,
+            heading: None,
+            text: "".into(),
+            marks: Vec::new(),
+            blurry: false,
+        }
+    }
+
+    fn group(doc: i64, all_terms: bool, pages: &[u32]) -> HitGroup {
+        HitGroup {
+            project: ProjectId(1),
+            project_name: "".into(),
+            item: ItemId::Pdf(DocId(doc)),
+            title: "".into(),
+            all_terms,
+            total: pages.len() as u32,
+            hits: pages.iter().map(|p| hit(*p)).collect(),
+        }
+    }
+
+    fn results(groups: Vec<HitGroup>) -> SearchResults {
+        SearchResults {
+            groups,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn late_results_never_reorder_what_is_on_screen() {
+        let mut shown = results(vec![group(1, false, &[5, 3]), group(2, true, &[1])]);
+        shown.extend(results(vec![
+            group(3, false, &[9]),
+            group(1, false, &[3, 4, 5]),
+        ]));
+        let order: Vec<_> = (shown.groups.iter())
+            .map(|g| (g.item, g.hits.iter().map(|h| h.page.unwrap().0).collect()))
+            .collect::<Vec<(ItemId, Vec<u32>)>>();
+        assert_eq!(
+            order,
+            [
+                (ItemId::Pdf(DocId(1)), vec![5, 3, 4]),
+                (ItemId::Pdf(DocId(3)), vec![9]),
+                (ItemId::Pdf(DocId(2)), vec![1]),
+            ]
+        );
+    }
+
+    #[test]
+    fn totals_count_pages_only_when_no_phrase_matched() {
+        let mixed = results(vec![group(1, false, &[5, 3]), group(2, true, &[1])]);
+        assert_eq!((mixed.loose(), mixed.totals()), (false, (2, 1)));
+        let loose = results(vec![group(2, true, &[1])]);
+        assert_eq!((loose.loose(), loose.totals()), (true, (1, 1)));
+    }
+
+    #[test]
+    fn marks_are_byte_ranges_of_the_accented_text() {
+        let text = "Tính kỳ vọng có điều kiện của X";
+        let hits = Query::parse("ky vong").find_in(text);
+        let hit = search_hit(text, &hits, 0, None);
+        assert_eq!(&hit.text[hit.marks[0].clone()], "kỳ vọng");
+    }
+}

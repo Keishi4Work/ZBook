@@ -172,15 +172,27 @@ impl Shell {
         self.open_quick("> ", window, cx);
     }
 
-    /// Tìm trong nội dung tới ở M4; trước đó mở bảng tìm theo tên.
     fn search_project(&mut self, _: &SearchProject, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project(cx).is_some() {
-            self.open_quick("", window, cx);
-        }
+        self.open_search(None, window, cx);
     }
 
-    fn search_content(&mut self, _: &SearchContent, _: &mut Window, cx: &mut Context<Self>) {
-        self.say(Toast::new(s::SEARCH_LATER), cx);
+    fn search_content(
+        &mut self,
+        action: &SearchContent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_search(Some(action.0.clone()), window, cx);
+    }
+
+    fn open_search(&mut self, query: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project(cx).is_none() {
+            return;
+        }
+        self.close_popup(window, cx);
+        self.focus_sidebar(&FocusSidebar, window, cx);
+        self.sidebar
+            .update(cx, |side, cx| side.open_search(query, window, cx));
     }
 
     // Pane và tab
@@ -417,6 +429,7 @@ impl Shell {
             || self.stop_resizing(cx)
             || self.close_popup(window, cx)
             || self.sidebar.update(cx, |side, cx| side.cancel_edit(cx))
+            || (self.sidebar).update(cx, |side, cx| side.cancel_search(window, cx))
             || std::mem::take(&mut self.peek);
         if closed {
             cx.notify();

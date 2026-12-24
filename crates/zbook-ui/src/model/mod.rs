@@ -4,11 +4,13 @@ pub mod drag;
 pub mod layout;
 pub mod library;
 pub mod prefs;
+pub mod search;
 
 pub use drag::Drag;
 pub use layout::Layout;
 pub use library::Library;
 pub use prefs::Prefs;
+pub use search::Search;
 
 use crate::service::LibraryService;
 use gpui::{Action, App, Entity, FocusHandle, Window};
@@ -21,6 +23,7 @@ pub struct Models {
     pub layout: Entity<Layout>,
     pub prefs: Entity<Prefs>,
     pub drag: Entity<Drag>,
+    pub search: Entity<Search>,
     pub geometry: drag::SharedGeometry,
     pub service: Rc<dyn LibraryService>,
     /// Gốc của cửa sổ: mọi action đi qua đây.

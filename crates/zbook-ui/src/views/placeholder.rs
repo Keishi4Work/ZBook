@@ -1,6 +1,7 @@
 //! Nội dung giữ chỗ của M1. `PdfView` (M2) và `NoteView` (M3) thay vào qua [`ContentProvider`].
 
 use crate::model::Models;
+use crate::model::search::SearchEvent;
 use crate::service::{DocStatus, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
@@ -49,6 +50,10 @@ struct Placeholder {
     focus: FocusHandle,
     /// Trang đang xem, đếm từ 0.
     page: u32,
+    /// Lượt nhảy tới kết quả tìm gần nhất đã làm.
+    seen: u64,
+    /// Trang đang đọc trước khi xem trước kết quả tìm.
+    before: Option<u32>,
 }
 
 impl Placeholder {
@@ -56,15 +61,45 @@ impl Placeholder {
         cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.layout, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.search, |this, _, cx| this.follow_search(cx))
+            .detach();
+        cx.subscribe(&models.search, |this, _, event, cx| match *event {
+            SearchEvent::Restore(tab) if tab == this.tab.id => {
+                if let Some(page) = this.before.take() {
+                    this.page = page;
+                    cx.notify();
+                }
+            }
+            SearchEvent::Commit(tab) if tab == this.tab.id => this.before = None,
+            _ => {}
+        })
+        .detach();
         let page = match tab.kind {
             TabKind::Pdf(id) => models.library.read(cx).pdf(id).and_then(|p| p.last_page),
             _ => None,
         };
-        Self {
+        let mut this = Self {
             tab,
             models,
             focus: cx.focus_handle(),
             page: page.map_or(0, |p| p.0),
+            seen: 0,
+            before: None,
+        };
+        this.follow_search(cx);
+        this
+    }
+
+    fn follow_search(&mut self, cx: &mut Context<Self>) {
+        let Some(reveal) = self.models.search.read(cx).reveal_in(self.tab.id) else {
+            return;
+        };
+        let (seq, page) = (reveal.seq, reveal.page);
+        if let Some(page) = page.filter(|_| seq > self.seen) {
+            self.seen = seq;
+            self.before.get_or_insert(self.page);
+            self.page = page.0;
+            cx.notify();
         }
     }
 
