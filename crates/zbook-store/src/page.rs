@@ -287,6 +287,8 @@ pub struct PageInfo {
     pub quality: Option<f32>,
     pub word_count: Option<u32>,
     pub error: Option<String>,
+    /// Số lần đã làm hỏng ở trạng thái hiện tại.
+    pub tries: u32,
 }
 
 fn page_info(r: &Row<'_>) -> rusqlite::Result<PageInfo> {
@@ -308,6 +310,7 @@ fn page_info(r: &Row<'_>) -> rusqlite::Result<PageInfo> {
         quality: r.get(6)?,
         word_count: r.get(7)?,
         error: r.get(8)?,
+        tries: r.get(9)?,
     })
 }
 
@@ -315,7 +318,7 @@ fn page_info(r: &Row<'_>) -> rusqlite::Result<PageInfo> {
 pub fn list(conn: &Connection, doc: DocId) -> Result<Vec<PageInfo>> {
     all(
         conn,
-        "SELECT page, width, height, state, source, ocr_reason, quality, word_count, error
+        "SELECT page, width, height, state, source, ocr_reason, quality, word_count, error, tries
          FROM page WHERE doc_id = ?1 ORDER BY page",
         [doc.0],
         page_info,
@@ -325,7 +328,7 @@ pub fn list(conn: &Connection, doc: DocId) -> Result<Vec<PageInfo>> {
 pub fn info(conn: &Connection, doc: DocId, page: PageIx) -> Result<Option<PageInfo>> {
     first(
         conn,
-        "SELECT page, width, height, state, source, ocr_reason, quality, word_count, error
+        "SELECT page, width, height, state, source, ocr_reason, quality, word_count, error, tries
          FROM page WHERE page_id = ?1",
         [page_id(doc, page)],
         page_info,

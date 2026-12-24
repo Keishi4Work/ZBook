@@ -123,7 +123,7 @@ pub fn note_key(rel_path: &str) -> String {
 }
 
 /// Ghi file qua file tạm cùng thư mục rồi đổi tên: người đọc thấy bản cũ hoặc bản mới, không thấy bản dở.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = tmp_beside(path);
     let write = || -> std::io::Result<()> {
         let mut f = fs::File::create(&tmp)?;

@@ -70,6 +70,10 @@ pub enum DocStatus {
         done: u32,
         total: u32,
     },
+    /// Cần mật khẩu.
+    Locked,
+    /// File hỏng hoặc kiểu mã hóa chưa hỗ trợ. Lý do để hiện khi mở.
+    Broken(SharedString),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +89,8 @@ pub struct PdfItem {
     pub status: DocStatus,
     /// Người dùng đã xác nhận xong.
     pub finished: bool,
+    /// Tăng theo thứ tự đọc từ kho. Kết quả của lệnh và sự kiện nền tới bằng hai đường, nên bản số nhỏ tới sau thì bỏ.
+    pub rev: u64,
 }
 
 impl PdfItem {
@@ -126,6 +132,8 @@ pub struct LastSession {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectData {
+    /// Như [`PdfItem::rev`].
+    pub rev: u64,
     pub summary: ProjectSummary,
     /// Theo thứ tự `sort_key`.
     pub pdfs: Vec<PdfItem>,
@@ -193,7 +201,8 @@ pub struct NewProject {
     pub pdfs: Vec<PathBuf>,
 }
 
-/// Kết quả thêm PDF. Hàng trả về ngay, trước khi kiểm tra xong.
+/// Kết quả thêm PDF. Hàng trả về ngay, trước khi trích chữ; thêm nhiều file thì phần còn lại tới qua
+/// [`AppEvent::PdfAdded`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AddReport {
     pub added: Vec<PdfItem>,
@@ -246,8 +255,30 @@ pub struct JobStatus {
 /// Thay đổi tới từ nền. UI gộp theo khung hình rồi mới cập nhật.
 #[derive(Clone, Debug)]
 pub enum AppEvent {
-    Pdf { project: ProjectId, item: PdfItem },
-    Note { project: ProjectId, item: NoteItem },
+    /// Hàng đã có đổi trạng thái. Hàng không còn trong danh sách thì bỏ qua.
+    Pdf {
+        project: ProjectId,
+        item: PdfItem,
+    },
+    /// PDF thêm xong sau khi [`LibraryService::add_pdfs`] hoặc `create_project` đã trả kết quả. Có thể tới trước
+    /// khi giao diện mở project đó.
+    PdfAdded {
+        project: ProjectId,
+        item: PdfItem,
+    },
+    Note {
+        project: ProjectId,
+        item: NoteItem,
+    },
+    /// Danh sách ghi chú sau khi có file được thêm, đổi tên hoặc xóa ngoài app.
+    Notes {
+        project: ProjectId,
+        items: Vec<NoteItem>,
+        /// Như [`PdfItem::rev`].
+        rev: u64,
+    },
+    /// Việc nền hỏng mà người dùng cần biết, viết thành câu.
+    Failed(SharedString),
     Projects(Vec<ProjectSummary>),
     Jobs(JobStatus),
 }
@@ -260,6 +291,8 @@ pub struct Startup {
     pub current: Option<ProjectData>,
     pub settings: Settings,
     pub jobs: JobStatus,
+    /// Chuyện phải báo ngay, ví dụ vừa mở kho từ bản sao lưu.
+    pub notice: Option<SharedString>,
 }
 
 /// UI gọi các hàm này trên luồng chính. Bản thật chạy việc ở luồng `db-user`, `db-read`, `io-notes` và không chặn.

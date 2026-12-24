@@ -4,8 +4,8 @@
 use crate::doc::{self, NewDoc};
 use crate::error::{Error, Result};
 use crate::order::DOCS;
-use crate::project;
 use crate::util::{all, atomic, clean_path, exec, first, path_key, write_atomic};
+use crate::{note, project};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -78,17 +78,21 @@ pub fn read(folder: &Path) -> Result<Option<ProjectFile>> {
 }
 
 /// Ghi nguyên tử, bỏ qua khi nội dung không đổi. Không tạo lại thư mục project đã bị xóa.
-pub fn write(folder: &Path, file: &ProjectFile) -> Result<()> {
+///
+/// `removed` là các PDF người dùng đã gỡ khỏi project. File cũ nhắc tới PDF nào ngoài `file` và `removed` thì nó
+/// biết nhiều hơn DB (vừa khôi phục bản sao lưu cũ), nên được chép lại trước khi đè.
+pub fn write(folder: &Path, file: &ProjectFile, removed: &[DocHash]) -> Result<()> {
     if !folder.is_dir() {
         return Err(Error::NotFound("thư mục project"));
     }
     let path = location(folder);
     let bytes = serde_json::to_vec_pretty(file)?;
-    if let Ok(old) = fs::read(&path) {
-        if old == bytes {
-            return Ok(());
-        }
-        keep_foreign(&path, &old, file)?;
+    match fs::read(&path) {
+        Ok(old) if old == bytes => return Ok(()),
+        Ok(old) => keep_foreign(&path, &old, file, removed)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        // Không đọc được thì không biết sắp đè lên cái gì.
+        Err(e) => return Err(Error::io(path)(e)),
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(Error::io(dir))?;
@@ -96,11 +100,17 @@ pub fn write(folder: &Path, file: &ProjectFile) -> Result<()> {
     write_atomic(&path, &bytes)
 }
 
-/// File đang có thuộc project khác, của bản app mới hơn, hoặc không đọc được: chép sang tên khác trước khi đè,
-/// vì sau khi mất DB nó có thể là danh sách PDF duy nhất còn lại.
-fn keep_foreign(path: &Path, old: &[u8], new: &ProjectFile) -> Result<()> {
+/// File đang có thuộc project khác, của bản app mới hơn, không hiểu được, có PDF mà DB không biết, hoặc biết chỗ để
+/// của một PDF mà DB không biết: chép sang tên khác trước khi đè, vì sau khi mất DB nó có thể là danh sách PDF duy nhất còn lại.
+fn keep_foreign(path: &Path, old: &[u8], new: &ProjectFile, removed: &[DocHash]) -> Result<()> {
+    let known = |old: &DocRef| {
+        let same = |d: &&DocRef| d.hash == old.hash;
+        removed.contains(&old.hash)
+            || (new.docs.iter().find(same))
+                .is_some_and(|d| !d.path.is_empty() || old.path.is_empty())
+    };
     if serde_json::from_slice::<ProjectFile>(old)
-        .is_ok_and(|f| f.id == new.id && f.format <= FORMAT)
+        .is_ok_and(|f| f.id == new.id && f.format <= FORMAT && f.docs.iter().all(known))
     {
         return Ok(());
     }
@@ -137,13 +147,18 @@ pub fn open_folder(
             if p.removed_at.is_some() {
                 project::restore(conn, p.id)?;
             }
+            if let Some(file) = file {
+                merge(conn, &p, file, now)?;
+            }
             return Ok((p.id, FolderOpened::Known));
         }
-        let Some(file) = file else {
-            let name = folder
+        let folder_name = || {
+            folder
                 .file_name()
-                .map_or_else(|| clean_path(folder), |n| n.to_string_lossy().into_owned());
-            let (id, _) = project::create(conn, &name, folder)?;
+                .map_or_else(|| clean_path(folder), |n| n.to_string_lossy().into_owned())
+        };
+        let Some(file) = file else {
+            let (id, _) = project::create(conn, &folder_name(), folder)?;
             return Ok((id, FolderOpened::New));
         };
         let same = first(
@@ -156,12 +171,18 @@ pub fn open_folder(
             Some((id, old)) if !old_exists(&old) => {
                 project::set_folder(conn, id, folder)?;
                 project::restore(conn, id)?;
+                let p = project::get(conn, id)?.ok_or(Error::NotFound("project"))?;
+                merge(conn, &p, file, now)?;
                 return Ok((id, FolderOpened::Relocated));
             }
             Some(_) => None,
             None => Some(file.id.as_str()),
         };
-        let (id, _) = project::create_with(conn, &file.name, folder, uuid)?;
+        let name = match file.name.trim() {
+            "" => folder_name(),
+            name => name.to_owned(),
+        };
+        let (id, _) = project::create_with(conn, &name, folder, uuid)?;
         for d in &file.docs {
             import_doc(conn, id, d, now)?;
         }
@@ -169,14 +190,71 @@ pub fn open_folder(
     })
 }
 
+/// Thêm các PDF có trong `file` mà DB chưa từng thấy ở project này, kể cả đã gỡ: DB vừa khôi phục từ bản sao lưu
+/// cũ thì `project.json` mới hơn nó.
+fn merge(conn: &Connection, p: &project::Project, file: &ProjectFile, now: i64) -> Result<()> {
+    if file.id != p.uuid {
+        return Ok(());
+    }
+    for d in &file.docs {
+        let seen = first(
+            conn,
+            "SELECT 1 FROM project_doc l JOIN doc d ON d.id = l.doc_id
+             WHERE l.project_id = ?1 AND d.hash = ?2",
+            (p.id.0, d.hash.0),
+            |_| Ok(()),
+        )?;
+        if seen.is_none() {
+            import_doc(conn, p.id, d, now)?;
+        }
+    }
+    Ok(())
+}
+
+/// Gọi khi mở project, với `on_disk` là kết quả của [`read`]: gộp PDF mà chỉ file biết, rồi đặt lịch ghi lại file
+/// nếu nó thiếu hoặc cũ. Chỉ chạy được trong [`Store::user`](crate::Store::user).
+pub fn refresh(
+    conn: &Connection,
+    id: ProjectId,
+    on_disk: Option<&ProjectFile>,
+    now: i64,
+) -> Result<()> {
+    atomic(conn, || {
+        let p = project::get(conn, id)?.ok_or(Error::NotFound("project"))?;
+        if let Some(file) = on_disk {
+            merge(conn, &p, file, now)?;
+        }
+        if on_disk != Some(&build(conn, id)?) {
+            exec(
+                conn,
+                "INSERT OR IGNORE INTO temp.project_dirty VALUES(?1)",
+                [id.0],
+            )?;
+        }
+        Ok(())
+    })
+}
+
+/// File có thể do người khác gửi tới. Đường dẫn tương đối thì không biết tính từ đâu; đường dẫn mạng thì chỉ
+/// kiểm "còn file không" cũng đã nối ra máy lạ. Windows coi `/` và `\` như nhau, và `\??\` cũng dẫn tới đường dẫn mạng.
+fn usable_path(path: &str) -> bool {
+    let mut start = path.chars().map(|c| if c == '\\' { '/' } else { c });
+    let network = match (start.next(), start.next()) {
+        (Some('/'), Some(second)) => matches!(second, '/' | '?'),
+        _ => false,
+    };
+    !network && Path::new(path).has_root()
+}
+
 /// Đường dẫn trong `project.json` chưa được kiểm trên máy này: `mtime = 0`, `seen_at = 0` để mọi lần thấy thật
 /// đều mới hơn, và không chen lên trước đường dẫn DB đã biết.
 fn import_doc(conn: &Connection, project: ProjectId, d: &DocRef, now: i64) -> Result<()> {
-    if d.path.is_empty() || knows_path(conn, d)? {
+    let no_path = !usable_path(&d.path);
+    if no_path || knows_path(conn, d)? {
         if let Some(id) = doc::find_by_hash(conn, &d.hash)? {
             return link(conn, project, id.0);
         }
-        if d.path.is_empty() {
+        if no_path {
             exec(
                 conn,
                 "INSERT INTO doc(hash, title, size, added_at) VALUES(?1, ?2, ?3, ?4)",
@@ -256,8 +334,22 @@ pub(crate) fn has_changes(conn: &Connection) -> Result<bool> {
     )
 }
 
+/// Project có ghi chú mà thư mục trống trơn: ổ của nó chưa gắn, chỉ còn điểm gắn. Không được ghi gì vào đó, cũng
+/// không được coi là người dùng đã xóa hết ghi chú.
+pub fn looks_unmounted(folder: &Path) -> bool {
+    fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+/// Một `project.json` cần ghi; ba trường đầu là tham số của [`write`].
+pub(crate) struct Change {
+    pub folder: PathBuf,
+    pub file: ProjectFile,
+    pub removed: Vec<DocHash>,
+    pub has_notes: bool,
+}
+
 /// Lấy và xóa danh sách project đã đổi, kèm nội dung mới. Project đã gỡ thì để yên file của nó.
-pub(crate) fn take_changes(conn: &Connection) -> Result<Vec<(PathBuf, ProjectFile)>> {
+pub(crate) fn take_changes(conn: &Connection) -> Result<Vec<Change>> {
     atomic(conn, || {
         let ids = all(
             conn,
@@ -269,7 +361,18 @@ pub(crate) fn take_changes(conn: &Connection) -> Result<Vec<(PathBuf, ProjectFil
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             if let Some(p) = project::get(conn, id)? {
-                out.push((p.folder, build(conn, id)?));
+                out.push(Change {
+                    folder: p.folder,
+                    file: build(conn, id)?,
+                    removed: all(
+                        conn,
+                        "SELECT d.hash FROM project_doc l JOIN doc d ON d.id = l.doc_id
+                         WHERE l.project_id = ?1 AND l.removed_at IS NOT NULL",
+                        [id.0],
+                        |r| r.get(0).map(DocHash),
+                    )?,
+                    has_notes: !note::list(conn, id)?.is_empty(),
+                });
             }
         }
         exec(conn, "DELETE FROM temp.project_dirty", [])?;

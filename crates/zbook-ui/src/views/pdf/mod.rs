@@ -27,22 +27,23 @@ use crate::actions::{
 use crate::model::Models;
 use crate::service::{DocStatus, PaperTheme, PdfItem};
 use crate::strings as s;
-use crate::theme::tokens::text;
+use crate::theme::tokens::{space, text};
 use crate::theme::{StyledExt, metrics, theme, tokens};
+use crate::ui::Button;
 use gpui::{
-    App, AppContext, Bounds, Context, Corners, DispatchPhase, Entity, FocusHandle, Hsla,
-    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString,
+    AnyElement, App, AppContext, Bounds, Context, Corners, DispatchPhase, Entity, FocusHandle,
+    Hsla, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString,
     StatefulInteractiveElement, Styled, Task, WeakEntity, Window, accesskit::Role, canvas, div,
     fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use zbook_core::workspace::{Tab, TabKind};
+use zbook_core::workspace::{Tab, TabId, TabKind};
 use zbook_core::{DocId, PageIx};
 
 /// Đổi zoom hay bề rộng xong bấy lâu mới vẽ nét lại; trong lúc đó phóng ảnh cũ.
@@ -61,8 +62,17 @@ pub struct PdfContent {
     cache: Rc<RefCell<PageCache>>,
     /// Hai tab cùng mở một PDF thì thấy cùng một danh sách.
     highlights: RefCell<HashMap<DocId, WeakEntity<Highlights>>>,
+    /// Trang đang xem ở từng tab.
+    views: Rc<RefCell<Views>>,
     /// Màu tô gần nhất, chung cho mọi tab (PDF-08).
     color: Rc<Cell<u8>>,
+}
+
+#[derive(Default)]
+struct Views {
+    pages: HashMap<TabId, (DocId, PageIx)>,
+    /// Bản đã báo cho nguồn trang.
+    sent: Vec<(DocId, PageIx)>,
 }
 
 impl PdfContent {
@@ -71,6 +81,7 @@ impl PdfContent {
             source,
             cache: Rc::new(RefCell::new(PageCache::new(LIMIT))),
             highlights: RefCell::default(),
+            views: Rc::default(),
             color: Rc::default(),
         }
     }
@@ -193,6 +204,7 @@ pub struct PdfView {
     saving: Option<Selection>,
     copying: Option<Task<()>>,
     color: Rc<Cell<u8>>,
+    views: Rc<RefCell<Views>>,
     /// Đang hiện câu "Trang này đang được nhận dạng chữ".
     notice: Option<Task<()>>,
     /// Số pixel thiết bị trên một pixel logic, ở khung hình gần nhất.
@@ -235,7 +247,16 @@ impl PdfView {
         })
         .detach();
         cx.observe(&highlights, |_, _, cx| cx.notify()).detach();
-        cx.observe(&models.layout, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.layout, |this, _, cx| {
+            this.report_views(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.on_release(|this, cx| {
+            this.views.borrow_mut().pages.remove(&this.tab.id);
+            this.report_views(cx);
+        })
+        .detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
         let item = models.library.read(cx).pdf(doc);
         let first = item.and_then(|p| p.last_page).unwrap_or(PageIx(0));
@@ -282,6 +303,7 @@ impl PdfView {
             saving: None,
             copying: None,
             color: shared.color.clone(),
+            views: shared.views.clone(),
             notice: None,
             scale: 1.0,
             opening: None,
@@ -292,6 +314,12 @@ impl PdfView {
 
     fn open_file(&mut self, cx: &mut Context<Self>) {
         self.path = self.item(cx).map(|p| p.path.clone()).unwrap_or_default();
+        // Việc nền đã kết luận file này hỏng: không đưa cho PDFium trong tiến trình của app (07 mục 5.1).
+        if let DocStatus::Broken(why) = &self.status {
+            self.load = Load::Failed(OpenError::Broken(why.clone()));
+            self.opening = None;
+            return;
+        }
         let opened = self.source.open(self.doc, self.path.clone(), None, cx);
         self.opening = Some(cx.spawn(async move |this, cx| {
             let result = opened.await;
@@ -323,6 +351,7 @@ impl PdfView {
         // File vừa được chỉ lại chỗ, hoặc ổ đĩa vừa cắm lại: tay cầm file cũ đã hỏng dù trang vẫn đang hiện.
         let gone = |s: &DocStatus| matches!(s, DocStatus::Missing | DocStatus::DriveOff(_));
         let back = gone(&self.status) && !gone(&status);
+        self.status = status.clone();
         if moved || back || changed && matches!(self.load, Load::Failed(_)) {
             self.open_file(cx);
         }
@@ -334,7 +363,70 @@ impl PdfView {
             self.highlights
                 .update(cx, |marks, cx| marks.load(window, cx));
         }
-        self.status = status;
+    }
+
+    /// Báo trang đang xem ở các pane, nếu khác lần trước.
+    fn report_views(&self, cx: &App) {
+        let layout = self.models.layout.read(cx);
+        let mut views = self.views.borrow_mut();
+        let focused = layout.workspace.focused();
+        let shown = |pane: usize| {
+            let pane = layout.panes().get(pane)?;
+            views.pages.get(&pane.tabs.get(pane.active)?.id).copied()
+        };
+        let now: Vec<_> = [focused, 1 - focused.min(1)]
+            .into_iter()
+            .filter_map(shown)
+            .collect();
+        if now != views.sent {
+            views.sent.clone_from(&now);
+            drop(views);
+            self.source.set_views(now);
+        }
+    }
+
+    fn retry_page(&mut self, page: PageIx, cx: &mut Context<Self>) {
+        self.source.retry_page(self.doc, page);
+        self.failed.retain(|(key, _)| key.page != page);
+        cx.notify();
+    }
+
+    /// Câu báo trên những trang vẽ không ra.
+    fn undrawn(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let pages: BTreeSet<_> = self.failed.iter().map(|(key, _)| key.page).collect();
+        let pane = Bounds::new(Point::default(), self.view.size);
+        let t = theme(cx);
+        let color = t.text_secondary;
+        let view = cx.entity();
+        pages
+            .into_iter()
+            .filter_map(|page| {
+                let mut at = self.page_bounds(page)?;
+                at.origin -= self.view.origin;
+                let at = at.intersect(&pane);
+                if at.size.height < px(metrics::PAGE_ERROR_H) {
+                    return None;
+                }
+                let view = view.clone();
+                let retry = Button::new(("retry", page.0 as usize), s::RETRY)
+                    .on_click(move |_, _, cx| view.update(cx, |v, cx| v.retry_page(page, cx)));
+                Some(
+                    div()
+                        .absolute()
+                        .left(at.origin.x)
+                        .top(at.origin.y)
+                        .w(at.size.width)
+                        .h(at.size.height)
+                        .v_stack()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(space::S8))
+                        .child(div().text_color(color).child(s::PAGE_NOT_SHOWN))
+                        .child(retry)
+                        .into_any_element(),
+                )
+            })
+            .collect()
     }
 
     fn item<'a>(&self, cx: &'a App) -> Option<&'a PdfItem> {
@@ -548,7 +640,12 @@ impl PdfView {
                 self.keep_tab(cx);
             }
         }
-        if self.page() != before {
+        let page = self.page();
+        let seen = (self.doc, page);
+        if self.views.borrow_mut().pages.insert(self.tab.id, seen) != Some(seen) {
+            self.report_views(cx);
+        }
+        if page != before {
             // Thanh dưới đã dựng xong với số trang cũ.
             Self::again(window, cx);
         }
@@ -867,9 +964,9 @@ impl PdfView {
                 s::FILE_MISSING,
                 self.item(cx).map(|p| p.path.display().to_string().into()),
             ),
-            OpenError::NeedsPassword => (s::PDF_LOCKED, None),
-            OpenError::WrongPassword => (s::PDF_WRONG_PASSWORD, None),
-            OpenError::Broken(why) => (s::PDF_BROKEN, Some(why.clone())),
+            OpenError::NeedsPassword => (s::NEEDS_PASSWORD, None),
+            OpenError::WrongPassword => (s::WRONG_PASSWORD, None),
+            OpenError::Broken(why) => (s::FILE_BROKEN, Some(why.clone())),
         };
         div()
             .size_full()
@@ -928,6 +1025,7 @@ fn paper_bg(paper: PaperTheme) -> Hsla {
 impl Render for PdfView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overlay = self.bars(cx);
+        let undrawn = self.undrawn(cx);
         let t = theme(cx);
         let (sunken, edge, read) = (t.bg_sunken, t.border_subtle, t.read);
         let bg = paper_bg(self.models.prefs.read(cx).paper(t.dark));
@@ -1037,6 +1135,7 @@ impl Render for PdfView {
                                     .bg(read)
                             })),
                     )
+                    .children(undrawn)
                     .children(overlay),
             })
     }

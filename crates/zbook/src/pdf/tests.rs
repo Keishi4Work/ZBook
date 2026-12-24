@@ -11,7 +11,7 @@ use zbook_store::page::{PageContent, TextSource};
 use zbook_store::project;
 
 struct Fixture {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     store: Store,
     source: Pdfium,
     doc: DocId,
@@ -73,9 +73,9 @@ fn fixture(cx: &mut TestAppContext) -> Option<Fixture> {
         })
         .recv()
         .expect("ghi chữ");
-    let source = Pdfium::start(&dir.path().join("mark"), store.clone()).expect("luồng vẽ");
+    let source = start(dir.path(), &store);
     Some(Fixture {
-        _dir: dir,
+        dir,
         store,
         source,
         doc,
@@ -125,6 +125,55 @@ async fn draws_strips_with_clear_paper(cx: &mut TestAppContext) {
     };
     assert!(alpha(0) > pixels.len() / 8, "giấy phải trong suốt");
     assert!(alpha(255) > 100, "chữ phải đặc");
+}
+
+fn start(dir: &Path, store: &Store) -> Pdfium {
+    Pdfium::start(&dir.join("mark"), store.clone(), &Log::open(dir), |_| {})
+}
+
+/// Dấu "đang vẽ trang đầu" mà lần chạy trước để lại khi sập.
+fn leave_mark(dir: &Path, doc: DocId) {
+    let mut mark = [0; 16];
+    mark[..4].copy_from_slice(&0x5A42_4D31_u32.to_le_bytes());
+    mark[8..].copy_from_slice(&doc.0.to_le_bytes());
+    std::fs::write(dir.join("mark"), mark).expect("ghi dấu");
+}
+
+#[gpui::test]
+async fn page_that_crashed_twice_waits_for_the_user(cx: &mut TestAppContext) {
+    let Some(f) = fixture(cx) else { return };
+    f.source.close();
+    let open = async |source: &Pdfium, cx: &mut TestAppContext| {
+        cx.update(|cx| source.open(f.doc, f.path.clone(), None, cx))
+            .await
+            .expect("mở được");
+    };
+    let draws = async |source: &Pdfium, cx: &mut TestAppContext| {
+        let request = PageRequest {
+            page: PageIx(0),
+            width: 100,
+            height: 141,
+            strips: 0..1,
+            paper: PaperTheme::Original,
+            urgency: Urgency::Focused,
+        };
+        cx.update(|cx| source.render(f.doc, request, cx))
+            .await
+            .is_ok()
+    };
+    // Mất điện một lần không tính là trang hỏng.
+    for (crashes, drawn) in [(1, true), (2, false)] {
+        leave_mark(f.dir.path(), f.doc);
+        let source = start(f.dir.path(), &f.store);
+        open(&source, cx).await;
+        assert_eq!(draws(&source, cx).await, drawn, "sập {crashes} lần");
+        source.close();
+    }
+    let source = start(f.dir.path(), &f.store);
+    open(&source, cx).await;
+    assert!(!draws(&source, cx).await);
+    source.retry_page(f.doc, PageIx(0));
+    assert!(draws(&source, cx).await, "bấm Thử lại thì vẽ");
 }
 
 #[gpui::test]

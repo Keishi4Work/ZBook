@@ -199,6 +199,11 @@ fn notes_metadata() {
     assert_eq!(doc::list(c, p).unwrap()[0].companion_note, Some(a));
     note::remove(c, a, NOW).unwrap();
     assert_eq!(doc::list(c, p).unwrap()[0].companion_note, None);
+    note::set_content_hash(c, a, [7; 32]).unwrap();
+    assert_eq!(note::revive(c, p, "ghi chú.md", [8; 32]).unwrap(), None);
+    assert_eq!(note::revive(c, p, "ghi chú.md", [7; 32]).unwrap(), Some(a));
+    assert_eq!(doc::list(c, p).unwrap()[0].companion_note, Some(a));
+    note::remove(c, a, NOW).unwrap();
 
     let again = note::create(c, p, "Ghi Chú.md", "Ghi Chú").unwrap();
     assert_ne!(again, a, "không hồi sinh note đã xóa");
@@ -322,7 +327,7 @@ fn project_json_rebuilds_a_project_elsewhere() {
     db.doc(p, "a", &["x"]);
     let file = project_file::build(&db.user, p).unwrap();
     let folder = project::get(&db.user, p).unwrap().unwrap().folder;
-    project_file::write(&folder, &file).unwrap();
+    project_file::write(&folder, &file, &[]).unwrap();
     assert_eq!(project_file::read(&folder).unwrap(), Some(file.clone()));
 
     // Máy khác: DB trống.
@@ -377,6 +382,102 @@ fn project_json_edge_cases() {
         name: "n".into(),
         docs: vec![],
     };
-    assert!(project_file::write(&dir.path().join("da xoa"), &f).is_err());
+    assert!(project_file::write(&dir.path().join("da xoa"), &f, &[]).is_err());
     assert!(!dir.path().join("da xoa").exists());
+
+    // File lạ: tên trống, đường dẫn mạng và đường dẫn tương đối.
+    let db = Db::new();
+    let docs = [
+        r"\\may-la\chia-se\a.pdf",
+        "//may-la/b.pdf",
+        r"/\may-la\c.pdf",
+        r"\??\UNC\may-la\d.pdf",
+        "../e.pdf",
+    ];
+    let f = project_file::ProjectFile {
+        name: "  ".into(),
+        docs: docs
+            .iter()
+            .map(|p| project_file::DocRef {
+                hash: hash(p),
+                title: "x".into(),
+                path: (*p).into(),
+                size: 1,
+            })
+            .collect(),
+        ..f
+    };
+    let folder = Path::new("/noi/thu muc la");
+    let (id, _) = project_file::open_folder(&db.user, folder, Some(&f), |_| true, NOW).unwrap();
+    assert_eq!(
+        project::get(&db.user, id).unwrap().unwrap().name,
+        "thu muc la"
+    );
+    let got = doc::list(&db.user, id).unwrap();
+    assert_eq!(got.len(), 5);
+    assert!(got.iter().all(|d| d.path.is_none()));
+}
+
+/// DB khôi phục từ bản cũ, thư mục đã dời: PDF mà chỉ `project.json` biết phải về lại project.
+#[test]
+fn a_moved_folder_brings_back_what_an_old_db_does_not_know() {
+    let db = Db::new();
+    let p = db.project("p");
+    db.doc(p, "cũ", &["x"]);
+    let mut file = project_file::build(&db.user, p).unwrap();
+    file.docs.push(project_file::DocRef {
+        hash: hash("mới"),
+        title: "mới".into(),
+        path: "/sach/moi.pdf".into(),
+        size: 1,
+    });
+    let to = Path::new("/noi khac/p");
+    let (q, how) = project_file::open_folder(&db.user, to, Some(&file), |_| false, NOW).unwrap();
+    assert_eq!((q, how), (p, FolderOpened::Relocated));
+    assert_eq!(project_file::build(&db.user, p).unwrap().docs, file.docs);
+}
+
+/// Đường dẫn bị bỏ qua vì không an toàn vẫn có thể là manh mối duy nhất về chỗ của file.
+#[test]
+fn a_dropped_path_is_kept_in_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = |path: &str| project_file::DocRef {
+        hash: hash("a"),
+        title: "a".into(),
+        path: path.into(),
+        size: 1,
+    };
+    let file = |path| project_file::ProjectFile {
+        format: 1,
+        id: "x".into(),
+        name: "n".into(),
+        docs: vec![doc(path)],
+    };
+    let count = || {
+        std::fs::read_dir(dir.path().join(".zbook"))
+            .unwrap()
+            .count()
+    };
+    project_file::write(dir.path(), &file(r"\\nas\a.pdf"), &[]).unwrap();
+    project_file::write(dir.path(), &file(""), &[]).unwrap();
+    assert_eq!(count(), 2);
+    project_file::write(dir.path(), &file("/sach/a.pdf"), &[]).unwrap();
+    project_file::write(dir.path(), &file("/sach/b.pdf"), &[]).unwrap();
+    assert_eq!(count(), 2, "đổi chỗ thường thì không cần giữ");
+}
+
+/// Không đọc được `project.json` thì không biết sắp đè lên cái gì.
+#[test]
+fn an_unreadable_project_json_is_not_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = project_file::location(dir.path());
+    std::fs::create_dir_all(at.join("bên trong")).unwrap();
+    let f = project_file::ProjectFile {
+        format: 1,
+        id: "x".into(),
+        name: "n".into(),
+        docs: vec![],
+    };
+    assert!(project_file::write(dir.path(), &f, &[]).is_err());
+    assert!(at.join("bên trong").is_dir());
 }

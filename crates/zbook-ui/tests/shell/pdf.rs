@@ -33,6 +33,8 @@ struct Pages {
     unread_from: Cell<Option<u32>>,
     /// Khổ giấy, thay cho [`PAGE`].
     paper: Cell<Option<PageSize>>,
+    /// Lần báo trang đang xem gần nhất.
+    views: RefCell<Vec<(DocId, PageIx)>>,
 }
 
 impl Pages {
@@ -99,6 +101,14 @@ impl PdfSource for Fake {
             image: blank(r.width, STRIP.min(r.height - index * STRIP)),
         });
         Task::ready(Ok(strips.collect()))
+    }
+
+    fn set_views(&self, views: Vec<(DocId, PageIx)>) {
+        self.0.views.replace(views);
+    }
+
+    fn retry_page(&self, _: DocId, _: PageIx) {
+        self.0.undrawn.set(false);
     }
 
     fn text(&self, _: DocId, page: PageIx, _: &App) -> Task<anyhow::Result<Option<PageText>>> {
@@ -375,6 +385,9 @@ fn undrawable_page_is_not_asked_for_again_until_it_comes_back(cx: &mut TestAppCo
     assert_eq!(pages(&source), [] as [u32; 0]);
     app.press("end home", cx);
     assert!(pages(&source).contains(&0), "cuộn đi rồi về thì thử lại");
+    source.asked.borrow_mut().clear();
+    press_button(&app, ("retry", 0usize), cx);
+    assert!(pages(&source).contains(&0), "bấm Thử lại thì vẽ lại");
 }
 
 #[gpui::test]
@@ -430,8 +443,17 @@ fn two_tabs_of_one_pdf_share_highlights(cx: &mut TestAppContext) {
     app.click(row, ClickOptions::new().with_modifiers(alt), cx);
     let shown = app.panes(cx);
     assert!(shown[0].contains('*') && shown.len() == 2, "{shown:?}");
+    // Việc nền biết trang ở cả hai pane, pane đang focus đứng trước.
+    app.act(zbook_ui::actions::FocusRightPane, cx);
+    app.press("end", cx);
+    let ItemId::Pdf(id) = TEXTBOOK else {
+        unreachable!()
+    };
+    let (start, end) = ((id, PageIx(0)), (id, PageIx(499)));
+    assert_eq!(*source.views.borrow(), [end, start]);
     // Xóa ở pane trái, hoàn tác ở pane phải.
     app.act(zbook_ui::actions::FocusLeftPane, cx);
+    assert_eq!(*source.views.borrow(), [start, end]);
     app.click(
         on_first_page(&app, 0.2, 0.28, cx),
         ClickOptions::default(),

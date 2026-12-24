@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use zbook_core::text::quality::guess_lang;
 use zbook_core::tuning::{OCR_DPI, WORKER_SILENCE_MS};
 use zbook_core::{DocId, PageIx};
+use zbook_platform::proc;
 
 /// Nhịp kiểm tra khi đang có việc; cũng là khoảng tối thiểu giữa hai lần báo tiến độ (4 lần mỗi giây).
 const TICK: Duration = Duration::from_millis(250);
@@ -306,7 +307,7 @@ impl Supervisor {
             }
             Event::WorkerGone(id) => {
                 if let Some(slot) = self.slot_of(id) {
-                    self.lost(slot, "tiến trình nhận dạng dừng đột ngột");
+                    self.lost(slot, "tiến trình nhận dạng dừng đột ngột", false);
                 }
             }
             Event::Stop => {}
@@ -428,25 +429,32 @@ impl Supervisor {
     }
 
     /// Worker chết hoặc bị giết vì treo: tính lỗi cho đúng trang đang làm, rồi cho khởi động lại.
-    fn lost(&mut self, slot: usize, why: &str) {
+    fn lost(&mut self, slot: usize, why: &str, hung: bool) {
+        let mut crashed = hung;
         if let Some(mut p) = self.slots[slot].process.take() {
             let _ = p.child.kill();
-            let _ = p.child.wait();
+            crashed |= p.child.wait().is_ok_and(proc::crashed);
         }
         self.slots[slot].ticks = 0;
         let Some(running) = self.slots[slot].running.take() else {
             return;
         };
         self.board.end(&running.job);
-        match self.blame(&running, why) {
+        match self.blame(&running, why, crashed) {
             Ok(true) => self.slots[slot].blind_deaths = 0,
             Ok(false) => self.back_off(slot, why),
             Err(e) => self.fault = Some(e.to_string()),
         }
     }
 
-    /// `false`: không biết lỗi do trang hay file nào.
-    fn blame(&mut self, running: &Running, why: &str) -> Result<bool, crate::SinkError> {
+    /// `false`: không biết lỗi do trang hay file nào. `crashed`: worker tự sập hoặc treo, không phải bị hệ điều
+    /// hành tắt vì hết bộ nhớ; chỉ khi đó trang mới bị coi là làm sập PDFium.
+    fn blame(
+        &mut self,
+        running: &Running,
+        why: &str,
+        crashed: bool,
+    ) -> Result<bool, crate::SinkError> {
         let doc = running.job.doc();
         let Some((page, stage)) = running.at else {
             return Ok(false);
@@ -459,7 +467,7 @@ impl Supervisor {
                 self.sink
                     .page_attempt_failed(doc, page, why, entry.would_give_up(page))?;
                 entry.attempt_failed(page);
-                if stage == Stage::Pdfium {
+                if crashed && stage == Stage::Pdfium {
                     self.sink.page_crashed(doc, page)?;
                 }
             }
@@ -501,7 +509,7 @@ impl Supervisor {
             s.ticks += 1;
             if s.running.is_some() {
                 if s.ticks >= limit(self.config.silence) {
-                    self.lost(slot, "quá lâu không phản hồi");
+                    self.lost(slot, "quá lâu không phản hồi", true);
                     self.dirty = true;
                 }
             } else if s.ticks >= limit(self.config.idle_exit)

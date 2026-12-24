@@ -1,13 +1,16 @@
 //! Nối [`PdfView`](zbook_ui::views::pdf::PdfView) với luồng `pdf-render`.
 
-use gpui::{App, AppContext, RenderImage, Task};
+use crate::log::Log;
+use gpui::{App, AppContext, RenderImage, SharedString, Task};
 use image::{Frame, RgbaImage};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::anchor::{Anchor, Resolved, TextPos, resolve};
 use zbook_core::{DocId, PageIx};
-use zbook_pdf::{Bitmap, PaperTone, Priority, RenderSpec, RenderThread, Strip};
+use zbook_ingest::View;
+use zbook_pdf::{Bitmap, DrawMark, PaperTone, Priority, RenderSpec, RenderThread, Strip};
 use zbook_store::mark::{Mark, MarkKind};
 use zbook_store::page::{DocTexts, PageState};
 use zbook_store::{Error, Reply, Store, doc, mark, now_ms, page};
@@ -22,20 +25,49 @@ const _: () = assert!(MAX_REQUEST_PIXELS as u64 <= zbook_pdf::MAX_FULL_PIXELS);
 
 /// Trang vẽ bằng PDFium, chữ và highlight lấy từ kho.
 pub struct Pdfium {
-    thread: RenderThread,
+    /// `Err`: lý do không chạy được luồng vẽ, hoặc đã đóng.
+    thread: RefCell<Result<RenderThread, SharedString>>,
     store: Store,
+    on_views: Box<dyn Fn(Vec<View>)>,
+    /// Trang từng làm sập app, không vẽ tới khi người dùng bấm "Thử lại" (07 mục 5.1).
+    blocked: Arc<Mutex<HashSet<(DocId, PageIx)>>>,
     /// Highlight đã xóa trong phiên này, để hoàn tác đúng nguyên trạng.
     removed: Arc<Mutex<HashMap<String, Mark>>>,
 }
 
 impl Pdfium {
-    /// `marker`: xem [`RenderThread::start`].
-    pub fn start(marker: &Path, store: Store) -> std::io::Result<Self> {
-        Ok(Self {
-            thread: RenderThread::start(marker)?,
+    /// `marker`: xem [`RenderThread::start`]. Dấu của lần chạy trước còn thì ghi vào kho, nên gọi trước khi mở cửa
+    /// sổ. Luồng vẽ không chạy được thì tab PDF báo lý do, phần còn lại của app vẫn dùng được.
+    pub fn start(
+        marker: &Path,
+        store: Store,
+        log: &Log,
+        on_views: impl Fn(Vec<View>) + 'static,
+    ) -> Self {
+        if let Some(DrawMark { doc, page }) = zbook_pdf::take_mark(marker) {
+            log.line(&format!("lần trước tắt khi đang vẽ PDF {doc:?}, {page:?}"));
+            if let Some(page) = page
+                && let Err(e) = store.user(move |c| doc::add_crash(c, doc, page)).recv()
+            {
+                log.line(&format!("ghi trang làm sập app: {e}"));
+            }
+        }
+        let thread = RenderThread::start(marker).map_err(|e| {
+            log.line(&format!("luồng vẽ PDF: {e}"));
+            e.to_string().into()
+        });
+        Self {
+            thread: RefCell::new(thread),
             store,
+            on_views: Box::new(on_views),
+            blocked: Arc::default(),
             removed: Arc::default(),
-        })
+        }
+    }
+
+    /// Dừng luồng vẽ. Gọi trước khi đóng kho.
+    pub fn close(&self) {
+        *self.thread.borrow_mut() = Err("đã đóng".into());
     }
 }
 
@@ -52,8 +84,17 @@ impl PdfSource for Pdfium {
         password: Option<String>,
         cx: &App,
     ) -> Task<Result<Vec<PageSize>, OpenError>> {
-        let ticket = self.thread.open(doc, path, password);
+        let ticket = match &*self.thread.borrow() {
+            Ok(thread) => thread.open(doc, path, password),
+            Err(why) => return Task::ready(Err(OpenError::Broken(why.clone()))),
+        };
+        let pages = self.store.read(move |conn| doc::blocked_pages(conn, doc));
+        let blocked = self.blocked.clone();
         cx.background_spawn(async move {
+            // Đọc hỏng thì cứ vẽ: dấu của luồng vẽ vẫn ghi lại nếu trang làm sập lần nữa.
+            if let Ok(pages) = pages.await {
+                lock(&blocked).extend(pages.into_iter().map(|page| (doc, page)));
+            }
             let layout = ticket.recv().await.map_err(|e| match e {
                 zbook_pdf::Error::NotFound => OpenError::Missing,
                 zbook_pdf::Error::WrongPassword => OpenError::WrongPassword,
@@ -84,8 +125,15 @@ impl PdfSource for Pdfium {
             strips,
             ..
         } = request;
-        let part = self
-            .thread
+        if lock(&self.blocked).contains(&(doc, page)) {
+            return Task::ready(Err(anyhow::anyhow!("trang từng làm sập app")));
+        }
+        let thread = self.thread.borrow();
+        let thread = match &*thread {
+            Ok(thread) => thread,
+            Err(why) => return Task::ready(Err(anyhow::anyhow!("{why}"))),
+        };
+        let part = thread
             .prefers_strips(doc, page, width, height)
             .then(|| Strip {
                 y: strips.start * STRIP,
@@ -102,7 +150,7 @@ impl PdfSource for Pdfium {
             Urgency::Ahead => Priority::Ahead,
         };
         let (tone, paper) = tone(request.paper);
-        let ticket = self.thread.render(doc, spec, priority);
+        let ticket = thread.render(doc, spec, priority);
         cx.background_spawn(async move {
             let mut drawn = ticket.recv().await?;
             drawn.bitmap.recolor(tone);
@@ -118,6 +166,21 @@ impl PdfSource for Pdfium {
                 })
                 .collect()
         })
+    }
+
+    fn set_views(&self, views: Vec<(DocId, PageIx)>) {
+        let views = views.into_iter().map(|(doc, page)| View { doc, page });
+        (self.on_views)(views.collect());
+    }
+
+    fn retry_page(&self, doc: DocId, page: PageIx) {
+        if lock(&self.blocked).remove(&(doc, page)) {
+            // Ghi hỏng thì lần mở app sau hỏi lại, không mất gì.
+            drop(
+                self.store
+                    .user(move |conn| doc::clear_crash(conn, doc, page)),
+            );
+        }
     }
 
     fn text(&self, doc: DocId, at: PageIx, cx: &App) -> Task<anyhow::Result<Option<PageText>>> {

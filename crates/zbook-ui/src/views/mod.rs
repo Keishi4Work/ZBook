@@ -4,6 +4,7 @@ pub mod commands;
 pub mod context_menu;
 pub mod dialogs;
 pub mod drag_layer;
+pub mod fatal;
 pub mod home;
 pub mod panes;
 pub mod pdf;

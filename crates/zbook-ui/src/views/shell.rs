@@ -14,10 +14,10 @@ use super::welcome::{Welcome, empty_project};
 use crate::actions::SHELL;
 use crate::model::drag::{Dropped, SharedGeometry};
 use crate::model::layout::Layout;
-use crate::model::library::{Library, RemovedPdf};
+use crate::model::library::Library;
 use crate::model::prefs::{Prefs, SaveFailed};
 use crate::model::{Drag, Models};
-use crate::service::{JobStatus, LibraryService, ProjectData, SavedLayout, Settings};
+use crate::service::{AppEvent, LibraryService, PdfItem, ProjectData, SavedLayout, Settings};
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
 use crate::theme::tween::Tween;
@@ -31,6 +31,7 @@ use gpui::{
     prelude::FluentBuilder, px, rgba,
 };
 use gpui_kit::TestSupportExt;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -54,7 +55,7 @@ pub(super) struct Open {
 
 /// PDF vừa gỡ, giữ 8 giây để Hoàn tác.
 pub(super) struct Undo {
-    pub removed: RemovedPdf,
+    pub removed: PdfItem,
     pub before: SavedLayout,
     pub after: SavedLayout,
     pub home: bool,
@@ -92,7 +93,9 @@ pub struct Shell {
     resizing_side: bool,
     /// Bề rộng đang thấy của sidebar.
     side: Tween<f32>,
-    loaded: bool,
+    pub(super) loaded: bool,
+    /// File hệ điều hành đưa vào trước khi app nạp xong.
+    pub(super) waiting: Vec<PathBuf>,
     /// Số lần mở project, để kết quả nạp chậm của lần trước không đè lần sau.
     pub(super) opening: u64,
     layout_save: Option<Task<()>>,
@@ -115,16 +118,7 @@ impl Shell {
         let settings = Settings::default();
         let side_width = settings.sidebar_width;
         let appearance = window.appearance();
-        let library = cx.new(|_| Library {
-            projects: Vec::new(),
-            current: None,
-            jobs: JobStatus {
-                label: s::JOB_IDLE.into(),
-                progress: None,
-            },
-            flagged: None,
-            service: service.clone(),
-        });
+        let library = cx.new(|_| Library::new(service.clone()));
         let layout = cx.new(|_| Layout::load(SavedLayout::default(), true, |_| true));
         let prefs = cx.new(|cx| Prefs::new(settings, appearance, service.clone(), cx));
         let models = Models {
@@ -210,6 +204,7 @@ impl Shell {
             resizing_side: false,
             side: Tween::new(0.0, 0.0, motion::LAYOUT, now),
             loaded: false,
+            waiting: Vec::new(),
             opening: 0,
             layout_save: None,
             _subscriptions: subscriptions,
@@ -238,9 +233,14 @@ impl Shell {
             this.loaded = true;
             // Mở app: vào trang tổng quan, bố cục lần trước chờ sẵn bên dưới
             this.show_project(startup.current, true, window, cx);
+            if let Some(notice) = startup.notice {
+                this.say(Toast::error(notice), cx);
+            }
             let now = cx.background_executor().now();
             let width = this.docked(window, cx);
             this.side = Tween::new(width, width, motion::LAYOUT, now);
+            let waiting = std::mem::take(&mut this.waiting);
+            this.open_files(waiting, window, cx);
         });
         let Some(events) = self.models.service.events() else {
             return;
@@ -253,6 +253,11 @@ impl Shell {
                     .await;
                 let batch: Vec<_> = std::iter::once(first).chain(events.try_iter()).collect();
                 let alive = this.update(cx, |this, cx| {
+                    for event in &batch {
+                        if let AppEvent::Failed(why) = event {
+                            this.say(Toast::error(why.clone()), cx);
+                        }
+                    }
                     this.models.library.update(cx, |library, cx| {
                         let mut changed = false;
                         for event in batch {
@@ -279,11 +284,24 @@ impl Shell {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.run_or(task, window, cx, then, |_, _, _| {});
+    }
+
+    /// Như [`Self::run`], thêm `failed` để trả lại phần màn hình đã đổi trước khi biết kết quả.
+    pub(super) fn run_or<T: 'static>(
+        &mut self,
+        task: Task<Result<T>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+        failed: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
                 Ok(value) => then(this, value, window, cx),
                 Err(error) => {
+                    failed(this, window, cx);
                     this.say(Toast::error(s::failed(&error.to_string())), cx);
                     this.reload(window, cx);
                 }
@@ -303,11 +321,8 @@ impl Shell {
             if let Ok(project) = task.await {
                 this.update(cx, |this, cx| {
                     this.models.library.update(cx, |library, cx| {
-                        if library.project_id() == Some(id) {
-                            library.current = Some(project);
-                            library.sync_summary();
-                            cx.notify();
-                        }
+                        library.refresh(project);
+                        cx.notify();
                     });
                 })
                 .ok();
@@ -324,14 +339,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.undo = None;
+        // Màn hình vừa có project: kết quả của lần bấm trước đó tới sau thì bỏ
+        self.opening += 1;
         let saved = project
             .as_ref()
             .map(|p| p.layout.clone())
             .unwrap_or_default();
         self.models.library.update(cx, |library, cx| {
-            library.current = project;
-            library.flagged = None;
-            library.sync_summary();
+            library.show(project);
             cx.notify();
         });
         let library = self.models.library.read(cx);

@@ -379,6 +379,11 @@ impl Home {
             (DocStatus::DriveOff(name), ..) => plain(s::drive(name)),
             (DocStatus::Checking, ..) => plain(s::CHECKING.to_owned()),
             (DocStatus::Queued, ..) => plain(s::QUEUED.to_owned()),
+            (DocStatus::Locked, ..) => plain(s::NEEDS_PASSWORD.to_owned()),
+            (DocStatus::Broken(_), ..) => div()
+                .text_color(t.warning)
+                .child(s::FILE_BROKEN)
+                .into_any_element(),
             _ if pdf.finished => div()
                 .h_row()
                 .gap(px(space::S4))

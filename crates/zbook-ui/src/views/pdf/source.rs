@@ -95,6 +95,12 @@ pub trait PdfSource: 'static {
         cx: &App,
     ) -> Task<anyhow::Result<Vec<PageStrip>>>;
 
+    /// Trang đang xem ở mỗi pane, pane đang focus đứng trước: việc nền làm các trang này trước.
+    fn set_views(&self, views: Vec<(DocId, PageIx)>);
+
+    /// Người dùng bấm "Thử lại" ở trang không hiện được: vẽ kể cả khi trang từng làm sập app.
+    fn retry_page(&self, doc: DocId, page: PageIx);
+
     /// `None`: trang chưa trích hoặc chưa nhận dạng chữ xong.
     fn text(&self, doc: DocId, page: PageIx, cx: &App) -> Task<anyhow::Result<Option<PageText>>>;
 

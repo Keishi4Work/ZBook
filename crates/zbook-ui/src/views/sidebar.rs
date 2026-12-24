@@ -8,7 +8,9 @@ use crate::theme::tokens::{motion, radius, size, space, text};
 use crate::theme::tween::Tween;
 use crate::theme::{IconName, StyledExt, inset, metrics, still, theme};
 use crate::ui::field::bare_input;
-use crate::ui::{Button, IconButton, KeepFocus, icon, kind_icon, link, progress, ring, spinner};
+use crate::ui::{
+    Button, IconButton, KeepFocus, Tip, icon, kind_icon, link, progress, ring, spinner,
+};
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
@@ -623,6 +625,10 @@ impl Sidebar {
                 .child(spinner("checking", metrics::ICON_SM, quiet, cx))
                 .into_any_element(),
             DocStatus::Queued => line(quiet).child(s::QUEUED).into_any_element(),
+            DocStatus::Locked => line(quiet).child(s::LOCKED).into_any_element(),
+            DocStatus::Broken(_) => line(t.warning)
+                .child(icon(IconName::TriangleAlert, metrics::ICON_SM, t.warning))
+                .into_any_element(),
             DocStatus::Ready => {
                 let percent = pdf.percent()?;
                 line(quiet).child(format!("{percent}%")).into_any_element()
@@ -777,9 +783,11 @@ impl Sidebar {
             .children(jobs.progress.map(|part| ring(part, metrics::ICON_SM, cx)))
             .child(
                 div()
+                    .id("jobs")
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .tooltip(Tip::build(jobs.label.clone(), None))
                     .child(jobs.label.clone()),
             )
             .child(

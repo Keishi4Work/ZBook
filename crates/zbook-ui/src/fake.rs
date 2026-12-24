@@ -33,6 +33,7 @@ pub struct MemoryLibrary {
     events: RefCell<Option<flume::Receiver<AppEvent>>>,
     sender: flume::Sender<AppEvent>,
     fail_next: RefCell<Option<String>>,
+    slow_open: RefCell<Option<flume::Receiver<()>>>,
 }
 
 impl MemoryLibrary {
@@ -47,6 +48,7 @@ impl MemoryLibrary {
             events: RefCell::new(Some(events)),
             sender,
             fail_next: RefCell::new(None),
+            slow_open: RefCell::new(None),
         }
     }
 
@@ -83,6 +85,13 @@ impl MemoryLibrary {
     /// Lần gọi ghi kế tiếp trả về lỗi này.
     pub fn fail_next(&self, message: &str) {
         *self.fail_next.borrow_mut() = Some(message.to_owned());
+    }
+
+    /// Lần mở project kế tiếp chỉ xong khi có tin gửi vào kênh này.
+    pub fn slow_open(&self) -> flume::Sender<()> {
+        let (go, wait) = flume::unbounded();
+        *self.slow_open.borrow_mut() = Some(wait);
+        go
     }
 
     /// Tên các hàm ghi đã được gọi, theo thứ tự.
@@ -147,6 +156,7 @@ impl State {
             last_page: None,
             status: DocStatus::Checking,
             finished: false,
+            rev: 0,
         }
     }
 }
@@ -240,6 +250,7 @@ fn sample_project() -> Project {
                 DocStatus::Ready
             },
             finished: false,
+            rev: 0,
         })
         .collect();
     let notes: Vec<NoteItem> = [
@@ -273,6 +284,7 @@ fn sample_project() -> Project {
     let note = |n| ItemId::Note(NoteId(n));
     Project {
         data: ProjectData {
+            rev: 0,
             summary: ProjectSummary {
                 id: ProjectId(1),
                 name: "Xác suất".into(),
@@ -337,10 +349,12 @@ fn small_project(
             last_page: PageIx::from_display(read),
             status: DocStatus::Ready,
             finished: false,
+            rev: 0,
         })
         .collect();
     Project {
         data: ProjectData {
+            rev: 0,
             summary: ProjectSummary {
                 id: ProjectId(id),
                 name: name.to_owned().into(),
@@ -390,6 +404,7 @@ impl LibraryService for MemoryLibrary {
                 },
                 progress: ocr,
             },
+            notice: None,
         }))
     }
 
@@ -397,8 +412,15 @@ impl LibraryService for MemoryLibrary {
         self.events.borrow_mut().take()
     }
 
-    fn open_project(&self, id: ProjectId, _: &App) -> Task<Result<ProjectData>> {
-        Task::ready(self.state.borrow_mut().project(id).map(|p| p.data()))
+    fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>> {
+        let project = self.state.borrow_mut().project(id).map(|p| p.data());
+        match self.slow_open.borrow_mut().take() {
+            Some(go) => cx.background_executor().spawn(async move {
+                go.recv_async().await.ok();
+                project
+            }),
+            None => Task::ready(project),
+        }
     }
 
     fn note_folder(
@@ -597,7 +619,7 @@ impl LibraryService for MemoryLibrary {
         let title = {
             let mut state = self.state.borrow_mut();
             match state.doc(doc) {
-                Ok(d) => format!("Ghi chú {}", d.title),
+                Ok(d) => crate::strings::companion_title(&d.title),
                 Err(e) => return Task::ready(Err(e)),
             }
         };

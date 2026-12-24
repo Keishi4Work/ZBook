@@ -71,6 +71,8 @@ pub const PAPER_GAP: f32 = 12.0;
 pub const READ_MAP_W: f32 = 3.0;
 
 // Trang PDF
+/// Trang hở ra ít hơn mức này thì chưa hiện câu "Không hiện được trang này".
+pub const PAGE_ERROR_H: f32 = 80.0;
 /// Người dùng tự phóng thì không bị chặn ở trần của "vừa bề rộng".
 pub const PDF_ZOOMS: [f32; 13] = [
     0.25, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0,

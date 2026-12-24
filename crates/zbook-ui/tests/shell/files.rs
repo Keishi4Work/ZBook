@@ -131,6 +131,13 @@ fn a_failed_write_is_told_and_rolled_back(cx: &mut TestAppContext) {
     let (text, _) = app.toast(cx).expect("báo lỗi");
     assert!(text.contains("Ổ đĩa đầy"), "{text}");
     assert_eq!(app.rows(Group::Pdf, cx).len(), 6);
+
+    // File đang mở: tab cũng phải trở lại
+    let app = Zbook::reading(cx);
+    let panes = app.panes(cx);
+    app.service.fail_next("Ổ đĩa đầy");
+    app.act(RemoveItem(TEXTBOOK), cx);
+    assert_eq!(app.panes(cx), panes);
 }
 
 #[gpui::test]
