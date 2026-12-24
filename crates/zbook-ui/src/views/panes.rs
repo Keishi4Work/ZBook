@@ -83,6 +83,14 @@ impl PaneArea {
         self.finds.retain(|id, _| live.contains(id));
     }
 
+    /// Sang project khác: `TabId` đánh số lại từ đầu nên nội dung cũ không dùng lại được.
+    pub fn leave_project(&mut self, cx: &mut Context<Self>) {
+        self.contents.clear();
+        self.finds.clear();
+        self.shown = [None; 2];
+        cx.notify();
+    }
+
     /// Đưa bàn phím vào nội dung đang mở.
     pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.models.layout.read(cx).workspace.active_tab() {
@@ -128,7 +136,7 @@ impl PaneArea {
     /// Chip "Quay lại" sau một cú nhảy.
     fn back_chip(&self, pane: usize, tab: TabId, cx: &Context<Self>) -> Option<AnyElement> {
         let t = theme(cx);
-        let spot = self.models.reading.read(cx).chip(pane, tab)?;
+        let spot = self.models.reading.read(cx).chip(pane, tab, cx)?;
         let title = self.models.library.read(cx).tab_title(spot.kind);
         let label = s::back_to(&title, spot.page.map(|p| p.display()));
         let ring = t.focus_ring();

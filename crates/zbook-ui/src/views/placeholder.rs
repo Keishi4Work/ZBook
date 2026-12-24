@@ -142,13 +142,20 @@ impl Placeholder {
     }
 
     fn follow_search(&mut self, cx: &mut Context<Self>) {
-        let Some(reveal) = self.models.search.read(cx).reveal_in(self.tab.id) else {
+        let search = self.models.search.read(cx);
+        let previewing = search.previewing(self.tab.id);
+        let Some(reveal) = search.reveal_in(self.tab.id) else {
             return;
         };
         let (seq, page) = (reveal.seq, reveal.page);
         if let Some(page) = page.filter(|_| seq > self.seen) {
             self.seen = seq;
-            self.before.get_or_insert(self.page);
+            // Chỉ lượt xem trước mới có chỗ để trả về; nhảy hẳn thì đây là chỗ mới
+            if previewing {
+                self.before.get_or_insert(self.page);
+            } else {
+                self.before = None;
+            }
             self.page = page.0;
             self.report(cx);
             cx.notify();
@@ -177,6 +184,13 @@ impl Placeholder {
             .and_then(|p| p.page_count)
             .map_or(0, |n| n.saturating_sub(1));
         self.page = self.page.saturating_add_signed(by).min(last);
+        // Lật trang trong lúc xem trước là bắt đầu đọc ở đây
+        let tab = self.tab.id;
+        (self.models.search).update(cx, |search, cx| {
+            if search.previewing(tab) {
+                search.commit(tab, cx);
+            }
+        });
         self.report(cx);
         cx.notify();
     }

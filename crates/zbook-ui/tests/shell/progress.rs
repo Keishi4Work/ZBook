@@ -147,3 +147,86 @@ fn staying_on_a_page_marks_it_read(cx: &mut TestAppContext) {
     }
     assert_eq!(totals(&app, cx), (1, 1454));
 }
+
+/// Ngồi yên ở trang đang mở, thỉnh thoảng chạm phím.
+fn stay(app: &Zbook, seconds: u32, cx: &mut TestAppContext) {
+    for _ in 0..seconds {
+        app.on(cx, |window, cx| window.press("shift", cx));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+}
+
+fn reading_page(n: u32, cx: &mut TestAppContext) -> Zbook {
+    let app = Zbook::with(MemoryLibrary::unread(), (1440.0, 900.0), cx);
+    app.act(FocusLeftPane, cx);
+    app.act(
+        OpenPage {
+            item: TEXTBOOK,
+            page: Some(PageIx(n)),
+            place: Place::Focused,
+        },
+        cx,
+    );
+    app.on(cx, |window, _| window.activate_window());
+    app.settle(cx);
+    app
+}
+
+#[gpui::test]
+fn a_missing_file_is_never_read(cx: &mut TestAppContext) {
+    let app = reading_page(4, cx);
+    app.on(cx, |_, cx| {
+        let library = app.shell.read(cx).models.library.clone();
+        library.update(cx, |library, cx| {
+            let mut pdf = library.pdf(DocId(1)).expect("có giáo trình").clone();
+            pdf.status = zbook_ui::service::DocStatus::Missing;
+            library.replace_pdf(pdf);
+            cx.notify();
+        });
+    });
+    stay(&app, 60, cx);
+    assert_eq!(totals(&app, cx).0, 0);
+}
+
+#[gpui::test]
+fn reading_time_survives_a_failed_write(cx: &mut TestAppContext) {
+    let app = reading_page(4, cx);
+    stay(&app, 20, cx);
+    app.service.fail_next("ổ đầy");
+    stay(&app, 40, cx);
+    assert_eq!(totals(&app, cx).0, 1);
+}
+
+#[gpui::test]
+fn undoing_a_skip_keeps_the_time_already_spent(cx: &mut TestAppContext) {
+    let app = reading_page(4, cx);
+    stay(&app, 20, cx);
+    let marks = vec![zbook_ui::service::Mark {
+        doc: DocId(1),
+        pages: 0..10,
+        mark: zbook_ui::service::PageMark::Skip,
+    }];
+    app.act(
+        MarkPages {
+            marks,
+            said: "Đã bỏ qua".into(),
+        },
+        cx,
+    );
+    app.on(cx, |window, cx| window.click("toast-action", cx));
+    app.settle(cx);
+    stay(&app, 40, cx);
+    assert_eq!(totals(&app, cx).0, 1);
+}
+
+#[gpui::test]
+fn enter_on_a_button_is_not_enter_on_the_row(cx: &mut TestAppContext) {
+    let app = Zbook::home(cx);
+    app.act(OpenProgress, cx);
+    // Con trỏ ở "Bài giảng tuần 5", rồi Tab sang nút "Đọc tiếp"
+    app.press("down down tab enter", cx);
+    let panes = app.panes(cx);
+    assert!(!panes.iter().any(|p| p.contains("Bài giảng")), "{panes:?}");
+    assert!(!panes.iter().any(|p| p.contains("*Tiến độ")), "{panes:?}");
+}

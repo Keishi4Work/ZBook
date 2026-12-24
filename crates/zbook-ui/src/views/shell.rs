@@ -34,6 +34,7 @@ use gpui::{
 use gpui_kit::TestSupportExt;
 use std::rc::Rc;
 use std::time::Duration;
+use zbook_core::reading::ReadEvent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
@@ -97,6 +98,8 @@ pub struct Shell {
     /// Số lần mở project, để kết quả nạp chậm của lần trước không đè lần sau.
     pub(super) opening: u64,
     layout_save: Option<Task<()>>,
+    /// Thời gian đọc chưa ghi được, thử lại ở nhịp sau.
+    pub(super) unsaved_reading: Vec<ReadEvent>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -203,7 +206,8 @@ impl Shell {
             }),
             cx.on_app_quit(|this, cx| {
                 let save = this.save_layout_now(cx);
-                let events = this.models.reading.update(cx, |r, _| r.flush());
+                let mut events = std::mem::take(&mut this.unsaved_reading);
+                events.extend(this.models.reading.update(cx, |r, _| r.flush()));
                 let read =
                     (!events.is_empty()).then(|| this.models.service.record_reading(events, cx));
                 async move {
@@ -241,6 +245,7 @@ impl Shell {
             loaded: false,
             opening: 0,
             layout_save: None,
+            unsaved_reading: Vec::new(),
             _subscriptions: subscriptions,
         };
         this.start(window, cx);
@@ -250,21 +255,35 @@ impl Shell {
     /// Đếm thời gian đọc các trang đang nhìn thấy.
     fn count_reading(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
+            let mut failing = false;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(metrics::READ_TICK_MS))
                     .await;
                 let task = this.update_in(cx, |this, window, cx| {
                     let on = window.is_window_active();
-                    let events = this.models.reading.update(cx, |r, cx| r.tick(on, cx));
-                    (!events.is_empty()).then(|| this.models.service.record_reading(events, cx))
+                    let mut events = std::mem::take(&mut this.unsaved_reading);
+                    events.extend(this.models.reading.update(cx, |r, cx| r.tick(on, cx)));
+                    (!events.is_empty()).then(|| {
+                        let task = this.models.service.record_reading(events.clone(), cx);
+                        (events, task)
+                    })
                 });
                 let Ok(task) = task else { return };
-                let Some(task) = task else { continue };
+                let Some((events, task)) = task else { continue };
                 let result = task.await;
                 let alive = this.update(cx, |this, cx| match result {
-                    Ok(items) => this.show_pdfs(items, cx),
-                    Err(error) => this.say(Toast::error(s::failed(&error.to_string())), cx),
+                    Ok(items) => {
+                        failing = false;
+                        this.show_pdfs(items, cx);
+                    }
+                    Err(error) => {
+                        // Bộ đếm đã coi là phát xong: giữ lại để ghi ở nhịp sau, và chỉ báo một lần
+                        this.unsaved_reading.splice(0..0, events);
+                        if !std::mem::replace(&mut failing, true) {
+                            this.say(Toast::error(s::failed(&error.to_string())), cx);
+                        }
+                    }
                 });
                 if alive.is_err() {
                     return;
@@ -368,6 +387,10 @@ impl Shell {
 
     /// Nạp lại project sau khi một thao tác không ghi được: màn hình phải đúng với thứ đã lưu.
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Project của kết quả đang chờ có thể vừa mở hỏng: lần mở sau không được tự nhảy
+        self.models
+            .search
+            .update(cx, |search, _| search.waiting = None);
         let Some(id) = self.models.library.read(cx).project_id() else {
             return;
         };
@@ -413,6 +436,8 @@ impl Shell {
             .layout
             .update(cx, |layout, cx| layout.replace(next, cx));
         self.models.reading.update(cx, |reading, _| reading.clear());
+        (self.models.search).update(cx, |search, cx| search.leave_project(cx));
+        (self.panes).update(cx, |panes, cx| panes.leave_project(cx));
         self.land_waiting(cx);
         self.focus_main(window, cx);
     }

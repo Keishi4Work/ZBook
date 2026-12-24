@@ -19,6 +19,7 @@ use gpui::{
     AppContext, Context, Div, Focusable, InteractiveElement, PathPromptOptions, Stateful, Window,
 };
 use std::path::PathBuf;
+use zbook_core::reading::ReadEvent;
 use zbook_core::workspace::{Side, TabKind, Target};
 use zbook_core::{DocId, NoteId, ProjectId};
 
@@ -262,8 +263,12 @@ impl Shell {
     /// Về chỗ đang đọc trước cú nhảy gần nhất ở pane đang focus.
     fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
         // Đang xem trước kết quả tìm: trả pane về chỗ cũ, như Esc
-        let panel = self.sidebar.read(cx).search_panel().cloned();
-        if panel.is_some_and(|panel| panel.update(cx, |panel, cx| panel.go_back(cx))) {
+        if let Some(panel) = self.sidebar.read(cx).search_panel().cloned()
+            && panel.update(cx, |panel, cx| panel.go_back(cx))
+        {
+            if !panel.focus_handle(cx).is_focused(window) {
+                self.focus_main(window, cx);
+            }
             return;
         }
         let layout = self.models.layout.read(cx);
@@ -615,6 +620,10 @@ impl Shell {
 
     /// Ghi nốt bố cục của project sắp rời đi.
     fn leave_project(&mut self, cx: &mut Context<Self>) {
+        // Đang xem trước kết quả tìm: bố cục cần lưu là bố cục trước đó
+        if let Some(panel) = self.sidebar.read(cx).search_panel().cloned() {
+            panel.update(cx, |panel, cx| panel.leave_project(cx));
+        }
         if let Some(save) = self.save_layout_now(cx) {
             cx.spawn(async move |this, cx| {
                 if let Err(error) = save.await {
@@ -1090,7 +1099,7 @@ impl Shell {
     fn mark_pages(&mut self, action: &MarkPages, window: &mut Window, cx: &mut Context<Self>) {
         let library = self.models.library.read(cx);
         let undo = (action.marks.iter())
-            .filter_map(|m| Some(library.pdf(m.doc)?.marks_now(&m.pages)))
+            .filter_map(|m| Some(library.pdf(m.doc)?.undo(&m.pages, m.mark)))
             .flatten()
             .collect();
         let said = action.said.clone();
@@ -1098,6 +1107,15 @@ impl Shell {
         let task = self.models.service.mark_pages(marks.clone(), cx);
         self.run(task, window, cx, move |this, items, _, cx| {
             this.show_pdfs(items, cx);
+            // Lượt ghi đang chờ thử lại không được đánh dấu "đã đọc" trở lại
+            this.unsaved_reading.retain(|event| {
+                let (ReadEvent::Dwell { doc, page, .. } | ReadEvent::PageBecameRead { doc, page }) =
+                    event;
+                let undone = |m: &Mark| {
+                    m.mark == PageMark::Unread && m.doc == *doc && m.pages.contains(&page.0)
+                };
+                !marks.iter().any(undone)
+            });
             this.models.reading.update(cx, |reading, _| {
                 for m in marks.into_iter().filter(|m| m.mark == PageMark::Unread) {
                     reading.forget(m.doc, m.pages);

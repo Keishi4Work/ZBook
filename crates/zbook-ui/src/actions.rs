@@ -220,7 +220,8 @@ pub fn key_parts(binding: &str) -> Vec<String> {
 /// Gắn phím. Gọi sau `gpui_kit::init` để thắng phím của ô nhập khi cùng ngữ cảnh.
 pub fn bind_keys(cx: &mut App) {
     let shell = Some(SHELL);
-    let side = Some("Sidebar && !Input");
+    // Bảng tìm che danh sách file: phím của hàng không được đụng tới file đang khuất
+    let side = Some("Sidebar && !Input && !Search");
     // `List` là lớp cha; ô tìm bên trong có ngữ cảnh `Input`.
     let list = Some("List");
     let list_input = Some("List > Input");
@@ -250,13 +251,19 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f10", RowMenu, side),
         KeyBinding::new("menu", RowMenu, side),
     ]);
-    for context in [list, list_input, Some("Search > Input"), Some("Search")] {
+    let (search, search_input) = (Some("Search"), Some("Search > Input"));
+    for context in [list, list_input, search_input, search] {
         cx.bind_keys([
             KeyBinding::new("up", ListUp, context),
             KeyBinding::new("down", ListDown, context),
+            KeyBinding::new(keys::CANCEL, Cancel, context),
+        ]);
+    }
+    // Bàn phím đang ở một nút trong bảng tìm thì Enter là bấm nút đó
+    for context in [list, list_input, search_input] {
+        cx.bind_keys([
             KeyBinding::new(keys::CONFIRM, ListConfirm, context),
             KeyBinding::new(keys::CONFIRM_BESIDE, ListConfirmBeside, context),
-            KeyBinding::new(keys::CANCEL, Cancel, context),
         ]);
     }
     let progress = Some(PROGRESS);
@@ -277,13 +284,13 @@ pub fn bind_keys(cx: &mut App) {
     // Esc trong ô đổi tên và hộp thoại cũng phải ra tới app.
     cx.bind_keys([KeyBinding::new(keys::CANCEL, Cancel, Some("Zbook > Input"))]);
     // Sau cùng, để Esc ở đây chỉ đóng thanh tìm
-    for context in [Some("Find"), Some("Find > Input")] {
-        cx.bind_keys([
-            KeyBinding::new(keys::CONFIRM, FindNext, context),
-            KeyBinding::new(keys::PREVIOUS, FindPrevious, context),
-            KeyBinding::new(keys::CANCEL, CloseFind, context),
-        ]);
-    }
+    let find_input = Some("Find > Input");
+    cx.bind_keys([
+        KeyBinding::new(keys::CONFIRM, FindNext, find_input),
+        KeyBinding::new(keys::PREVIOUS, FindPrevious, find_input),
+        KeyBinding::new(keys::CANCEL, CloseFind, Some("Find")),
+        KeyBinding::new(keys::CANCEL, CloseFind, find_input),
+    ]);
 }
 
 #[cfg(test)]

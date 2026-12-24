@@ -84,6 +84,10 @@ impl HitGroup {
     pub fn key(&self) -> GroupKey {
         (self.item, self.all_terms)
     }
+
+    pub fn has(&self, hit: &SearchHit) -> bool {
+        (self.hits.iter()).any(|h| (h.page, h.at) == (hit.page, hit.at))
+    }
 }
 
 pub type GroupKey = (ItemId, bool);
@@ -125,11 +129,7 @@ impl SearchResults {
             };
             let new = found.remove(at);
             for hit in new.hits {
-                if !old
-                    .hits
-                    .iter()
-                    .any(|h| (h.page, h.at) == (hit.page, hit.at))
-                {
+                if !old.has(&hit) {
                     added.push(HitAt::new(old.key(), &hit));
                     old.hits.push(hit);
                 }
@@ -227,7 +227,8 @@ pub struct Search {
 pub enum SearchEvent {
     /// Về chỗ đang đọc trước lần xem trước đầu tiên.
     Restore(TabId),
-    /// Người dùng ở lại chỗ mới: quên chỗ cũ.
+    /// Người dùng ở lại chỗ mới: quên chỗ cũ. Nội dung cũng gọi [`Search::commit`] khi người dùng cuộn
+    /// hoặc lật trang trong lúc xem trước.
     Commit(TabId),
 }
 
@@ -312,6 +313,12 @@ impl Search {
         self.preview = None;
         cx.emit(SearchEvent::Commit(tab));
         cx.notify();
+    }
+
+    /// Sang project khác: `TabId` đánh số lại từ đầu. `waiting` ở lại để tới đúng chỗ.
+    pub fn leave_project(&mut self, cx: &mut Context<Self>) {
+        self.selection = None;
+        self.clear(cx);
     }
 
     /// Đóng bảng tìm: mọi dấu tô biến mất.

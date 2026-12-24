@@ -115,19 +115,25 @@ impl Sidebar {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let library = self.models.library.read(cx);
+        let now = self.models.library.read(cx).project_id();
         // Sang project khác thì kết quả cũ không còn nghĩa
-        if let (Some((of, panel, _)), now) = (&mut self.panel, library.project_id())
+        if let Some((of, panel, _)) = &mut self.panel
             && Some(*of) != now
         {
             match now {
-                Some(now) if panel.read(cx).spans_projects() => *of = now,
+                Some(now) if panel.read(cx).spans_projects() => {
+                    *of = now;
+                    panel
+                        .clone()
+                        .update(cx, |panel, cx| panel.moved_to(now, cx));
+                }
                 _ => {
                     self.panel = None;
                     self.searching = false;
                 }
             }
         }
+        let library = self.models.library.read(cx);
         self.items = Group::ALL.map(|g| library.items(g));
         let all = |i: &ItemId| self.items[Group::of(*i).index()].contains(i);
         self.cursor = self.cursor.filter(all);
@@ -973,7 +979,12 @@ impl Render for Sidebar {
             .on_action(cx.listener(|this, _: &RowUp, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &RowDown, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &RowOpen, window, cx| {
-                this.open_cursor(Place::Focused, window, cx)
+                // Bàn phím đang ở một nút thì Enter là bấm nút đó
+                if this.focus.is_focused(window) {
+                    this.open_cursor(Place::Focused, window, cx)
+                } else {
+                    cx.propagate()
+                }
             }))
             .on_action(cx.listener(|this, _: &RowFold, _, cx| {
                 if let Some(item) = this.cursor {

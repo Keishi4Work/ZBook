@@ -52,8 +52,9 @@ pub struct Reading {
     seeded: HashSet<DocId>,
     started: Instant,
     last_input: Instant,
-    back: [Vec<Spot>; 2],
-    landed: [Option<Landed>; 2],
+    /// Theo `Layout::pane_id`: vị trí trái phải đổi khi gộp hoặc mở pane.
+    back: HashMap<u64, Vec<Spot>>,
+    landed: HashMap<u64, Landed>,
     layout: Entity<Layout>,
     library: Entity<Library>,
     search: Entity<Search>,
@@ -71,10 +72,9 @@ impl Reading {
         cx.observe(&layout, |this, layout, cx| {
             let layout = layout.read(cx);
             this.seen.retain(|tab, _| layout.tab(*tab).is_some());
-            if !layout.is_split() {
-                this.back[1].clear();
-                this.landed[1] = None;
-            }
+            let live: Vec<u64> = [0, 1].iter().filter_map(|i| layout.pane_id(*i)).collect();
+            this.back.retain(|pane, _| live.contains(pane));
+            this.landed.retain(|pane, _| live.contains(pane));
         })
         .detach();
         let now = cx.background_executor().now();
@@ -84,8 +84,8 @@ impl Reading {
             seeded: HashSet::new(),
             started: now,
             last_input: now,
-            back: Default::default(),
-            landed: [None; 2],
+            back: HashMap::new(),
+            landed: HashMap::new(),
             layout,
             library,
             search,
@@ -116,17 +116,13 @@ impl Reading {
         }
         self.seen.insert(tab.id, pages);
         let now = self.page(tab.id);
-        for landed in &mut self.landed {
-            if let Some(Landed {
-                tab: at,
-                page: Some(page),
-            }) = landed
-                && *at == tab.id
-                && now.is_some_and(|now| now.0.abs_diff(page.0) >= BACK_PAGES)
-            {
-                *landed = None;
-                cx.notify();
-            }
+        let before = self.landed.len();
+        self.landed.retain(|_, landed| {
+            let gone = |page: PageIx| now.is_some_and(|n| n.0.abs_diff(page.0) >= BACK_PAGES);
+            landed.tab != tab.id || !landed.page.is_some_and(gone)
+        });
+        if self.landed.len() != before {
+            cx.notify();
         }
     }
 
@@ -173,7 +169,8 @@ impl Reading {
             let TabKind::Pdf(doc) = tab.kind else {
                 continue;
             };
-            let Some(pdf) = library.pdf(doc) else {
+            // Màn "không thấy file" cũng là một tab PDF
+            let Some(pdf) = library.pdf(doc).filter(|p| p.status.can_open()) else {
                 continue;
             };
             let preview = search.previewing(tab.id);
@@ -212,9 +209,10 @@ impl Reading {
 
     /// Ghi chỗ đang đứng trước một cú nhảy. Cuộn thì không gọi.
     pub fn leave(&mut self, pane: usize, from: Spot, cx: &mut Context<Self>) {
-        let Some(stack) = self.back.get_mut(pane) else {
+        let Some(pane) = self.layout.read(cx).pane_id(pane) else {
             return;
         };
+        let stack = self.back.entry(pane).or_default();
         if stack.last() != Some(&from) {
             stack.push(from);
         }
@@ -226,31 +224,33 @@ impl Reading {
 
     /// Vừa nhảy tới `page` của `tab`: hiện chip.
     pub fn land(&mut self, pane: usize, tab: TabId, page: Option<PageIx>, cx: &mut Context<Self>) {
-        if let Some(landed) = self.landed.get_mut(pane) {
-            *landed = Some(Landed { tab, page });
+        if let Some(pane) = self.layout.read(cx).pane_id(pane) {
+            self.landed.insert(pane, Landed { tab, page });
             cx.notify();
         }
     }
 
     /// Chỗ mà chip của một tab dẫn về, `None` thì không hiện chip.
-    pub fn chip(&self, pane: usize, tab: TabId) -> Option<Spot> {
-        let landed = (*self.landed.get(pane)?)?;
+    pub fn chip(&self, pane: usize, tab: TabId, cx: &App) -> Option<Spot> {
+        let pane = self.layout.read(cx).pane_id(pane)?;
+        let landed = self.landed.get(&pane)?;
         (landed.tab == tab)
-            .then(|| self.back[pane].last().copied())
+            .then(|| self.back.get(&pane)?.last().copied())
             .flatten()
     }
 
     pub fn take_back(&mut self, pane: usize, cx: &mut Context<Self>) -> Option<Spot> {
-        let spot = self.back.get_mut(pane)?.pop()?;
-        self.landed[pane] = None;
+        let pane = self.layout.read(cx).pane_id(pane)?;
+        let spot = self.back.get_mut(&pane)?.pop()?;
+        self.landed.remove(&pane);
         cx.notify();
         Some(spot)
     }
 
     /// Sang project khác.
     pub fn clear(&mut self) {
-        self.back = Default::default();
-        self.landed = [None; 2];
+        self.back.clear();
+        self.landed.clear();
         self.seen.clear();
     }
 }

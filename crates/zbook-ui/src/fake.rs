@@ -6,9 +6,10 @@ use crate::model::search::*;
 use crate::service::*;
 use anyhow::{Result, anyhow, bail};
 use gpui::{App, SharedString, Task};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::workspace::{TabKind, Target, Workspace, sort_key_between};
@@ -42,6 +43,7 @@ pub struct MemoryLibrary {
     events: RefCell<Option<flume::Receiver<AppEvent>>>,
     sender: flume::Sender<AppEvent>,
     fail_next: RefCell<Option<String>>,
+    search_ms: Cell<u64>,
 }
 
 impl MemoryLibrary {
@@ -56,6 +58,7 @@ impl MemoryLibrary {
             events: RefCell::new(Some(events)),
             sender,
             fail_next: RefCell::new(None),
+            search_ms: Cell::new(0),
         }
     }
 
@@ -116,6 +119,23 @@ impl MemoryLibrary {
     pub fn with_settings(self, settings: Settings) -> Self {
         self.state.borrow_mut().settings = settings;
         self
+    }
+
+    /// Từ giờ mỗi lượt tìm mất chừng này, như kho thật.
+    pub fn slow_search(&self, ms: u64) {
+        self.search_ms.set(ms);
+    }
+
+    fn after_search<T: Send + 'static>(&self, found: Result<T>, cx: &App) -> Task<Result<T>> {
+        let ms = self.search_ms.get();
+        if ms == 0 {
+            return Task::ready(found);
+        }
+        let timer = cx.background_executor().timer(Duration::from_millis(ms));
+        cx.background_executor().spawn(async move {
+            timer.await;
+            found
+        })
     }
 
     /// Lần gọi ghi kế tiếp trả về lỗi này.
@@ -1058,7 +1078,7 @@ impl LibraryService for MemoryLibrary {
         })
     }
 
-    fn search(&self, request: SearchRequest, _: &App) -> Task<Result<SearchResults>> {
+    fn search(&self, request: SearchRequest, cx: &App) -> Task<Result<SearchResults>> {
         let state = self.state.borrow();
         let mut groups = state.found(&request, false);
         if request.step == SearchStep::Ranked && !request.query.exact {
@@ -1079,13 +1099,14 @@ impl LibraryService for MemoryLibrary {
                 _ => 0,
             })
             .sum();
-        Task::ready(Ok(SearchResults {
+        let found = SearchResults {
             groups,
             filtered_out,
             pending_pages,
             failed: state.failed.clone(),
             rebuilding: false,
-        }))
+        };
+        self.after_search(Ok(found), cx)
     }
 
     fn search_more(
@@ -1114,7 +1135,7 @@ impl LibraryService for MemoryLibrary {
         })
     }
 
-    fn find_in_file(&self, item: ItemId, query: Query, _: &App) -> Task<Result<Vec<SearchHit>>> {
+    fn find_in_file(&self, item: ItemId, query: Query, cx: &App) -> Task<Result<Vec<SearchHit>>> {
         let state = self.state.borrow();
         let owner = (state.projects.iter()).find(|p| match item {
             ItemId::Pdf(id) => p.data.pdfs.iter().any(|d| d.id == id),
@@ -1133,7 +1154,7 @@ impl LibraryService for MemoryLibrary {
         let groups = state.found(&request, false).into_iter();
         let mut hits: Vec<SearchHit> = groups.flat_map(|g| g.hits).collect();
         hits.sort_by_key(|h| (h.page, h.at));
-        Task::ready(Ok(hits))
+        self.after_search(Ok(hits), cx)
     }
 
     fn forget_search(&self, query: Option<String>, _: &App) -> Task<Result<()>> {

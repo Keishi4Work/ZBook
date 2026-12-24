@@ -78,6 +78,10 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | Chuỗi giao diện | `crates/zbook-ui/src/strings.rs`, chưa dùng `.ftl` |
 | Kết quả ở project khác | Mũi tên chỉ chọn, không xem trước; `Enter` mở project đó và nhảy tới trang; không có "Bên cạnh" |
 | `Alt+←` khi đang xem trước kết quả | Như `Esc`: về chỗ cũ |
+| Lật trang hoặc cuộn khi đang xem trước kết quả | Coi là ở lại đọc: giữ tab đó, `Esc` không kéo về nữa |
+| `Enter` khi kết quả của câu vừa gõ chưa về | Chờ kết quả rồi mở, không mở kết quả của câu cũ |
+| Đổi project khi đang xem trước | Trả bố cục về trước lượt xem trước rồi mới lưu |
+| Không ghi được thời gian đọc | Giữ lại, thử lại mỗi giây, chỉ báo một lần |
 | Có trang mới nhận dạng xong khi đang tìm | Gom 1 giây rồi tìm lại một lần, kết quả mới gắn "Mới" |
 | Nút "Quay lại" sau khi nhảy tới trang | Tự ẩn khi đã cuộn quá 2 trang |
 | `Ctrl+F` khi đang gõ | Tính từ trang đang xem, không trôi theo từng chữ |

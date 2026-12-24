@@ -2,7 +2,7 @@ use crate::harness::*;
 use gpui::TestAppContext;
 use gpui_kit::test::TestWindowExt;
 use zbook_core::workspace::TabKind;
-use zbook_core::{DocId, PageIx};
+use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_ui::actions::*;
 
 fn outline(app: &Zbook, cx: &mut TestAppContext) -> Vec<String> {
@@ -121,7 +121,7 @@ fn chip(app: &Zbook, pane: usize, cx: &mut TestAppContext) -> Option<TabKind> {
     app.on(cx, |_, cx| {
         let models = &app.shell.read(cx).models;
         let tab = models.layout.read(cx).active_in(pane)?;
-        let spot = models.reading.read(cx).chip(pane, tab.id)?;
+        let spot = models.reading.read(cx).chip(pane, tab.id, cx)?;
         Some(spot.kind)
     })
 }
@@ -269,4 +269,215 @@ fn newly_recognized_pages_join_the_results(cx: &mut TestAppContext) {
         app.settle(cx);
     }
     assert!(notice(&app, cx).is_some_and(|n| n.starts_with("1 trang chưa nhận dạng")));
+}
+
+/// Gõ hoặc bấm phím mà không chờ kết quả về.
+fn at_once(app: &Zbook, keys: &str, cx: &mut TestAppContext) {
+    for key in keys.split(' ') {
+        app.on(cx, |window, cx| window.press(key, cx));
+    }
+}
+
+fn next_page(app: &Zbook, cx: &mut TestAppContext) {
+    app.on(cx, |window, cx| window.click("next", cx));
+    app.settle(cx);
+}
+
+fn mine(app: &Zbook, cx: &mut TestAppContext) -> zbook_ui::model::Models {
+    app.on(cx, |_, cx| app.shell.read(cx).models.clone())
+}
+
+#[gpui::test]
+fn enter_before_the_results_waits_for_the_new_words(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    app.press("ctrl-1", cx);
+    search(&app, "do lech chuan", cx);
+    app.service.slow_search(100);
+    at_once(&app, "ctrl-a", cx);
+    app.on(cx, |window, cx| window.input("tuyet doi dieu kien", cx));
+    at_once(&app, "enter", cx);
+    for _ in 0..2 {
+        app.settle(cx);
+    }
+    let panes = app.panes(cx);
+    assert!(panes[0].contains("*Bài tập có lời giải"), "{panes:?}");
+    assert!(!panes[0].contains("Thống kê nhập môn"), "{panes:?}");
+    // Kết quả của câu cũ không lẫn vào câu mới
+    assert_eq!(outline(&app, cx), ["Bài tập có lời giải 1", "> 40"]);
+}
+
+#[gpui::test]
+fn new_pages_arrive_from_a_slow_service_too(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    app.service.slow_search(20);
+    search(&app, "ky vong co dieu kien", cx);
+    app.press("down", cx);
+    app.service.recognize(DocId(5), 200, &[]);
+    for _ in 0..3 {
+        app.settle(cx);
+    }
+    let rows = outline(&app, cx);
+    assert!(
+        rows.contains(&"Đề thi các năm (scan) 4".to_owned()),
+        "{rows:?}"
+    );
+}
+
+#[gpui::test]
+fn a_switched_project_starts_clean(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    app.press("ctrl-1 ctrl-f", cx);
+    app.typed("ky vong co dieu kien", cx);
+    assert!(find(&app, cx).is_some());
+    let before = app.panes(cx);
+    app.act(
+        SetSearchScope(zbook_ui::model::search::SearchScope::All),
+        cx,
+    );
+    // Đang xem trước mà đổi project: bố cục cũ được trả lại, Esc ở project mới không mở lại nó
+    search(&app, "do lech chuan", cx);
+    app.act(
+        SetSearchScope(zbook_ui::model::search::SearchScope::All),
+        cx,
+    );
+    app.press("down", cx);
+    app.act(OpenProject(ProjectId(2)), cx);
+    let there = app.panes(cx);
+    app.press("ctrl-shift-f escape", cx);
+    assert_eq!(app.panes(cx), there);
+    app.act(
+        OpenPage {
+            item: zbook_ui::service::ItemId::Pdf(DocId(20)),
+            page: None,
+            place: Place::Focused,
+        },
+        cx,
+    );
+    assert_eq!(find(&app, cx), None);
+    app.act(OpenProject(ProjectId(1)), cx);
+    assert_eq!(app.panes(cx), before);
+    assert_eq!(find(&app, cx), None);
+    // Nội dung dựng lại nên vẫn biết đang ở trang nào
+    app.press("ctrl-1", cx);
+    assert!(page(&app, 0, cx).is_some());
+}
+
+#[gpui::test]
+fn escape_returns_to_the_page_reached_after_enter(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    app.press("ctrl-1", cx);
+    search(&app, "do lech chuan", cx);
+    app.press("enter", cx);
+    assert_eq!(page(&app, 0, cx), Some(12));
+    for _ in 0..3 {
+        next_page(&app, cx);
+    }
+    assert_eq!(page(&app, 0, cx), Some(15));
+    app.press("ctrl-shift-f down", cx);
+    assert_eq!(page(&app, 0, cx), Some(12));
+    app.press("escape", cx);
+    assert_eq!(page(&app, 0, cx), Some(15));
+}
+
+#[gpui::test]
+fn escape_restores_the_preview_tab_that_was_replaced(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    // Tab xem trước "Bài tập có lời giải" đang mở, đã lật thêm hai trang
+    let tab = app.tab(EXERCISES, cx);
+    app.click(tab, Default::default(), cx);
+    next_page(&app, cx);
+    next_page(&app, cx);
+    let (panes, at) = (app.panes(cx), page(&app, 0, cx));
+    search(&app, "do lech chuan", cx);
+    app.press("down", cx);
+    assert_ne!(app.panes(cx), panes);
+    app.press("escape", cx);
+    assert_eq!((app.panes(cx), page(&app, 0, cx)), (panes, at));
+}
+
+#[gpui::test]
+fn escape_restores_the_other_pane(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    app.act(
+        OpenPage {
+            item: SLIDES,
+            page: None,
+            place: Place::Right,
+        },
+        cx,
+    );
+    app.press("ctrl-1", cx);
+    let panes = app.panes(cx);
+    // Ghi chú có kết quả đang nằm khuất ở pane phải
+    search(&app, "bien ngau nhien khong phai mot so", cx);
+    app.press("down", cx);
+    assert_ne!(app.panes(cx), panes);
+    app.press("escape", cx);
+    assert_eq!(app.panes(cx), panes);
+    assert_eq!(app.focused(cx), 0);
+}
+
+#[gpui::test]
+fn turning_a_page_keeps_the_previewed_place(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    app.press("ctrl-1", cx);
+    search(&app, "do lech chuan", cx);
+    app.press("down", cx);
+    next_page(&app, cx);
+    let panes = app.panes(cx);
+    assert!(panes[0].contains("*Thống kê nhập môn"), "{panes:?}");
+    let models = mine(&app, cx);
+    app.on(cx, |_, cx| {
+        let tab = models.layout.read(cx).active_in(0).expect("có tab");
+        assert!(!models.search.read(cx).previewing(tab.id));
+    });
+    // Gõ câu khác không kéo người dùng khỏi trang đang đọc
+    app.press("ctrl-shift-f", cx);
+    app.typed("poisson", cx);
+    assert_eq!(app.panes(cx), panes);
+    assert_eq!(page(&app, 0, cx), Some(13));
+}
+
+#[gpui::test]
+fn enter_on_a_button_presses_that_button(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    app.press("ctrl-1", cx);
+    let panes = app.panes(cx);
+    search(&app, "do lech chuan", cx);
+    app.press("tab enter", cx);
+    assert_eq!(app.panes(cx), panes);
+    assert!(!is_open(&app, cx));
+}
+
+#[gpui::test]
+fn a_removed_file_leaves_the_results(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    app.press("ctrl-1", cx);
+    search(&app, "do lech chuan", cx);
+    app.press("escape", cx);
+    app.act(RemoveItem(zbook_ui::service::ItemId::Pdf(DocId(6))), cx);
+    let panes = app.panes(cx);
+    app.press("ctrl-shift-f enter", cx);
+    assert_eq!(app.panes(cx), panes);
+    assert!(outline(&app, cx).is_empty());
+}
+
+#[gpui::test]
+fn going_back_follows_the_pane_after_a_merge(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    let open = |item, page, place| OpenPage {
+        item,
+        page: Some(PageIx(page)),
+        place,
+    };
+    app.press("ctrl-1", cx);
+    app.act(open(TEXTBOOK, 9, Place::Focused), cx);
+    app.press("ctrl-2", cx);
+    app.act(open(SLIDES, 3, Place::Focused), cx);
+    app.act(open(ENGLISH, 5, Place::Focused), cx);
+    app.press("ctrl-\\", cx);
+    app.press("alt-left", cx);
+    let panes = app.panes(cx);
+    assert!(panes[0].contains("*Bài giảng tuần 5"), "{panes:?}");
+    assert_eq!(page(&app, 0, cx), Some(4));
 }

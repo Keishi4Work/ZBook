@@ -2,18 +2,20 @@
 
 use crate::actions::*;
 use crate::model::Models;
+use crate::model::reading::Spot;
 use crate::model::search::*;
-use crate::service::{DocStatus, ItemId, ProjectSummary};
+use crate::service::{DocStatus, ItemId, ProjectSummary, SavedLayout};
 use crate::strings as s;
 use crate::theme::tokens::{font, radius, size, space, text};
 use crate::theme::{IconName, StyledExt, inset, metrics, theme};
 use crate::ui::menu::{MenuEntry, MenuItem};
 use crate::ui::{Button, IconButton, KeepFocus, Tip, field, icon, kind_icon, link, segmented};
 use gpui::{
-    AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, HighlightStyle, Hsla, InteractiveElement, IntoElement, ListAlignment,
-    ListState, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
-    Styled, StyledText, Task, Window, accesskit::Role, div, list, prelude::FluentBuilder, px,
+    AnyElement, AnyView, AnyWindowHandle, App, AppContext, ClickEvent, Context, Div, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle, Hsla, InteractiveElement,
+    IntoElement, ListAlignment, ListState, ParentElement, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, Task, Window, accesskit::Role, div, list,
+    prelude::FluentBuilder, px,
 };
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -22,7 +24,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 use zbook_core::ProjectId;
 use zbook_core::query::Query;
-use zbook_core::workspace::{Tab, TabId, Target};
+use zbook_core::workspace::{Tab, TabId, Target, Workspace};
 
 pub enum PanelEvent {
     /// Về danh sách file.
@@ -41,11 +43,27 @@ enum Row {
     More(usize),
 }
 
+/// Phím bấm khi kết quả của câu đang gõ chưa về, làm khi kết quả tới.
+enum Wanted {
+    Step(isize),
+    Open {
+        beside: bool,
+        window: AnyWindowHandle,
+    },
+}
+
 /// Chỗ người dùng đứng trước lượt xem trước đầu tiên. Chụp một lần, mũi tên tiếp theo không ghi đè.
 struct Origin {
     pane: usize,
     tab: Option<Tab>,
     home: bool,
+    before: SavedLayout,
+    /// Chỗ đang đọc ở từng tab.
+    spots: Vec<(TabId, Spot)>,
+    /// Các tab ngay sau lần xem trước gần nhất. Khác đi nghĩa là người dùng đã tự sửa bố cục.
+    after: Workspace,
+    /// Tab đang xem trước.
+    now: TabId,
     /// Các tab do lượt xem trước tạo ra.
     opened: Vec<TabId>,
     /// Mọi tab đã bị lượt xem trước làm đổi chỗ đang đọc.
@@ -61,7 +79,12 @@ pub struct SearchPanel {
     exact: bool,
     scope: SearchScope,
     results: SearchResults,
-    /// Kết quả trong `results` là của câu đang gõ.
+    /// Câu hỏi mà `results` trả lời. Trong lúc gõ, kết quả cũ còn trên màn hình cho khỏi nháy.
+    answers: Option<SearchRequest>,
+    /// Nhóm đã nhận thêm kết quả ở lượt sau: thứ tự không còn giống kho.
+    merged: HashSet<GroupKey>,
+    wanted: Option<Wanted>,
+    /// Đã có kết quả để nói số chỗ, hoặc nói không có.
     fresh: bool,
     error: Option<SharedString>,
     recent: Vec<SharedString>,
@@ -81,6 +104,8 @@ pub struct SearchPanel {
     last_text: SharedString,
     searching: Option<Task<()>>,
     again: Option<Task<()>>,
+    /// Đã hẹn tìm lại, chưa tới giờ.
+    again_due: bool,
     loading_more: Option<Task<()>>,
 }
 
@@ -103,8 +128,18 @@ impl SearchPanel {
         .detach();
         // Trạng thái OCR đổi thì dòng báo và kết quả cũng có thể đổi
         cx.observe(&models.library, |this, _, cx| {
+            this.drop_removed(cx);
             this.search_again_soon(cx);
             cx.notify();
+        })
+        .detach();
+        cx.subscribe(&models.search, |this, _, event, cx| {
+            // Người dùng bắt đầu đọc ngay ở chỗ đang xem trước
+            if let SearchEvent::Commit(tab) = *event
+                && this.origin.as_ref().is_some_and(|o| o.now == tab)
+            {
+                this.stay(cx);
+            }
         })
         .detach();
         let mut this = Self {
@@ -114,6 +149,9 @@ impl SearchPanel {
             exact: false,
             scope: SearchScope::default(),
             results: SearchResults::default(),
+            answers: None,
+            merged: HashSet::new(),
+            wanted: None,
             fresh: true,
             error: None,
             recent: Vec::new(),
@@ -129,6 +167,7 @@ impl SearchPanel {
             last_text: SharedString::default(),
             searching: None,
             again: None,
+            again_due: false,
             loading_more: None,
         };
         this.recognized = this.count_recognized(cx);
@@ -179,16 +218,18 @@ impl SearchPanel {
         let recognized = self.count_recognized(cx);
         if std::mem::replace(&mut self.recognized, recognized) >= recognized
             || self.query(cx).is_empty()
-            || self.again.is_some()
+            || self.again_due
         {
             return;
         }
+        self.again_due = true;
         self.again = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(metrics::SEARCH_AGAIN_MS))
                 .await;
             let task = this.update(cx, |this, cx| {
-                this.again = None;
+                // Không thả `again` ở đây: hàm này đang chạy bên trong chính nó
+                this.again_due = false;
                 let request = this.request(SearchStep::Ranked, cx)?;
                 Some((request.clone(), this.models.service.search(request, cx)))
             });
@@ -198,8 +239,8 @@ impl SearchPanel {
             let Ok(found) = task.await else { return };
             this.update(cx, |this, cx| {
                 // Trong lúc chờ, người dùng đã tìm thứ khác
-                if this.fresh && this.request(SearchStep::Ranked, cx) == Some(asked) {
-                    this.new.extend(this.results.extend(found));
+                if this.fresh && this.answers.as_ref() == Some(&asked) && !this.stale(cx) {
+                    this.merge(found, true);
                     this.rebuild(cx);
                 }
             })
@@ -223,6 +264,42 @@ impl SearchPanel {
         })
     }
 
+    /// `results` còn là của câu trước.
+    fn stale(&self, cx: &App) -> bool {
+        !self.query(cx).is_empty() && self.answers != self.request(SearchStep::Ranked, cx)
+    }
+
+    fn merge(&mut self, found: SearchResults, tag: bool) {
+        self.merged
+            .extend(self.results.groups.iter().map(HitGroup::key));
+        let new = self.results.extend(found);
+        if tag {
+            self.new.extend(new);
+        }
+    }
+
+    /// Bỏ kết quả của file hay project vừa gỡ, và theo tên mới.
+    fn drop_removed(&mut self, cx: &mut Context<Self>) {
+        let library = self.models.library.read(cx);
+        let here = library.project_id();
+        let before = self.results.groups.len();
+        let mut renamed = false;
+        self.results.groups.retain_mut(|group| {
+            if Some(group.project) != here {
+                return library.projects.iter().any(|p| p.id == group.project);
+            }
+            let Some(title) = library.title(group.item) else {
+                return false;
+            };
+            renamed |= title != group.title;
+            group.title = title;
+            true
+        });
+        if renamed || self.results.groups.len() != before {
+            self.rebuild(cx);
+        }
+    }
+
     fn changed(&mut self, cx: &mut Context<Self>) {
         let value = self.input.read(cx).value();
         if std::mem::replace(&mut self.last_text, value.clone()) != value {
@@ -236,6 +313,7 @@ impl SearchPanel {
         self.folded.clear();
         self.expanded.clear();
         self.new.clear();
+        self.wanted = None;
         self.recent_at = None;
         self.loading_more = None;
         self.error = None;
@@ -251,6 +329,7 @@ impl SearchPanel {
             self.searching = None;
             self.fresh = true;
             self.results = SearchResults::default();
+            self.answers = None;
             self.rebuild(cx);
             return;
         }
@@ -280,12 +359,15 @@ impl SearchPanel {
     }
 
     fn show(&mut self, found: anyhow::Result<SearchResults>, last: bool, cx: &mut Context<Self>) {
+        let answers = self.request(SearchStep::Ranked, cx);
         match found {
-            Ok(found) if self.picked.is_some() => {
-                self.results.extend(found);
+            // Đang xem trước một chỗ: danh sách không được xáo lại dưới tay người dùng
+            Ok(found) if self.picked.is_some() && self.answers == answers => {
+                self.merge(found, false);
             }
             Ok(found) => {
                 self.results = found;
+                self.merged.clear();
                 self.list.reset(0);
             }
             Err(error) => {
@@ -293,8 +375,28 @@ impl SearchPanel {
                 self.error = Some(s::failed(&error.to_string()).into());
             }
         }
+        self.answers = answers;
         self.fresh |= last || self.error.is_none();
         self.rebuild(cx);
+        match self.wanted.take() {
+            Some(Wanted::Step(by)) => self.step(by, cx),
+            Some(Wanted::Open { beside, window }) => {
+                let view = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let open = |_: AnyView, window: &mut Window, cx: &mut App| {
+                        view.update(cx, |this, cx| {
+                            // Đã sang chỗ khác trong lúc chờ thì thôi
+                            if this.input.focus_handle(cx).is_focused(window) {
+                                this.confirm(beside, window, cx);
+                            }
+                        })
+                        .ok();
+                    };
+                    window.update(cx, open).ok();
+                });
+            }
+            None => {}
+        }
     }
 
     fn visible_hits(&self, group: &HitGroup) -> usize {
@@ -373,6 +475,10 @@ impl SearchPanel {
             cx.notify();
             return;
         }
+        if self.stale(cx) {
+            self.wanted = Some(Wanted::Step(by));
+            return;
+        }
         let hits: Vec<(usize, HitAt)> = (self.rows.iter().enumerate())
             .filter_map(|(at, row)| Some((at, self.picked_of(*row)?)))
             .collect();
@@ -396,14 +502,23 @@ impl SearchPanel {
         let Some((project, hit)) = self.find(picked) else {
             return;
         };
-        if self.models.library.read(cx).project_id() != Some(project) {
+        let library = self.models.library.read(cx);
+        if library.project_id() != Some(project) || !library.has(picked.group.0) {
             return;
         }
         let layout = self.models.layout.read(cx);
-        let origin = self.origin.get_or_insert_with(|| Origin {
+        let reading = self.models.reading.read(cx);
+        let mut origin = self.origin.take().unwrap_or_else(|| Origin {
             pane: layout.workspace.focused(),
             tab: layout.workspace.active_tab(),
             home: layout.shows_home(),
+            before: layout.save(),
+            spots: (layout.panes().iter().flat_map(|p| &p.tabs))
+                .filter(|tab| reading.page(tab.id).is_some())
+                .map(|tab| (tab.id, reading.spot(*tab)))
+                .collect(),
+            after: Workspace::default(),
+            now: TabId(0),
             opened: Vec::new(),
             moved: Vec::new(),
             left: false,
@@ -420,23 +535,40 @@ impl SearchPanel {
                 reading.leave(pane, from, cx);
             });
         }
-        let left = origin.left;
         let opened = self.models.layout.update(cx, |layout, cx| {
             layout.focus(pane, cx);
-            layout.open(picked.group.0.into(), Target::Focused, true, cx)
+            let opened = layout.open(picked.group.0.into(), Target::Focused, true, cx);
+            origin.after = layout.workspace.clone();
+            opened
         });
+        origin.now = opened.tab;
         if !opened.reused {
             origin.opened.push(opened.tab);
         }
         if !origin.moved.contains(&opened.tab) {
             origin.moved.push(opened.tab);
         }
-        if left {
+        if origin.left {
             (self.models.reading).update(cx, |r, cx| r.land(pane, opened.tab, hit.page, cx));
         }
+        self.origin = Some(origin);
         let query = self.query(cx);
         self.models.search.update(cx, |search, cx| {
             search.reveal(opened.tab, query, &hit, true, cx)
+        });
+    }
+
+    /// Ở lại chỗ đang xem trước: giữ tab đó, trả các tab khác về chỗ đang đọc.
+    fn stay(&mut self, cx: &mut Context<Self>) {
+        let Some(origin) = self.origin.take() else {
+            return;
+        };
+        let now = origin.now;
+        (self.models.layout).update(cx, |layout, cx| layout.keep(now, cx));
+        self.models.search.update(cx, |search, cx| {
+            for tab in origin.moved.into_iter().filter(|tab| *tab != now) {
+                search.restore(tab, cx);
+            }
         });
     }
 
@@ -450,15 +582,39 @@ impl SearchPanel {
         if origin.left {
             (self.models.reading).update(cx, |r, cx| r.take_back(origin.pane, cx));
         }
-        self.models.layout.update(cx, |layout, cx| {
-            let tab = origin.tab.map(|tab| {
+        let library = self.models.library.read(cx);
+        let mut before = origin.before;
+        let tabs = |w: &Workspace| -> Vec<Tab> {
+            (w.panes().iter()).flat_map(|p| p.tabs.clone()).collect()
+        };
+        for tab in tabs(&before.workspace) {
+            if ItemId::from_tab(tab.kind).is_some_and(|item| !library.has(item)) {
+                before.workspace.close_kind(tab.kind);
+            }
+        }
+        let spots = origin.spots;
+        let spot = |tab: TabId| spots.iter().find(|s| s.0 == tab).map(|s| s.1);
+        // Tab phải mở lại thì nội dung của nó dựng mới, không còn nhớ chỗ đang đọc
+        let lost: Vec<(TabId, Spot)> = self.models.layout.update(cx, |layout, cx| {
+            if layout.workspace.same_tabs(&origin.after) {
+                let lost = (tabs(&before.workspace).into_iter())
+                    .filter(|tab| layout.tab(tab.id).is_none())
+                    .filter_map(|tab| Some((tab.id, spot(tab.id)?)))
+                    .collect();
+                layout.restore(before, origin.home, cx);
+                return lost;
+            }
+            let mut lost = Vec::new();
+            let kept = |tab: &Tab| before.workspace.find(tab.id).is_some();
+            let tab = origin.tab.filter(kept).map(|tab| {
                 if layout.tab(tab.id).is_some() {
                     layout.activate(tab.id, cx);
                     tab.id
                 } else {
-                    // Tab xem trước cũ đã bị lượt xem trước thay chỗ: mở lại
                     layout.focus(origin.pane, cx);
-                    layout.open(tab.kind, Target::Focused, tab.preview, cx).tab
+                    let opened = layout.open(tab.kind, Target::Focused, tab.preview, cx).tab;
+                    lost.extend(spot(tab.id).map(|spot| (opened, spot)));
+                    opened
                 }
             });
             for opened in origin.opened {
@@ -470,13 +626,34 @@ impl SearchPanel {
             if origin.home {
                 layout.go_home(cx);
             }
+            lost
         });
         self.models.search.update(cx, |search, cx| {
             for tab in origin.moved {
                 search.restore(tab, cx);
             }
+            for (tab, spot) in lost {
+                search.jump(tab, spot.page, spot.y, cx);
+            }
         });
         true
+    }
+
+    /// Sắp sang project khác.
+    pub fn leave_project(&mut self, cx: &mut Context<Self>) {
+        let picked = self.picked;
+        self.go_back(cx);
+        self.picked = picked;
+    }
+
+    /// Đã sang project khác, danh sách ở lại vì đang tìm trong mọi project.
+    pub fn moved_to(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        self.origin = None;
+        self.wanted = None;
+        if let Some(answers) = &mut self.answers {
+            answers.project = project;
+        }
+        cx.notify();
     }
 
     /// `Enter`: ở lại chỗ đang xem. Chưa chọn gì thì lấy kết quả đầu.
@@ -489,13 +666,27 @@ impl SearchPanel {
         if let Some(query) = self.recent_at.and_then(|at| self.recent.get(at)) {
             return self.enter(Some(query.to_string()), window, cx);
         }
-        let first = || self.rows.iter().find_map(|row| self.picked_of(*row));
-        let Some(picked) = self.picked.or_else(first) else {
+        if self.stale(cx) {
+            let window = window.window_handle();
+            self.wanted = Some(Wanted::Open { beside, window });
             return;
-        };
+        }
+        let first = || self.rows.iter().find_map(|row| self.picked_of(*row));
+        let picked = self.picked.filter(|picked| self.find(*picked).is_some());
+        if let Some(picked) = picked.or_else(first) {
+            self.open(picked, beside, window, cx);
+        }
+    }
+
+    fn open(&mut self, picked: HitAt, beside: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some((project, hit)) = self.find(picked) else {
             return;
         };
+        let library = self.models.library.read(cx);
+        let here = library.project_id() == Some(project);
+        if here && !library.has(picked.group.0) {
+            return;
+        }
         let text = self.input.read(cx).value().trim().to_owned();
         let saved = self.models.service.remember_search(text, cx);
         cx.spawn(async move |this, cx| {
@@ -504,7 +695,7 @@ impl SearchPanel {
             }
         })
         .detach();
-        if self.models.library.read(cx).project_id() != Some(project) {
+        if !here {
             let waiting = Waiting {
                 project,
                 item: picked.group.0,
@@ -512,7 +703,6 @@ impl SearchPanel {
                 query: self.query(cx),
             };
             (self.models.search).update(cx, |search, _| search.waiting = Some(waiting));
-            self.origin = None;
             self.picked = Some(picked);
             self.models.dispatch(OpenProject(project), window, cx);
             return;
@@ -526,19 +716,16 @@ impl SearchPanel {
             self.models
                 .search
                 .update(cx, |search, cx| search.reveal(tab, query, &hit, false, cx));
+            self.picked = Some(picked);
             tab
         } else {
             self.look(picked, cx);
-            let Some(tab) = self.models.layout.read(cx).workspace.active_tab() else {
+            let Some(tab) = self.origin.as_ref().map(|o| o.now) else {
                 return;
             };
-            tab.id
+            self.stay(cx);
+            tab
         };
-        self.picked = Some(picked);
-        self.origin = None;
-        self.models
-            .layout
-            .update(cx, |layout, cx| layout.keep(tab, cx));
         self.models
             .search
             .update(cx, |search, cx| search.commit(tab, cx));
@@ -563,13 +750,15 @@ impl SearchPanel {
             return;
         };
         let (key, have) = (group.key(), group.hits.len());
-        let missing = (group.total as usize) > have;
+        let missing = (group.total as usize) > have && !self.stale(cx);
+        // Nhóm đã ghép hai lượt thì `have` chỗ đầu trong kho không phải `have` chỗ đang có
+        let skip = if self.merged.contains(&key) { 0 } else { have };
         self.expanded.insert(key);
         self.rebuild(cx);
         let Some(request) = self.request(SearchStep::Ranked, cx).filter(|_| missing) else {
             return;
         };
-        let task = (self.models.service).search_more(request, key, have, cx);
+        let task = (self.models.service).search_more(request, key, skip, cx);
         self.loading_more = Some(cx.spawn(async move |this, cx| {
             let found = task.await;
             this.update(cx, |this, cx| {
@@ -578,7 +767,11 @@ impl SearchPanel {
                 };
                 match found {
                     Ok(hits) => {
-                        group.hits.extend(hits);
+                        for hit in hits {
+                            if !group.has(&hit) {
+                                group.hits.push(hit);
+                            }
+                        }
                         group.total = group.hits.len() as u32;
                     }
                     Err(error) => this.error = Some(s::failed(&error.to_string()).into()),
@@ -1023,11 +1216,9 @@ impl SearchPanel {
                             return;
                         };
                         if event.modifiers().alt {
-                            this.picked = Some(picked);
-                            this.confirm(true, window, cx);
+                            this.open(picked, true, window, cx);
                         } else if event.click_count() > 1 {
-                            this.picked = Some(picked);
-                            this.confirm(false, window, cx);
+                            this.open(picked, false, window, cx);
                         } else {
                             this.look(picked, cx);
                         }
@@ -1086,8 +1277,9 @@ impl SearchPanel {
                                     .key(keys::CONFIRM_BESIDE)
                                     .on_click(cx.listener(
                                         move |this, _, window, cx| {
-                                            this.picked = this.picked_of(Row::Hit(g, h));
-                                            this.confirm(true, window, cx);
+                                            if let Some(picked) = this.picked_of(Row::Hit(g, h)) {
+                                                this.open(picked, true, window, cx);
+                                            }
                                         },
                                     )),
                                 ),

@@ -280,6 +280,11 @@ impl ProgressView {
     }
 
     fn open_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Bàn phím đang ở một nút thì Enter là bấm nút đó
+        if !self.focus.is_focused(window) {
+            cx.propagate();
+            return;
+        }
         let Some(row) = self.cursor else { return };
         if self.picking.is_some() {
             return self.pick(row, cx);

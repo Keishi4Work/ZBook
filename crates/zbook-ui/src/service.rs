@@ -76,6 +76,13 @@ pub enum DocStatus {
     },
 }
 
+impl DocStatus {
+    /// Có file để đọc, kể cả khi chưa nhận dạng chữ xong.
+    pub fn can_open(&self) -> bool {
+        !matches!(self, Self::Missing | Self::DriveOff(_))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PdfItem {
     pub id: DocId,
@@ -132,22 +139,24 @@ impl PdfItem {
         }
     }
 
-    /// Các thao tác đưa `pages` về đúng trạng thái bây giờ, để hoàn tác.
-    pub fn marks_now(&self, pages: &Range<u32>) -> Vec<Mark> {
-        let mark = |pages: Range<u32>, mark| Mark {
+    /// Các thao tác hoàn tác `mark` trên `pages`, tính từ trạng thái trước khi đánh dấu.
+    /// Chỉ đụng phần `mark` làm đổi: "chưa đọc" còn xóa cả thời gian đã xem.
+    pub fn undo(&self, pages: &Range<u32>, mark: PageMark) -> Vec<Mark> {
+        let without = |gone: &[Range<u32>]| {
+            (gone.iter()).fold(vec![pages.clone()], |left, gone| cut(&left, gone))
+        };
+        let (parts, back) = match mark {
+            PageMark::Read => (without(&self.read), PageMark::Unread),
+            PageMark::Unread => (overlap(&self.read, pages), PageMark::Read),
+            PageMark::Skip => (without(&self.skipped), PageMark::Count),
+            PageMark::Count => (overlap(&self.skipped, pages), PageMark::Skip),
+        };
+        let mark = |pages| Mark {
             doc: self.id,
             pages,
-            mark,
+            mark: back,
         };
-        let read = overlap(&self.read, pages).into_iter();
-        let skipped = overlap(&self.skipped, pages).into_iter();
-        // Chỉ xóa phần chưa đọc: "chưa đọc" còn xóa cả thời gian đã xem
-        let unread = (self.read.iter()).fold(vec![pages.clone()], |left, read| cut(&left, read));
-        (unread.into_iter().map(|r| mark(r, PageMark::Unread)))
-            .chain([mark(pages.clone(), PageMark::Count)])
-            .chain(read.map(|r| mark(r, PageMark::Read)))
-            .chain(skipped.map(|r| mark(r, PageMark::Skip)))
-            .collect()
+        parts.into_iter().map(mark).collect()
     }
 }
 
@@ -468,17 +477,25 @@ mod tests {
     }
 
     #[test]
-    fn undo_puts_back_exactly_what_was_marked() {
+    fn undo_puts_back_only_what_the_mark_changed() {
         let mut pdf = crate::fake::sample_pdf(100, &[0..10, 20..30]);
         pdf.mark(&(25..28), PageMark::Skip);
         let before = pdf.clone();
-        let undo = pdf.marks_now(&(5..60));
-        pdf.mark(&(5..60), PageMark::Read);
-        pdf.mark(&(5..60), PageMark::Count);
-        for mark in undo {
-            pdf.mark(&mark.pages, mark.mark);
+        for mark in [
+            PageMark::Read,
+            PageMark::Unread,
+            PageMark::Skip,
+            PageMark::Count,
+        ] {
+            let undo = pdf.undo(&(5..60), mark);
+            pdf.mark(&(5..60), mark);
+            let skips = matches!(mark, PageMark::Skip | PageMark::Count);
+            for m in undo {
+                assert_eq!(matches!(m.mark, PageMark::Skip | PageMark::Count), skips);
+                pdf.mark(&m.pages, m.mark);
+            }
+            assert_eq!(pdf, before);
         }
-        assert_eq!(pdf, before);
     }
 
     #[test]

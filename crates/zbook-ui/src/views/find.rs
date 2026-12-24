@@ -190,8 +190,9 @@ impl FindBar {
             cx.propagate();
             return;
         }
+        // Chỗ khớp trong `hits` còn là của từ khóa trước: có kết quả mới thì thanh tự nhảy
         let len = self.hits.len();
-        if len > 0 {
+        if self.fresh && len > 0 {
             let by = if forward { 1 } else { len - 1 };
             self.go((self.at + by) % len, cx);
             self.from = self.hits[self.at].page;
