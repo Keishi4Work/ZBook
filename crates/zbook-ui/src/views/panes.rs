@@ -1,0 +1,455 @@
+use super::placeholder::{ContentProvider, TabContent};
+use crate::actions::{LocatePdf, RemoveItem};
+use crate::model::drag::{PaneArea as PaneGeometry, SharedGeometry};
+use crate::model::layout::PaneBox;
+use crate::model::{Layout, Models};
+use crate::service::{DocStatus, ItemId, PdfItem};
+use crate::strings as s;
+use crate::theme::tokens::{size, space, text};
+use crate::theme::{IconName, StyledExt, metrics, theme};
+use crate::ui::menu::MenuEntry;
+use crate::ui::{Button, icon};
+use gpui::{
+    AnyElement, App, Bounds, Context, CursorStyle, Entity, EventEmitter, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, Render, ScrollHandle, StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    accesskit::Role, canvas, div, prelude::FluentBuilder, px,
+};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use zbook_core::workspace::{Pane, Side, Tab, TabId, TabKind};
+
+pub enum PanesEvent {
+    Menu {
+        entries: Vec<MenuEntry>,
+        at: Point<Pixels>,
+    },
+}
+
+/// Tối đa hai pane, vạch chia, dải tab và thanh dưới.
+pub struct PaneArea {
+    pub(super) models: Models,
+    provider: Rc<dyn ContentProvider>,
+    contents: HashMap<TabId, TabContent>,
+    pub(super) scroll: [ScrollHandle; 2],
+    /// Tab đang mở ở lần vẽ trước, để cuộn dải tab khi đổi.
+    shown: [Option<TabId>; 2],
+    dividing: bool,
+    over_divider: bool,
+}
+
+impl EventEmitter<PanesEvent> for PaneArea {}
+
+impl PaneArea {
+    pub fn new(models: Models, provider: Rc<dyn ContentProvider>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.layout, |this, layout, cx| {
+            this.forget_closed(layout, cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&models.drag, |_, _, cx| cx.notify()).detach();
+        Self {
+            models,
+            provider,
+            contents: HashMap::new(),
+            scroll: Default::default(),
+            shown: [None; 2],
+            dividing: false,
+            over_divider: false,
+        }
+    }
+
+    fn forget_closed(&mut self, layout: Entity<Layout>, cx: &App) {
+        let layout = layout.read(cx);
+        let live: HashSet<TabId> = layout
+            .panes()
+            .iter()
+            .chain(layout.motion.iter().filter_map(|m| m.closing.as_ref()))
+            .flat_map(|p| p.tabs.iter().map(|t| t.id))
+            .collect();
+        self.contents.retain(|id, _| live.contains(id));
+    }
+
+    /// Đưa bàn phím vào nội dung đang mở.
+    pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let layout = self.models.layout.read(cx);
+        if layout.shows_home() {
+            window.focus(&self.models.root, cx);
+        } else if let Some(tab) = layout.workspace.active_tab() {
+            self.ensure(tab, window, cx);
+            let focus = self.contents[&tab.id].focus.clone();
+            window.focus(&focus, cx);
+        }
+    }
+
+    fn ensure(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.contents.contains_key(&tab.id) {
+            let content = self.provider.clone().open(tab, &self.models, window, cx);
+            self.contents.insert(tab.id, content);
+        }
+    }
+
+    fn area(&self, cx: &App) -> f32 {
+        self.models.layout.read(cx).area
+    }
+
+    fn pane(
+        &mut self,
+        pane: &Pane,
+        at: PaneBox,
+        index: Option<usize>,
+        moving: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let focused = index == Some(self.models.layout.read(cx).workspace.focused());
+        let active = pane.tabs.get(pane.active).copied();
+        if let Some(tab) = active {
+            self.ensure(tab, window, cx);
+        }
+        // Pane mới giữ nguyên bề rộng đích, chỉ phần nhìn thấy rộng ra: chữ không xuống dòng lại giữa chừng
+        let inner = if moving { at.content } else { at.width };
+        let message = active.and_then(|tab| match tab.kind {
+            TabKind::Pdf(id) => {
+                let pdf = self.models.library.read(cx).pdf(id)?.clone();
+                self.message(&pdf, cx)
+            }
+            _ => None,
+        });
+        let blocked = message.is_some();
+        let content = active.and_then(|tab| self.contents.get(&tab.id));
+        let full = StyleRefinement::default().size_full();
+        let body: Option<AnyElement> = message.or_else(|| {
+            content.map(|c| c.body.clone().cached(full).into_any_element())
+        });
+        let status = content
+            .filter(|_| !blocked)
+            .map(|c| c.status.clone().into_any_element());
+        let strip = self.strip(pane, index, focused, inner, cx);
+        let t = theme(cx);
+        div()
+            .id(("pane", index.unwrap_or(2)))
+            .role(Role::TabPanel)
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(at.x))
+            .w(px(at.width))
+            .overflow_hidden()
+            .bg(t.bg_surface)
+            .when_some(index, |d, index| {
+                d.capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+                    this.models
+                        .layout
+                        .update(cx, |layout, cx| layout.focus(index, cx));
+                }))
+            })
+            .child(
+                div()
+                    .v_stack()
+                    .w(px(inner))
+                    .h_full()
+                    .child(strip)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .flex()
+                            .justify_center()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(at.content))
+                                    .h_full()
+                                    .children(body),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .h(px(size::STATUSBAR))
+                            .bg(t.bg_chrome)
+                            .border_t_1()
+                            .border_color(t.border_subtle)
+                            .children(status),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Màn báo giữa pane khi không mở được file; một khuôn cho mọi trường hợp.
+    fn message(&self, pdf: &PdfItem, cx: &Context<Self>) -> Option<AnyElement> {
+        let t = theme(cx);
+        let id = pdf.id;
+        let (name, color, title, body) = match &pdf.status {
+            DocStatus::Missing => (
+                IconName::FileQuestion,
+                t.warning,
+                s::FILE_MISSING.to_owned(),
+                s::last_seen(&pdf.path.display().to_string()),
+            ),
+            DocStatus::DriveOff(drive) => (
+                IconName::HardDrive,
+                t.text_secondary,
+                s::drive_off(drive),
+                s::drive_off_body(drive),
+            ),
+            _ => return None,
+        };
+        let missing = pdf.status == DocStatus::Missing;
+        let locate = Button::new("locate", if missing { s::FIND_AGAIN } else { s::FIND_ELSEWHERE })
+            .icon(IconName::FolderOpen)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.models.dispatch(LocatePdf(id), window, cx)
+            }));
+        Some(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(t.bg_sunken)
+                .child(
+                    div()
+                        .v_stack()
+                        .items_center()
+                        .gap(px(space::S12))
+                        .w_full()
+                        .max_w(px(metrics::MESSAGE_W))
+                        .px(px(space::S24))
+                        .text_center()
+                        .child(icon(name, metrics::ICON_LG, color))
+                        .child(
+                            div()
+                                .v_stack()
+                                .gap(px(space::S4))
+                                .child(div().text(text::DIALOG_TITLE).child(title))
+                                .child(div().text_color(t.text_secondary).child(body)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .justify_center()
+                                .gap(px(space::S8))
+                                .mt(px(space::S4))
+                                .when(missing, |d| {
+                                    d.child(Button::new("remove", s::REMOVE_PDF).on_click(
+                                        cx.listener(move |this, _, window, cx| {
+                                            this.models.dispatch(
+                                                RemoveItem(ItemId::Pdf(id)),
+                                                window,
+                                                cx,
+                                            )
+                                        }),
+                                    ))
+                                })
+                                .child(if missing { locate.primary() } else { locate }),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn divider(&self, x: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = theme(cx);
+        let lit = self.dividing || self.over_divider;
+        let hit = size::DIVIDER_HIT;
+        div()
+            .id("divider")
+            .role(Role::Splitter)
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(x - (hit - size::DIVIDER) / 2.0))
+            .w(px(hit))
+            .occlude()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if this.over_divider != *over {
+                    this.over_divider = *over;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if event.click_count == 2 {
+                        this.dividing = false;
+                        this.models
+                            .layout
+                            .update(cx, |layout, cx| layout.reset_split(cx));
+                    } else {
+                        this.dividing = true;
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .when(lit, |d| {
+                        d.left(px((hit - metrics::TAB_LINE) / 2.0))
+                            .w(px(metrics::TAB_LINE))
+                            .bg(t.accent)
+                    })
+                    .when(!lit, |d| {
+                        d.left(px((hit - size::DIVIDER) / 2.0))
+                            .w(px(size::DIVIDER))
+                            .bg(t.border_subtle)
+                    }),
+            )
+    }
+
+    /// Theo chuột trên cả cửa sổ trong lúc kéo vạch chia.
+    fn divide(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        let area = self.area(cx);
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .child(
+                canvas(
+                    |bounds, _, _| bounds,
+                    move |_, bounds: Bounds<Pixels>, window, _| {
+                        let moved = view.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if !phase.capture() {
+                                return;
+                            }
+                            moved.update(cx, |this, cx| {
+                                if event.pressed_button != Some(MouseButton::Left) {
+                                    this.dividing = false;
+                                    cx.notify();
+                                    return;
+                                }
+                                let x = f32::from(event.position.x - bounds.left());
+                                this.models.layout.update(cx, |layout, cx| {
+                                    layout.set_split(x / area, area, cx)
+                                });
+                            });
+                        });
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase.capture() {
+                                view.update(cx, |this, cx| {
+                                    this.dividing = false;
+                                    cx.notify();
+                                });
+                            }
+                        });
+                    },
+                )
+                .size_full(),
+            )
+    }
+
+    /// Nhả vạch chia khi bấm Esc.
+    pub fn stop_dividing(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = std::mem::take(&mut self.dividing);
+        if was {
+            cx.notify();
+        }
+        was
+    }
+}
+
+/// Ghi vị trí pane và từng tab cho lớp kéo thả. Đặt ở cuối dải tab.
+pub(super) fn record(
+    geometry: SharedGeometry,
+    index: usize,
+    scroll: ScrollHandle,
+    count: usize,
+) -> impl IntoElement {
+    canvas(
+        move |bounds, _, _| {
+            if let Some(pane) = geometry.borrow_mut().panes.get_mut(index) {
+                pane.bounds.origin = bounds.origin;
+                pane.bounds.size.width = bounds.size.width;
+                let shift = scroll.offset();
+                pane.tabs = (0..count)
+                    .filter_map(|i| scroll.bounds_for_item(i))
+                    .map(|b| b + shift)
+                    .collect();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+impl Render for PaneArea {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        let (panes, motion, boxes, area) = {
+            let layout = self.models.layout.read(cx);
+            let motion = layout.motion.clone();
+            let shown = motion.as_ref().map(|m| (m.side, m.shown.value(now)));
+            (
+                layout.panes().to_vec(),
+                motion,
+                layout.boxes(layout.area, shown),
+                layout.area,
+            )
+        };
+        if motion.is_some() {
+            window.request_animation_frame();
+        }
+        for (i, pane) in panes.iter().enumerate() {
+            let active = pane.tabs.get(pane.active).map(|t| t.id);
+            if self.shown[i] != active {
+                self.shown[i] = active;
+                self.scroll[i].scroll_to_item(pane.active);
+            }
+        }
+        let height = window.viewport_size().height - px(size::TITLEBAR);
+        self.models.geometry.borrow_mut().panes = panes
+            .iter()
+            .map(|_| PaneGeometry {
+                bounds: Bounds::new(Point::default(), gpui::size(px(area), height)),
+                tabs: Vec::new(),
+            })
+            .collect();
+
+        // Pane đang khép nằm trong ảnh chụp, không còn trong workspace
+        let closing = motion.as_ref().and_then(|m| Some((m.side, m.closing.clone()?)));
+        let mut slots: Vec<(Pane, Option<usize>, bool)> = panes
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let opening = closing.is_none()
+                    && motion
+                        .as_ref()
+                        .is_some_and(|m| (m.side == Side::Left) == (i == 0));
+                (p, Some(i), opening)
+            })
+            .collect();
+        if let Some((side, pane)) = closing {
+            let at = if side == Side::Left { 0 } else { slots.len() };
+            slots.insert(at, (pane, None, true));
+        }
+        let divider = (boxes.len() == 2).then(|| boxes[1].x - size::DIVIDER);
+        let rows: Vec<AnyElement> = slots
+            .iter()
+            .zip(&boxes)
+            .map(|((pane, index, moving), at)| self.pane(pane, *at, *index, *moving, window, cx))
+            .collect();
+        div()
+            .id("panes")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .text(text::UI)
+            .children(rows)
+            .children(divider.map(|x| self.divider(x, cx)))
+            .when(self.dividing, |d| d.child(self.divide(cx)))
+    }
+}

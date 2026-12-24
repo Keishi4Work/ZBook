@@ -81,6 +81,14 @@ impl Theme {
     }
 }
 
+/// Viền trong, không làm lệch bố cục khi dày lên lúc focus.
+pub fn inset(color: Hsla, width: f32) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        inset: true,
+        ..outline(color, width)
+    }]
+}
+
 fn outline(color: Hsla, spread: f32) -> BoxShadow {
     BoxShadow {
         color,

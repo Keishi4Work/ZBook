@@ -3,6 +3,7 @@
 
 use crate::service::ItemId;
 use gpui::{Action, App, KeyBinding, actions};
+use zbook_core::workspace::TabId;
 use zbook_core::{DocId, ProjectId};
 
 actions!(
@@ -43,6 +44,8 @@ actions!(
         /// Nút `+`: tạo ghi chú, đặt tên tại chỗ.
         NewNoteInline,
         ToggleTheme,
+        /// Tab Tiến độ.
+        OpenProgress,
         OpenSettings,
         UndoLast,
         /// Đóng lớp trên cùng, hủy kéo.
@@ -108,6 +111,8 @@ item_actions! {
     RenameProject(ProjectId);
     RemoveProject(ProjectId);
     RevealProject(ProjectId);
+    ActivateTab(TabId);
+    CloseTabById(TabId);
     CreateNoteNamed(String);
     SearchContent(String);
 }

@@ -28,6 +28,7 @@ pub const NOT_STARTED: &str = "Chưa bắt đầu";
 pub const QUEUED: &str = "Đang chờ";
 pub const CHECKING: &str = "Đang kiểm tra";
 pub const FIND_AGAIN: &str = "Tìm lại";
+pub const FIND_ELSEWHERE: &str = "Tìm ở nơi khác";
 pub const ROW_ACTIONS: &str = "Thao tác";
 pub const DROP_HERE: &str = "Thả PDF vào đây";
 pub const OR: &str = "hoặc ";

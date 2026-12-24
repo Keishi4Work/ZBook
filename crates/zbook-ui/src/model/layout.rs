@@ -30,6 +30,8 @@ pub struct Layout {
     /// File dùng gần nhất trước.
     pub recent: Vec<ItemId>,
     pub motion: Option<PaneMotion>,
+    /// Bề rộng vùng pane, `Shell` ghi lại trước mỗi lần vẽ.
+    pub area: f32,
     motion_task: Option<Task<()>>,
 }
 
@@ -61,8 +63,7 @@ impl Layout {
             split: saved.split.clamp(0.1, 0.9),
             folded: saved.folded,
             recent: saved.recent.into_iter().filter(|i| exists(*i)).collect(),
-            motion: None,
-            motion_task: None,
+            ..Self::default()
         }
     }
 
@@ -375,6 +376,15 @@ impl Layout {
             })
             .ok();
         }));
+    }
+
+    /// Bề rộng dàn nội dung của pane chứa tab này.
+    pub fn content_width(&self, tab: TabId) -> f32 {
+        let boxes = self.boxes(self.area, None);
+        self.workspace
+            .find(tab)
+            .and_then(|(pane, _)| boxes.get(pane))
+            .map_or(self.area, |b| b.content)
     }
 
     /// Vị trí các pane trong vùng rộng `area`. Khi đang khép, pane cũ vẫn nằm trong kết quả.

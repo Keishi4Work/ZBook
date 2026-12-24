@@ -3,6 +3,10 @@
 /// Cỡ chữ gốc của ô nhập trong `gpui-component` (dòng 1,25 rem = 20 px).
 pub const REM: f32 = 16.0;
 
+/// Viền focus và viền ô nhập đang gõ.
+pub const FOCUS_LINE: f32 = 2.0;
+pub const HAIRLINE: f32 = 1.0;
+
 pub const ICON_SM: f32 = 14.0;
 pub const ICON_XS: f32 = 12.0;
 pub const ICON_LG: f32 = 24.0;
@@ -26,6 +30,10 @@ pub const NOTES_MAX_FRAC: f32 = 0.4;
 /// Vạch chèn khi kéo xếp.
 pub const INSERT_LINE: f32 = 2.0;
 pub const INSERT_DOT: f32 = 7.0;
+/// Khoảng đệm hai bên danh sách hàng.
+pub const LIST_PAD: f32 = 6.0;
+/// Ô đổi tên lùi ra để chữ không nhảy.
+pub const RENAME_H: f32 = 24.0;
 pub const EMPTY_DROP_H: f32 = 116.0;
 
 // Tab
@@ -47,6 +55,18 @@ pub const PAPER_W: f32 = 612.0;
 pub const PAPER_H: f32 = 792.0;
 pub const PAPER_PAD_X: f32 = 64.0;
 pub const PAPER_PAD_Y: f32 = 52.0;
+/// Lề hai bên trang khi vừa bề rộng.
+pub const PAPER_MARGIN: f32 = 28.0;
+pub const PAPER_ZOOM: (f32, f32) = (0.4, 1.25);
+pub const NOTE_PAD_X: f32 = 32.0;
+pub const NOTE_PAD_Y: f32 = 28.0;
+pub const MESSAGE_W: f32 = 380.0;
+/// Các dòng của khung chờ: phần bề rộng của cột chữ, theo `design/screens/pdf/Loading.png`.
+pub const PAPER_LINES: [f32; 12] = [
+    0.52, 1.0, 0.96, 0.98, 0.72, 0.0, 1.0, 0.94, 0.99, 0.97, 0.4, 0.0,
+];
+pub const PAPER_LINE_H: f32 = 10.0;
+pub const PAPER_LINE_GAP: f32 = 15.0;
 pub const PAPER_GAP: f32 = 12.0;
 pub const READ_MAP_W: f32 = 3.0;
 
