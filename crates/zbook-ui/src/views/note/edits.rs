@@ -126,6 +126,158 @@ pub fn title_of(text: &str) -> Option<String> {
 
 const TITLE_MAX: usize = 120;
 
+/// Một chỗ chèn: chèn `text` ở `at`, rồi đặt con trỏ vào `caret`.
+#[derive(Debug, PartialEq)]
+pub struct Insert {
+    pub at: usize,
+    pub text: String,
+    pub caret: usize,
+}
+
+/// Chèn một khối sau khối có con trỏ (`None`: cuối ghi chú), con trỏ sang dòng trống bên dưới để viết tiếp.
+pub fn insert_block(text: &str, caret: Option<usize>, block: &str) -> Insert {
+    let at = caret.map_or(text.trim_end_matches('\n').len(), |at| block_end(text, at));
+    let (before, after) = text.split_at(at);
+    // Giữa hai khối phải có đúng một dòng trống, nếu không markdown nối chúng làm một
+    let lead = match before.len() - before.trim_end_matches('\n').len() {
+        _ if before.is_empty() => "",
+        0 => "\n\n",
+        1 => "\n",
+        _ => "",
+    };
+    let tail = match after.len() - after.trim_start_matches('\n').len() {
+        _ if after.is_empty() => "",
+        0 => "\n\n",
+        1 if after.len() > 1 => "\n",
+        _ => "",
+    };
+    let block = block.trim_matches('\n');
+    let head = format!("{lead}{block}\n\n");
+    Insert {
+        at,
+        caret: at + head.len(),
+        text: head + tail,
+    }
+}
+
+/// Cuối khối có `at`: dòng cuối trước dòng trống kế tiếp, khối code thì cả khối. Đang ở dòng trống thì là chính nó.
+fn block_end(text: &str, at: usize) -> usize {
+    let mut fence: Option<&str> = None;
+    let mut start = 0;
+    for line in text.split('\n') {
+        let end = start + line.len();
+        let blank = line.trim().is_empty();
+        fence = after_line(fence, line);
+        if end >= at && fence.is_none() {
+            let next = text[end..].split('\n').nth(1);
+            if blank || next.is_none_or(|next| next.trim().is_empty()) {
+                return end;
+            }
+        }
+        start = end + 1;
+    }
+    text.len()
+}
+
+/// Khối code hoặc công thức còn mở sau dòng này, theo dấu mở của nó.
+fn after_line<'a>(open: Option<&'a str>, line: &'a str) -> Option<&'a str> {
+    match (open, fence_mark(line)) {
+        (Some(open), Some(mark)) if mark.starts_with(open) && line.trim() == mark => None,
+        (Some(open), _) => Some(open),
+        (None, mark) => mark,
+    }
+}
+
+/// Dấu mở hoặc đóng khối code và khối công thức.
+fn fence_mark(line: &str) -> Option<&str> {
+    let line = line.trim();
+    if line == "$$" {
+        return Some(line);
+    }
+    let c = line.chars().next().filter(|c| "`~".contains(*c))?;
+    let rest = line.trim_start_matches(c);
+    let mark = &line[..line.len() - rest.len()];
+    (mark.len() >= 3 && !(c == '`' && rest.contains('`'))).then_some(mark)
+}
+
+/// Kiểu của một khối.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Block {
+    Heading(usize),
+    List,
+    Todo,
+    Quote,
+    Code,
+    Math,
+}
+
+/// Dấu `/` ngay trước con trỏ có mở menu không: ở đầu dòng hoặc sau dấu cách, và không nằm trong code hay công thức.
+pub fn opens_menu(text: &str, caret: usize) -> bool {
+    let Some(before) = text[..caret].strip_suffix('/') else {
+        return false;
+    };
+    let line = before.rfind('\n').map_or(0, |i| i + 1);
+    let mut fence: Option<&str> = None;
+    for line in before[..line].lines() {
+        fence = after_line(fence, line);
+    }
+    let line = &before[line..];
+    let inline = |mark| line.matches(mark).count() % 2 == 1;
+    fence.is_none()
+        && !inline('`')
+        && !inline('$')
+        && line.chars().next_back().is_none_or(char::is_whitespace)
+}
+
+/// Chữ đã gõ sau dấu `/` ở `start`. `None`: con trỏ đã ra khỏi đó.
+pub fn menu_filter(text: &str, start: usize, caret: usize) -> Option<&str> {
+    let typed = text.get(start..caret)?.strip_prefix('/')?;
+    (!typed.contains('\n')).then_some(typed)
+}
+
+/// Đổi dòng có `typed` (dấu `/` và chữ lọc, sẽ bỏ) thành khối kiểu `block`:
+/// `(khoảng của dòng, dòng mới, chỗ con trỏ trong ghi chú)`.
+pub fn set_block(text: &str, typed: Range<usize>, block: Block) -> (Range<usize>, String, usize) {
+    let start = text[..typed.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = (text[typed.end..].find('\n')).map_or(text.len(), |i| typed.end + i);
+    let (before, after) = (&text[start..typed.start], &text[typed.end..end]);
+    let line = format!("{before}{after}");
+    let rest = body(&line);
+    let empty = rest.trim().is_empty();
+    let indent = &line[..line.len() - line.trim_start().len()];
+    // Con trỏ ở lại đúng chữ đang đứng, tính từ đầu phần chữ
+    let within = before.len().saturating_sub(line.len() - rest.len());
+    let marked = |mark: String| {
+        let caret = mark.len() + within;
+        (mark + rest, caret)
+    };
+    let (new, caret) = match block {
+        Block::Heading(level) => marked(format!("{} ", "#".repeat(level))),
+        Block::List => marked(format!("{indent}- ")),
+        Block::Todo => marked(format!("{indent}- [ ] ")),
+        Block::Quote => marked("> ".into()),
+        Block::Code if empty => ("```\n\n```".into(), 4),
+        Block::Code => {
+            let line = line.trim_end();
+            (format!("{line}\n\n```\n\n```"), line.len() + 6)
+        }
+        Block::Math if empty => ("$$\n\n$$".into(), 3),
+        Block::Math => (format!("{before}$${after}"), before.len() + 1),
+    };
+    (start..end, new, start + caret)
+}
+
+/// Con trỏ ở dòng trống ngay dưới một trích dẫn PDF: mời viết lại bằng lời của mình.
+pub fn wants_own_words(text: &str, caret: usize) -> bool {
+    let line = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+    if !text[line..end].trim().is_empty() {
+        return false;
+    }
+    let above = text[..line].trim_end().lines().next_back();
+    above.is_some_and(|l| l.trim_start().starts_with('>') && l.contains("](zbook://doc/"))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Part {
     /// Số đoạn giống nhau liền nhau.
@@ -334,5 +486,121 @@ mod tests {
             ]
         );
         assert_eq!(right, [Part::Same(2), Part::Differs("z".into())]);
+    }
+
+    /// `|` là con trỏ. Trả về ghi chú sau khi chèn khối `> t`.
+    fn quoted(marked: &str) -> String {
+        let caret = marked.find('|').unwrap();
+        let text = marked.replacen('|', "", 1);
+        let Insert {
+            at,
+            text: new,
+            caret,
+        } = insert_block(&text, Some(caret), "> t");
+        let mut out = text.clone();
+        out.insert_str(at, &new);
+        out.insert(caret, '|');
+        out
+    }
+
+    #[test]
+    fn a_block_goes_after_the_one_with_the_caret() {
+        for (before, after) in [
+            ("|", "> t\n\n|"),
+            ("mộ|t", "một\n\n> t\n\n|"),
+            ("một|\n", "một\n\n> t\n\n|\n"),
+            ("một|\n\nhai", "một\n\n> t\n\n|\n\nhai"),
+            // Cùng đoạn: không chèn vào giữa
+            ("m|ột\nhai\n\nba", "một\nhai\n\n> t\n\n|\n\nba"),
+            // Con trỏ ở dòng trống: chèn ngay đó, không thừa dòng trống
+            ("một\n\n|", "một\n\n> t\n\n|"),
+            ("một\n|", "một\n\n> t\n\n|"),
+            ("một\n\n|\n\nhai", "một\n\n> t\n\n|\n\nhai"),
+            ("một\n|\nhai", "một\n\n> t\n\n|\n\nhai"),
+            // Khối code và công thức có dòng trống bên trong
+            (
+                "```\na|\n\nb\n```\n\nx",
+                "```\na\n\nb\n```\n\n> t\n\n|\n\nx",
+            ),
+            ("$$\nx|\n\ny\n$$", "$$\nx\n\ny\n$$\n\n> t\n\n|"),
+            ("```\na|\n\nb", "```\na\n\nb\n\n> t\n\n|"),
+        ] {
+            assert_eq!(quoted(before), after, "{before:?}");
+        }
+        let end = insert_block("một\n\nhai\n", None, "> t");
+        assert_eq!((end.at, end.text.as_str()), (10, "\n\n> t\n\n"));
+    }
+
+    #[test]
+    fn invites_own_words_right_under_a_quote() {
+        let quote = "> t\n> [A, tr. 1](zbook://doc/00?p=1)";
+        for (text, want) in [
+            (format!("{quote}\n\n|"), true),
+            (format!("{quote}\n|"), true),
+            (format!("{quote}\n\n|\n\nhai"), true),
+            (format!("{quote}\n\nđã viết|"), false),
+            (format!("{quote}\n\nđã viết\n\n|"), false),
+            ("> câu thường\n\n|".into(), false),
+            ("|".into(), false),
+        ] {
+            let caret = text.find('|').unwrap();
+            assert_eq!(
+                wants_own_words(&text.replacen('|', "", 1), caret),
+                want,
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_slash_opens_the_menu_only_where_a_block_can_start() {
+        for (text, want) in [
+            ("/", true),
+            ("một\n/", true),
+            ("một /", true),
+            ("- /", true),
+            ("và/", false),
+            ("https:/", false),
+            ("`a /", false),
+            ("$x /", false),
+            ("```\n/", false),
+            ("```\na\n```\n/", true),
+            ("$$\n/", false),
+            ("một", false),
+        ] {
+            assert_eq!(opens_menu(text, text.len()), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_turns_into_the_chosen_block() {
+        // `/…|` là chữ đã gõ; kết quả có `|` ở con trỏ
+        let turned = |marked: &str, block| {
+            let caret = marked.find('|').unwrap();
+            let text = marked.replacen('|', "", 1);
+            let slash = text[..caret].rfind('/').unwrap();
+            let (range, with, caret) = set_block(&text, slash..caret, block);
+            let mut out = text;
+            out.replace_range(range, &with);
+            out.insert(caret, '|');
+            out
+        };
+        for (before, block, after) in [
+            ("/|", Block::Heading(1), "# |"),
+            ("a\n/tieu|\nb", Block::Heading(2), "a\n## |\nb"),
+            ("một /h1|", Block::Heading(1), "# một |"),
+            ("/h2|một", Block::Heading(2), "## |một"),
+            ("### một /|", Block::Heading(1), "# một |"),
+            ("- /|", Block::Todo, "- [ ] |"),
+            ("  - một /|", Block::List, "  - một |"),
+            ("> một /|", Block::List, "- một |"),
+            ("một /|", Block::Quote, "> một |"),
+            ("a\n/|\nb", Block::Code, "a\n```\n|\n```\nb"),
+            ("một /|", Block::Code, "một\n\n```\n|\n```"),
+            ("/|", Block::Math, "$$\n|\n$$"),
+            ("vì /| nên", Block::Math, "vì $|$ nên"),
+        ] {
+            assert_eq!(turned(before, block), after, "{before:?}");
+        }
     }
 }

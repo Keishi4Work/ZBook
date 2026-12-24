@@ -6,6 +6,7 @@ use gpui::{App, SharedString, Task};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::PathBuf;
+use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::workspace::{TabKind, Workspace};
@@ -371,6 +372,30 @@ pub enum AppEvent {
     Jobs(JobStatus),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Excerpt {
+    /// Khối trích dẫn markdown, dòng cuối là liên kết nguồn.
+    pub block: String,
+    /// Hàng PDF có tiến độ vừa đổi.
+    pub changed: Vec<PdfItem>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quoted {
+    pub note: NoteItem,
+    /// `false`: ghi chú đang mở, kể cả ở tab khuất, nên phải chèn vào trình soạn của nó.
+    pub written: bool,
+}
+
+/// Chỗ hiện tại của một đoạn đã trích.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuoteSource {
+    pub doc: DocId,
+    pub page: PageIx,
+    /// `None`: chữ của PDF đã khác, không còn thấy đúng đoạn.
+    pub passage: Option<(TextPos, TextPos)>,
+}
+
 /// Dữ liệu khi mở app.
 #[derive(Clone, Debug)]
 pub struct Startup {
@@ -464,6 +489,29 @@ pub trait LibraryService: 'static {
     fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>>;
     /// Mở hoặc tạo ghi chú gắn với PDF.
     fn companion_note(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<NoteItem>>;
+    /// Trích một đoạn PDF. Các trang của đoạn thành đã đọc (05 mục 4.6).
+    fn excerpt(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        span: (TextPos, TextPos),
+        cx: &App,
+    ) -> Task<Result<Excerpt>>;
+    /// Ghi khối trích vào cuối ghi chú kèm của PDF, tạo ghi chú đó nếu chưa có.
+    fn quote_to_companion(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        block: String,
+        cx: &App,
+    ) -> Task<Result<Quoted>>;
+    /// Chỗ hiện tại của một đoạn đã trích; `quote` là chữ trong khối trích. `None`: không còn PDF đó.
+    fn quote_source(
+        &self,
+        link: LinkTarget,
+        quote: String,
+        cx: &App,
+    ) -> Task<Result<Option<QuoteSource>>>;
     /// Chuyển vào Thùng rác của hệ điều hành. Không được thì trả lỗi, không xóa hẳn.
     fn trash_note(&self, project: ProjectId, id: NoteId, cx: &App) -> Task<Result<()>>;
 

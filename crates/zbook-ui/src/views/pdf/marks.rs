@@ -4,7 +4,7 @@ use super::source::PageText;
 use super::{
     PageChars, PdfView, Selection, contains, hit, line_at, line_rects, selected_text, word_at,
 };
-use crate::actions::{Cancel, ShowError, UndoLast};
+use crate::actions::{Cancel, QuotePassage, ShowError, UndoLast};
 use crate::service::PaperTheme;
 use crate::strings as s;
 use crate::theme::{Theme, metrics, theme, tokens};
@@ -58,11 +58,11 @@ impl PdfView {
         };
         let paint = |selection, color: Hsla| rects(selection).into_iter().map(move |b| (b, color));
         let selected = colors.accent.opacity(if colors.dark { 0.32 } else { 0.25 });
-        self.highlights
-            .read(cx)
-            .list()
-            .iter()
-            .flat_map(|h| paint(h.into(), highlight_color(h.color, paper, colors)))
+        let highlights = self.highlights.read(cx).list().iter();
+        (self.flash_marks(rects, paper, colors).into_iter())
+            .chain(
+                highlights.flat_map(|h| paint(h.into(), highlight_color(h.color, paper, colors))),
+            )
             .chain(self.match_marks(page, rects, paper, colors))
             .chain(self.selection.into_iter().flat_map(|s| paint(s, selected)))
             .collect()
@@ -256,6 +256,23 @@ impl PdfView {
             marks.add((start, end), color, done, window, cx);
         });
         self.keep_tab(cx);
+    }
+
+    /// Gửi đoạn chọn sang ghi chú. Bỏ chọn ngay, để giữ phím không trích nhiều lần.
+    pub(super) fn quote_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(selection) = self.selection.filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let span = selection.ordered();
+        if span.1.page.0 - span.0.page.0 >= ANCHOR_MAX_PAGES {
+            return self.error(s::quote_too_long(ANCHOR_MAX_PAGES), window, cx);
+        }
+        self.selection = None;
+        self.bar = false;
+        self.keep_tab(cx);
+        cx.notify();
+        let doc = self.doc;
+        self.models.dispatch(QuotePassage { doc, span }, window, cx);
     }
 
     fn error(&self, message: String, window: &mut Window, cx: &mut App) {

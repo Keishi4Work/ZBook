@@ -1,5 +1,5 @@
 use super::find::{FindBar, FindClosed};
-use super::placeholder::{ContentProvider, TabContent};
+use super::placeholder::{ContentProvider, QuoteAt, TabContent};
 use crate::actions::{GoBack, LocatePdf, RemoveItem, key_label, keys};
 use crate::model::drag::{PaneArea as PaneGeometry, SharedGeometry};
 use crate::model::layout::PaneBox;
@@ -97,6 +97,11 @@ impl PaneArea {
     /// Trước khi thoát, xem [`ContentProvider::settle`].
     pub fn settle(&self, cx: &mut App) -> Task<Vec<NoteId>> {
         self.provider.settle(cx)
+    }
+
+    /// Xem [`ContentProvider::quote`].
+    pub fn quote(&self, note: NoteId, block: &str, at: QuoteAt, cx: &mut App) -> bool {
+        self.provider.quote(note, block, at, cx)
     }
 
     /// Đưa bàn phím vào nội dung đang mở.

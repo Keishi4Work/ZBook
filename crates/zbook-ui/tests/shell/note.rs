@@ -21,14 +21,14 @@ use zbook_ui::views::note::{
     Choice, Draft, DraftChoice, NoteBuffer, NoteChange, NoteContent, NoteSource, NoteView,
     OpenError, OpenNote, Reload, SaveState,
 };
-use zbook_ui::views::placeholder::{ContentProvider, Placeholders, TabContent};
+use zbook_ui::views::placeholder::{ContentProvider, Placeholders, QuoteAt, TabContent};
 use zbook_ui::views::shell::Options;
 use zorite_editor::EditorState;
 
 /// Một file duy nhất cho mọi ghi chú, ghi lại mọi việc giao diện nhờ làm.
 #[derive(Default)]
-struct Disk {
-    file: String,
+pub struct Disk {
+    pub file: String,
     drafts: Vec<Draft>,
     /// Lần mở tới hỏng.
     error: Option<OpenError>,
@@ -56,10 +56,10 @@ struct Disk {
 }
 
 #[derive(Clone, Default)]
-struct Fake(Arc<Mutex<Disk>>);
+pub struct Fake(Arc<Mutex<Disk>>);
 
 impl Fake {
-    fn disk(&self) -> MutexGuard<'_, Disk> {
+    pub fn disk(&self) -> MutexGuard<'_, Disk> {
         self.0.lock().unwrap()
     }
 
@@ -75,7 +75,7 @@ impl Fake {
         disk.tell.as_ref().unwrap().send(change).unwrap();
     }
 
-    fn turn(&self, state: SaveState) {
+    pub fn turn(&self, state: SaveState) {
         self.disk().state = state;
         self.tell(NoteChange::State);
     }
@@ -179,20 +179,24 @@ impl ContentProvider for Watched {
         content
     }
 
+    fn quote(&self, note: NoteId, block: &str, at: QuoteAt, cx: &mut App) -> bool {
+        self.content.quote(note, block, at, cx)
+    }
+
     fn settle(&self, cx: &mut App) -> Task<Vec<NoteId>> {
         self.content.settle(cx)
     }
 }
 
-struct Writing {
-    app: Zbook,
-    fake: Fake,
+pub struct Writing {
+    pub app: Zbook,
+    pub fake: Fake,
     seen: Rc<RefCell<Vec<WeakEntity<NoteView>>>>,
 }
 
 impl Writing {
     /// Mở "Kỳ vọng có điều kiện" với nội dung cho trước, con trỏ trong ghi chú.
-    fn on(text: &str, cx: &mut TestAppContext) -> Self {
+    pub fn on(text: &str, cx: &mut TestAppContext) -> Self {
         let fake = Fake::default();
         fake.disk().file = text.to_owned();
         Self::with(fake, cx)
@@ -206,8 +210,13 @@ impl Writing {
     }
 
     fn empty(fake: Fake, cx: &mut TestAppContext) -> Self {
+        Self::beside(Rc::new(Placeholders), fake, cx)
+    }
+
+    /// `next` dựng các tab không phải ghi chú.
+    pub fn beside(next: Rc<dyn ContentProvider>, fake: Fake, cx: &mut TestAppContext) -> Self {
         let seen = Rc::default();
-        let content = NoteContent::new(Rc::new(fake.clone()), Rc::new(Placeholders));
+        let content = NoteContent::new(Rc::new(fake.clone()), next);
         let options = Options {
             content: Rc::new(Watched {
                 content,
@@ -219,7 +228,7 @@ impl Writing {
         Self { app, fake, seen }
     }
 
-    fn editor<T>(
+    pub fn editor<T>(
         &self,
         cx: &mut TestAppContext,
         f: impl FnOnce(&mut EditorState, &mut Window, &mut gpui::Context<EditorState>) -> T,
@@ -232,25 +241,25 @@ impl Writing {
         })
     }
 
-    fn text(&self, cx: &mut TestAppContext) -> String {
+    pub fn text(&self, cx: &mut TestAppContext) -> String {
         self.editor(cx, |e, _, _| e.text().to_owned())
     }
 
-    fn caret(&self, cx: &mut TestAppContext) -> usize {
+    pub fn caret(&self, cx: &mut TestAppContext) -> usize {
         self.editor(cx, |e, _, _| e.cursor())
     }
 
-    fn put_caret(&self, at: usize, cx: &mut TestAppContext) {
+    pub fn put_caret(&self, at: usize, cx: &mut TestAppContext) {
         self.editor(cx, |e, _, cx| e.set_cursor(at, cx));
         self.app.settle(cx);
     }
 
-    fn last_edit(&self) -> Option<String> {
+    pub fn last_edit(&self) -> Option<String> {
         self.fake.disk().edits.last().cloned()
     }
 
     /// Bộ gõ đang ghép: chữ có gạch chân, thay cho lần ghép trước.
-    fn compose(&self, text: &str, cx: &mut TestAppContext) {
+    pub fn compose(&self, text: &str, cx: &mut TestAppContext) {
         self.editor(cx, |e, window, cx| {
             let end = text.encode_utf16().count();
             e.replace_and_mark_text_in_range(None, text, Some(end..end), window, cx);
@@ -258,7 +267,7 @@ impl Writing {
         self.app.settle(cx);
     }
 
-    fn commit(&self, text: &str, cx: &mut TestAppContext) {
+    pub fn commit(&self, text: &str, cx: &mut TestAppContext) {
         self.editor(cx, |e, window, cx| {
             e.replace_text_in_range(None, text, window, cx);
         });
@@ -283,18 +292,18 @@ impl Writing {
         })
     }
 
-    fn shows(&self, id: impl Into<gpui::ElementId>, cx: &mut TestAppContext) -> bool {
+    pub fn shows(&self, id: impl Into<gpui::ElementId>, cx: &mut TestAppContext) -> bool {
         self.app.on(cx, |window, _| window.try_find(id).is_some())
     }
 
-    fn press_button(&self, id: impl Into<gpui::ElementId>, cx: &mut TestAppContext) {
+    pub fn press_button(&self, id: impl Into<gpui::ElementId>, cx: &mut TestAppContext) {
         let at = self
             .app
             .on(cx, |window, _| window.find(id).bounds().center());
         self.app.click(at, ClickOptions::default(), cx);
     }
 
-    fn wait(&self, ms: u64, cx: &mut TestAppContext) {
+    pub fn wait(&self, ms: u64, cx: &mut TestAppContext) {
         for _ in 0..ms.div_ceil(100) {
             cx.executor().advance_clock(Duration::from_millis(100));
             cx.run_until_parked();

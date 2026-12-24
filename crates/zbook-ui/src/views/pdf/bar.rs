@@ -1,7 +1,8 @@
-//! Thanh nổi cạnh đoạn chọn và cạnh highlight. Nút AI và Trích có ở mốc sau (M5, M6).
+//! Thanh nổi cạnh đoạn chọn và cạnh highlight. Nút AI có ở mốc sau (M6).
 
 use super::PdfView;
 use super::marks::highlight_color;
+use crate::actions::keys;
 use crate::service::PaperTheme;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
@@ -46,10 +47,18 @@ impl PdfView {
                 view.update(cx, |v, cx| v.highlight_selection(window, cx))
             })
         };
+        let quote = {
+            let view = view.clone();
+            IconButton::new("quote", IconName::TextQuote, s::QUOTE_TO_NOTE)
+                .key(keys::QUOTE)
+                .on_click(move |_, window, cx| {
+                    view.update(cx, |v, cx| v.quote_selection(window, cx))
+                })
+        };
         let copy = IconButton::new("copy", IconName::Copy, s::COPY)
             .key("ctrl-c")
             .on_click(move |_, window, cx| view.update(cx, |v, cx| v.copy(window, cx)));
-        let width = size::BUTTON * 2.0 + line_width();
+        let width = size::BUTTON * 3.0 + space::S2 + line_width();
         self.shell(s::SELECTION_BAR, width, ends, cx)
             .child(
                 div().relative().child(highlight).child(
@@ -64,6 +73,7 @@ impl PdfView {
                 ),
             )
             .child(line(cx))
+            .child(quote)
             .child(copy)
     }
 

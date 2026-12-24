@@ -5,6 +5,7 @@ use crate::model::search::SearchScope;
 use crate::service::{ItemId, Mark};
 use gpui::{Action, App, KeyBinding, SharedString, actions};
 use std::path::PathBuf;
+use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::workspace::TabId;
 use zbook_core::{DocId, PageIx, ProjectId};
 
@@ -93,6 +94,8 @@ actions!(
         PdfStart,
         PdfEnd,
         PdfCopy,
+        /// Trích đoạn chọn vào ghi chú.
+        PdfQuote,
     ]
 );
 
@@ -122,6 +125,23 @@ pub struct OpenPage {
     pub item: ItemId,
     pub page: Option<PageIx>,
     pub place: Place,
+}
+
+/// Trích một đoạn PDF vào ghi chú đang mở ở pane kia, không có thì vào ghi chú kèm.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct QuotePassage {
+    pub doc: DocId,
+    pub span: (TextPos, TextPos),
+}
+
+/// Bấm liên kết `zbook://` trong ghi chú ở tab `from`. `quote` là chữ của khối trích chứa nó.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct OpenQuoteSource {
+    pub from: TabId,
+    pub link: LinkTarget,
+    pub quote: String,
 }
 
 /// Đánh dấu tay các trang. `said` là lời báo kèm "Hoàn tác"; rỗng thì không báo.
@@ -210,6 +230,7 @@ pub mod keys {
     pub const CONFIRM: &str = "enter";
     pub const CONFIRM_BESIDE: &str = "ctrl-enter";
     pub const CANCEL: &str = "escape";
+    pub const QUOTE: &str = "ctrl-shift-e";
 }
 
 /// Nhãn phím như hình: `Ctrl Shift B`, `Alt ↑`.
@@ -285,6 +306,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("home", PdfStart, pdf),
         KeyBinding::new("end", PdfEnd, pdf),
         KeyBinding::new("ctrl-c", PdfCopy, pdf),
+        KeyBinding::new(keys::QUOTE, PdfQuote, pdf),
         KeyBinding::new("ctrl-z", UndoLast, pdf),
     ]);
     let (search, search_input) = (Some(SEARCH), Some("Search > Input"));

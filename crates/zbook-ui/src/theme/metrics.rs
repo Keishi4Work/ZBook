@@ -116,6 +116,12 @@ pub const NOTE_CARET_PAD: f32 = 40.0;
 pub const NOTE_BOTTOM: f32 = 160.0;
 /// Kết quả tìm nằm ở khoảng này của vùng nhìn, tính từ trên.
 pub const NOTE_FOUND_AT: f32 = 0.3;
+/// Chỗ khớp và đoạn nguồn của trích dẫn nằm ở chừng này chiều cao vùng nhìn sau khi nhảy tới.
+pub const FOUND_AT: f64 = 0.5;
+pub const PASSAGE_AT: f64 = 1.0 / 3.0;
+/// Viền và nền của đoạn nguồn vừa được tới.
+pub const FLASH_LINE: f32 = 2.0;
+pub const FLASH_TINT: f32 = 0.14;
 /// "Đang lưu…" chỉ hiện khi lần ghi trễ hơn nhịp thường 300 ms (ui/note.md, Thanh dưới): 500 ms từ chữ cuối,
 /// 1.500 ms từ chữ đầu tiên chưa lưu.
 pub const SAVE_LATE_IDLE_MS: u64 = 800;
@@ -222,6 +228,8 @@ pub const QUICK_OPEN_TOP: f32 = 40.0;
 pub const QUICK_ROW: f32 = 32.0;
 pub const QUICK_VISIBLE: usize = 8;
 pub const MENU_W: f32 = 240.0;
+/// Menu `/` trong ghi chú.
+pub const SLASH_W: f32 = 232.0;
 pub const MENU_WIDE_W: f32 = 300.0;
 pub const PROJECT_MENU_W: f32 = 320.0;
 pub const PROJECT_ROW: f32 = 44.0;

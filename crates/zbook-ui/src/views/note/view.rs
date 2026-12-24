@@ -1,6 +1,8 @@
 //! Hình của tab ghi chú: cột chữ, thanh báo, và màn báo khi không mở được.
 
+use super::quote::invitation;
 use super::{DraftChoice, Load, NEW_TEXT, NoteView, OpenError, SaveState};
+use crate::actions::{Cancel, ListConfirm, ListDown, ListUp};
 use crate::strings as s;
 use crate::theme::tokens::{self, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
@@ -93,7 +95,8 @@ impl NoteView {
                                 .relative()
                                 .w_full()
                                 .children(ghost.then(|| self.ghost(step, cx)))
-                                .child(self.editor.clone()),
+                                .child(self.editor.clone())
+                                .child(invitation(self.editor.clone(), step, family)),
                         ),
                 ),
             )
@@ -271,6 +274,9 @@ impl Render for NoteView {
         if self.follow || self.seek.is_some() {
             cx.defer_in(window, |this, _, cx| this.settle_scroll(cx));
         }
+        if self.slash.is_some() {
+            cx.defer_in(window, |this, _, cx| this.place_slash(cx));
+        }
         let editing = matches!(self.load, Load::Ready) && self.compare.is_none();
         let title = self.title(cx);
         let focus = self.editor.focus_handle(cx);
@@ -280,6 +286,7 @@ impl Render for NoteView {
             (Load::Ready, Some(compare)) => self.compare_view(compare, cx).into_any_element(),
             (Load::Ready, None) => self.page(cx).into_any_element(),
         };
+        let menu = editing.then(|| self.slash_menu(cx)).flatten();
         let banner = editing.then(|| self.banner(cx)).flatten();
         div()
             .id("content")
@@ -294,6 +301,15 @@ impl Render for NoteView {
             .v_stack()
             .on_action(cx.listener(Self::insert_link))
             .on_action(cx.listener(Self::insert_math))
+            .when(self.slash.is_some(), |d| {
+                d.key_context(super::SLASH_OPEN)
+                    .on_action(cx.listener(|this, _: &ListUp, _, cx| this.move_slash(-1, cx)))
+                    .on_action(cx.listener(|this, _: &ListDown, _, cx| this.move_slash(1, cx)))
+                    .on_action(cx.listener(|this, _: &ListConfirm, _, cx| {
+                        this.choose_slash(None, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &Cancel, _, cx| this.close_slash(cx)))
+            })
             .children(banner)
             .child(
                 div()
@@ -302,7 +318,9 @@ impl Render for NoteView {
                     .min_h_0()
                     // Trình soạn không có mặt ở màn báo và màn chọn bản: pane vẫn phải giữ được bàn phím
                     .when(!editing, |d| d.track_focus(&focus))
-                    .child(content),
+                    .relative()
+                    .child(content)
+                    .children(menu),
             )
     }
 }

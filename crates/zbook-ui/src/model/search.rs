@@ -4,6 +4,7 @@ use crate::service::ItemId;
 use gpui::{Context, EventEmitter, SharedString};
 use std::collections::HashMap;
 use std::ops::Range;
+use zbook_core::anchor::TextPos;
 use zbook_core::query::{Hit, Query, snippet};
 use zbook_core::tuning::SNIPPET_CHARS;
 use zbook_core::workspace::TabId;
@@ -215,6 +216,8 @@ pub struct Reveal {
     pub query: Query,
     /// Phần của trang nằm trên mép vùng nhìn, khi quay về chỗ đang đọc.
     pub y: Option<f32>,
+    /// Đoạn đã trích vào ghi chú: tới đó và sáng viền một lúc.
+    pub passage: Option<(TextPos, TextPos)>,
     /// Tăng mỗi lần, để bấm lại đúng chỗ cũ vẫn nhảy tới.
     pub seq: u64,
 }
@@ -299,6 +302,26 @@ impl Search {
         self.commit(tab, cx);
     }
 
+    /// Tới một đoạn đã trích. Đang thấy đoạn đó rồi thì chỉ sáng viền.
+    pub fn show_passage(
+        &mut self,
+        tab: TabId,
+        passage: (TextPos, TextPos),
+        cx: &mut Context<Self>,
+    ) {
+        self.push(
+            tab,
+            Some(passage.0.page),
+            passage.0.ch,
+            Query::parse(""),
+            None,
+        );
+        if let Some(reveal) = self.reveals.last_mut() {
+            reveal.passage = Some(passage);
+        }
+        self.commit(tab, cx);
+    }
+
     fn push(&mut self, tab: TabId, page: Option<PageIx>, at: u32, query: Query, y: Option<f32>) {
         self.seq += 1;
         self.reveals.retain(|r| r.tab != tab);
@@ -308,6 +331,7 @@ impl Search {
             at,
             query,
             y,
+            passage: None,
             seq: self.seq,
         });
     }

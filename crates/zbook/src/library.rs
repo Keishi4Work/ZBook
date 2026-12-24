@@ -7,6 +7,7 @@ mod import;
 mod items;
 mod notes;
 mod open_notes;
+mod quotes;
 mod reading;
 mod rows;
 mod sink;
@@ -21,6 +22,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
@@ -700,6 +702,43 @@ impl LibraryService for StoreLibrary {
         self.go(
             cx,
             move |b| async move { b.companion_note(project, doc).await },
+        )
+    }
+
+    fn excerpt(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        span: (TextPos, TextPos),
+        cx: &App,
+    ) -> Task<Result<Excerpt>> {
+        self.go(
+            cx,
+            move |b| async move { b.excerpt(project, doc, span).await },
+        )
+    }
+
+    fn quote_to_companion(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        block: String,
+        cx: &App,
+    ) -> Task<Result<Quoted>> {
+        self.go(cx, move |b| async move {
+            b.quote_to_companion(project, doc, block).await
+        })
+    }
+
+    fn quote_source(
+        &self,
+        link: LinkTarget,
+        quote: String,
+        cx: &App,
+    ) -> Task<Result<Option<QuoteSource>>> {
+        self.go(
+            cx,
+            move |b| async move { b.quote_source(link, quote).await },
         )
     }
 

@@ -272,8 +272,24 @@ pub const HIGHLIGHTS_UNREAD: &str = "Không đọc được highlight";
 pub const HIGHLIGHT_COLORS: [&str; 4] = ["vàng", "xanh lá", "xanh dương", "hồng"];
 pub const REMOVE_HIGHLIGHT: &str = "Xóa highlight";
 pub const COPY: &str = "Copy";
+pub const QUOTE_TO_NOTE: &str = "Trích vào ghi chú";
 pub const SELECTION_BAR: &str = "Thao tác với đoạn chọn";
 pub const HIGHLIGHT_BAR: &str = "Sửa highlight";
+
+pub const SLASH_MENU: &str = "Đổi kiểu khối";
+pub const QUOTE_OWN_WORDS: &str = "Viết lại bằng lời của bạn";
+pub const QUOTE_REFUSED: &str = "ghi chú chưa nhận được đoạn trích";
+pub const QUOTE_NO_SOURCE: &str = "PDF của trích dẫn này không có trong project";
+pub const QUOTE_MOVED: &str = "Không còn thấy đúng đoạn này, chỉ mở được trang";
+pub const BAD_LINK: &str = "liên kết này không đúng dạng";
+
+pub fn quoted_into(note: &str) -> String {
+    format!("Đã trích vào {note}")
+}
+
+pub fn quote_too_long(pages: u32) -> String {
+    format!("Mỗi đoạn trích dài tối đa {pages} trang")
+}
 
 pub fn highlight_too_long(pages: u32) -> String {
     format!("Mỗi highlight dài tối đa {pages} trang")

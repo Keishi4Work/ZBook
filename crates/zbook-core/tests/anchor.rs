@@ -3,7 +3,8 @@
 use proptest::prelude::*;
 use std::time::Instant;
 use zbook_core::anchor::{
-    Anchor, PageText, PageTexts, Resolved, TextPos, parse_link, resolve, scan_note, to_markdown,
+    Anchor, PageText, PageTexts, Resolved, TextPos, excerpt, parse_link, resolve, scan_note,
+    to_markdown,
 };
 use zbook_core::tuning::ANCHOR_QUOTE_MAX;
 use zbook_core::{DocHash, PageIx};
@@ -359,7 +360,19 @@ fn quote_longer_than_the_limit() {
             end: a.end
         }
     );
+    // Trích vào note thì không được cắt chữ người dùng đã chọn, và link vẫn dẫn về đúng đoạn
+    let block = excerpt(&old, DOC, "Giáo trình", a.start, a.end).unwrap();
+    let link = scan_note(&block).remove(0);
+    let whole: String = text.chars().skip(500).take(3_600).collect();
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(flat(&link.quote), flat(&whole));
     let new = book(&[&format!("Đầu trang {text}")], 2);
+    let t = link.target;
+    let found = resolve(&new, t.start, t.end, t.text_rev, &link.quote, "", "");
+    assert!(
+        matches!(found, Resolved::Moved { start, end, .. } if (start, end) == (pos(0, 510), pos(0, 4_110))),
+        "{found:?}"
+    );
     let want = Resolved::Moved {
         start: pos(0, 510),
         end: pos(0, 4_110),

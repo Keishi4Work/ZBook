@@ -9,5 +9,7 @@ mod pdf;
 mod progress;
 mod projects;
 mod quick_open;
+mod quote;
 mod search;
 mod settings;
+mod slash;
