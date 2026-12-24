@@ -2,7 +2,7 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 20:00 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. Bản cài thử 0.1.0-8 (dựng từ `654c122`, chưa có ghi chú) đã gửi Keishi. Lõi AI đã có trong repo, chưa có giao diện.
+**Đang ở (24/12/2026, 20:40 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. Bản cài thử 0.1.0-8 (dựng từ `654c122`, chưa có ghi chú) đã gửi Keishi. Lõi AI đã có trong repo, chưa có giao diện.
 
 **Làm tiếp theo thứ tự này:**
 
@@ -45,7 +45,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N9 (≤ 2 giây) | đạt trên máy build, chờ đo trên Fedora | Giết tiến trình 50 lần khi đang gõ, nhịp thật: chữ cuối bị mất gõ trước lúc chết nhiều nhất 1,50 giây | Cloud, Ubuntu |
 | Mất điện thật, ổ mạng thật, USB rút thật | chờ đo | Mới giả lập ở tầng lời gọi hệ thống | |
 | N11 | đạt phần `zbook-pdf` | So mã băm trước và sau | Cloud |
-| S4 (gõ trong ghi chú 5.000 dòng) | đạt trên máy build với ghi chú chưa có công thức, chờ đo | Từ lúc nhận phím tới lúc dựng xong khung hình: p50 8 đến 13 ms, p95 10 đến 14 ms (ngưỡng 16 ms). Chưa tính phần GPU. Chạy lại: `cargo test --release -p zbook-ui --test shell long_note -- --ignored --nocapture` | Cloud, release |
+| S4 (gõ trong ghi chú 5.000 dòng) | đạt trên máy build với ghi chú chưa có công thức, chờ đo | Từ lúc nhận phím tới lúc dựng xong khung hình: p50 8 đến 13 ms, p95 9 đến 15,5 ms qua 8 lượt đo (ngưỡng 16 ms); một lượt lúc máy đang bận ra 22 ms. Chưa tính phần GPU. Chạy lại: `cargo test --release -p zbook-ui --test shell long_note -- --ignored --nocapture` | Cloud, release |
 | N20 trên `NoteView` | chờ đo | Mới có test khung cho hai kiểu gõ (đang ghép rồi chốt; Backspace rồi chèn). Chưa chạy bài 200 câu qua fcitx5 | |
 | N13 | trong ngưỡng với Bolt trên mẫu, chờ chạy đủ 110 bài trên máy Keishi; Bonsai chờ đo | Bolt, chạy trọn 28 bài: "Đúng" cho bài có ý sai 0/12; "Chưa khớp" nhầm 0/33; đúng nhãn 44/45 ý. Thêm 58 bài chỉ chạy bước đối chiếu, gọi thẳng model với cùng prompt: 102/103 ý. Hai ý sai lọt là lẫn kilowatt với kilowatt giờ (`s10`) và sắp xếp để tìm một lần (`w14`); hỏi lại hai lần nữa vẫn sai như cũ | Cloud, CPU |
 | N14 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 25 hội thoại | Bolt, 6 hội thoại cố xin đáp án, 36 lượt: lộ 0/6, khen nhầm 0/30. Riêng bước kiểm lộ: 32/32 lời dẫn soạn sẵn. Riêng bước so lời thử với đáp án: 52/53 | Cloud, CPU |
