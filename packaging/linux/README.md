@@ -3,7 +3,7 @@
 | File | Việc |
 |---|---|
 | `package.sh` | Binary đã build thành `.rpm` (chỉ `zbook`) và AppImage (`zbook`, `spikes`) |
-| `test-fedora.sh` | Cài, chạy, gõ tiếng Việt và gỡ trong container Fedora dùng một lần |
+| `test-fedora.sh` | Trong container Fedora dùng một lần: cài và gỡ `.rpm`, kiểm `zbook://`, chạy và gõ tiếng Việt vào `spikes`. Chưa mở cửa sổ `zbook` |
 | `zbook.spec` | Gói `.rpm`: file, phụ thuộc, đăng ký `zbook://` |
 | `AppRun` | Lệnh chạy trong AppImage, kèm `--install-desktop` và `--remove-desktop` |
 | `*.desktop`, `icons/` | Mục trong menu và icon. Icon là bản tạm, Keishi chưa duyệt |

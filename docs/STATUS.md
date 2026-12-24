@@ -26,3 +26,5 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | 24/12/2026 | Chỗ đặt PDFium, llama.cpp khi cài | `<thư mục chứa binary>/../lib/zbook` | Giống nhau trong `.rpm` và AppImage |
 | 24/12/2026 | Icon app | Bản tạm: hai trang cạnh nhau, một dòng tô vàng | Chưa có thiết kế, Keishi chưa duyệt |
 | 24/12/2026 | Chỗ lưu kết quả thử gõ | Thư mục Tải về, không phải `spikes/out/` | AppImage không chạy trong repo |
+| 24/12/2026 | Màu và cỡ chữ của `spikes/` | Ghi thẳng trong mã | App thử, bỏ sau M0 |
+| 24/12/2026 | Khi nào chạy job "Gói cài Linux" | Bấm tay, hoặc PR sửa phần đóng gói | Mỗi lần 11 phút. Phép thử gõ cho mỗi lần sửa editor (M0) vẫn phải có trong CI chính |

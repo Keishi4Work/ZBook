@@ -196,14 +196,18 @@ impl ThuGo {
         });
     }
 
-    fn luu(&mut self, cx: &mut Context<Self>) {
+    /// Trả về `false` khi không ghi được, để nút đóng không bỏ mất kết quả.
+    fn luu(&mut self, cx: &mut Context<Self>) -> bool {
         self.chot_buoc(cx);
         let noi_dung = json!({"moi_truong": self.moi_truong, "ket_qua": self.ket_qua, "su_kien": self.su_kien});
-        self.bao = Some(match std::fs::write(&self.file, format!("{noi_dung:#}")) {
+        let ghi = std::fs::write(&self.file, format!("{noi_dung:#}"));
+        let duoc = ghi.is_ok();
+        self.bao = Some(match ghi {
             Ok(()) => format!("Đã lưu: {}", self.file.display()),
             Err(loi) => format!("Không lưu được vào {}: {loi}", self.file.display()),
         });
         cx.notify();
+        duoc
     }
 
     fn chuyen(&mut self, buoc: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -228,9 +232,11 @@ impl Render for ThuGo {
         div().size_full().flex().flex_col().bg(rgb(0xFFFFFF)).text_color(rgb(0x1F2023)).text_size(px(16.))
             // GNOME trên Wayland không vẽ thanh tiêu đề cho app.
             .child(div().id("thanh").flex().items_center().justify_between().px_4().py_2().bg(rgb(0xF7F7F5))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
-                .child(format!("Zbook thử gõ · Bước {}/{}", self.buoc + 1, BUOC.len()))
-                .child(Button::new("dong").label("Lưu và đóng").on_click(cx.listener(|this, _, _, cx| { this.luu(cx); cx.quit(); }))))
+                // Chỉ phần chữ kéo được cửa sổ: bắt cả thanh thì compositor giữ con trỏ và nút không nhận bấm.
+                .child(div().id("keo").flex_1().py_1()
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                    .child(format!("Zbook thử gõ · Bước {}/{}", self.buoc + 1, BUOC.len())))
+                .child(Button::new("dong").label("Lưu và đóng").on_click(cx.listener(|this, _, _, cx| if this.luu(cx) { cx.quit() }))))
             .child(div().flex_1().min_h_0().flex().flex_col().gap_3().p_6()
                 .when(cu, |d| d.child(div().p_3().rounded_md().bg(rgb(0xFFF4D6))
                     .child("fcitx5 trên máy cũ hơn 5.1.20 nên có thể mất từ khi bấm chuột lúc đang gõ dấu. Hãy cập nhật: sudo dnf upgrade fcitx5")))
@@ -251,7 +257,7 @@ impl Render for ThuGo {
                     .when(!cuoi, |d| d.child(Button::new("sau").primary().label("Bước sau")
                         .on_click(cx.listener(|this, _, window, cx| this.chuyen(this.buoc + 1, window, cx)))))
                     .when(cuoi, |d| d.child(Button::new("luu").primary().label("Lưu kết quả")
-                        .on_click(cx.listener(|this, _, _, cx| this.luu(cx))))))
+                        .on_click(cx.listener(|this, _, _, cx| { this.luu(cx); })))))
                 .children(self.bao.clone().map(|bao| div().text_size(px(13.)).text_color(rgb(0x5C5E63)).child(bao))))
     }
 }
@@ -274,6 +280,9 @@ fn main() {
             },
             |window, cx| {
                 let view = cx.new(|cx| ThuGo::new(window, cx));
+                // Đóng bằng Alt+F4 hay từ Overview cũng phải giữ kết quả.
+                let khi_dong = view.clone();
+                window.on_window_should_close(cx, move |_, cx| khi_dong.update(cx, |this, cx| this.luu(cx)));
                 window.activate_window();
                 cx.new(|cx| Root::new(view, window, cx))
             },
