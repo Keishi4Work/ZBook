@@ -4,6 +4,7 @@ use super::*;
 use gpui::TestAppContext;
 use std::path::Path;
 use zbook_core::DocHash;
+use zbook_core::tuning::PAGE_MAX_TRIES;
 use zbook_pdf::PdfFile;
 use zbook_store::doc::NewDoc;
 use zbook_store::page::{PageContent, TextSource};
@@ -139,6 +140,19 @@ async fn missing_file_and_unread_page(cx: &mut TestAppContext) {
     assert_eq!(text.chars.len(), text.boxes.len());
     let waiting = cx.update(|cx| f.source.text(f.doc, PageIx(1), cx)).await;
     assert_eq!(waiting.expect("đọc kho"), None);
+    // Thử hết lượt mà không đọc được: trang không có chữ, không phải đang chờ.
+    let doc = f.doc;
+    f.store
+        .text(move |conn| {
+            for _ in 0..PAGE_MAX_TRIES {
+                page::record_failure(conn, doc, PageIx(1), "hỏng")?;
+            }
+            Ok(())
+        })
+        .recv()
+        .expect("ghi lỗi");
+    let failed = cx.update(|cx| f.source.text(f.doc, PageIx(1), cx)).await;
+    assert_eq!(failed.expect("đọc kho"), Some(PageText::default()));
 }
 
 #[gpui::test]

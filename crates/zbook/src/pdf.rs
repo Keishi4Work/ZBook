@@ -9,7 +9,7 @@ use zbook_core::anchor::{Anchor, Resolved, TextPos, resolve};
 use zbook_core::{DocId, PageIx};
 use zbook_pdf::{Bitmap, PaperTone, Priority, RenderSpec, RenderThread, Strip};
 use zbook_store::mark::{Mark, MarkKind};
-use zbook_store::page::DocTexts;
+use zbook_store::page::{DocTexts, PageState};
 use zbook_store::{Error, Reply, Store, doc, mark, now_ms, page};
 use zbook_ui::service::PaperTheme;
 use zbook_ui::theme::tokens::paper;
@@ -122,11 +122,15 @@ impl PdfSource for Pdfium {
 
     fn text(&self, doc: DocId, at: PageIx, cx: &App) -> Task<anyhow::Result<Option<PageText>>> {
         let found = self.store.read(move |conn| {
-            let found = page::text_and_geom(conn, doc, at)?;
-            Ok(found.map(|(text, boxes)| PageText {
-                chars: text.text.chars().collect(),
-                boxes,
-            }))
+            if let Some((text, boxes)) = page::text_and_geom(conn, doc, at)? {
+                return Ok(Some(PageText {
+                    chars: text.text.chars().collect(),
+                    boxes,
+                }));
+            }
+            // Đã thử hết cách mà không đọc được: coi như trang chỉ có hình, đừng bắt người dùng chờ.
+            let failed = page::info(conn, doc, at)?.is_some_and(|p| p.state == PageState::Failed);
+            Ok(failed.then(PageText::default))
         });
         reply(found, cx)
     }

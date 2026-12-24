@@ -85,6 +85,7 @@ impl PdfContent {
         let mut open = self.highlights.borrow_mut();
         open.retain(|_, marks| marks.is_upgradable());
         if let Some(marks) = open.get(&doc).and_then(WeakEntity::upgrade) {
+            marks.update(cx, |marks, cx| marks.load_if_missing(window, cx));
             return marks;
         }
         let (models, source) = (models.clone(), self.source.clone());
@@ -188,6 +189,8 @@ pub struct PdfView {
     highlights: Entity<Highlights>,
     /// Highlight đang mở thanh sửa.
     editing: Option<SharedString>,
+    /// Đoạn đang ghi xuống kho, để bấm hai lần không tô hai lần.
+    saving: Option<Selection>,
     copying: Option<Task<()>>,
     color: Rc<Cell<u8>>,
     /// Đang hiện câu "Trang này đang được nhận dạng chữ".
@@ -276,6 +279,7 @@ impl PdfView {
             bar: false,
             highlights,
             editing: None,
+            saving: None,
             copying: None,
             color: shared.color.clone(),
             notice: None,
@@ -297,6 +301,8 @@ impl PdfView {
                         this.sizes = sizes;
                         // Buộc dựng lại bố cục.
                         this.laid_zoom = 0.0;
+                        this.pending.clear();
+                        this.failed.clear();
                         Load::Ready
                     }
                     Err(error) => Load::Failed(error),
@@ -314,11 +320,15 @@ impl PdfView {
         };
         let (moved, status) = (item.path != self.path, item.status.clone());
         let changed = status != self.status;
-        // File vừa được chỉ lại chỗ, hoặc ổ đĩa vừa cắm lại.
-        if moved || changed && matches!(self.load, Load::Failed(_)) {
+        // File vừa được chỉ lại chỗ, hoặc ổ đĩa vừa cắm lại: tay cầm file cũ đã hỏng dù trang vẫn đang hiện.
+        let gone = |s: &DocStatus| matches!(s, DocStatus::Missing | DocStatus::DriveOff(_));
+        let back = gone(&self.status) && !gone(&status);
+        if moved || back || changed && matches!(self.load, Load::Failed(_)) {
             self.open_file(cx);
         }
         self.texts.retain(|_, t| t.ready().is_some());
+        // Lượt đang đọc có thể chưa thấy thay đổi này.
+        self.text_tasks.clear();
         if changed && status == DocStatus::Ready {
             self.stale.extend(self.texts.keys());
             self.highlights

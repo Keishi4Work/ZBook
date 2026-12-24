@@ -16,8 +16,13 @@ pub struct Highlights {
     list: Vec<Highlight>,
     /// Đã xóa trong phiên này, để `Ctrl+Z`.
     removed: Vec<Highlight>,
-    /// Số lệnh ghi đã xong, để biết danh sách vừa đọc có kịp thấy chúng không.
+    /// Đã đọc được danh sách từ kho ít nhất một lần.
+    loaded: bool,
+    /// Số lệnh ghi đã báo xong, và số đang chờ: để biết danh sách vừa đọc có khớp với màn hình không.
     writes: u64,
+    writing: u32,
+    /// Danh sách vừa đọc bị bỏ, đọc lại khi ghi xong hết.
+    outdated: bool,
 }
 
 impl Highlights {
@@ -34,7 +39,10 @@ impl Highlights {
             source,
             list: Vec::new(),
             removed: Vec::new(),
+            loaded: false,
             writes: 0,
+            writing: 0,
+            outdated: false,
         };
         this.load(window, cx);
         this
@@ -56,8 +64,12 @@ impl Highlights {
         self.run(
             task,
             move |this, result, window, cx| match result {
-                Ok(marks) if this.writes == before => this.list = marks,
-                Ok(_) => this.load(window, cx),
+                Ok(_) if this.writing > 0 => this.outdated = true,
+                Ok(_) if this.writes != before => this.load(window, cx),
+                Ok(marks) => {
+                    this.list = marks;
+                    this.loaded = true;
+                }
                 Err(error) => this.report(&error.context(s::HIGHLIGHTS_UNREAD), window, cx),
             },
             window,
@@ -65,21 +77,29 @@ impl Highlights {
         );
     }
 
-    /// `done` chạy khi đã lưu xong.
+    /// Lần đọc trước hỏng thì thử lại.
+    pub fn load_if_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.loaded {
+            self.load(window, cx);
+        }
+    }
+
+    /// `done` chạy khi ghi xong, kèm việc có lưu được không.
     pub fn add(
         &mut self,
         (start, end): (TextPos, TextPos),
         color: u8,
-        done: impl FnOnce(&mut App) + 'static,
+        done: impl FnOnce(bool, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let task = self.source.add_highlight(self.doc, start, end, color, cx);
         self.write(
             task,
-            |this, mark, cx| {
-                this.list.push(mark);
-                done(cx);
+            |this, added, _, cx| {
+                let saved = added.is_ok();
+                this.list.extend(added);
+                done(saved, cx);
             },
             window,
             cx,
@@ -94,23 +114,33 @@ impl Highlights {
         cx: &mut Context<Self>,
     ) {
         let task = self.source.recolor_highlight(&id, color, cx);
-        let done = move |this: &mut Self, (), _: &mut App| {
-            if let Some(mark) = this.list.iter_mut().find(|h| h.id == id) {
-                mark.color = color;
-            }
-        };
-        self.write(task, done, window, cx);
+        self.write(
+            task,
+            move |this, done, _, _| {
+                let mark = this.list.iter_mut().find(|h| h.id == id);
+                if let (Ok(()), Some(mark)) = (done, mark) {
+                    mark.color = color;
+                }
+            },
+            window,
+            cx,
+        );
     }
 
     pub fn remove(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let task = self.source.remove_highlight(&id, cx);
-        let done = move |this: &mut Self, (), _: &mut App| {
-            if let Some(at) = this.list.iter().position(|h| h.id == id) {
-                let mark = this.list.remove(at);
-                this.removed.push(mark);
-            }
-        };
-        self.write(task, done, window, cx);
+        self.write(
+            task,
+            move |this, done, _, _| {
+                let at = this.list.iter().position(|h| h.id == id);
+                if let (Ok(()), Some(at)) = (done, at) {
+                    let mark = this.list.remove(at);
+                    this.removed.push(mark);
+                }
+            },
+            window,
+            cx,
+        );
     }
 
     /// Trả lại highlight vừa xóa. `false`: không có gì để trả.
@@ -119,18 +149,16 @@ impl Highlights {
             return false;
         };
         let restored = self.source.restore_highlight(&mark.id, cx);
-        self.run(
+        self.write(
             restored,
-            |this, result, window, cx| {
-                this.writes += 1;
-                match result {
-                    Ok(()) => this.list.push(mark),
-                    Err(error) => {
-                        // Để bấm lại được.
-                        this.removed.push(mark);
-                        this.report(&error, window, cx);
-                    }
+            |this, done, window, cx| match done {
+                Ok(()) => {
+                    this.list.push(mark);
+                    // Chữ có thể đã được nhận dạng lại từ lúc xóa: hỏi lại kho đoạn này giờ nằm đâu.
+                    this.load(window, cx);
                 }
+                // Để bấm lại được.
+                Err(()) => this.removed.push(mark),
             },
             window,
             cx,
@@ -138,21 +166,24 @@ impl Highlights {
         true
     }
 
-    /// Lệnh ghi hỏng thì báo và để nguyên màn hình như trước.
+    /// Lệnh ghi hỏng thì báo; `done` nhận `Err` và để nguyên màn hình như trước.
     fn write<T: 'static>(
         &mut self,
         task: Task<anyhow::Result<T>>,
-        done: impl FnOnce(&mut Self, T, &mut App) + 'static,
+        done: impl FnOnce(&mut Self, Result<T, ()>, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.writing += 1;
         self.run(
             task,
             |this, result, window, cx| {
+                this.writing -= 1;
                 this.writes += 1;
-                match result {
-                    Ok(value) => done(this, value, cx),
-                    Err(error) => this.report(&error, window, cx),
+                let result = result.map_err(|error| this.report(&error, window, cx));
+                done(this, result, window, cx);
+                if this.writing == 0 && std::mem::take(&mut this.outdated) {
+                    this.load(window, cx);
                 }
             },
             window,

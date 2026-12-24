@@ -163,8 +163,9 @@ impl Shared {
     }
 }
 
-/// Bỏ đối tượng này thì chờ việc đang làm xong chừng này thôi.
-const STOP_WITHIN: Duration = Duration::from_millis(500);
+/// Bỏ đối tượng này thì chờ việc đang làm xong chừng này thôi. Quá hạn thì file đánh dấu còn lại và trang đó bị coi
+/// là làm sập app, nên để dư cho trang chậm mà lành.
+const STOP_WITHIN: Duration = Duration::from_secs(2);
 
 /// Bỏ đối tượng này thì luồng dừng sau việc đang làm, phiếu còn chờ nhận [`Error::Cancelled`].
 pub struct RenderThread {

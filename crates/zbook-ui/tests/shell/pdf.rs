@@ -10,7 +10,7 @@ use std::sync::Arc;
 use zbook_core::anchor::TextPos;
 use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_ui::fake::MemoryLibrary;
-use zbook_ui::service::{AppEvent, ItemId};
+use zbook_ui::service::{AppEvent, DocStatus, ItemId, PdfItem};
 use zbook_ui::views::pdf::{
     Highlight, MAX_PAGE_WIDTH, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip,
     PageText, PdfContent, PdfSource, STRIP,
@@ -389,12 +389,32 @@ fn found_file_opens_in_the_same_tab(cx: &mut TestAppContext) {
     let pdfs = app.service.project(project).expect("project mẫu").pdfs;
     let mut item = pdfs.into_iter().find(|p| p.id == id).expect("giáo trình");
     item.path = PathBuf::from("/cho-moi/giao-trinh.pdf");
-    app.service.send(AppEvent::Pdf { project, item });
+    app.service.send(AppEvent::Pdf {
+        project,
+        item: item.clone(),
+    });
     app.settle(cx);
     assert!(
         !pages(&source).is_empty(),
         "chỉ lại chỗ xong thì phải hiện trang"
     );
+
+    // Rút ổ lúc đang đọc rồi cắm lại: trang vẽ hỏng phải được vẽ lại, không cần cuộn đi.
+    source.undrawn.set(true);
+    app.press("end", cx);
+    source.undrawn.set(false);
+    source.asked.borrow_mut().clear();
+    app.settle(cx);
+    assert_eq!(pages(&source), [] as [u32; 0]);
+    for status in [DocStatus::DriveOff("E:".into()), DocStatus::Ready] {
+        let item = PdfItem {
+            status,
+            ..item.clone()
+        };
+        app.service.send(AppEvent::Pdf { project, item });
+        app.settle(cx);
+    }
+    assert!(pages(&source).contains(&499), "{:?}", pages(&source));
 }
 
 #[gpui::test]

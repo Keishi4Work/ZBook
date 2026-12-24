@@ -226,15 +226,20 @@ impl PdfView {
         let Some(selection) = self.selection.filter(|s| !s.is_empty()) else {
             return;
         };
+        if self.saving == Some(selection) {
+            return;
+        }
         let (start, end) = selection.ordered();
         if end.page.0 - start.page.0 >= ANCHOR_MAX_PAGES {
             return self.error(s::highlight_too_long(ANCHOR_MAX_PAGES), window, cx);
         }
         let view = cx.weak_entity();
-        let done = move |cx: &mut App| {
+        self.saving = Some(selection);
+        let done = move |saved, cx: &mut App| {
             view.update(cx, |this, cx| {
+                this.saving = None;
                 // Đã chọn đoạn khác trong lúc chờ thì để yên.
-                if this.selection == Some(selection) {
+                if saved && this.selection == Some(selection) {
                     this.selection = None;
                     this.bar = false;
                     cx.notify();
@@ -288,17 +293,20 @@ impl PdfView {
             return;
         };
         let (start, end) = selection.ordered();
-        let missing: Vec<_> = (start.page.0..=end.page.0)
-            .map(PageIx)
+        let pages = || (start.page.0..=end.page.0).map(PageIx);
+        let missing: Vec<_> = pages()
             .filter(|page| self.chars(*page).is_none())
             .map(|page| (page, self.source.text(self.doc, page, cx)))
             .collect();
         if missing.is_empty() {
             self.copying = None;
-            return self.copy_text(selection, &HashMap::new(), cx);
+            return copy_text(selection, |page| self.chars(page), cx);
         }
+        // Giữ bản riêng: cuộn đi trong lúc chờ thì chữ ở đây có thể bị bỏ.
+        let mut loaded: HashMap<_, _> = pages()
+            .filter_map(|page| Some((page, self.chars(page)?.clone())))
+            .collect();
         self.copying = Some(cx.spawn_in(window, async move |this, cx| {
-            let mut loaded = HashMap::new();
             let mut failed = None;
             for (page, text) in missing {
                 match text.await {
@@ -310,26 +318,16 @@ impl PdfView {
                 }
             }
             this.update_in(cx, |this, window, cx| {
-                let ready = |page| loaded.contains_key(&page) || this.chars(page).is_some();
                 if let Some(error) = failed {
                     this.error(error.to_string(), window, cx);
-                } else if (start.page.0..=end.page.0).map(PageIx).all(ready) {
-                    this.copy_text(selection, &loaded, cx);
+                } else if (start.page.0..=end.page.0).all(|p| loaded.contains_key(&PageIx(p))) {
+                    copy_text(selection, |page| loaded.get(&page), cx);
                 } else {
                     this.show_not_ready(cx);
                 }
             })
             .ok();
         }));
-    }
-
-    fn copy_text(&self, selection: Selection, more: &HashMap<PageIx, PageText>, cx: &App) {
-        let text = selected_text(selection, |page| {
-            self.chars(page).or_else(|| more.get(&page))
-        });
-        if !text.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
     }
 
     /// `Esc` đóng thanh và bỏ chọn; không có gì để đóng thì để khung lo.
@@ -362,6 +360,13 @@ impl PdfView {
             }
         }
         Some([*lines.first()?, *lines.last()?])
+    }
+}
+
+fn copy_text<'a>(selection: Selection, chars: impl Fn(PageIx) -> Option<&'a PageText>, cx: &App) {
+    let text = selected_text(selection, chars);
+    if !text.is_empty() {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 }
 
