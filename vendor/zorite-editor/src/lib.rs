@@ -7621,21 +7621,23 @@ struct ShapeCaches {
     /// Zbook: see [`EditorState::set_gap`]. Lives here because every walk over
     /// the rows already has the caches at hand.
     gap: std::cell::Cell<Option<(usize, Pixels)>>,
+    /// Its row is inside a folded heading or callout; every shaping sets it.
+    gap_folded: std::cell::Cell<bool>,
     /// Where that space starts in window space, from the latest prepaint.
     gap_top: std::cell::Cell<Option<Pixels>>,
 }
 
 impl ShapeCaches {
-    /// Zbook: `row` is the one with free space under it. A row folded away
-    /// (height 0) takes that space with it.
-    fn has_gap(&self, row: usize, row_height: Pixels) -> bool {
-        self.gap.get().is_some_and(|(at, _)| at == row) && row_height > px(0.)
+    /// Zbook: `row` is the one with free space under it. Folded away, it takes
+    /// that space with it.
+    fn has_gap(&self, row: usize) -> bool {
+        self.gap.get().is_some_and(|(at, _)| at == row) && !self.gap_folded.get()
     }
 
     /// Zbook: the space the host keeps free under `row`.
-    fn gap_below(&self, row: usize, row_height: Pixels) -> Pixels {
+    fn gap_below(&self, row: usize) -> Pixels {
         match self.gap.get() {
-            Some((_, height)) if self.has_gap(row, row_height) => height,
+            Some((_, height)) if self.has_gap(row) => height,
             _ => px(0.),
         }
     }

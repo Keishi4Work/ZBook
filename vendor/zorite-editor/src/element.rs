@@ -231,7 +231,7 @@ impl Element for EditorElement {
                 for (i, h) in heights.iter().enumerate() {
                     let tbl = tables.get(i).and_then(Option::as_ref);
                     let (top, bot) = line_pads(backgrounds[i], tbl);
-                    let bot = bot + editor.shape_caches.gap_below(i, *h);
+                    let bot = bot + editor.shape_caches.gap_below(i);
                     y += top;
                     new_tops.push(y);
                     let row_h = *h * rows[i] as f32;
@@ -483,9 +483,9 @@ impl Element for EditorElement {
             line_tops.push(y);
             y += *lh * wrap_rows[idx] as f32;
             y += bot_pad;
-            if editor.shape_caches.has_gap(idx, *lh) {
+            if editor.shape_caches.has_gap(idx) {
                 gap_top = Some(bounds.origin.y + y);
-                y += editor.shape_caches.gap_below(idx, *lh);
+                y += editor.shape_caches.gap_below(idx);
             }
         }
         editor.shape_caches.gap_top.set(gap_top);
@@ -3037,6 +3037,10 @@ fn shape_document(
                 .filter(|r| caret_row.is_none_or(|cr| cr <= r.start || cr >= r.end)),
         );
     }
+    let folded = |row| alert_folds.iter().any(|r| r.contains(&row) && row != r.start);
+    caches
+        .gap_folded
+        .set(caches.gap.get().is_some_and(|(row, _)| folded(row)));
     // `<!-- math:ALIGN -->` marker lines to hide (revealed only when the caret lands on them),
     // like table style markers.
     let math_marker_lines: Vec<usize> = if md.is_some() {
@@ -3184,7 +3188,7 @@ fn shape_document(
         if idx > 0 {
             let (tp, bp) = line_pads(out.backgrounds[idx - 1], out.tables[idx - 1].as_ref());
             y_acc += tp + bp + out.heights[idx - 1] * out.wrap_rows[idx - 1] as f32;
-            y_acc += caches.gap_below(idx - 1, out.heights[idx - 1]);
+            y_acc += caches.gap_below(idx - 1);
         }
 
         // A ready mermaid block renders as its diagram (on the first line) with the
@@ -3248,10 +3252,7 @@ fn shape_document(
         // A folded callout's body lines collapse (height 0); its marker line
         // falls through to normal handling, painting the label + chevron. The
         // caret entering the region reveals it (filtered above).
-        if alert_folds
-            .iter()
-            .any(|r| r.contains(&idx) && idx != r.start)
-        {
+        if folded(idx) {
             out.push_placeholder(px(0.), None, None, 1);
             line_start = line_end + 1;
             continue;

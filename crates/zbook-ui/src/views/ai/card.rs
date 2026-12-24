@@ -72,6 +72,8 @@ pub enum CardEvent {
     Show(Cited),
     /// Mở một trang chưa đọc.
     Open(SourceRef),
+    /// Bấm chuột vào thẻ: pane chứa nó thành pane đang dùng, như khi bấm vào chỗ khác trong pane.
+    Pressed,
     /// Bàn phím về lại ghi chú, khối vẫn mở.
     Leave,
     /// Sửa đoạn văn trong ghi chú; khoảng là cụm lệch, tính trong lời đã kiểm.
@@ -365,6 +367,12 @@ impl Card {
         self.is_disputing() && self.reason.focus_handle(cx).is_focused(window)
     }
 
+    /// Có lý do gõ dở, hoặc đang gõ nó.
+    pub fn has_reason(&self, window: &Window, cx: &App) -> bool {
+        let blank = self.reason.read(cx).value().trim().is_empty();
+        self.is_disputing() && (!blank || self.types_reason(window, cx))
+    }
+
     /// Không còn gì để gõ trong thẻ: thẻ cạnh trang sách giữ bàn phím để Esc thu nó, khối trong ghi chú thì trả lại.
     fn rest(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.note {
@@ -522,8 +530,8 @@ impl Card {
             }
         }));
         if self.focus.contains_focused(window, cx) {
-            // Ô viết vừa biến mất
-            self.rest(window, cx);
+            // Ô viết vừa biến mất. Chưa trả bàn phím cho ghi chú: Enter bấm thừa một lần sẽ rơi vào đó
+            window.focus(&self.focus, cx);
         }
     }
 
@@ -650,7 +658,7 @@ impl Card {
 
     /// Bàn phím đang ở trong thẻ thì đưa nó vào ô viết vừa hiện. Đang gõ ở nơi khác thì để yên.
     fn keep_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus.contains_focused(window, cx) {
+        if self.menu.is_none() && self.focus.contains_focused(window, cx) {
             self.enter(window, cx);
         }
     }
@@ -1433,6 +1441,8 @@ impl Render for Card {
             .aria_label(self.kind.label())
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::cancel))
+            // Thẻ che chuột khỏi pane bên dưới, nên pane không tự biết là vừa được bấm
+            .capture_any_mouse_down(cx.listener(|_, _, _, cx| cx.emit(CardEvent::Pressed)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .relative()
             .v_stack()

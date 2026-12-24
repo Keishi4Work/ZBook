@@ -24,7 +24,7 @@ pub(super) struct Check {
     /// Đoạn văn trong ghi chú, tính theo `text`. Đang xóa trắng để viết lại thì là khoảng rỗng.
     at: Range<usize>,
     text: Arc<str>,
-    /// Chữ của đoạn văn ở lần cuối còn thấy nó.
+    /// Chữ của đoạn văn lúc còn đủ: xóa dần thì giữ bản trước khi xóa, để Undo còn nhận ra nó.
     words: String,
     /// Không còn đoạn văn nào dưới trích dẫn đó. Khối ẩn đi, đoạn văn trở lại (Undo) thì hiện lại.
     lost: bool,
@@ -40,39 +40,49 @@ impl Check {
         !self.lost && self.at.start == own.at.start
     }
 
-    /// Chỗ của đoạn văn trong `text`.
+    /// Chỗ của đoạn văn trong `text`, sau một lần đổi chữ.
     fn find(&self, text: &str) -> Option<Range<usize>> {
-        let mine = |own: &OwnWords| own.source.target == self.link;
-        let (range, with) = edits::patch(&self.text, text);
-        let mut at = edits::follow(self.at.start, &range, with.len());
-        // Thêm dòng trống ngay trước đoạn văn: đoạn văn bị đẩy xuống
-        if range.is_empty() && range.start == at && with.trim().is_empty() {
-            at += with.len();
-        }
-        // Chữ ở cả trên lẫn dưới cùng đổi, như khi nạp bản mới: chỉ còn cách tìm đúng những chữ đó
-        let covered = range.start < self.at.start && self.at.start < range.end;
-        let same = || {
-            let words = Some(&*self.words).filter(|w| !w.is_empty())?;
-            (text.match_indices(words))
-                .filter_map(|(i, _)| edits::own_words(text, i).filter(|own| own.at.start == i))
-                .filter(mine)
-                .min_by_key(|own| own.at.start.abs_diff(at))
-                .map(|own| own.at)
-        };
-        let there = || {
-            if let Some(own) = edits::own_words(text, at).filter(mine) {
+        let (cut, with) = edits::patch(&self.text, text);
+        let was = &self.at;
+        let inside = |at: usize| at.clamp(was.start, was.end);
+        // Phần của đoạn văn mà lần đổi này không đụng tới
+        let left = was.len() - (inside(cut.end) - inside(cut.start));
+        let outside = cut.start < was.start || cut.end > was.end;
+        let gone = outside && left * 4 < was.len();
+        if !self.lost && !gone {
+            let mut at = edits::follow(was.start, &cut, with.len());
+            if left > 0 {
+                // Dòng trống ngay trước đoạn văn không phải là đoạn văn đã xóa trắng
+                at += text[at..].len() - text[at..].trim_start().len();
+            }
+            if let Some(own) = edits::own_words(text, at).filter(|o| o.source.target == self.link) {
                 return Some(own.at);
             }
-            // Đang xóa trắng để viết lại
             let above = edits::source_above(text, at).filter(|l| l.target == self.link);
-            above.filter(|_| edits::on_blank_line(text, at))?;
-            Some(at..at)
-        };
-        if self.lost || covered {
-            same().or_else(|| there().filter(|_| !self.lost))
-        } else {
-            there().or_else(same)
+            if above.is_some() && edits::on_blank_line(text, at) {
+                return Some(at..at);
+            }
         }
+        if self.lost && !text.contains(&self.words) {
+            return None;
+        }
+        // Undo, hoặc bản mới trên đĩa đổi chữ ở cả trên lẫn dưới: tìm đúng những chữ đó
+        let old = edits::paragraphs_under(&self.text, &self.link);
+        let mut new = edits::paragraphs_under(text, &self.link);
+        let above = old.iter().take_while(|r| r.start < was.start);
+        let above: Vec<&str> = above.map(|r| &self.text[r.clone()]).collect();
+        for words in [&self.text[was.clone()], &*self.words] {
+            let same = |r: &&Range<usize>| !words.is_empty() && text[(*r).clone()] == *words;
+            let same: Vec<_> = new.iter().filter(same).collect();
+            let nth = above.iter().filter(|w| **w == words).count();
+            if let Some(at) = same.get(nth).or(same.last()) {
+                return Some((*at).clone());
+            }
+        }
+        // Chính đoạn văn cũng đổi trong bản mới: vẫn là đoạn thứ mấy dưới trích dẫn đó
+        let replaced = !self.lost && !was.is_empty() && !with.trim().is_empty();
+        let nth = above.len();
+        (replaced && old.len() == new.len() && nth < new.len()).then(|| new.swap_remove(nth))
     }
 }
 
@@ -160,6 +170,14 @@ impl NoteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(old) = self.check.as_mut()
+            && old.card.read(cx).has_reason(window, cx)
+        {
+            old.open = true;
+            self.place_check(cx);
+            let why = ShowError(s::REASON_UNFINISHED.into());
+            return self.models.dispatch(why, window, cx);
+        }
         let library = self.models.library.read(cx);
         let source = match source {
             Ok(source) => source.filter(|s| library.has(ItemId::Pdf(s.doc))),
@@ -208,10 +226,21 @@ impl NoteView {
         self.show_check = true;
     }
 
-    /// `false`: không có khối nào đang hiện.
+    /// Khối đang nằm trong vùng nhìn, hoặc đang giữ bàn phím.
+    fn sees_check(&self, window: &Window, cx: &App) -> bool {
+        let Some(check) = self.shown(cx).filter(|_| self.compare.is_none()) else {
+            return false;
+        };
+        let view = self.scroll.bounds();
+        let top = self.editor.read(cx).gap_top();
+        top.is_some_and(|top| top < view.bottom() && top + check.height > view.top())
+            || check.card.focus_handle(cx).contains_focused(window, cx)
+    }
+
+    /// `false`: không thấy khối nào để thu.
     pub(super) fn fold_check(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let shown = self.compare.is_none() && self.shown(cx).is_some();
-        let Some(check) = self.check.as_mut().filter(|_| shown) else {
+        let seen = self.sees_check(window, cx);
+        let Some(check) = self.check.as_mut().filter(|_| seen) else {
             return false;
         };
         check.open = false;
@@ -226,6 +255,7 @@ impl NoteView {
             CardEvent::Fold => {
                 self.fold_check(window, cx);
             }
+            CardEvent::Pressed => self.models.enter_tab(self.tab.id, cx),
             CardEvent::Leave => window.focus(&self.editor.focus_handle(cx), cx),
             CardEvent::Fix(wrong) => {
                 let at = check.at.clone();
@@ -272,7 +302,7 @@ impl NoteView {
         });
         check.text = text.clone();
         let words = &text[check.at.clone()];
-        if !check.lost {
+        if !check.lost && !check.words.contains(words) {
             check.words = words.to_owned();
         }
         (check.card).update(cx, |card, cx| card.set_words(words, cx));

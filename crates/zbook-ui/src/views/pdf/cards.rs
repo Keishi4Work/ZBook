@@ -261,6 +261,7 @@ impl PdfView {
                 }
             }
             CardEvent::Show(source) => self.show_source(selection, source, cx),
+            CardEvent::Pressed => self.models.enter_tab(self.tab.id, cx),
             // Chỉ khối trong ghi chú mới gửi
             CardEvent::Fix(_) | CardEvent::Leave => {}
             CardEvent::Open(at) => {

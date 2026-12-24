@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
-use zbook_core::anchor::{NoteLink, scan_note};
+use zbook_core::anchor::{LinkTarget, NoteLink, scan_note};
 
 /// Đoạn khác nhau giữa hai bản: thay `range` của `old` bằng phần trả về thì được `new`.
 pub fn patch<'a>(old: &str, new: &'a str) -> (Range<usize>, &'a str) {
@@ -361,6 +361,22 @@ pub fn source_above(text: &str, at: usize) -> Option<NoteLink> {
     let block = &above[(above.len() + 1).checked_sub(len).filter(|_| len > 0)?..];
     let link = scan_note(block).pop()?;
     (!link.quote.is_empty()).then_some(link)
+}
+
+/// Các đoạn tự viết ngay dưới những trích dẫn `link`, từ trên xuống.
+pub fn paragraphs_under(text: &str, link: &LinkTarget) -> Vec<Range<usize>> {
+    let ends: Vec<usize> = text.match_indices('\n').map(|(i, _)| i + 1).collect();
+    let mine = |l: &NoteLink| l.target == *link && !l.quote.is_empty();
+    let mut all: Vec<_> = (scan_note(text).into_iter().filter(mine))
+        .filter_map(|l| {
+            let below = &text[*ends.get(l.line as usize)?..];
+            own_words(text, text.len() - below.trim_start().len())
+        })
+        .filter(|own| own.source.target == *link)
+        .map(|own| own.at)
+        .collect();
+    all.dedup();
+    all
 }
 
 /// Con trỏ ở dòng trống ngay dưới một trích dẫn PDF: mời viết lại bằng lời của mình.

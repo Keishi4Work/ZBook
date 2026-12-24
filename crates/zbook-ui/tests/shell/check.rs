@@ -3,8 +3,10 @@
 
 use crate::ai::{Ai, BOTH, COVERED, FIXED, LINK, POINTS, Reading, SAID, TWO, reading_beside};
 use crate::quote::BLOCK;
-use gpui::{Focusable, InputEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext, point, px};
-use gpui_kit::test::{ClickOptions, TestWindowExt};
+use gpui::{
+    Focusable, InputEvent, MouseButton, Pixels, ScrollDelta, ScrollEvent, TestAppContext, point, px,
+};
+use gpui_kit::test::{ClickOptions, TestEventExt, TestWindowExt};
 use zbook_ai::backend::Op;
 use zbook_ui::actions;
 use zbook_ui::ai::AiState;
@@ -322,6 +324,32 @@ fn a_reload_leaves_the_reason_box(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_paragraph_changed_on_disk_keeps_its_block(cx: &mut TestAppContext) {
+    let r = disputing(cx);
+    let own = SAID.replace("cố định.", "cố định!");
+    let disk = note().replace(SAID, &own).replace("# Kỳ", "# Về kỳ");
+    r.w.fake.reload(&disk);
+    r.app().settle(cx);
+    assert_reason_goes_on(&r, &disk, cx);
+    assert_in_place(&r, "Nó là", "hai", cx);
+    r.w.press_button("never-mind", cx);
+    assert_in_place(&r, "Nó là", "hai", cx);
+}
+
+#[gpui::test]
+fn the_same_words_twice_are_two_paragraphs(cx: &mut TestAppContext) {
+    let text = format!("# Kỳ vọng\n\n{BLOCK}\n\n{SAID}\n\nhai\n\n{BLOCK}\n\n{SAID}\n\nba");
+    let r = reading_beside(&text, Ai::new(replies()), cx);
+    r.app().act(actions::FocusRightPane, cx);
+    r.w.put_caret(text.rfind(SAID).unwrap() + SAID.len(), cx);
+    r.app().press("ctrl-enter", cx);
+    let disk = text.replace("# Kỳ", "# Về kỳ").replace("ba", "bốn");
+    r.w.fake.reload(&disk);
+    r.app().settle(cx);
+    assert_in_place(&r, "hai", "bốn", cx);
+}
+
+#[gpui::test]
 fn the_reason_box_outlives_the_ai_and_a_conflict(cx: &mut TestAppContext) {
     let r = disputing(cx);
     r.ai.set(AiState::Off);
@@ -368,6 +396,98 @@ fn the_result_returns_with_its_paragraph(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn undoing_a_deletion_brings_the_result_back(cx: &mut TestAppContext) {
+    let r = writing(replies(), cx);
+    r.app().press("ctrl-enter", cx);
+    let calls = r.ai.calls();
+    let undo_all = |cx: &mut TestAppContext| {
+        while r.w.text(cx) != note() {
+            r.app().press("ctrl-z", cx);
+        }
+        assert_in_place(&r, "Nó là", "hai", cx);
+        assert_eq!(marked(&r, cx), [WRONG]);
+    };
+    // Giữ Backspace, xóa hết đoạn văn rồi lấn sang trích dẫn
+    r.app().on(cx, |window, cx| {
+        for _ in 0..SAID.chars().count() + 3 {
+            window.press("backspace", cx);
+        }
+    });
+    r.app().settle(cx);
+    assert!(!r.has("ai-card", cx));
+    undo_all(cx);
+    let cut = |part: &str, cx: &mut TestAppContext| {
+        let at = r.w.text(cx).find(part).unwrap();
+        (r.w).editor(cx, |e, _, cx| e.replace_range(at..at + part.len(), "", cx));
+        r.app().settle(cx);
+    };
+    cut(SAID, cx);
+    cut(BLOCK, cx);
+    undo_all(cx);
+    // Xóa cả dòng: đoạn kế tiếp chưa từng được kiểm, khối không nhảy sang đó
+    cut(&format!("{SAID}\n\n"), cx);
+    assert!(!r.has("ai-card", cx));
+    undo_all(cx);
+    assert_eq!(r.ai.calls(), calls);
+}
+
+#[gpui::test]
+fn a_slip_above_the_paragraph_changes_nothing(cx: &mut TestAppContext) {
+    let r = writing(replies(), cx);
+    r.app().press("ctrl-enter", cx);
+    let blank = note().find(SAID).unwrap() - 1;
+    r.w.put_caret(blank, cx);
+    r.app().typed("a", cx);
+    r.app().press("backspace", cx);
+    assert_eq!(r.w.text(cx), note());
+    assert_in_place(&r, "Nó là", "hai", cx);
+    r.w.compose("ă", cx);
+    r.w.compose("", cx);
+    assert_eq!(r.w.text(cx), note());
+    assert_in_place(&r, "Nó là", "hai", cx);
+    assert!(r.has("fix", cx));
+}
+
+/// Câu trả lời đợi tới khi được thả.
+fn hold(r: &Reading) -> flume::Sender<()> {
+    let (go, held) = flume::unbounded();
+    *r.ai.held.borrow_mut() = Some(held);
+    go
+}
+
+#[gpui::test]
+fn a_second_enter_stays_out_of_the_note(cx: &mut TestAppContext) {
+    let mut replies = replies();
+    replies.truncate(3);
+    replies.push((Op::Dispute, STILL));
+    let r = writing(replies, cx);
+    r.app().press("ctrl-enter", cx);
+    r.w.press_button(("disagree", SAID.find("Nó là").unwrap()), cx);
+    r.app().typed("Vì tính ra được một số", cx);
+    let more = r.app().on(cx, |window, cx| {
+        // Không đợi model giữa hai lần bấm
+        window.press("enter", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.find("more").bounds().center()
+    });
+    assert!(r.has("stop", cx));
+    // Menu mở giữa lúc chờ: câu trả lời tới thì bàn phím vẫn ở menu
+    r.app().on(cx, |window, cx| {
+        window.pointer_move(more, None, cx);
+        window.pointer_down(more, MouseButton::Left, cx);
+        window.pointer_up(more, MouseButton::Left, cx);
+    });
+    assert!(r.has("stop", cx));
+    r.app().settle(cx);
+    assert!(!r.has("stop", cx) && !typing_in_note(&r, cx));
+    r.app().press("enter", cx);
+    assert!(cx.read_from_clipboard().and_then(|c| c.text()).is_some());
+    assert!(typing_in_note(&r, cx));
+    assert_eq!(r.w.text(cx), note());
+}
+
+#[gpui::test]
 fn composing_never_blocks_the_button(cx: &mut TestAppContext) {
     let r = writing(replies(), cx);
     r.w.compose(" nữa", cx);
@@ -406,14 +526,37 @@ fn esc_only_folds_a_block_in_sight(cx: &mut TestAppContext) {
 const OTHER: &str =
     "> Câu khác.\n> [Giáo trình Xác suất, tr. 1](zbook://doc/0000000000000001?p=1&s=1&e=6&r=1)";
 
-#[gpui::test]
-fn a_new_block_clears_the_old_marks(cx: &mut TestAppContext) {
+/// Hai đoạn dưới hai trích dẫn; khối đang mở ở đoạn thứ nhất.
+fn with_another(cx: &mut TestAppContext) -> (Reading, String) {
     let text = format!("# Kỳ vọng\n\n{BLOCK}\n\n{SAID}\n\n{OTHER}\n\nĐoạn thứ hai.\n\nba");
     let r = reading_beside(&text, Ai::new(replies()), cx);
     r.app().act(actions::FocusRightPane, cx);
     r.w.put_caret(end_of(&text, SAID), cx);
     r.app().press("ctrl-enter", cx);
     assert_eq!(marked(&r, cx), [WRONG]);
+    (r, text)
+}
+
+#[gpui::test]
+fn a_started_reason_is_not_thrown_away(cx: &mut TestAppContext) {
+    let (r, text) = with_another(cx);
+    r.w.press_button(("disagree", SAID.find("Nó là").unwrap()), cx);
+    r.app().typed("Vì tính ", cx);
+    r.app().act(actions::FocusRightPane, cx);
+    r.w.put_caret(end_of(&text, "thứ hai."), cx);
+    assert!(typing_in_note(&r, cx));
+    r.app().press("ctrl-enter", cx);
+    assert!(r.has("never-mind", cx));
+    let (said, _) = r.app().toast(cx).expect("phải báo");
+    assert!(said.contains(s::REASON_UNFINISHED), "{said}");
+    r.w.press_button("never-mind", cx);
+    r.app().press("ctrl-enter", cx);
+    assert_in_place(&r, "Đoạn thứ", "ba", cx);
+}
+
+#[gpui::test]
+fn a_new_block_clears_the_old_marks(cx: &mut TestAppContext) {
+    let (r, text) = with_another(cx);
     // Lúc này AI không trả lời được, nên không có kết quả mới nào thay chỗ gạch chân
     r.ai.set(AiState::Failed);
     r.app().settle(cx);
@@ -429,8 +572,7 @@ fn an_answer_never_moves_the_page_being_read(cx: &mut TestAppContext) {
     let r = reading_beside(&text, Ai::new(replies()), cx);
     r.app().act(actions::FocusRightPane, cx);
     r.w.put_caret(end_of(&text, SAID), cx);
-    let (go, held) = flume::unbounded();
-    *r.ai.held.borrow_mut() = Some(held);
+    let go = hold(&r);
     r.app().press("ctrl-enter", cx);
     let at = r.app().pane(1, cx).center();
     let up = ScrollEvent {
@@ -462,6 +604,30 @@ fn the_keyboard_returns_to_the_note(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_click_in_the_block_enters_its_pane(cx: &mut TestAppContext) {
+    let r = disputing(cx);
+    let disagree = ("disagree", SAID.find("Nó là").unwrap());
+    r.app().act(actions::FocusLeftPane, cx);
+    r.w.press_button("never-mind", cx);
+    assert!(typing_in_note(&r, cx));
+    assert_eq!(r.app().focused(cx), 1);
+    r.app().act(actions::FocusLeftPane, cx);
+    r.w.press_button(disagree, cx);
+    assert_eq!(r.app().focused(cx), 1);
+    assert_reason_goes_on(&r, &note(), cx);
+}
+
+#[gpui::test]
+fn a_table_without_rows_has_its_block(cx: &mut TestAppContext) {
+    let text = note().replace(SAID, "| Kỳ vọng | số cố định |\n| --- | --- |");
+    let r = reading_beside(&text, Ai::new(replies()), cx);
+    r.app().act(actions::FocusRightPane, cx);
+    r.w.put_caret(end_of(&text, "số cố định |"), cx);
+    r.app().press("ctrl-enter", cx);
+    assert_in_place(&r, "| Kỳ vọng", "hai", cx);
+}
+
+#[gpui::test]
 fn the_block_goes_with_a_folded_heading(cx: &mut TestAppContext) {
     let r = writing(replies(), cx);
     r.app().press("ctrl-enter", cx);
@@ -469,13 +635,18 @@ fn the_block_goes_with_a_folded_heading(cx: &mut TestAppContext) {
     let line = (r.w).editor(cx, |e, _, _| e.painted_bounds().unwrap().origin);
     let before = top_of(&r, "hai", cx);
     // Nút gập nằm sau chữ của tiêu đề
-    let folded = (20..300).step_by(8).any(|x| {
-        let at = line + point(px(x as f32), px(12.0));
-        r.app().click(at, ClickOptions::default(), cx);
+    let spots = (20..300).step_by(8);
+    let mut spots = spots.map(|x| line + point(px(x as f32), px(12.0)));
+    let fold = spots.find(|at| {
+        r.app().click(*at, ClickOptions::default(), cx);
         before - top_of(&r, "hai", cx) > px(60.0)
     });
-    assert!(folded, "không gập được tiêu đề");
     assert!(!r.has("ai-card", cx));
+    // Esc không thu cái không thấy: mở tiêu đề ra thì khối vẫn đó
+    r.app().press("escape", cx);
+    let fold = fold.expect("không gập được tiêu đề");
+    r.app().click(fold, ClickOptions::default(), cx);
+    assert_in_place(&r, "Nó là", "hai", cx);
 }
 
 /// Đo riêng, xem `typing_in_a_long_note_is_quick`.

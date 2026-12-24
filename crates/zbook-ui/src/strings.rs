@@ -942,6 +942,7 @@ pub const NO_REMARK: &str = "Mình chưa đủ chắc để nhận xét câu nà
 pub const TOO_LONG_TO_CHECK: &str =
     "Đoạn này dài quá để đối chiếu cho chắc. Bôi đen đoạn ngắn hơn, khoảng một trang sách.";
 pub const READS_ONLY_THE_START: &str = "Đoạn này dài, AI chỉ đọc phần đầu.";
+pub const REASON_UNFINISHED: &str = "Lý do ở khối trước còn viết dở. Gửi nó hoặc bấm Thôi đã nhé.";
 pub const QUESTION_UNFINISHED: &str = "Câu hỏi trước còn dở, mở lại cho bạn.";
 pub const TOO_CLOSE: &str = "Câu này gần giống nguyên văn. Thử nói bằng lời của bạn.";
 pub const DISAGREE: &str = "Tôi không đồng ý";
