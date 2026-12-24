@@ -52,7 +52,6 @@ jobs:
             cargo build --release --locked -p "$app"
             packaging/linux/package.sh "$app" "target/release/$app"
           done
-          packaging/linux/package.sh zbook target/release/spikes   # TẠM
           ls dist
       - uses: actions/upload-artifact@v7
         with:
