@@ -52,6 +52,9 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | Kéo thả nội bộ | Tự theo dõi chuột, vì `on_drag` của GPUI có ngưỡng cứng 2 px và vẽ lại cả cửa sổ |
 | `Ctrl+P` khi ô trống | File đang mở xuống dưới, theo chữ trong `ui/library.md`, khác hình `QuickOpen` |
 | Chuỗi giao diện | `crates/zbook-ui/src/strings.rs`, chưa dùng `.ftl` |
+| Phạm vi tìm | Bấm để vòng qua Project này, Mọi project, File này; chưa phải menu như hình |
+| Kết quả ở project khác | Mũi tên chỉ chọn; `Enter` mở project đó, chưa nhảy tới trang |
+| "Đã rõ" ở tab Tiến độ | Gỡ ngay, chưa có "Hoàn tác" |
 
 ## Còn yếu, đã biết
 

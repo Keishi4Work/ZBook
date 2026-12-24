@@ -898,9 +898,7 @@ impl SearchPanel {
                                     cx.stop_propagation();
                                     this.recent.retain(|q| *q != gone);
                                     let query = gone.to_string();
-                                    (this.models.service)
-                                        .forget_search(query, cx)
-                                        .detach_and_log_err(cx);
+                                    (this.models.service).forget_search(query, cx).detach();
                                     cx.notify();
                                 })),
                         ),
@@ -914,7 +912,7 @@ impl SearchPanel {
             .gap(px(space::S8))
             .child(hint("down", s::HINT_LOOK, cx))
             .child(hint(keys::CONFIRM, s::HINT_OPEN, cx))
-            .child(hint(keys::CONFIRM_BESIDE, s::HINT_BESIDE, cx))
+            .child(hint(keys::CONFIRM_BESIDE, s::HINT_BESIDE_SHORT, cx))
     }
 
     /// Các hàng đang có, dạng chữ, cho test.

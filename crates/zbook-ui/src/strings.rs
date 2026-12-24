@@ -208,7 +208,7 @@ pub const ALL_TERMS: &str = "Có đủ các từ";
 pub const REBUILDING: &str = "Đang dựng lại chỉ mục, kết quả sẽ có dần.";
 pub const OCR_BLURRY: &str = "OCR mờ";
 pub const HINT_LOOK: &str = "Xem";
-pub const HINT_BESIDE: &str = "Bên cạnh";
+pub const HINT_BESIDE_SHORT: &str = "Bên cạnh";
 
 pub fn search_totals(count: u32, files: usize, loose: bool) -> String {
     let what = if loose { "trang" } else { "chỗ" };
