@@ -123,7 +123,13 @@ mod tests {
 
     #[test]
     fn schema_keeps_reason_before_label() {
-        let s = object(vec![field("why", text(1)), field("status", text(1))]).to_string();
-        assert!(s.find("\"why\"").unwrap() < s.rfind("\"status\"").unwrap());
+        let s = object(vec![
+            field("why", text(1)),
+            field("status", text(1)),
+            field("a", text(1)),
+        ])
+        .to_string();
+        let properties = &s[s.find("properties").unwrap()..];
+        assert!(properties.find("why").unwrap() < properties.find("status").unwrap());
     }
 }

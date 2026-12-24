@@ -82,6 +82,10 @@ pub struct Limits {
     pub health_every: Duration,
     pub start_timeout: Duration,
     pub idle: Duration,
+    /// Chờ mảnh đầu, tức là thời gian đọc prompt. CPU chậm đọc khoảng 10 token mỗi giây.
+    pub first_chunk: Duration,
+    /// Im lặng giữa hai mảnh. Quá hạn thì coi server là treo và tắt nó.
+    pub next_chunk: Duration,
     pub max_restarts: usize,
     pub restart_window: Duration,
 }
@@ -92,6 +96,8 @@ impl Default for Limits {
             health_every: Duration::from_millis(200),
             start_timeout: Duration::from_secs(60),
             idle: Duration::from_secs(600),
+            first_chunk: Duration::from_secs(300),
+            next_chunk: Duration::from_secs(60),
             max_restarts: 2,
             restart_window: Duration::from_secs(600),
         }
@@ -658,10 +664,10 @@ impl LlamaServer {
 
     /// Dừng tiến trình và chờ nó thoát. Gọi khi đóng app.
     pub async fn shutdown(&self) {
-        let process = lock(&self.inner.process).clone();
         self.set_enabled(false);
-        // Lần khởi động dở giữ khóa này tới khi con của nó đã thoát.
+        // Lần khởi động dở giữ khóa này tới khi con của nó đã thoát hoặc đã được ghi vào `process`.
         drop(self.inner.starting.lock().await);
+        let process = lock(&self.inner.process).clone();
         if let Some(p) = process {
             let _ = p.exited.clone().wait_for(|gone| *gone).await;
         }
@@ -763,12 +769,15 @@ async fn run_turn(
         };
         let mut emitted = false;
         let body = chat_body(&process.model.profile, &req);
-        let broken = match process.endpoint.chat(&body).await {
+        let opening = timeout(inner.limits.first_chunk, process.endpoint.chat(&body)).await;
+        let opening =
+            opening.unwrap_or_else(|_| Err(NetError::Broken("model im lặng quá lâu".into())));
+        let broken = match opening {
             Ok(stream) => {
                 if let Some(o) = opened.take() {
                     let _ = o.send(Ok(()));
                 }
-                forward(stream, &tx, &mut emitted, &mut turn).await
+                forward(stream, &tx, &mut emitted, &mut turn, inner.limits).await
             }
             Err(e) => Err(e),
         };
@@ -796,9 +805,18 @@ async fn forward(
     tx: &mpsc::Sender<Result<Chunk, AiError>>,
     emitted: &mut bool,
     turn: &mut Turn,
+    limits: Limits,
 ) -> Result<(), NetError> {
     loop {
-        let chunk = match stream.next().await? {
+        let limit = if *emitted {
+            limits.next_chunk
+        } else {
+            limits.first_chunk
+        };
+        let next = timeout(limit, stream.next())
+            .await
+            .map_err(|_| NetError::Broken("model im lặng quá lâu".into()))?;
+        let chunk = match next? {
             Delta::Text(text) => Chunk::Text(RawModelText::new(text)),
             Delta::End(end) => {
                 turn.timings = end.timings;
@@ -915,6 +933,7 @@ impl Inner {
                     return Err(AiError::Unavailable(r));
                 }
                 (_, Some(m)) if m.path.is_file() => m,
+                (_, None) => return Err(AiError::Unavailable(Reason::NoModel)),
                 _ => {
                     let action = self.on(Event::ModelGone);
                     self.obey(action);

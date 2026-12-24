@@ -153,6 +153,35 @@ pub async fn hits(source: &dyn PassageSource, terms: &[String]) -> Result<Vec<Hi
         .collect())
 }
 
+/// Tìm bằng các thuật ngữ model gợi ý. Danh sách có cả tiếng Việt lẫn tiếng Anh nên một trang chỉ khớp
+/// được một phần; đủ căn cứ là có ít nhất hai thuật ngữ, hoặc một thuật ngữ nhiều từ.
+pub async fn hits_for_terms(
+    source: &dyn PassageSource,
+    terms: &[String],
+) -> Result<Vec<Hit>, AiError> {
+    let terms: Vec<String> = terms
+        .iter()
+        .map(|t| words(t).join(" "))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let mut out = hits(source, &terms).await?;
+    for h in &mut out {
+        let text = words(&h.passage.text);
+        let found: Vec<Vec<&str>> = terms
+            .iter()
+            .map(|t| t.split(' ').collect::<Vec<_>>())
+            .filter(|t| text.windows(t.len()).any(|w| w == t.as_slice()))
+            .collect();
+        let enough = found.len() >= 2 || found.iter().any(|t| t.len() >= 2);
+        h.coverage = if enough {
+            0.5 + 0.5 * found.len() as f32 / terms.len() as f32
+        } else {
+            0.0
+        };
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +209,50 @@ mod tests {
         let hit = best_window(page, &terms);
         assert!(hit.passage.text.contains("Entropy") && hit.passage.text.chars().count() <= WINDOW);
         assert_eq!(hit.coverage, 1.0);
+    }
+
+    struct One(&'static str);
+
+    #[async_trait]
+    impl PassageSource for One {
+        async fn search(&self, _: &[String], _: Pages, _: usize) -> Result<Vec<PageText>, AiError> {
+            let source = SourceRef {
+                doc: DocId(1),
+                page: PageIx(0),
+                is_read: true,
+            };
+            Ok(vec![PageText {
+                source,
+                text: self.0.into(),
+            }])
+        }
+        async fn frequency(&self, terms: &[String]) -> Result<(Vec<u32>, u32), AiError> {
+            Ok((vec![1; terms.len()], 10))
+        }
+        async fn has_other_language(&self, _: &str) -> Result<bool, AiError> {
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn one_common_word_is_not_enough_evidence() {
+        let coverage = |text, terms: [&str; 2]| {
+            let hits =
+                futures::executor::block_on(hits_for_terms(&One(text), &terms.map(str::to_owned)))
+                    .unwrap();
+            assert_eq!(hits.len(), 1, "mỗi trang chỉ một đoạn");
+            hits[0].coverage
+        };
+        assert_eq!(
+            coverage("Our model of a car engine.", ["model", "uncertainty"]),
+            0.0
+        );
+        assert!(coverage("Model uncertainty is large.", ["model", "uncertainty"]) >= 0.5);
+        assert!(
+            coverage(
+                "The learning rate is too large.",
+                ["learning rate", "tốc độ học"]
+            ) >= 0.5
+        );
     }
 }

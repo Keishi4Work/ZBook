@@ -31,15 +31,37 @@ pub fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Chữ thường, NFC, bỏ dấu câu và khoảng trắng thừa nhưng giữ dấu tiếng Việt. Để so hai bản của một câu.
-pub fn fold_case(text: &str) -> String {
-    let lower: String = text.nfc().flat_map(char::to_lowercase).collect();
-    lower
-        .split(char::is_whitespace)
-        .map(|w| w.trim_matches(|c: char| matches!(c, '.' | ',' | '…' | '"' | '“' | '”')))
-        .filter(|w| !w.is_empty())
+/// Dạng để biết hai bản của một câu có là một không: bỏ qua cách mã hóa dấu, khoảng trắng và dấu kết câu.
+/// Hoa thường và dấu bên trong được giữ, vì "p = .5" khác "P = 5".
+pub fn same_text(text: &str) -> String {
+    let text: String = text.nfc().collect();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    text.trim_end_matches(['.', '!', '…', ' ']).to_owned()
+}
+
+/// Câu mở đầu bằng từ chỉ lại câu trước, nên nghĩa của nó đổi theo câu trước.
+pub fn leans_back(sentence: &str) -> bool {
+    let opening = words(sentence)
+        .into_iter()
+        .take(2)
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    let first = opening.split(' ').next().unwrap_or("");
+    matches!(
+        first,
+        "no" | "chung" | "ho" | "day" | "do" | "it" | "they" | "this" | "that" | "these" | "those"
+    ) || matches!(
+        opening.as_str(),
+        "dieu nay"
+            | "dieu do"
+            | "vi vay"
+            | "vi the"
+            | "do do"
+            | "khi do"
+            | "nhu vay"
+            | "cai nay"
+            | "cai do"
+    )
 }
 
 /// Câu gốc chung nhiều từ nội dung nhất với câu của người học. Bằng nhau thì lấy câu đứng trước.
@@ -325,6 +347,21 @@ mod tests {
         assert_eq!(nfd[r].nfc().collect::<String>(), "giá trị  hay xảy ra");
         assert!(find_phrase("mạ", "ma").is_none());
         assert!(find_phrase("abc", "").is_none());
+    }
+
+    #[test]
+    fn edits_that_change_meaning_are_seen() {
+        assert_eq!(
+            same_text("Kỳ vọng  là trung bình."),
+            same_text("Kỳ vọng là trung bình")
+        );
+        assert_ne!(same_text("p = .5"), same_text("P = 5"));
+        assert_ne!(same_text("nó tăng"), same_text("nó tang"));
+        assert!(
+            leans_back("Nó luôn tăng")
+                && leans_back("Điều này đúng")
+                && !leans_back("Entropy tăng")
+        );
     }
 
     #[test]

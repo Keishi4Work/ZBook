@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
 
 use async_stream::stream;
 use futures::StreamExt;
@@ -11,13 +10,13 @@ use zbook_core::gate::PassageSet;
 use zbook_core::verdict::{Coverage, Label, MAX_CLAIMS, agree, ground, headline};
 use zbook_core::verify::{self, Cited, Kind, cite, guided};
 
-use super::{ClaimResult, Outcome, Status, TurnEvent, TurnStream, Tutor};
+use super::{ClaimResult, Outcome, Shared, Status, TurnEvent, TurnStream, Tutor};
 use crate::backend::{GenRequest, Op};
 use crate::prompt::{self, field, fill, ids, numbered, object, one_of, per_item, text};
 
 /// Mọi lần kiểm của cùng một đoạn gốc. Nhớ kết quả từng câu để lần sau chỉ kiểm câu đã đổi.
 #[derive(Clone)]
-pub struct CheckSession(Arc<Mutex<Check>>);
+pub struct CheckSession(Shared<Check>);
 
 #[derive(Clone)]
 struct Check {
@@ -29,6 +28,9 @@ struct Check {
     judged: HashMap<String, Judged>,
     /// Ý chính đã có trong lời, kèm câu làm căn cứ (đã chuẩn hóa).
     covered: HashMap<usize, String>,
+    /// Nhãn đổi được nhờ "Tôi không đồng ý". Lần kiểm sau vẫn hỏi lại câu đó mà không kèm lý do của
+    /// người học; hai bên khác nhau thì thành "Chưa chắc".
+    appealed: HashMap<String, Label>,
 }
 
 #[derive(Clone)]
@@ -40,6 +42,16 @@ struct Point {
 /// Kết quả một câu, khoảng chữ tính từ đầu câu để dùng lại khi câu bị dời chỗ.
 #[derive(Clone)]
 struct Judged(ClaimResult);
+
+impl ClaimResult {
+    /// Đổi nhãn sau khi so hai lần kiểm. Lời giải thích chỗ lệch chỉ đi cùng "Chưa khớp".
+    fn set(&mut self, label: Label) {
+        self.label = label;
+        if label != Label::Conflict {
+            (self.why, self.wrong) = (None, None);
+        }
+    }
+}
 
 impl Judged {
     fn at(&self, span: &Range<usize>, said: &str) -> ClaimResult {
@@ -63,19 +75,33 @@ impl Judged {
 
 impl CheckSession {
     pub fn new(passages: PassageSet) -> Self {
-        Self(Arc::new(Mutex::new(Check {
+        Self(Shared::new(Check {
             passages,
             points: Vec::new(),
             learner: String::new(),
             judged: HashMap::new(),
             covered: HashMap::new(),
-        })))
+            appealed: HashMap::new(),
+        }))
     }
 }
 
-fn key(sentence: &str) -> String {
-    // Giữ dấu: "tăng" và "tang" là hai câu khác nhau.
-    verify::fold_case(sentence)
+/// Khóa của từng câu. Câu lặp lại được đánh số, và câu mở đầu bằng "Nó", "Điều này" mang theo câu
+/// đứng trước: cùng chữ nhưng nói về thứ khác thì là một câu khác.
+fn keys(learner: &str, spans: &[Range<usize>]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in spans {
+        let said = verify::same_text(&learner[r.clone()]);
+        let base = match out.last() {
+            Some(before) if verify::leans_back(&said) => format!("{before}\n{said}"),
+            _ => said,
+        };
+        let nth = (0..)
+            .find(|n| !out.contains(&format!("{n} {base}")))
+            .unwrap_or_default();
+        out.push(format!("{nth} {base}"));
+    }
+    out
 }
 
 impl Tutor {
@@ -89,7 +115,7 @@ impl Tutor {
     ) -> TurnStream {
         let (tutor, session) = (self.clone(), session.clone());
         stream! {
-            let mut check = session.0.lock().unwrap().clone();
+            let (turn, mut check) = session.0.begin();
             let passages = check.passages.clone();
             let source: Vec<&str> = passages.passages().iter().map(|p| p.text.as_str()).collect();
             if !even_if_copied && verify::overlap(&learner, &source.join("\n")) > verify::COPIED {
@@ -108,15 +134,19 @@ impl Tutor {
                         yield TurnEvent::Beside { span, source };
                     }
                 }
-                *session.0.lock().unwrap() = check;
-                yield TurnEvent::Done(Outcome::SideBySide);
+                let kept = session.0.commit(turn, check);
+                yield TurnEvent::Done(if kept { Outcome::SideBySide } else { Outcome::Superseded });
                 return;
             }
 
             let (kept, extra) = spans.split_at(spans.len().min(MAX_CLAIMS));
-            let keys: Vec<String> = kept.iter().map(|r| key(&learner[r.clone()])).collect();
+            let keys = keys(&learner, kept);
             check.judged.retain(|k, _| keys.contains(k));
             check.covered.retain(|_, k| keys.contains(k));
+            let mut appealed = std::mem::take(&mut check.appealed);
+            for k in appealed.keys() {
+                check.judged.remove(k);
+            }
             let said = numbered('h', kept.iter().map(|r| &learner[r.clone()]));
             yield TurnEvent::Status(Status::Starting);
             if let Err(e) = tutor.llm.ensure_ready().await {
@@ -129,7 +159,6 @@ impl Tutor {
                 // Không có ý chính thì vẫn kiểm được từng câu, chỉ không biết còn thiếu gì.
                 let v = tutor.call(points_request(&passages)).await;
                 check.points = v.ok().flatten().map(|v| read_points(&v, &passages)).unwrap_or_default();
-                session.0.lock().unwrap().points.clone_from(&check.points);
             }
 
             let changed: Vec<usize> = (0..kept.len()).filter(|&i| !check.judged.contains_key(&keys[i])).collect();
@@ -147,7 +176,11 @@ impl Tutor {
                     };
                     let Some(i) = index(&id, 'h', kept.len()) else { continue };
                     let said = &learner[kept[i].clone()];
-                    let judged = Judged(read_claim(&v, &passages, said));
+                    let mut claim = read_claim(&v, &passages, said);
+                    if let Some(label) = appealed.remove(&keys[i]) {
+                        claim.set(agree(claim.label, label));
+                    }
+                    let judged = Judged(claim);
                     let claim = judged.at(&kept[i], said);
                     check.judged.insert(keys[i].clone(), judged);
                     done += 1;
@@ -190,7 +223,7 @@ impl Tutor {
                     let second = again.as_ref().map_or(Label::Unsure, |v| {
                         read_claim(&v[format!("h{}", i + 1)], &passages, &learner[kept[i].clone()]).label
                     });
-                    c.label = agree(c.label, second);
+                    c.set(agree(c.label, second));
                     agreed &= c.label == Label::Match;
                     if c.label != Label::Match {
                         // Lần sau phải hỏi lại câu này, không dùng nhãn khớp cũ.
@@ -213,7 +246,10 @@ impl Tutor {
             if !absent.is_empty() {
                 yield TurnEvent::Missing(absent.iter().map(|&i| check.points[i].source.clone()).collect());
             }
-            *session.0.lock().unwrap() = check;
+            if !session.0.commit(turn, check) {
+                yield TurnEvent::Done(Outcome::Superseded);
+                return;
+            }
             let labels: Vec<Label> = claims.iter().map(|c| c.label).collect();
             let line = headline(&labels, coverage, agreed);
             yield TurnEvent::Headline(line);
@@ -237,14 +273,15 @@ impl Tutor {
     pub fn dispute(&self, session: &CheckSession, at: usize, reason: String) -> TurnStream {
         let (tutor, session) = (self.clone(), session.clone());
         stream! {
-            let mut check = session.0.lock().unwrap().clone();
-            let spans: Vec<Range<usize>> = verify::split_sentences(&check.learner).into_iter().take(MAX_CLAIMS).collect();
-            let found = spans.iter().find(|r| r.contains(&at)).and_then(|r| {
+            let (turn, mut check) = session.0.begin();
+            let spans = verify::split_sentences(&check.learner);
+            let keys = keys(&check.learner, &spans[..spans.len().min(MAX_CLAIMS)]);
+            let found = spans.iter().zip(&keys).find(|(r, _)| r.contains(&at)).and_then(|(r, key)| {
                 let said = check.learner[r.clone()].to_owned();
-                let old = check.judged.get(&key(&said))?.at(r, &said);
-                (old.label == Label::Conflict).then_some((said, old))
+                let old = check.judged.get(key)?.at(r, &said);
+                (old.label == Label::Conflict).then_some((said, old, key.clone()))
             });
-            let Some((said, old)) = found else {
+            let Some((said, old, key)) = found else {
                 yield TurnEvent::Done(Outcome::NotAllowed);
                 return;
             };
@@ -271,11 +308,16 @@ impl Tutor {
             match new {
                 Some(new) => {
                     let claim = new.at(&old.span, &said);
-                    check.judged.insert(key(&said), new);
-                    let labels: Vec<Label> = spans.iter()
-                        .map(|r| check.judged.get(&key(&check.learner[r.clone()])).map_or(Label::Unsure, |j| j.0.label))
+                    check.appealed.insert(key.clone(), claim.label);
+                    check.judged.insert(key, new);
+                    // Câu dài hơn mức kiểm được không có trong `keys`: vẫn phải tính là "Chưa chắc".
+                    let labels: Vec<Label> = (0..spans.len())
+                        .map(|i| keys.get(i).and_then(|k| check.judged.get(k)).map_or(Label::Unsure, |j| j.0.label))
                         .collect();
-                    *session.0.lock().unwrap() = check;
+                    if !session.0.commit(turn, check) {
+                        yield TurnEvent::Done(Outcome::Superseded);
+                        return;
+                    }
                     yield TurnEvent::Claim(claim);
                     // Chưa kiểm lại lần hai nên chưa được nói "Đúng": người học bấm kiểm lại để biết.
                     yield TurnEvent::Headline(headline(&labels, Coverage::Unknown, false));

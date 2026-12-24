@@ -123,9 +123,44 @@ pub enum Outcome {
     TooLong,
     /// Không có gì qua được kiểm: hiện đoạn liên quan để tự đọc.
     Unsure,
+    /// Phiên đã có lượt mới hơn: kết quả này không được ghi vào phiên.
+    Superseded,
     /// Nút không có ở trạng thái này, hoặc chưa viết gì.
     NotAllowed,
     Failed(AiError),
+}
+
+/// Trạng thái một phiên. Lượt chạy trên bản chụp và chỉ ghi lại khi xong, nên hủy giữa chừng không để
+/// lại gì; lượt cũ xong muộn hơn lượt mới thì không ghi đè được.
+struct Shared<T>(Arc<Mutex<(u64, T)>>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T: Clone> Shared<T> {
+    fn new(value: T) -> Self {
+        Self(Arc::new(Mutex::new((0, value))))
+    }
+    fn begin(&self) -> (u64, T) {
+        let mut inner = self.0.lock().unwrap();
+        inner.0 += 1;
+        inner.clone()
+    }
+    #[must_use]
+    fn commit(&self, turn: u64, value: T) -> bool {
+        let mut inner = self.0.lock().unwrap();
+        let current = inner.0 == turn;
+        if current {
+            inner.1 = value;
+        }
+        current
+    }
+    fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        f(&self.0.lock().unwrap().1)
+    }
 }
 
 #[derive(Clone)]

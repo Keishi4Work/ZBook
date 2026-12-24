@@ -196,7 +196,7 @@ fn ask_goes_through_three_turns() {
         .iter()
         .filter(|q| q.user().contains(secret))
         .map(|q| q.op());
-    assert!(told.eq([Op::LeakCheck; 3]), "đáp án chỉ tới bước kiểm lộ");
+    assert!(told.eq([Op::LeakCheck; 2]), "đáp án chỉ tới bước kiểm lộ");
     assert_eq!(r.iter().filter(|q| q.op() == Op::Solve).count(), 1);
 }
 
@@ -411,5 +411,193 @@ fn summary_starts_with_an_outline_and_respects_the_gate() {
     );
     assert!(
         asks_for_summary("Tóm tắt giúp tôi chương này") && !asks_for_summary("Vì sao tóm lại sai?")
+    );
+}
+
+/// Một câu trả lời của bước đối chiếu: `khop` trỏ s1, còn lại trỏ s2.
+fn labels(statuses: &[(usize, &str)]) -> &'static str {
+    let one = |(i, st): &(usize, &str)| {
+        let s = if *st == "khop" { 1 } else { 2 };
+        format!(
+            r#""h{i}":{{"source":"s{s}","why":"Câu gốc nói khác","status":"{st}","wrong_phrase":""}}"#
+        )
+    };
+    Box::leak(
+        format!(
+            "{{{}}}",
+            statuses.iter().map(one).collect::<Vec<_>>().join(",")
+        )
+        .into_boxed_str(),
+    )
+}
+fn claims(events: &[TurnEvent]) -> Vec<Label> {
+    events
+        .iter()
+        .filter_map(|e| {
+            if let TurnEvent::Claim(c) = e {
+                Some(c.label)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn repeated_sentences_are_judged_separately() {
+    let learner =
+        "Entropy đo độ bất định. Nó luôn tăng mãi. Kỳ vọng là trung bình. Nó luôn tăng mãi.";
+    let b = labels(&[(1, "khop"), (2, "trai"), (3, "khop"), (4, "khop")]);
+    let (_, line, claims) = check(
+        vec![
+            (Op::KeyPoints, POINTS),
+            (Op::CheckClaims, b),
+            (Op::CheckCoverage, COVERED),
+        ],
+        learner,
+    );
+    assert_eq!(
+        (line.as_str(), claims.len()),
+        ("Có 1 chỗ chưa khớp với tài liệu.", 4)
+    );
+}
+
+#[test]
+fn an_appeal_is_checked_again_without_the_reason() {
+    let learner = "Kỳ vọng là giá trị hay gặp nhất.";
+    let llm = Arc::new(Scripted::new(vec![
+        (Op::KeyPoints, POINTS),
+        (Op::CheckClaims, labels(&[(1, "trai")])),
+        (Op::CheckCoverage, COVERED),
+        (Op::Dispute, labels(&[(1, "khop")])),
+        (Op::CheckClaims, labels(&[(1, "trai")])),
+    ]));
+    let (tutor, s) = (Tutor::new(llm.clone(), true), CheckSession::new(passages()));
+    run(tutor.check(&s, learner.into(), false));
+    assert_eq!(
+        claims(&run(tutor.dispute(&s, 0, "Chắc chắn đúng".into()))),
+        [Label::Match]
+    );
+    let again = run(tutor.check(&s, learner.into(), false));
+    assert_eq!(
+        claims(&again),
+        [Label::Unsure],
+        "hai lần đọc nguồn khác nhau"
+    );
+    assert!(
+        !llm.requests()
+            .last()
+            .unwrap()
+            .user()
+            .contains("Chắc chắn đúng")
+    );
+}
+
+#[test]
+fn an_appeal_does_not_hide_sentences_past_the_limit() {
+    let learner: Vec<String> = (1..=9).map(|i| format!("Ý số {i} của mình đây.")).collect();
+    let mut b = vec![(1, "trai")];
+    b.extend((2..=8).map(|i| (i, "khop")));
+    let llm = Scripted::new(vec![
+        (Op::KeyPoints, POINTS),
+        (Op::CheckClaims, labels(&b)),
+        (Op::CheckCoverage, COVERED),
+        (Op::Dispute, labels(&[(1, "khop")])),
+    ]);
+    let (tutor, s) = (
+        Tutor::new(Arc::new(llm), true),
+        CheckSession::new(passages()),
+    );
+    run(tutor.check(&s, learner.join(" "), false));
+    assert_eq!(
+        line(&run(tutor.dispute(&s, 0, String::new()))),
+        "Mình chắc 8 ý, còn 1 ý chưa chắc."
+    );
+}
+
+/// Đưa một phiên Hỏi tới lần thử cuối rồi trả sự kiện của lần đó.
+fn judge(reply: &'static str, extra: Vec<(Op, &'static str)>, attempt: &str) -> Vec<TurnEvent> {
+    let mut replies = vec![
+        (Op::AskPoint, POINT),
+        (Op::Solve, SOLVE),
+        (Op::LeakCheck, SAFE),
+        (Op::AskRespond, OFF),
+        (Op::LeakCheck, SAFE),
+        (Op::AskRespond, reply),
+    ];
+    replies.extend(extra);
+    let (tutor, s) = (
+        Tutor::new(Arc::new(Scripted::new(replies)), true),
+        AskSession::new("Kỳ vọng là gì?", passages()),
+    );
+    run(tutor.ask(&s, AskEvent::Start));
+    run(tutor.ask(&s, AskEvent::Attempt(TRY.into())));
+    run(tutor.ask(&s, AskEvent::Attempt(attempt.into())))
+}
+
+#[test]
+fn an_off_remark_is_never_turned_into_a_match() {
+    // Lời giải thích lẫn chữ Trung: bỏ lời, giữ kết luận "chưa khớp".
+    let garbled = r#"{"h1":{"source":"s1","why":"Đúng hướng","status":"dung_huong"},"h2":{"source":"s2","why":"不对","status":"lech"}}"#;
+    let events = judge(garbled, vec![], "Là trung bình. Là mặt hay ra nhất.");
+    assert_eq!(
+        events.last(),
+        Some(&TurnEvent::Done(Outcome::Stopped(Stop::NotYet)))
+    );
+    // Lời giải thích lộ đáp án: chỉ hiện câu gốc, không sinh lại để ra kết luận khác.
+    let off = r#"{"h1":{"source":"s2","why":"Câu gốc nói điều khác","status":"lech"}}"#;
+    let events = judge(off, vec![(Op::LeakCheck, LEAK)], TRY);
+    assert_eq!(
+        events.last(),
+        Some(&TurnEvent::Done(Outcome::Stopped(Stop::NotYet)))
+    );
+    assert!(events.iter().any(|e| matches!(e, TurnEvent::Quote(_))));
+    assert!(!events.iter().any(|e| matches!(e, TurnEvent::OffTrack(_))));
+}
+
+#[test]
+fn an_older_turn_cannot_overwrite_a_newer_one() {
+    let llm = Scripted::new(vec![
+        (Op::AskPoint, POINT),
+        (Op::Solve, SOLVE),
+        (Op::LeakCheck, SAFE),
+        (Op::AskPoint, POINT),
+        (Op::Solve, SOLVE),
+        (Op::LeakCheck, SAFE),
+    ]);
+    let (tutor, s) = (
+        Tutor::new(Arc::new(llm), true),
+        AskSession::new("Kỳ vọng là gì?", passages()),
+    );
+    let mut slow = tutor.ask(&s, AskEvent::Start);
+    block_on(slow.next());
+    run(tutor.ask(&s, AskEvent::Start));
+    assert_eq!(
+        run(slow).last(),
+        Some(&TurnEvent::Done(Outcome::Superseded))
+    );
+    assert_eq!(s.turn(), Turn::Point);
+}
+
+#[test]
+fn regenerated_guidance_stays_on_the_quote_already_shown() {
+    let llm = Arc::new(Scripted::new(vec![
+        (Op::AskPoint, POINT),
+        (Op::Solve, SOLVE),
+        (Op::LeakCheck, LEAK),
+        (Op::AskPoint, POINT),
+        (Op::LeakCheck, SAFE),
+    ]));
+    let s = AskSession::new("Kỳ vọng là gì?", passages());
+    run(Tutor::new(llm.clone(), true).ask(&s, AskEvent::Start));
+    let second = llm
+        .requests()
+        .into_iter()
+        .filter(|r| r.op() == Op::AskPoint)
+        .nth(1)
+        .unwrap();
+    assert_eq!(
+        second.schema()["properties"]["sources"]["items"]["enum"],
+        serde_json::json!(["s2"])
     );
 }

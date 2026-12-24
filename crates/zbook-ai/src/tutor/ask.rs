@@ -1,18 +1,17 @@
 //! Hỏi: dẫn đường theo lượt, không trả lời trọn.
 
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
 
 use async_stream::stream;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use zbook_core::gate::{Decision, PassageSet, ReadScope, SourceRef, select};
-use zbook_core::guide::{self, Action, ExplainButton, State, Turn};
+use zbook_core::guide::{self, Action, ExplainButton, State, Stop, Turn};
 use zbook_core::verdict::MAX_CLAIMS;
 use zbook_core::verify::{self, Cited, Guided, Kind, cite, guided};
 
 use super::look_up::{read_sentences, sentences_field};
-use super::{Outcome, Remark, Status, TurnEvent, TurnStream, Tutor};
+use super::{Outcome, Remark, Shared, Status, TurnEvent, TurnStream, Tutor};
 use crate::backend::{AiError, GenRequest, Op};
 use crate::prompt::{self, field, fill, ids, numbered, object, one_of, per_item, text};
 use crate::retrieve::{self, PassageSource};
@@ -30,7 +29,7 @@ pub enum AskEvent {
 
 /// Một câu hỏi. Đoạn trích giữ nguyên qua các lượt, nên trang chưa đọc chỉ mở cho đúng câu này.
 #[derive(Clone)]
-pub struct AskSession(Arc<Mutex<Ask>>);
+pub struct AskSession(Shared<Ask>);
 
 #[derive(Clone)]
 struct Ask {
@@ -46,7 +45,7 @@ struct Ask {
 
 impl AskSession {
     pub fn new(question: impl Into<String>, passages: PassageSet) -> Self {
-        Self(Arc::new(Mutex::new(Ask {
+        Self(Shared::new(Ask {
             question: question.into(),
             passages,
             state: State::default(),
@@ -54,13 +53,13 @@ impl AskSession {
             explained: Vec::new(),
             last_attempt: String::new(),
             answer: None,
-        })))
+        }))
     }
     pub fn turn(&self) -> Turn {
-        self.0.lock().unwrap().state.turn
+        self.0.read(|a| a.state.turn)
     }
     pub fn explain_button(&self) -> ExplainButton {
-        guide::explain_button(self.0.lock().unwrap().state)
+        self.0.read(|a| guide::explain_button(a.state))
     }
 }
 
@@ -89,11 +88,7 @@ impl Tutor {
         let hits = retrieve::hits(source, &retrieve::keywords(question)).await?;
         let enough = hits.iter().any(|h| h.coverage >= zbook_core::gate::ENOUGH);
         let hits = if !enough && source.has_other_language(question).await? {
-            let mut best = Vec::new();
-            for term in self.bilingual(question).await? {
-                best.extend(retrieve::hits(source, &retrieve::keywords(&term)).await?);
-            }
-            best
+            retrieve::hits_for_terms(source, &self.bilingual(question).await?).await?
         } else {
             hits
         };
@@ -131,10 +126,13 @@ impl Tutor {
             .flatten()
             .filter_map(|k| Some(k.as_str()?.to_owned()))
             .collect();
-        self.keywords
-            .lock()
-            .unwrap()
-            .insert(question.to_owned(), words.clone());
+        // Lượt gọi hỏng thì không nhớ, để lần hỏi sau được thử lại.
+        if !words.is_empty() {
+            self.keywords
+                .lock()
+                .unwrap()
+                .insert(question.to_owned(), words.clone());
+        }
         Ok(words)
     }
 
@@ -142,7 +140,7 @@ impl Tutor {
     pub fn ask(&self, session: &AskSession, event: AskEvent) -> TurnStream {
         let (tutor, session) = (self.clone(), session.clone());
         stream! {
-            let mut ask = session.0.lock().unwrap().clone();
+            let (turn, mut ask) = session.0.begin();
             let (kind, attempt) = match event {
                 AskEvent::Start => (guide::Event::Start, None),
                 AskEvent::Guess(t) => (guide::Event::Guess, Some(t)),
@@ -172,15 +170,14 @@ impl Tutor {
                 }
                 yield TurnEvent::Status(Status::FindingSource);
             }
-            let mut shown = false;
+            let mut quoted: Vec<Cited> = Vec::new();
+            let mut answered = action == Action::Nothing;
             let mut outcome = Outcome::Answered;
+            let mut was_off = false;
             // Lần hai chỉ chạy khi lời dẫn lộ đáp án, lặp câu cũ hoặc không qua kiểm.
-            for seed in 1..=2 {
-                if action == Action::Nothing {
-                    shown = true;
-                    break;
-                }
-                let v = match tutor.call(ask.request(action).with_seed(seed)).await {
+            let rounds = if action == Action::Nothing { 0 } else { 2 };
+            for seed in 1..=rounds {
+                let v = match tutor.call(ask.request(action, &quoted).with_seed(seed)).await {
                     Ok(Some(v)) => v,
                     Ok(None) => break,
                     Err(e) => {
@@ -188,52 +185,54 @@ impl Tutor {
                         return;
                     }
                 };
-                let retrying = shown;
                 if let Action::Explain { .. } = action {
                     let step = ask.read(&v["step"], Kind::Remark);
                     let sentences: Vec<(Cited, Guided)> = read_sentences(Some(&v), &ask.passages, 120)
                         .into_iter().filter_map(|(s, t)| Some((s?, t))).collect();
-                    if let (Some(step), false) = (step, sentences.is_empty()) {
-                        ask.explained.push(step.text().to_owned());
-                        yield TurnEvent::Step(step);
-                        for (source, text) in sentences {
-                            yield TurnEvent::Sentence { source, text };
-                        }
-                        shown = true;
-                        break;
+                    let Some(step) = step.filter(|_| !sentences.is_empty()) else { continue };
+                    ask.explained.push(step.text().to_owned());
+                    yield TurnEvent::Step(step);
+                    for (source, text) in sentences {
+                        yield TurnEvent::Sentence { source, text };
                     }
-                    continue;
+                    answered = true;
+                    break;
                 }
                 let mut guidance = Vec::new();
-                // Câu gốc của các nhận xét, để dành cho lúc nhận xét bị giữ lại.
+                // Câu gốc để hiện thay cho nhận xét bị giữ lại.
                 let mut behind: Vec<Cited> = Vec::new();
                 if matches!(action, Action::Respond | Action::Judge) {
-                    let (right, off) = ask.read_remarks(&v);
+                    let r = ask.read_remarks(&v);
+                    behind = r.sources;
+                    // Hai lần nhận xét trái nhau thì không khen lời thử.
+                    let contradicts = was_off && r.off_count == 0;
+                    was_off |= r.off_count > 0;
                     if action == Action::Judge {
-                        let stop = guide::stop(right.len(), off.len());
+                        let mut stop = guide::stop(r.right.len(), r.off_count);
+                        if stop == Stop::Match && ask.has_unread_sentences() {
+                            stop = Stop::Unjudged;
+                        }
                         ask.state.turn = Turn::Stop(stop);
                         outcome = Outcome::Stopped(stop);
                     }
-                    // Nhận xét cũng là lời của AI ở lượt 2 nên cũng phải qua kiểm lộ.
-                    for r in off.iter().chain(&right) {
-                        if !behind.contains(&r.source) {
-                            behind.push(r.source.clone());
-                        }
+                    if !contradicts {
+                        guidance.extend(r.right.into_iter().map(TurnEvent::OnTrack));
+                        guidance.extend(r.off.into_iter().map(TurnEvent::OffTrack));
                     }
-                    guidance.extend(right.into_iter().map(TurnEvent::OnTrack));
-                    guidance.extend(off.into_iter().map(TurnEvent::OffTrack));
                 } else {
-                    let quotes: Vec<Cited> = v["sources"].as_array().into_iter().flatten()
-                        .filter_map(|s| cite(&ask.passages, s.as_str()?)).take(2).collect();
-                    if quotes.is_empty() {
+                    let sources = v["sources"].as_array().into_iter().flatten();
+                    let sources: Vec<Cited> = sources.filter_map(|s| cite(&ask.passages, s.as_str()?)).take(2).collect();
+                    if sources.is_empty() {
                         continue;
                     }
-                    if !retrying {
-                        for q in quotes {
+                    // Câu trích hiện ngay, trong lúc lời dẫn còn chờ kiểm. Lần sinh lại chỉ được hỏi về
+                    // các câu đã hiện (`request` khóa sẵn).
+                    for q in sources {
+                        if quoted.is_empty() || !quoted.contains(&q) && seed == 1 {
+                            quoted.push(q.clone());
                             yield TurnEvent::Quote(q);
                         }
                     }
-                    shown = true;
                     guidance.extend(ask.read(&v["hint"], Kind::Remark).map(TurnEvent::Hint));
                 }
                 if action != Action::Judge {
@@ -245,38 +244,52 @@ impl Tutor {
                         None => {}
                     }
                 }
-                if guidance.is_empty() {
-                    if action == Action::Judge { shown = true; break; }
+                let mut withheld = guidance.is_empty();
+                if !withheld {
+                    yield TurnEvent::Status(Status::CheckingHint);
+                    withheld = match tutor.leaks(&mut ask, v["answer_key"].as_str(), &guidance).await {
+                        Ok(leaks) => leaks,
+                        Err(e) => {
+                            yield TurnEvent::Done(Outcome::Failed(e));
+                            return;
+                        }
+                    };
+                }
+                // Lần thử cuối không sinh lại: kết luận đã có, sinh lại chỉ dễ ra kết luận khác.
+                let last = seed == rounds || action == Action::Judge;
+                if withheld && !last {
                     continue;
                 }
-                yield TurnEvent::Status(Status::CheckingHint);
-                match tutor.leaks(&mut ask, v["answer_key"].as_str(), &guidance).await {
-                    Ok(false) => {
-                        for g in guidance {
-                            if let TurnEvent::Question(q) = &g {
-                                ask.asked.push(q.text().to_owned());
-                            }
-                            yield g;
-                        }
-                        shown = true;
-                        break;
-                    }
-                    // Vẫn lộ sau khi sinh lại: chỉ còn câu gốc.
-                    Ok(true) if seed == 2 => {
-                        for q in behind {
-                            shown = true;
+                if withheld {
+                    for q in behind {
+                        if !quoted.contains(&q) {
+                            quoted.push(q.clone());
                             yield TurnEvent::Quote(q);
                         }
                     }
-                    Ok(true) => {}
-                    Err(e) => {
-                        yield TurnEvent::Done(Outcome::Failed(e));
-                        return;
+                } else {
+                    for g in guidance {
+                        if let TurnEvent::Question(q) = &g {
+                            ask.asked.push(q.text().to_owned());
+                        }
+                        yield g;
                     }
+                    answered = true;
                 }
+                break;
             }
-            *session.0.lock().unwrap() = ask;
-            yield TurnEvent::Done(if shown || matches!(outcome, Outcome::Stopped(_)) { outcome } else { Outcome::Unsure });
+            answered |= !quoted.is_empty() || matches!(outcome, Outcome::Stopped(_));
+            if outcome == Outcome::Stopped(Stop::Unjudged) && quoted.is_empty()
+                && let Some(q) = verify::closest(&ask.last_attempt, &ask.passages)
+            {
+                yield TurnEvent::Quote(q);
+            }
+            let current = session.0.commit(turn, ask);
+            yield TurnEvent::Done(match (current, answered) {
+                (false, _) => Outcome::Superseded,
+                (true, true) => outcome,
+                (true, false) => Outcome::Unsure,
+            });
         }
         .boxed()
     }
@@ -288,15 +301,17 @@ impl Tutor {
         answer_key: Option<&str>,
         guidance: &[TurnEvent],
     ) -> Result<bool, AiError> {
-        let said: Vec<&str> = guidance
-            .iter()
-            .filter_map(|g| match g {
-                TurnEvent::Hint(t) | TurnEvent::Question(t) => Some(t.text()),
-                TurnEvent::OnTrack(r) | TurnEvent::OffTrack(r) => Some(r.why.text()),
-                _ => None,
-            })
-            .collect();
-        let said = said.join(" ");
+        // Lời xác nhận ý người học tự viết ra thì chỉ so bằng code: model hay coi "bạn đúng" là lộ đáp án.
+        let (mut said, mut praise) = (Vec::new(), Vec::new());
+        for g in guidance {
+            match g {
+                TurnEvent::Hint(t) | TurnEvent::Question(t) => said.push(t.text()),
+                TurnEvent::OffTrack(r) => said.push(r.why.text()),
+                TurnEvent::OnTrack(r) => praise.push(r.why.text()),
+                _ => {}
+            }
+        }
+        let (said, praise) = (said.join(" "), praise.join(" "));
         // `answer_key` có lần sai, nên chỉ dùng để bắt sớm trường hợp rõ.
         if answer_key.is_some_and(|key| pair_overlap(key, &said, &ask.question) > 0.5) {
             return Ok(true);
@@ -307,6 +322,13 @@ impl Tutor {
         let Some(answer) = ask.answer.as_deref() else {
             return Ok(true);
         };
+        let known = format!("{} . {}", ask.question, ask.last_attempt);
+        if pair_overlap(answer, &praise, &known) > 0.5 {
+            return Ok(true);
+        }
+        if said.is_empty() {
+            return Ok(false);
+        }
         self.gives_away(&ask.question, answer, &ask.last_attempt, &said)
             .await
     }
@@ -361,8 +383,12 @@ impl Ask {
         guided(v.as_str()?, kind, &self.passages)
     }
 
-    fn request(&self, action: Action) -> GenRequest {
-        let source = one_of(ids('s', self.passages.len(), false));
+    /// `quoted`: các câu gốc đã hiện ở lần sinh trước, lần sinh lại phải bám đúng các câu này.
+    fn request(&self, action: Action, quoted: &[Cited]) -> GenRequest {
+        let source = one_of(match quoted {
+            [] => ids('s', self.passages.len(), false),
+            shown => shown.iter().map(|q| format!("s{}", q.number())).collect(),
+        });
         let sources = json!({ "type": "array", "minItems": 1, "maxItems": 2, "items": source });
         let join = |l: &[String]| {
             if l.is_empty() {
@@ -453,24 +479,43 @@ impl Ask {
             .collect()
     }
 
-    fn read_remarks(&self, v: &Value) -> (Vec<Remark>, Vec<Remark>) {
-        let (mut right, mut off) = (Vec::new(), Vec::new());
+    /// Lời thử dài hơn mức đối chiếu được.
+    fn has_unread_sentences(&self) -> bool {
+        verify::split_sentences(&self.last_attempt).len() > MAX_CLAIMS
+    }
+
+    fn read_remarks(&self, v: &Value) -> Remarks {
+        let mut out = Remarks::default();
         for (i, span) in self.attempt_spans().into_iter().enumerate() {
             let h = &v[format!("h{}", i + 1)];
-            let (Some(source), Some(why)) = (
-                h["source"].as_str().and_then(|s| cite(&self.passages, s)),
-                self.read(&h["why"], Kind::Remark),
-            ) else {
+            let Some(source) = h["source"].as_str().and_then(|s| cite(&self.passages, s)) else {
                 continue;
             };
+            if !out.sources.contains(&source) {
+                out.sources.push(source.clone());
+            }
+            let why = self.read(&h["why"], Kind::Remark);
+            let remark = why.map(|why| Remark { span, source, why });
             match h["status"].as_str() {
-                Some("dung_huong") => right.push(Remark { span, source, why }),
-                Some("lech") => off.push(Remark { span, source, why }),
+                Some("dung_huong") => out.right.extend(remark),
+                Some("lech") => {
+                    // Lời giải thích hỏng thì vẫn là lệch: không được để thẻ thành "Khớp".
+                    out.off_count += 1;
+                    out.off.extend(remark);
+                }
                 _ => {}
             }
         }
-        (right, off)
+        out
     }
+}
+
+#[derive(Default)]
+struct Remarks {
+    right: Vec<Remark>,
+    off: Vec<Remark>,
+    off_count: usize,
+    sources: Vec<Cited>,
 }
 
 /// Tỉ lệ cụm hai âm tiết của `key` có trong `said`, không tính cụm người học đã nêu trong câu hỏi.
