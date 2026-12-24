@@ -12,6 +12,16 @@ Chép từ crates.io ngày 24/12/2026 và coi như code của mình (`docs/07-ar
 Khác bản gốc:
 - Ba crate của packetThrower: `gpui-pre` đổi thành `gpui` 0.3.0; các crate anh em trỏ bằng `path`.
 - `zorite-editor`: bỏ `examples/`, `gpui_platform`, `os-spellcheck`; mỗi lần ghép dấu là một bước Undo; thêm test `zbook_vietnamese_input`.
+- `zorite-editor`, cho `NoteView`:
+  - Nạp chữ thì giữ nguyên từng byte. Bản gốc tự xếp lại dấu `$$` khi mở; ở đây chỉ còn làm vậy khi dán, và chỉ khi có `set_block_math_provider`.
+  - `SyntaxStyle::pages`: tắt `[[trang]]`, `#thẻ`, `((id))`, ` ^id`, `![[…]]` và bảng `khóa:: giá trị`. `SyntaxStyle::color_menu`: tắt các hàng màu trong menu, vì chúng ghi HTML vào file.
+  - Dấu `#` của tiêu đề vẽ ở lề, chỉ ở dòng có con trỏ; `Home` dừng sau dấu.
+  - Viền bảng dùng màu `rule`, nhạt hơn chữ.
+  - `set_type_scale`: giãn dòng và cỡ tiêu đề, một lần cho cả app.
+  - Hàm mới: `generation`, `is_composing`, `finish_composing`, `selection`, `painted_bounds`, `move_caret_near`. `unmark_text` báo cho nơi đang nghe.
+  - `Esc` khi không có menu nào mở thì chuyển tiếp cho app.
+  - Ghi chú dài: cùng một khung hình không xếp chữ hai lần ở cùng bề rộng, dòng ngoài vùng nhìn không gọi lại bộ xếp chữ và không dò liên kết.
+  - Nhảy xa trong ghi chú dài: vẽ thêm một khung hình để chỗ mới không trống; dòng có con trỏ luôn được xếp chữ để nơi dùng biết con trỏ ở đâu.
 - `gpui_platform_linux`: giữ chữ chốt khi cửa sổ mất focus lúc đang ghép dấu. Dùng qua `[patch.crates-io]`.
 
 Hai bản vá dạng file và phép thử nằm ở `prototypes/linux-ime-gpui/`. Mỗi lần sửa mã ở đây thì ghi thêm một dòng vào danh sách trên. Giữ nguyên file giấy phép.

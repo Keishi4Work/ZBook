@@ -105,6 +105,8 @@ pub struct PdfItem {
     /// Trang đọc gần nhất, và phần của trang đó đã trôi qua mép trên vùng nhìn.
     pub last_page: Option<PageIx>,
     pub last_top: f32,
+    /// Mức zoom lần trước; `None` là vừa bề rộng.
+    pub last_zoom: Option<f32>,
     pub status: DocStatus,
     /// Người dùng đã xác nhận xong.
     pub finished: bool,

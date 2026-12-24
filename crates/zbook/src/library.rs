@@ -1,9 +1,12 @@
 //! [`LibraryService`] trên kho thật. Hàm của trait chỉ chuyển việc sang luồng nền; phần làm việc nằm ở [`Backend`].
 
+pub use open_notes::StoreNotes;
+
 mod files;
 mod import;
 mod items;
 mod notes;
+mod open_notes;
 mod reading;
 mod rows;
 mod sink;
@@ -51,6 +54,8 @@ pub struct Backend {
     dirs: Dirs,
     log: Arc<Log>,
     current: Mutex<Current>,
+    /// Ghi chú đang mở trong giao diện.
+    open_notes: open_notes::OpenNotes,
     turns: AtomicU64,
     /// Một lượt đối chiếu hoặc đổi tên file ghi chú mỗi lúc.
     sync: Mutex<()>,
@@ -110,6 +115,7 @@ impl Backend {
             ingest.set_parallel(2);
         }
         let settings = files::read_settings(&dirs.config, &log);
+        let (open_notes, closed) = open_notes::OpenNotes::new();
         let backend = Arc::new(Self {
             store,
             blocked,
@@ -122,6 +128,7 @@ impl Backend {
             dirs,
             log,
             current: Mutex::default(),
+            open_notes,
             turns: AtomicU64::new(0),
             sync: Mutex::default(),
             notice: Mutex::new(notice(&report)),
@@ -130,11 +137,19 @@ impl Backend {
         std::thread::Builder::new()
             .name("note-events".into())
             .spawn(move || {
-                for event in note_events {
-                    let Some(backend) = weak.upgrade() else {
+                loop {
+                    let next = flume::Selector::new()
+                        .recv(&note_events, |e| e.map(NoteNews::Event))
+                        .recv(&closed, |id| id.map(NoteNews::Closed))
+                        .wait();
+                    let (Ok(news), Some(backend)) = (next, weak.upgrade()) else {
                         return;
                     };
-                    if let Err(e) = backend.note_event(event) {
+                    let done = match news {
+                        NoteNews::Event(event) => backend.note_event(event),
+                        NoteNews::Closed(note) => backend.note_closed(note),
+                    };
+                    if let Err(e) = done {
                         backend.log.line(&format!("ghi chú: {e:#}"));
                     }
                 }
@@ -407,6 +422,8 @@ impl Backend {
     }
 
     fn note_event(&self, event: NoteEvent) -> Result<()> {
+        // Giao diện biết trước: kho hỏng thì người đang viết vẫn phải thấy đúng tình trạng của file
+        self.open_notes.tell(&event);
         match event {
             NoteEvent::Saved {
                 note, hash, text, ..
@@ -430,13 +447,19 @@ impl Backend {
             NoteEvent::OnDisk {
                 error: Some(why), ..
             } => bail!("chưa ghi được nháp: {why}"),
-            // Của editor, khi có `NoteView`.
+            // Chỉ giao diện cần
             NoteEvent::State { .. }
             | NoteEvent::Reload { .. }
             | NoteEvent::OnDisk { .. }
             | NoteEvent::Restarted => Ok(()),
         }
     }
+}
+
+enum NoteNews {
+    Event(NoteEvent),
+    /// Giao diện vừa đóng ghi chú.
+    Closed(NoteId),
 }
 
 fn notice(report: &OpenReport) -> Option<String> {
@@ -636,9 +659,13 @@ impl LibraryService for StoreLibrary {
         let view = DocView {
             page: place.page,
             y_frac: place.top.into(),
-            // Mức zoom chưa được nhớ: lần nào mở cũng vừa bề rộng.
-            zoom: 1.0,
-            fit: "width".into(),
+            zoom: place.zoom.unwrap_or(1.0).into(),
+            fit: if place.zoom.is_none() {
+                items::FIT_WIDTH
+            } else {
+                items::FIT_NONE
+            }
+            .into(),
         };
         let doc = place.doc;
         let done = self.write(cx, move |c| progress::save_view(c, doc, &view, now_ms()));

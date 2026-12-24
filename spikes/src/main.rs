@@ -100,7 +100,7 @@ fn kieu_chu() -> SyntaxStyle {
         rule: nhat, mark_bg: rgb(0xFFE28A).into(),
         popover_bg: rgb(0xFFFFFF).into(), popover_border: nhat, popover_fg: rgb(0x1F2023).into(), popover_hover: nen,
         popover_divider: nen, popover_danger: rgb(0xB3372F).into(),
-        mono: font("monospace"), property_icon: None,
+        mono: font("monospace"), property_icon: None, pages: true, color_menu: true,
     }
 }
 

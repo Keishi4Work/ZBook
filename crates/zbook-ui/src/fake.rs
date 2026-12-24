@@ -46,6 +46,8 @@ pub struct MemoryLibrary {
     fail_next: RefCell<Option<String>>,
     search_ms: Cell<u64>,
     slow_open: RefCell<Option<flume::Receiver<()>>>,
+    /// Đổi tên không bao giờ xong, như ổ mạng đang treo.
+    pub stuck_rename: Cell<bool>,
 }
 
 impl MemoryLibrary {
@@ -62,6 +64,7 @@ impl MemoryLibrary {
             fail_next: RefCell::new(None),
             search_ms: Cell::new(0),
             slow_open: RefCell::new(None),
+            stuck_rename: Cell::new(false),
         }
     }
 
@@ -221,6 +224,7 @@ impl State {
             skipped: Vec::new(),
             last_page: None,
             last_top: 0.0,
+            last_zoom: None,
             status: DocStatus::Checking,
             finished: false,
             rev: 0,
@@ -601,6 +605,7 @@ fn sample_project() -> Project {
             skipped: Vec::new(),
             last_page: last.and_then(PageIx::from_display),
             last_top: 0.0,
+            last_zoom: None,
             status: if i == 4 {
                 DocStatus::Ocr {
                     done: 128,
@@ -700,6 +705,7 @@ pub fn sample_pdf(pages: u32, read: &[Range<u32>]) -> PdfItem {
         skipped: Vec::new(),
         last_page: None,
         last_top: 0.0,
+        last_zoom: None,
         status: DocStatus::Ready,
         finished: false,
         rev: 0,
@@ -727,6 +733,7 @@ fn small_project(
             skipped: Vec::new(),
             last_page: PageIx::from_display(read),
             last_top: 0.0,
+            last_zoom: None,
             status: DocStatus::Ready,
             finished: false,
             rev: 0,
@@ -1003,6 +1010,7 @@ impl LibraryService for MemoryLibrary {
             let item = s.doc(place.doc)?;
             item.last_page = Some(place.page);
             item.last_top = place.top;
+            item.last_zoom = place.zoom;
             Ok(vec![item.clone()])
         })
     }
@@ -1067,8 +1075,11 @@ impl LibraryService for MemoryLibrary {
         project: ProjectId,
         item: ItemId,
         name: String,
-        _: &App,
+        cx: &App,
     ) -> Task<Result<()>> {
+        if self.stuck_rename.get() {
+            return cx.background_executor().spawn(std::future::pending());
+        }
         self.write("rename_item", |s| {
             match item {
                 ItemId::Pdf(id) => s.doc(id)?.title = name.into(),

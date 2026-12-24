@@ -46,7 +46,24 @@ pub fn rel_and_title(rel: &Path) -> (String, String) {
 }
 
 impl Backend {
-    fn note_ref(p: &Project, n: &note::Note) -> NoteRef {
+    /// Ghi chú vừa đóng. File của nó từng biến mất lúc đang mở thì quét lại để gỡ khỏi danh sách.
+    pub(super) fn note_closed(&self, id: NoteId) -> Result<()> {
+        let project = self.note_now(id)?.project;
+        let folder = self.project_now(project)?.folder;
+        self.folder_changed(&folder)
+    }
+
+    /// Tên file, dạng [`note_key`], của các ghi chú còn chữ trong nháp.
+    pub(super) fn drafted(&self, p: &Project) -> Result<Vec<String>> {
+        let (drafts, _) = wait(self.notes.all_drafts())?;
+        Ok(drafts
+            .iter()
+            .filter(|d| d.file.project_uuid == p.uuid)
+            .map(|d| note_key(&d.file.note_path.to_string_lossy()))
+            .collect())
+    }
+
+    pub(super) fn note_ref(p: &Project, n: &note::Note) -> NoteRef {
         NoteRef {
             id: zbook_store::notes::NoteId(n.id.0),
             project_uuid: p.uuid.clone(),
@@ -56,14 +73,14 @@ impl Backend {
         }
     }
 
-    fn project_now(&self, id: ProjectId) -> Result<Project> {
+    pub(super) fn project_now(&self, id: ProjectId) -> Result<Project> {
         self.store
             .read(move |c| project::get(c, id))
             .recv()?
             .context("không thấy project này")
     }
 
-    fn note_now(&self, id: NoteId) -> Result<note::Note> {
+    pub(super) fn note_now(&self, id: NoteId) -> Result<note::Note> {
         self.store
             .read(move |c| note::get(c, id))
             .recv()?
@@ -113,8 +130,19 @@ impl Backend {
             self.log.line("thư mục project trống, chưa gỡ ghi chú nào");
             return Ok(());
         }
+        // Đang mở thì người dùng còn chữ trong tay và được hỏi phải làm gì; đóng rồi mới gỡ
+        rows.retain(|gone| !self.open_notes.keep(gone.id));
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // Còn nháp thì phải giữ lối vào để lấy lại chữ. Ghi chú vừa đóng xong có thể còn chữ chưa kịp vào nháp
+        self.notes.flush();
+        let drafted = self.drafted(p)?;
         for gone in rows {
             let id = gone.id;
+            if drafted.contains(&note_key(&gone.rel_path)) {
+                continue;
+            }
             self.store
                 .user(move |c| note::remove(c, id, now_ms()))
                 .recv()?;

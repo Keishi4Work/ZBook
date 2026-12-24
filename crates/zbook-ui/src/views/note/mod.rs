@@ -1,0 +1,665 @@
+//! Tab ghi chú: trình soạn markdown, tự lưu, và các trạng thái khi file bị đổi từ bên ngoài
+//! (docs/ui/note.md; 07 mục 8).
+
+mod compare;
+mod edits;
+mod found;
+mod source;
+mod status;
+mod style;
+mod view;
+
+pub use source::*;
+
+use crate::actions::*;
+use crate::model::Models;
+use crate::service::ItemId;
+use crate::strings as s;
+use crate::theme::{Theme, metrics, theme};
+use crate::views::placeholder::{ContentProvider, TabContent};
+use compare::{Compare, Subject};
+use found::Found;
+use gpui::{
+    App, AppContext, Context, Entity, FocusHandle, Focusable, FutureExt, KeyBinding, Pixels,
+    ScrollHandle, SharedString, Task, WeakEntity, Window, point, px,
+};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use zbook_core::NoteId;
+use zbook_core::workspace::{Tab, TabKind};
+use zorite_editor::{EditorEvent, EditorState};
+
+/// Ngữ cảnh phím của trình soạn. Phím ở đây đi trước phím của khung.
+const EDITOR: Option<&str> = Some("Editor");
+
+/// Gọi một lần lúc khởi động.
+pub fn init(cx: &mut App) {
+    style::init();
+    zorite_editor::bind_keys(cx);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-k", NoteLink, EDITOR),
+        KeyBinding::new("ctrl-m", NoteMath, EDITOR),
+    ]);
+}
+
+/// Mở tab ghi chú bằng [`NoteView`], loại tab khác giao cho `next`.
+pub struct NoteContent {
+    source: Rc<dyn NoteSource>,
+    next: Rc<dyn ContentProvider>,
+    /// Mỗi ghi chú có tối đa một trình soạn (07 mục 8.2). Tab vừa đóng còn sống tới hết hiệu ứng, nên mở lại
+    /// ngay thì phải dùng lại đúng view đó.
+    open: RefCell<HashMap<NoteId, WeakEntity<NoteView>>>,
+}
+
+impl NoteContent {
+    pub fn new(source: Rc<dyn NoteSource>, next: Rc<dyn ContentProvider>) -> Self {
+        Self {
+            source,
+            next,
+            open: RefCell::default(),
+        }
+    }
+}
+
+impl ContentProvider for NoteContent {
+    fn open(&self, tab: Tab, models: &Models, window: &mut Window, cx: &mut App) -> TabContent {
+        let TabKind::Note(note) = tab.kind else {
+            return self.next.open(tab, models, window, cx);
+        };
+        let mut open = self.open.borrow_mut();
+        open.retain(|_, view| view.is_upgradable());
+        let body = match open.get(&note).and_then(WeakEntity::upgrade) {
+            Some(view) => {
+                view.update(cx, |view, _| view.tab = tab);
+                view
+            }
+            None => {
+                let (models, source) = (models.clone(), self.source.clone());
+                let view = cx.new(|cx| NoteView::new(tab, note, models, source, window, cx));
+                open.insert(note, view.downgrade());
+                view
+            }
+        };
+        let status = cx.new(|cx| status::Status::new(body.clone(), cx));
+        TabContent {
+            focus: body.read(cx).editor.focus_handle(cx),
+            status: status.into(),
+            body: body.into(),
+        }
+    }
+
+    fn settle(&self, cx: &mut App) -> Task<Vec<NoteId>> {
+        let views: Vec<_> = (self.open.borrow().values())
+            .filter_map(WeakEntity::upgrade)
+            .collect();
+        let named: Vec<_> = (views.iter())
+            .filter_map(|view| view.update(cx, |view, cx| view.name_from_title(cx)))
+            .collect();
+        let settled = self.source.settle(cx);
+        cx.spawn(async move |cx| {
+            // Tên file không đáng để ổ đang treo giữ app lại
+            let wait = Duration::from_millis(metrics::NAME_WAIT_MS);
+            let named = async {
+                for name in named {
+                    name.await;
+                }
+            };
+            let _ = named.with_timeout(wait, cx.background_executor()).await;
+            settled.await
+        })
+    }
+}
+
+enum Load {
+    Loading,
+    Ready,
+    Failed(OpenError),
+}
+
+pub struct NoteView {
+    tab: Tab,
+    note: NoteId,
+    models: Models,
+    source: Rc<dyn NoteSource>,
+    /// Cả nội dung tab, gồm thanh báo và màn chọn bản. Bàn phím rơi vào đây thì về trình soạn.
+    focus: FocusHandle,
+    pub editor: Entity<EditorState>,
+    scroll: ScrollHandle,
+    load: Load,
+    buffer: Option<Box<dyn NoteBuffer>>,
+    /// [`EditorState::generation`] đã gửi cho `buffer`.
+    sent: u64,
+    state: SaveState,
+    /// Vì sao chữ chưa nằm ở đâu trên đĩa.
+    lost: Option<SharedString>,
+    /// Chữ đầu tiên chưa vào file, và chữ mới nhất.
+    dirty: Option<(Instant, Instant)>,
+    saving: Option<Task<()>>,
+    /// Lần ghi này lâu hơn bình thường.
+    late: bool,
+    reloaded: Option<SharedString>,
+    words: usize,
+    /// Ghi chú vừa tạo bằng `Ctrl+N`: lấy tên theo tiêu đề một lần, khi con trỏ rời dòng đầu.
+    naming: bool,
+    drafts: Vec<Draft>,
+    compare: Option<Compare>,
+    asking: Option<Task<()>>,
+    /// Đang làm một lựa chọn: không nhận lựa chọn thứ hai.
+    busy: Option<Task<()>>,
+    /// Bản mới tới giữa lúc ghép dấu, xét lại khi ghép xong.
+    waiting: Option<Reload>,
+    /// Con trỏ ở lần xem trước, để chỉ cuộn theo khi người dùng dời nó.
+    caret: usize,
+    /// Đưa con trỏ vào vùng nhìn sau khi khung hình này vẽ xong.
+    follow: bool,
+    /// Đưa chỗ này (byte) vào vùng nhìn, tương tự.
+    seek: Option<usize>,
+    found: Option<Found>,
+    /// Chỗ cuộn trước khi xem trước kết quả tìm.
+    before: Option<Pixels>,
+    /// Lần nhảy gần nhất đã làm theo, xem [`crate::model::search::Reveal::seq`].
+    followed: u64,
+    opening: Option<Task<()>>,
+    _changes: Option<Task<()>>,
+}
+
+impl NoteView {
+    fn new(
+        tab: Tab,
+        note: NoteId,
+        models: Models,
+        source: Rc<dyn NoteSource>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let scroll = ScrollHandle::new();
+        let held = scroll.clone();
+        let editor = cx.new(|cx| {
+            let mut editor = EditorState::new(window, cx).with_placeholder(s::NOTE_HINT);
+            editor.set_markdown_style(style::syntax(theme(cx)), cx);
+            editor.set_labels(style::labels(), cx);
+            editor.set_scroll_compensator(move |by, _, _| {
+                let at = held.offset();
+                held.set_offset(point(at.x, at.y - by));
+            });
+            editor
+        });
+        // Nghe mọi lần báo đổi chứ không chỉ sự kiện: chữ đổi bằng đường nào cũng phải tới chỗ lưu
+        cx.observe(&editor, |this, _, cx| this.editor_changed(cx))
+            .detach();
+        cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
+            if let EditorEvent::OpenLink(url) = event
+                && (url.starts_with("http://") || url.starts_with("https://"))
+            {
+                cx.open_url(url);
+            }
+        })
+        .detach();
+        cx.on_blur(&editor.focus_handle(cx), window, |this, window, cx| {
+            if window.is_window_active() {
+                (this.editor).update(cx, |editor, cx| editor.finish_composing(cx));
+            }
+            // Sang cửa sổ khác giữa chừng thì tiêu đề chưa chắc đã viết xong
+            if window.is_window_active()
+                && let Some(renamed) = this.name_from_title(cx)
+            {
+                renamed.detach();
+            }
+        })
+        .detach();
+        let focus = cx.focus_handle();
+        cx.on_focus(&focus, window, |this, window, cx| {
+            window.focus(&this.editor.focus_handle(cx), cx)
+        })
+        .detach();
+        cx.observe_global_in::<Theme>(window, |this, _, cx| {
+            this.editor.update(cx, |editor, cx| {
+                editor.set_markdown_style(style::syntax(theme(cx)), cx)
+            });
+        })
+        .detach();
+        cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.layout, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.search, |this, _, cx| this.follow_search(cx))
+            .detach();
+        cx.subscribe(&models.search, |this, _, event, cx| {
+            this.search_event(*event, cx)
+        })
+        .detach();
+        cx.on_release(|this, cx| {
+            if let Some(renamed) = this.name_from_title(cx) {
+                renamed.detach();
+            }
+        })
+        .detach();
+        let mut this = Self {
+            tab,
+            note,
+            models,
+            source,
+            focus,
+            editor,
+            scroll,
+            load: Load::Loading,
+            buffer: None,
+            sent: 0,
+            state: SaveState::Ok,
+            lost: None,
+            dirty: None,
+            saving: None,
+            late: false,
+            reloaded: None,
+            words: 0,
+            naming: false,
+            drafts: Vec::new(),
+            compare: None,
+            asking: None,
+            busy: None,
+            waiting: None,
+            caret: 0,
+            follow: false,
+            seek: None,
+            found: None,
+            before: None,
+            followed: 0,
+            opening: None,
+            _changes: None,
+        };
+        this.open(window, cx);
+        this
+    }
+
+    fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load = Load::Loading;
+        let opened = self.source.open(self.note, cx);
+        self.opening = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = opened.await;
+            this.update_in(cx, |this, window, cx| this.opened(result, window, cx))
+                .ok();
+        }));
+        cx.notify();
+    }
+
+    fn opened(
+        &mut self,
+        result: Result<OpenNote, OpenError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.opening = None;
+        cx.notify();
+        let open = match result {
+            Ok(open) => open,
+            Err(why) => {
+                self.load = Load::Failed(why);
+                return;
+            }
+        };
+        // Chưa gõ gì thì `# ` chỉ nằm trên màn hình: file vẫn trống
+        self.naming = open.text.is_empty() && open.drafts.is_empty() && self.has_new_name(cx);
+        let naming = self.naming;
+        self.sent = self.editor.update(cx, |editor, cx| {
+            let text = if naming { NEW_TEXT } else { &*open.text };
+            editor.set_text(text, cx);
+            editor.set_cursor(edits::first_caret(text), cx);
+            editor.generation()
+        });
+        self.caret = self.editor.read(cx).cursor();
+        self.words = edits::count_words(&open.text);
+        self.state = open.buffer.state();
+        self.lost = open.buffer.lost();
+        self.drafts = open.drafts;
+        self.buffer = Some(open.buffer);
+        self.load = Load::Ready;
+        self.take_focus_back(window, cx);
+        let changes = open.changes;
+        self._changes = Some(cx.spawn_in(window, async move |this, cx| {
+            while let Ok(change) = changes.recv_async().await {
+                let alive = this.update_in(cx, |this, window, cx| this.changed(change, window, cx));
+                if alive.is_err() {
+                    return;
+                }
+            }
+        }));
+        if self.state == SaveState::Conflict {
+            self.ask_soon(window, cx);
+        }
+        self.follow_search(cx);
+    }
+
+    fn title(&self, cx: &App) -> SharedString {
+        self.models.library.read(cx).tab_title(self.tab.kind)
+    }
+
+    fn width(&self, cx: &App) -> f32 {
+        self.models.layout.read(cx).content_width(self.tab.id)
+    }
+
+    // Chữ
+
+    fn editor_changed(&mut self, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let (generation, caret) = (editor.generation(), editor.cursor());
+        if generation != self.sent {
+            self.sent = generation;
+            self.text_changed(cx);
+        }
+        if caret != self.caret {
+            self.caret = caret;
+            self.follow = true;
+            self.report_selection(cx);
+            cx.notify();
+            let editor = self.editor.read(cx);
+            let left = !editor.is_composing() && editor.text()[..caret].contains('\n');
+            if left && let Some(renamed) = self.name_from_title(cx) {
+                renamed.detach();
+            }
+        }
+        if !self.editor.read(cx).is_composing()
+            && let Some(reload) = self.waiting.take()
+        {
+            self.reload(&reload, cx);
+            cx.notify();
+        }
+    }
+
+    fn text_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(buffer) = &mut self.buffer else {
+            return;
+        };
+        let text: Arc<str> = self.editor.read(cx).text().into();
+        self.words = edits::count_words(&text);
+        buffer.edit(text);
+        self.reloaded = None;
+        self.follow = true;
+        let now = cx.background_executor().now();
+        self.dirty = Some((self.dirty.map_or(now, |d| d.0), now));
+        self.watch_saving(cx);
+        if self.found.is_some() {
+            self.find_again(cx);
+        }
+        // Đã sửa thì tab xem trước thành tab giữ lại
+        let (layout, tab) = (self.models.layout.clone(), self.tab.id);
+        cx.defer(move |cx| layout.update(cx, |layout, cx| layout.keep(tab, cx)));
+        cx.notify();
+    }
+
+    /// Theo dõi tới khi chữ vào file, để hiện "Đang lưu…" khi lâu hơn bình thường.
+    fn watch_saving(&mut self, cx: &mut Context<Self>) {
+        if self.saving.is_some() {
+            return;
+        }
+        self.saving = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(metrics::SAVE_LOOK_MS))
+                    .await;
+                let Ok(true) = this.update(cx, |this, cx| this.look_at_saving(cx)) else {
+                    return;
+                };
+            }
+        }));
+    }
+
+    /// `false`: không còn gì để chờ.
+    fn look_at_saving(&mut self, cx: &mut Context<Self>) -> bool {
+        let saved = self.buffer.as_ref().is_none_or(|b| b.in_file());
+        let late = match self.dirty {
+            Some((first, last)) if !saved => {
+                let now = cx.background_executor().now();
+                let past = |from: Instant, ms| now - from > Duration::from_millis(ms);
+                past(last, metrics::SAVE_LATE_IDLE_MS) || past(first, metrics::SAVE_LATE_MAX_MS)
+            }
+            _ => false,
+        };
+        if saved {
+            self.dirty = None;
+            self.saving = None;
+        }
+        if late != self.late || saved {
+            self.late = late;
+            cx.notify();
+        }
+        !saved
+    }
+
+    fn changed(&mut self, change: NoteChange, window: &mut Window, cx: &mut Context<Self>) {
+        match change {
+            NoteChange::State => {
+                self.state = self.buffer.as_ref().map_or(self.state, |b| b.state());
+                if self.state == SaveState::Conflict {
+                    self.ask_soon(window, cx);
+                } else {
+                    self.asking = None;
+                    self.take_focus_back(window, cx);
+                    // App kia trả lại đúng bản cũ thì không còn gì để hỏi
+                    if self.busy.is_none()
+                        && matches!(&self.compare, Some(c) if c.subject == Subject::Conflict)
+                    {
+                        self.close_compare(window, cx);
+                    }
+                }
+            }
+            NoteChange::Saved => {
+                self.look_at_saving(cx);
+            }
+            NoteChange::Reload(reload) => self.reload(&reload, cx),
+            NoteChange::OnDisk => self.lost = self.buffer.as_ref().and_then(|b| b.lost()),
+        }
+        cx.notify();
+    }
+
+    /// Thay chữ bằng bản mới trên đĩa: một bước Undo, con trỏ và chỗ cuộn ở lại đúng đoạn đang xem.
+    fn reload(&mut self, reload: &Reload, cx: &mut Context<Self>) {
+        // Đang ghép dấu: chữ sắp chốt sẽ thành "hai bên cùng sửa" và được hỏi, không thay chữ dưới tay người gõ
+        if self.editor.read(cx).is_composing() {
+            self.waiting = Some(reload.clone());
+            return;
+        }
+        let Some(buffer) = &mut self.buffer else {
+            return;
+        };
+        if !buffer.accept(reload) {
+            return;
+        }
+        self.sent = self.editor.update(cx, |editor, cx| {
+            let (range, with) = edits::patch(editor.text(), &reload.text);
+            let caret = edits::follow(editor.cursor(), &range, with.len());
+            let with = with.to_owned();
+            if !range.is_empty() || !with.is_empty() {
+                editor.replace_range(range, &with, cx);
+                editor.set_cursor(caret, cx);
+            }
+            editor.generation()
+        });
+        self.caret = self.editor.read(cx).cursor();
+        self.words = edits::count_words(&reload.text);
+        self.naming = false;
+        let now = self.models.service.now();
+        let ms = now.timestamp().as_millisecond();
+        self.reloaded = Some(s::reloaded(&s::clock(ms, &now)).into());
+        if self.found.is_some() {
+            self.find_again(cx);
+        }
+    }
+
+    // Tên lấy theo tiêu đề
+
+    fn has_new_name(&self, cx: &App) -> bool {
+        let library = self.models.library.read(cx);
+        let title = library.title(ItemId::Note(self.note));
+        title.is_some_and(|t| {
+            t.strip_prefix(s::NEW_NOTE).is_some_and(|rest| {
+                let number = rest.strip_prefix(" (").and_then(|r| r.strip_suffix(')'));
+                rest.is_empty() || number.is_some_and(|n| n.parse::<u32>().is_ok())
+            })
+        })
+    }
+
+    /// Đổi tên file theo tiêu đề, một lần duy nhất; sửa tiêu đề về sau không đổi tên file (07 mục 8.2).
+    fn name_from_title(&mut self, cx: &mut App) -> Option<Task<()>> {
+        if !self.naming {
+            return None;
+        }
+        let title = edits::title_of(self.editor.read(cx).text())?;
+        self.naming = false;
+        // Người dùng đã tự đặt tên trong lúc đó
+        if !self.has_new_name(cx) {
+            return None;
+        }
+        let item = ItemId::Note(self.note);
+        let library = self.models.library.read(cx);
+        let project = library.project_id()?;
+        let taken: Vec<String> = library
+            .current
+            .iter()
+            .flat_map(|p| &p.notes)
+            .filter(|n| n.id != self.note)
+            .map(|n| n.title.to_lowercase())
+            .collect();
+        let free = |name: &String| !taken.contains(&name.to_lowercase());
+        let numbered = (2..).map(|n| format!("{title} ({n})"));
+        let name = std::iter::once(title.clone()).chain(numbered).find(free)?;
+        let service = self.models.service.clone();
+        let library = self.models.library.clone();
+        Some(cx.spawn(async move |cx| {
+            // Gõ đúng lúc đang đổi thì file chưa đổi tên được. Hết lượt thì ghi chú vẫn nguyên dưới tên tạm
+            for _ in 0..NAME_TRIES {
+                let renamed = cx.update(|cx| service.rename_item(project, item, name.clone(), cx));
+                if renamed.await.is_ok() {
+                    library.update(cx, |library, cx| {
+                        library.set_title(item, &name);
+                        cx.notify();
+                    });
+                    return;
+                }
+                let wait = Duration::from_millis(metrics::NAME_RETRY_MS);
+                cx.background_executor().timer(wait).await;
+            }
+        }))
+    }
+
+    // Định dạng
+
+    fn insert_link(&mut self, _: &NoteLink, _: &mut Window, cx: &mut Context<Self>) {
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        self.wrap(|chosen| edits::wrap_link(chosen, copied.as_deref()), cx);
+    }
+
+    fn insert_math(&mut self, _: &NoteMath, _: &mut Window, cx: &mut Context<Self>) {
+        self.wrap(edits::wrap_math, cx);
+    }
+
+    fn wrap(&mut self, wrap: impl FnOnce(&str) -> (String, usize), cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, cx| {
+            let range = editor.selection();
+            let chosen = &editor.text()[range.clone()];
+            // Liên kết và công thức nằm trên một dòng
+            if editor.is_composing() || chosen.contains('\n') {
+                return;
+            }
+            let (text, at) = wrap(chosen);
+            let start = range.start;
+            editor.replace_range(range, &text, cx);
+            editor.set_cursor(start + at, cx);
+        });
+    }
+
+    /// Đưa con trỏ vào vùng nhìn. Gọi sau khi khung hình có chữ mới đã vẽ xong.
+    fn show_caret(&mut self, cx: &mut Context<Self>) {
+        let Some(caret) = self.editor.read(cx).caret_screen_bounds() else {
+            return;
+        };
+        let view = self.scroll.bounds();
+        let pad = px(metrics::NOTE_CARET_PAD).min(view.size.height / 3.0);
+        let by = if caret.top() < view.top() + pad {
+            view.top() + pad - caret.top()
+        } else if caret.bottom() > view.bottom() - pad {
+            view.bottom() - pad - caret.bottom()
+        } else {
+            return;
+        };
+        self.scroll_by(by, cx);
+    }
+
+    fn scroll_by(&mut self, by: Pixels, cx: &mut Context<Self>) {
+        let at = self.scroll.offset();
+        let y = (at.y + by).min(px(0.)).max(-self.scroll.max_offset().y);
+        if y != at.y {
+            self.scroll.set_offset(point(at.x, y));
+            cx.notify();
+        }
+    }
+
+    /// Nút vừa bấm sắp biến mất: trả bàn phím về trình soạn, trừ khi người dùng đang ở chỗ khác.
+    fn take_focus_back(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let models = &self.models;
+        let here = models.layout.read(cx).workspace.active_tab().map(|t| t.id) == Some(self.tab.id);
+        let mine = self.focus.contains_focused(window, cx) || models.root.is_focused(window);
+        if here && mine {
+            window.focus(&self.editor.focus_handle(cx), cx);
+        }
+    }
+
+    // Lỗi ghi
+
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        self.source.retry();
+        cx.notify();
+    }
+
+    fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let library = self.models.library.read(cx);
+        let folder = library
+            .note(self.note)
+            .and_then(|n| n.path.parent().map(ToOwned::to_owned))
+            .unwrap_or_default();
+        let name = format!("{}.md", self.title(cx));
+        let picked = cx.prompt_for_new_path(&folder, Some(&name));
+        self.busy = Some(cx.spawn_in(window, async move |this, cx| {
+            let path = picked.await.ok().and_then(|r| r.ok()).flatten();
+            let saved = match path {
+                Some(path) => this
+                    .update(cx, |this, cx| {
+                        this.buffer.as_ref().map(|b| b.save_as(path, cx))
+                    })
+                    .ok()
+                    .flatten(),
+                None => None,
+            };
+            let result = match saved {
+                Some(saved) => saved.await,
+                None => Ok(()),
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.busy = None;
+                this.said(result, window, cx);
+            })
+            .ok();
+        }));
+    }
+
+    fn said<T>(
+        &mut self,
+        result: anyhow::Result<T>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<T> {
+        cx.notify();
+        result
+            .map_err(|e| {
+                let why = s::failed(&e.to_string());
+                self.models.dispatch(ShowError(why), window, cx);
+            })
+            .ok()
+    }
+}
+
+const NAME_TRIES: usize = 3;
+
+/// Ghi chú vừa tạo: con trỏ đứng sẵn ở tiêu đề.
+const NEW_TEXT: &str = "# ";

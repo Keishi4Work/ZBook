@@ -166,7 +166,6 @@ struct Slot {
     written: Option<(NoteState, Vec<PathBuf>, PathBuf)>,
     has_file: bool,
     retry_at: Option<Duration>,
-    failing: bool,
     seen_closed: bool,
 }
 
@@ -180,7 +179,6 @@ impl Slot {
             written: None,
             has_file,
             retry_at: None,
-            failing: false,
             seen_closed: false,
         }
     }
@@ -328,9 +326,9 @@ impl DraftEngine {
     }
 
     fn set_failing(&mut self, i: usize, error: Option<String>) {
-        let slot = &mut self.slots[i];
-        if slot.failing != error.is_some() {
-            slot.failing = error.is_some();
+        let slot = &self.slots[i];
+        if slot.shared.draft_error.load().is_some() != error.is_some() {
+            slot.shared.draft_error.store(error.clone().map(Arc::new));
             let note = slot.shared.persist.load().note.id;
             let _ = self.events.send(NoteEvent::OnDisk { note, error });
         }

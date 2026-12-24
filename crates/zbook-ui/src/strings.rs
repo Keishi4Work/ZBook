@@ -57,6 +57,80 @@ pub const CREATE_PROJECT: &str = "Tạo project";
 pub const OPEN_FOLDER: &str = "Mở thư mục project có sẵn";
 pub const FOLDER_MISSING: &str = "Không tìm thấy thư mục";
 
+// Ghi chú
+pub const NOTE_EMPTY: &str = "Chưa có nội dung";
+pub const SAVING: &str = "Đang lưu…";
+pub const SAVE_FAILED: &str = "Chưa lưu được";
+pub const SAVE_PAUSED: &str = "Tạm dừng lưu";
+pub const NOTE_DELETED: &str = "Đã vào Thùng rác";
+pub const SAVE_FAILED_BODY: &str = "Nội dung vẫn giữ trong Zbook.";
+pub const NOT_ON_DISK: &str = "Chữ này chưa nằm trên đĩa.";
+pub const SAVE_ELSEWHERE: &str = "Lưu nơi khác";
+pub const NOTE_MISSING: &str = "File đã bị dời hoặc xóa.";
+pub const NOTE_MISSING_BODY: &str = "Nội dung vẫn còn ở đây.";
+pub const NOTE_RECREATE: &str = "Tạo lại file";
+pub const NOTE_NOT_TEXT: &str = "Không mở được ghi chú này";
+pub const NOTE_NOT_TEXT_BODY: &str =
+    "File không phải chữ UTF-8, nên Zbook không sửa để tránh làm hỏng nó.";
+pub const NOTE_OPEN_FAILED: &str = "Chưa mở được ghi chú";
+pub const WHICH_VERSION: &str = "Dùng bản nào?";
+pub const CONFLICT_BODY: &str =
+    "Ghi chú này vừa được sửa ở cả Zbook và một app khác. Chưa bản nào bị ghi đè.";
+pub const VERSION_MINE: &str = "Bản trong Zbook";
+pub const VERSION_OTHER: &str = "Bản từ app khác";
+pub const VERSION_FILE: &str = "Bản trong file";
+pub const USE_THIS: &str = "Dùng bản này";
+pub const KEEP_BOTH: &str = "Giữ cả hai thành hai ghi chú";
+pub const VERSION_UNREADABLE: &str = "Không đọc được bản này.";
+pub const VERSION_CHANGED: &str = "Bản từ app khác vừa đổi, hãy xem lại rồi chọn";
+pub const DRAFT_LEFT: &str = "Có bản chưa lưu của ghi chú này,";
+pub const DRAFT_VERSION: &str = "Bản chưa lưu";
+pub const DRAFT_BODY: &str =
+    "Zbook còn giữ một bản chưa vào được file. Chọn một bản, bản kia vào Thùng rác.";
+pub const DRAFT_VIEW: &str = "Xem";
+pub const DRAFT_RESTORE: &str = "Khôi phục";
+pub const DRAFT_DISCARD: &str = "Bỏ";
+pub const BACK_TO_NOTE: &str = "Quay lại ghi chú";
+pub const UNSAVED_TITLE: &str = "Chưa thoát được";
+pub const UNSAVED_BODY: &str = "Chữ mới trong các ghi chú này chưa nằm ở đâu trên đĩa. Hãy bấm “Lưu nơi khác” trong ghi chú trước khi thoát.";
+pub const UNSAVED_STAY: &str = "Ở lại";
+pub const UNSAVED_QUIT: &str = "Thoát, bỏ chữ mới";
+
+// Menu của trình soạn
+pub const CUT: &str = "Cắt";
+pub const COPY_MARKDOWN: &str = "Chép dạng markdown";
+pub const PASTE: &str = "Dán";
+pub const TURN_INTO: &str = "Đổi thành";
+pub const BLOCK_TEXT: &str = "Chữ thường";
+pub const HEADING_1: &str = "Tiêu đề 1";
+pub const HEADING_2: &str = "Tiêu đề 2";
+pub const HEADING_3: &str = "Tiêu đề 3";
+pub const BULLETS: &str = "Danh sách";
+pub const NUMBERS: &str = "Danh sách số";
+pub const TODO: &str = "Việc cần làm";
+pub const QUOTE: &str = "Trích dẫn";
+pub const CALLOUT: &str = "Khung lưu ý";
+pub const CODE_BLOCK: &str = "Code";
+pub const MATH_BLOCK: &str = "Công thức";
+pub const ROW_ABOVE: &str = "Thêm hàng phía trên";
+pub const ROW_BELOW: &str = "Thêm hàng phía dưới";
+pub const ROW_COPY: &str = "Nhân đôi hàng";
+pub const COLUMN_LEFT: &str = "Thêm cột bên trái";
+pub const COLUMN_RIGHT: &str = "Thêm cột bên phải";
+pub const ALIGN_LEFT: &str = "Canh trái";
+pub const ALIGN_CENTER: &str = "Canh giữa";
+pub const ALIGN_RIGHT: &str = "Canh phải";
+pub const TABLE_GRID: &str = "Kẻ ô";
+pub const TABLE_STRIPED: &str = "Hàng xen màu";
+pub const TABLE_HEADER: &str = "Nổi hàng đầu";
+pub const TABLE_MINIMAL: &str = "Tối giản";
+pub const ROW_DELETE: &str = "Xóa hàng";
+pub const COLUMN_DELETE: &str = "Xóa cột";
+pub const TABLE_DELETE: &str = "Xóa bảng";
+pub const PROPERTIES_EDIT: &str = "Sửa thuộc tính";
+pub const PROPERTY_DELETE: &str = "Xóa thuộc tính";
+pub const IMAGE_DELETE: &str = "Xóa ảnh";
+
 // Kéo thả
 pub const DROP_OPEN_LEFT: &str = "Mở bên trái";
 pub const DROP_OPEN_RIGHT: &str = "Mở bên phải";
@@ -148,6 +222,7 @@ pub const ZOOM_OUT: &str = "Thu nhỏ";
 pub const ZOOM_IN: &str = "Phóng to";
 pub const SAVED: &str = "Đã lưu";
 pub const NOTE_HINT: &str = "Viết gì đó…";
+pub const NOTE_TITLE_HINT: &str = "Tiêu đề";
 pub const PROGRESS_TAB: &str = "Tiến độ";
 pub const DOCUMENT: &str = "Tài liệu";
 pub const PAGE_COLUMN: &str = "Trang";
@@ -695,11 +770,41 @@ pub fn px(n: u32) -> String {
 }
 
 pub fn words(n: usize) -> String {
-    format!("{n} từ")
+    format!("{} từ", number(n as u32))
 }
 
 pub fn close_named(name: &str) -> String {
     format!("Đóng {name}")
+}
+
+/// "2 đoạn giống nhau" trong màn so hai bản.
+pub fn same_parts(n: usize) -> String {
+    format!("… {} đoạn giống nhau", number(n as u32))
+}
+
+pub fn clock(ms: i64, now: &Zoned) -> String {
+    let at = local(ms, now);
+    format!("{:02}:{:02}", at.hour(), at.minute())
+}
+
+pub fn reloaded(clock: &str) -> String {
+    format!("Đã nạp bản mới lúc {clock}")
+}
+
+/// Giờ của bản nháp: "lúc 15:04 hôm qua".
+pub fn draft_at(ms: i64, now: &Zoned) -> String {
+    let day = day(ms, now);
+    let day = match day.as_str() {
+        "Hôm nay" => "hôm nay".to_owned(),
+        "Hôm qua" => "hôm qua".to_owned(),
+        _ => format!("ngày {day}"),
+    };
+    format!("lúc {} {day}", clock(ms, now))
+}
+
+/// Bản được giữ thêm mang tên này.
+pub fn kept_as(who: &str, title: &str) -> String {
+    format!("{who} được lưu thành “{title} (2)”")
 }
 
 fn local(ms: i64, now: &Zoned) -> Zoned {

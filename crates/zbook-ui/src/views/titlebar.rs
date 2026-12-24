@@ -1,4 +1,4 @@
-use crate::actions::{QuickOpen, SwitchProject, ToggleSidebar, ToggleSplit, keys};
+use crate::actions::{QuickOpen, Quit, SwitchProject, ToggleSidebar, ToggleSplit, keys};
 use crate::model::Models;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
@@ -58,9 +58,10 @@ impl TitleBar {
             .hover(move |d| d.bg(if close { danger } else { hover }))
             .when(cfg!(windows), |d| d.window_control_area(area))
             .when(!cfg!(windows), |d| {
+                let models = self.models.clone();
                 d.on_click(move |_, window, cx| match area {
                     WindowControlArea::Min => window.minimize_window(),
-                    WindowControlArea::Close => cx.quit(),
+                    WindowControlArea::Close => models.dispatch(Quit, window, cx),
                     _ => window.zoom_window(),
                 })
             })

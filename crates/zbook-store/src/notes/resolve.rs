@@ -4,12 +4,13 @@
 //! Sập ở giữa thì chỉ thừa bản, không thiếu bản.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::drafts::{self, DraftInfo};
 use super::engine::{Choice, DraftChoice, Engine, NoteRef, Put, read_opt};
 use super::shared::{NoteId, NoteState};
-use super::text::Hash;
+use super::text::{Hash, decode};
 use super::{NoteError, Result};
 
 /// Cách cất một bản không được chọn.
@@ -44,6 +45,33 @@ impl Engine {
             out.extend(read_opt(&*self.fs, p)?);
         }
         Ok(out)
+    }
+
+    /// Các bản của app khác, từ cũ tới mới: bản bị ghi xen trước, rồi bản đang ở file nếu không phải của ta.
+    fn theirs(&self, i: usize, ours: &[u8], disk: Option<&Vec<u8>>) -> Result<Vec<Vec<u8>>> {
+        let b = &self.bufs[i];
+        let mut theirs = self.read_others(&b.p.others)?;
+        if let Some(d) = disk {
+            let h = Hash::of(d);
+            if h != Hash::of(ours) && !b.is_ours(h) {
+                theirs.push(d.clone());
+            }
+        }
+        theirs.retain(|b| *b != ours);
+        theirs.dedup();
+        Ok(theirs)
+    }
+
+    /// Bản mà [`Choice::KeepOther`] sẽ lấy, để hiện cạnh bản trong Zbook. Không phải chữ thì `NotText`.
+    pub(super) fn other(&mut self, id: NoteId) -> Result<Arc<str>> {
+        let i = self.find(id).ok_or(NoteError::NotOpen)?;
+        let snap = self.bufs[i].sync();
+        let ours = self.bufs[i].encode(&snap);
+        let disk = read_opt(&*self.fs, &self.bufs[i].p.note.path())?;
+        let other = self.theirs(i, &ours, disk.as_ref())?.pop();
+        let bytes = other.ok_or(NoteError::Missing)?;
+        let (text, _) = decode(&bytes).ok_or(NoteError::NotText)?;
+        Ok(text.into())
     }
 
     /// Đặt nội dung file, từ đúng bản vừa đọc. App khác ghi xen thì bản đó thành `<tên> (2).md`.
@@ -86,16 +114,7 @@ impl Engine {
         let files = self.bufs[i].p.others.clone();
         let disk = read_opt(&*self.fs, &note.path())?;
 
-        // Từ cũ tới mới: bản bị ghi xen trước, rồi bản đang ở file nếu không phải của ta.
-        let mut theirs = self.read_others(&files)?;
-        if let Some(d) = &disk {
-            let h = Hash::of(d);
-            if h != ours_hash && !self.bufs[i].is_ours(h) {
-                theirs.push(d.clone());
-            }
-        }
-        theirs.retain(|b| *b != ours);
-        theirs.dedup();
+        let mut theirs = self.theirs(i, &ours, disk.as_ref())?;
 
         let picked = match choice {
             Choice::KeepOther => theirs.pop(),

@@ -9311,6 +9311,7 @@ dependencies = [
  "serde",
  "windows 0.101.0",
  "zbook-core",
+ "zorite-editor",
 ]
 
 [[package]]

@@ -97,7 +97,7 @@ impl NoteEditor {
     #[must_use]
     pub fn accept_reload(&mut self, offer: &Offer) -> bool {
         let old = self.shared.latest.load_full();
-        if old.rev != offer.at_rev {
+        if offer.buffer != self.shared.uuid || old.rev != offer.at_rev {
             return false;
         }
         let rev = old.rev + 1;
@@ -122,6 +122,16 @@ impl NoteEditor {
 
     pub fn state(&self) -> NoteState {
         self.shared.persist.load().state
+    }
+
+    /// Lý do chữ chưa nằm ở đâu trên đĩa, kể cả nháp.
+    pub fn draft_error(&self) -> Option<Arc<String>> {
+        self.shared.draft_error.load_full()
+    }
+
+    /// Mọi chữ đang có trong editor đã nằm trong file.
+    pub fn in_file(&self) -> bool {
+        self.shared.in_file()
     }
 
     /// Người dùng tự chọn bỏ chữ chưa lưu được, để đóng app.
@@ -354,6 +364,11 @@ impl NoteService {
 
     pub fn append(&self, note: NoteRef, block: String) -> Reply<Inserted> {
         self.run(move |e, now| e.append(&note, &block, now))
+    }
+
+    /// Bản của app khác khi đang `Conflict`: đúng bản mà [`Choice::KeepOther`] sẽ lấy.
+    pub fn other(&self, id: NoteId) -> Reply<Arc<str>> {
+        self.run(move |e, _| e.other(id))
     }
 
     pub fn resolve(&self, id: NoteId, choice: Choice) -> Reply<()> {

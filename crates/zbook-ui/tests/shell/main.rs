@@ -3,6 +3,7 @@
 mod drag;
 mod files;
 mod harness;
+mod note;
 mod panes;
 mod pdf;
 mod progress;

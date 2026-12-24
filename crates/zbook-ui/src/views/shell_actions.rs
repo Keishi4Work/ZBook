@@ -93,6 +93,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         LocatePdf => locate_pdf,
         ShowSkipped => show_skipped,
         ShowError => show_error,
+        Quit => quit,
         RowOpenBeside => row_beside,
         RowRename => row_rename,
         RowRemove => row_remove,
@@ -758,6 +759,7 @@ impl Shell {
                 })
                 .detach();
             }
+            Confirmed::Quit => cx.quit(),
             Confirmed::Remove(id) => {
                 let id = *id;
                 let task = self.models.service.remove_project(id, cx);
@@ -1038,6 +1040,30 @@ impl Shell {
 
     fn show_error(&mut self, action: &ShowError, _: &mut Window, cx: &mut Context<Self>) {
         self.say(Toast::error(s::failed(&action.0)), cx);
+    }
+
+    /// Chữ mới phải nằm trên đĩa rồi mới thoát; không được thì hỏi (07 mục 8.5, D9).
+    pub(super) fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quitting.is_some() {
+            return;
+        }
+        let settled = self.panes.update(cx, |panes, cx| panes.settle(cx));
+        self.quitting = Some(cx.spawn_in(window, async move |this, cx| {
+            let unsaved = settled.await;
+            this.update_in(cx, |this, window, cx| {
+                this.quitting = None;
+                if unsaved.is_empty() {
+                    cx.quit();
+                    return;
+                }
+                let library = this.models.library.read(cx);
+                let names = (unsaved.iter())
+                    .map(|id| library.tab_title(TabKind::Note(*id)))
+                    .collect();
+                this.ask(Ask::Unsaved(names), window, cx);
+            })
+            .ok();
+        }));
     }
 
     fn undo_last(&mut self, _: &UndoLast, window: &mut Window, cx: &mut Context<Self>) {

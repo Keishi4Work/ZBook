@@ -118,7 +118,7 @@ impl Element for EditorElement {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> (LayoutId, ()) {
         // Height depends on the resolved width (soft-wrap), so measure it: shape
         // the content at the available width and count wrapped rows.
@@ -133,9 +133,12 @@ impl Element for EditorElement {
         let font_size = text_style.font_size.to_pixels(window.rem_size());
         let mut style = Style::default();
         style.size.width = relative(1.).into();
+        // Layout may measure the same width more than once per frame. A memo
+        // left by an earlier frame must not answer for this one.
+        self.editor.read(cx).shape_memo.borrow_mut().take();
         let id = window.request_measured_layout(style, move |known, available, window, cx| {
             let editor = editor.read(cx);
-            let base_lh = font_size * LINE_HEIGHT_RATIO;
+            let base_lh = font_size * line_height_ratio();
             let wrap_width = match available.width {
                 AvailableSpace::Definite(w) => Some(w),
                 _ => known.width,
@@ -170,43 +173,50 @@ impl Element for EditorElement {
                     (usize::MAX, usize::MAX)
                 };
                 let sf = window.scale_factor();
-                let scan = editor.scan_data();
-                let shaped = shape_document(
-                    window,
-                    &editor.content,
-                    &text_style.font(),
-                    text_style.color,
-                    font_size,
-                    &editor.diagnostics,
-                    &editor.diagnostic_style,
-                    editor.link_hover(),
-                    editor.markdown_style.as_ref(),
-                    wrap_width,
-                    caret_row,
-                    editor.block_image.as_ref(),
-                    editor.block_chip.as_ref(),
-                    editor.embed_view.as_ref(),
-                    editor.block_mermaid.as_ref(),
-                    editor.block_math.as_ref(),
-                    editor.code_highlight.as_ref(),
-                    editor.tab_indent,
-                    editor.block_math_em,
-                    editor.editing_block.as_ref().map(|eb| {
-                        let sr = editor.row_col(eb.range.start).0;
-                        let er = editor
-                            .row_col(eb.range.end.saturating_sub(1).max(eb.range.start))
-                            .0;
-                        (sr, er, eb.height)
-                    }),
-                    sf,
-                    selection,
-                    editor.image_resize,
-                    editor.table_col_resize,
-                    &scan,
-                    &editor.shape_caches,
-                    editor.shape_band.get().map(|(a, b)| (px(a), px(b))),
-                    &editor.folded_headings,
-                );
+                let memo = editor
+                    .shape_memo
+                    .borrow_mut()
+                    .take()
+                    .filter(|m| m.fits(wrap_width, caret_row, selection, font_size));
+                let shaped = match memo {
+                    Some(m) => m.shaped,
+                    None => shape_document(
+                        window,
+                        &editor.content,
+                        &text_style.font(),
+                        text_style.color,
+                        font_size,
+                        &editor.diagnostics,
+                        &editor.diagnostic_style,
+                        editor.link_hover(),
+                        editor.markdown_style.as_ref(),
+                        wrap_width,
+                        caret_row,
+                        editor.block_image.as_ref(),
+                        editor.block_chip.as_ref(),
+                        editor.embed_view.as_ref(),
+                        editor.block_mermaid.as_ref(),
+                        editor.block_math.as_ref(),
+                        editor.code_highlight.as_ref(),
+                        editor.tab_indent,
+                        editor.block_math_em,
+                        editor.editing_block.as_ref().map(|eb| {
+                            let sr = editor.row_col(eb.range.start).0;
+                            let er = editor
+                                .row_col(eb.range.end.saturating_sub(1).max(eb.range.start))
+                                .0;
+                            (sr, er, eb.height)
+                        }),
+                        sf,
+                        selection,
+                        editor.image_resize,
+                        editor.table_col_resize,
+                        &editor.scan_data(),
+                        &editor.shape_caches,
+                        editor.shape_band.get().map(|(a, b)| (px(a), px(b))),
+                        &editor.folded_headings,
+                    ),
+                };
                 // Mirror prepaint's `line_tops` walk exactly (same `line_pads`),
                 // or the element lays out shorter than it paints.
                 let (heights, backgrounds, tables, rows) = (
@@ -340,7 +350,7 @@ impl Element for EditorElement {
         let style = window.text_style();
         let font = style.font();
         let font_size = style.font_size.to_pixels(window.rem_size());
-        let base_lh = font_size * LINE_HEIGHT_RATIO;
+        let base_lh = font_size * line_height_ratio();
         let wrap_width = Some(bounds.size.width);
         let text_color = style.color;
 
@@ -355,12 +365,11 @@ impl Element for EditorElement {
         let sf = window.scale_factor();
         // The measure pass already shaped these exact inputs this frame — use
         // its result instead of shaping the whole document a second time.
-        let memo = editor.shape_memo.borrow_mut().take().filter(|m| {
-            m.wrap_width == wrap_width
-                && m.caret_row == caret_row
-                && m.selection == selection
-                && m.font_size == font_size
-        });
+        let memo = editor
+            .shape_memo
+            .borrow_mut()
+            .take()
+            .filter(|m| m.fits(wrap_width, caret_row, selection, font_size));
         let ShapedDoc {
             wrapped,
             heights: line_heights,
@@ -448,7 +457,11 @@ impl Element for EditorElement {
             let q = 512.0;
             let lo = (((top - vh) / q).floor() * q).max(0.);
             let hi = ((top + 2. * vh) / q).ceil() * q;
-            editor.shape_band.set(Some((lo, hi)));
+            // Zbook: this frame still shaped with the old band, so after a far
+            // jump the lines now in view are blank placeholders. Paint once more.
+            if editor.shape_band.replace(Some((lo, hi))) != Some((lo, hi)) {
+                editor.band_moved.set(true);
+            }
         }
 
         // Top offset of each logical line (running sum of variable wrap heights),
@@ -779,6 +792,11 @@ impl Element for EditorElement {
                 let (Some(&start), Some(lh)) = (starts.get(i), line_heights.get(i)) else {
                     continue;
                 };
+                // A windowed-out line shapes to nothing, so it has no link to
+                // click: don't scan the whole document's links every frame.
+                if line_shaped.text.is_empty() {
+                    continue;
+                }
                 let line = &editor.content[start..editor.line_end(i)];
                 let inset = row_x(i);
                 // The reference-count badge over a hidden ` ^id` anchor is
@@ -791,12 +809,15 @@ impl Element for EditorElement {
                     .filter(|_| editor.row_col(editor.selected_range.start).0 != i)
                     .and_then(|f| {
                         zorite_markdown::syntax::block_id(line)
-                            .filter(|(_, id)| f(id) > 0)
+                            .filter(|(_, id)| editor.pages() && f(id) > 0)
                             .map(|(at, _)| at..line.len())
                     });
                 // `None` = the badge (clickable, but not a link to preview).
                 for (range, hit) in markdown_syntax::links(line)
                     .into_iter()
+                    .filter(|(_, h)| {
+                        editor.pages() || matches!(h, zorite_markdown::syntax::LinkHit::Url(_))
+                    })
                     .map(|(r, h)| (r, Some(h)))
                     .chain(badge.map(|r| (r, None)))
                 {
@@ -1416,7 +1437,7 @@ impl Element for EditorElement {
                 let text_lh = wrapped
                     .get(row)
                     .map_or(base_lh, |l| {
-                        l.unwrapped_layout.font_size * LINE_HEIGHT_RATIO
+                        l.unwrapped_layout.font_size * line_height_ratio()
                     })
                     .min(lh);
                 let c = fill(
@@ -1503,6 +1524,10 @@ impl Element for EditorElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.editor.read(cx).band_moved.take() {
+            let editor = self.editor.clone();
+            window.defer(cx, move |_, cx| editor.update(cx, |_, cx| cx.notify()));
+        }
         let focus = self.editor.read(cx).focus_handle.clone();
         window.handle_input(
             &focus,
@@ -1524,7 +1549,7 @@ impl Element for EditorElement {
         let font = style.font();
         let text_color = style.color;
         let font_size = style.font_size.to_pixels(window.rem_size());
-        let base_lh = font_size * LINE_HEIGHT_RATIO;
+        let base_lh = font_size * line_height_ratio();
         // Inline-image resize: the accent color for the corner grips, and the
         // active drag (if any) so the dragged image paints at its live width.
         let grip_color = self
@@ -1842,6 +1867,41 @@ impl Element for EditorElement {
                 let y = origin.y + (*lh - px(1.)) / 2.;
                 let w = bounds.size.width;
                 window.paint_quad(fill(Bounds::new(point(origin.x, y), size(w, px(1.))), c));
+            }
+            // Zbook: the caret's heading shows its `#`s in the margin.
+            if let Some(LineMark::Heading {
+                level,
+                color,
+                show: true,
+            }) = prepaint.marks.get(i).copied().flatten()
+            {
+                let glyph: SharedString = "#".repeat(level as usize).into();
+                let run = TextRun {
+                    len: glyph.len(),
+                    font: font.clone(),
+                    color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let size = font_size * HEADING_MARK_SCALE;
+                let shaped = window
+                    .text_system()
+                    .shape_line(glyph, size, &[run], None);
+                let x = shaped.width() + px(LIST_TEXT_GAP);
+                let x = if rtl.is_some() {
+                    content_w + px(LIST_TEXT_GAP)
+                } else {
+                    -x
+                };
+                let _ = shaped.paint(
+                    point(origin.x + x, origin.y),
+                    *lh,
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
             }
             // List item: a muted bullet (`•`) or number (`N.`) glyph where the
             // hidden source marker began (`bullet_x`); the body is inset to the
@@ -2971,10 +3031,7 @@ fn shape_document(
     // `<!-- math:ALIGN -->` marker lines to hide (revealed only when the caret lands on them),
     // like table style markers.
     let math_marker_lines: Vec<usize> = if md.is_some() {
-        markdown_syntax::math_regions(content)
-            .iter()
-            .filter_map(|r| r.marker_line)
-            .collect()
+        scan.math.iter().filter_map(|r| r.marker_line).collect()
     } else {
         Vec::new()
     };
@@ -3045,7 +3102,7 @@ fn shape_document(
             }
         }
     };
-    let table_row_h = base_font_size * LINE_HEIGHT_RATIO + px(12.);
+    let table_row_h = base_font_size * line_height_ratio() + px(12.);
     // Fenced-code-block tracking: collect a block's line indices (so its box can
     // be sized to its widest line + the first/last line marked for rounding) and
     // the running max line width.
@@ -3132,7 +3189,7 @@ fn shape_document(
             } else {
                 (px(0.), None)
             };
-            out.push_placeholder(window, base_font_size, wrap_width, h, widget, None, 1);
+            out.push_placeholder(h, widget, None, 1);
             line_start = line_end + 1;
             alert_run = None;
             continue;
@@ -3144,7 +3201,7 @@ fn shape_document(
             && (start_row..=end_row).contains(&idx)
         {
             let h = if idx == start_row { gap_h } else { px(0.) };
-            out.push_placeholder(window, base_font_size, wrap_width, h, None, None, 1);
+            out.push_placeholder(h, None, None, 1);
             line_start = line_end + 1;
             alert_run = None;
             continue;
@@ -3158,7 +3215,7 @@ fn shape_document(
             } else {
                 (px(0.), None)
             };
-            out.push_placeholder(window, base_font_size, wrap_width, h, widget, None, 1);
+            out.push_placeholder(h, widget, None, 1);
             line_start = line_end + 1;
             alert_run = None;
             continue;
@@ -3173,7 +3230,7 @@ fn shape_document(
             && let Some(inner) = zorite_markdown::syntax::embed_line(line)
             && let Some(h) = embed_view.and_then(|f| f(inner).map(|(_, h)| h))
         {
-            out.push_placeholder(window, base_font_size, wrap_width, h, None, None, 1);
+            out.push_placeholder(h, None, None, 1);
             line_start = line_end + 1;
             continue;
         }
@@ -3185,7 +3242,7 @@ fn shape_document(
             .iter()
             .any(|r| r.contains(&idx) && idx != r.start)
         {
-            out.push_placeholder(window, base_font_size, wrap_width, px(0.), None, None, 1);
+            out.push_placeholder(px(0.), None, None, 1);
             line_start = line_end + 1;
             continue;
         }
@@ -3199,7 +3256,7 @@ fn shape_document(
             } else {
                 (px(0.), None)
             };
-            out.push_placeholder(window, base_font_size, wrap_width, h, widget, None, 1);
+            out.push_placeholder(h, widget, None, 1);
             line_start = line_end + 1;
             alert_run = None;
             continue;
@@ -3288,7 +3345,7 @@ fn shape_document(
             }
             _ => px(0.),
         };
-        let widget: Option<Block> = if let Some(st) = md.filter(|_| !is_code)
+        let widget: Option<Block> = if let Some(st) = md.filter(|st| !is_code && st.pages)
             && let Some(inner) = zorite_markdown::syntax::embed_line(line)
         {
             // A standalone `![[target]]` transclusion renders as a clickable
@@ -3303,7 +3360,7 @@ fn shape_document(
                 link: st.link,
                 bg: st.code_bg,
                 border: st.marker,
-                height: fs * LINE_HEIGHT_RATIO + px(CHIP_PAD * 2.),
+                height: fs * line_height_ratio() + px(CHIP_PAD * 2.),
                 wiki: true,
             })
         } else if let Some(st) = md
@@ -3318,7 +3375,7 @@ fn shape_document(
                     link: st.link,
                     bg: st.code_bg,
                     border: st.marker,
-                    height: fs * LINE_HEIGHT_RATIO + px(CHIP_PAD * 2.),
+                    height: fs * line_height_ratio() + px(CHIP_PAD * 2.),
                     wiki: false,
                 })
             } else {
@@ -3373,7 +3430,7 @@ fn shape_document(
                     // 0 for the first body row; None for the header/separator.
                     body_index: idx.checked_sub(r.lines.start + 2),
                     style: r.style,
-                    border: md.map_or(base_color, |m| m.marker),
+                    border: md.map_or(base_color, |m| m.rule),
                     shade: md.map_or(hsla(0., 0., 0., 0.), |m| m.code_bg),
                     rtl: r.rtl,
                 }
@@ -3534,6 +3591,15 @@ fn shape_document(
                         num,
                         level,
                         color: st.quote,
+                    },
+                ))
+            } else if let Some((plen, level)) = markdown_syntax::heading_prefix(line) {
+                Some((
+                    plen,
+                    LineMark::Heading {
+                        level,
+                        color: st.marker,
+                        show: caret_col.is_some(),
                     },
                 ))
             } else {
@@ -3779,22 +3845,18 @@ fn shape_document(
                         .hash(&mut h);
                     h.finish()
                 });
-            if let (Some((lo, hi)), Some(hk)) = (band, skip_key) {
+            // The caret's line is always shaped: hosts scroll to the caret by its
+            // painted position, which a placeholder doesn't have.
+            if caret_col.is_none()
+                && let (Some((lo, hi)), Some(hk)) = (band, skip_key)
+            {
                 let hit = caches.line_heights.borrow().get(&hk).copied();
                 if let Some((lh_c, wr_c)) = hit {
                     let total = lh_c * wr_c as f32;
                     if y_acc > hi || y_acc + total < lo {
                         // The REAL mark: paint's nesting-guide bookkeeping
                         // walks offscreen ancestors' marks.
-                        out.push_placeholder(
-                            window,
-                            base_font_size,
-                            wrap_width,
-                            lh_c,
-                            None,
-                            mark,
-                            wr_c,
-                        );
+                        out.push_placeholder(lh_c, None, mark, wr_c);
                         line_start = line_end + 1;
                         continue;
                     }
@@ -3987,7 +4049,7 @@ fn shape_document(
                                 r
                             }
                         };
-                        table_row_h + base_font_size * LINE_HEIGHT_RATIO * (rows - 1) as f32
+                        table_row_h + base_font_size * line_height_ratio() * (rows - 1) as f32
                     }
                     None => match widget.as_ref() {
                         // Reserve a little space around an inline image so a list
@@ -4003,7 +4065,7 @@ fn shape_document(
                                 .max()
                                 .unwrap_or(px(0.));
                             let mut h =
-                                (fs * LINE_HEIGHT_RATIO).max(math_h + px(INLINE_MATH_ROW_PAD));
+                                (fs * line_height_ratio()).max(math_h + px(INLINE_MATH_ROW_PAD));
                             // List items breathe like the reader's (LIST_ROW_GAP).
                             if md.is_some() && markdown_syntax::list_prefix(line).is_some() {
                                 h += px(LIST_ROW_GAP);
@@ -4194,7 +4256,7 @@ fn build_prop_panel(
     // `paint_prop_panel`), so the width needs 10 + val_w + 10 past key_w or
     // the hover border sits flush against the last value character.
     let width = key_w + val_w + px(20.);
-    let row_h = font_size * LINE_HEIGHT_RATIO + px(8.);
+    let row_h = font_size * line_height_ratio() + px(8.);
     let height = row_h * rows.len() as f32;
     PropPanel {
         rows,
@@ -4224,7 +4286,7 @@ fn prop_pill_bounds(
     font_size: Pixels,
     window: &mut Window,
 ) -> Vec<Bounds<Pixels>> {
-    let line_h = font_size * LINE_HEIGHT_RATIO;
+    let line_h = font_size * line_height_ratio();
     let pad = px(10.);
     let mut out = Vec::new();
     for (ri, (_key, _icon, segs)) in p.rows.iter().enumerate() {
@@ -4266,7 +4328,7 @@ fn paint_prop_panel(
     row_rects: &mut Vec<(Bounds<Pixels>, usize)>,
     base_row: usize,
 ) {
-    let line_h = font_size * LINE_HEIGHT_RATIO;
+    let line_h = font_size * line_height_ratio();
     let pad = px(10.);
     let mouse = window.mouse_position();
     // Follow the VALUES, not the keys: a Persian note's property keys are
@@ -4479,7 +4541,7 @@ fn paint_chip(
         link,
         window,
     );
-    let line_h = font_size * LINE_HEIGHT_RATIO;
+    let line_h = font_size * line_height_ratio();
     let _ = shaped.paint(
         point(ix + icon_w + gap, origin.y + (row_h - line_h) / 2.),
         line_h,

@@ -52,11 +52,16 @@ actions!(
         NewNote,
         /// Nút `+`: tạo ghi chú, đặt tên tại chỗ.
         NewNoteInline,
+        /// `Ctrl+K`, `Ctrl+M` trong ghi chú: bọc chữ đang chọn thành liên kết, công thức.
+        NoteLink,
+        NoteMath,
         ToggleTheme,
         /// Tab Tiến độ.
         OpenProgress,
         OpenSettings,
         UndoLast,
+        /// Thoát app, sau khi mọi chữ đã nằm trên đĩa.
+        Quit,
         /// Đóng lớp trên cùng, hủy kéo.
         Cancel,
         // Hàng đang chọn trong sidebar
@@ -234,6 +239,7 @@ pub fn key_parts(binding: &str) -> Vec<String> {
 
 /// Gắn phím. Gọi sau `gpui_kit::init` để thắng phím của ô nhập khi cùng ngữ cảnh.
 pub fn bind_keys(cx: &mut App) {
+    crate::views::note::init(cx);
     let shell = Some(SHELL);
     // Bảng tìm che danh sách file: phím của hàng không được đụng tới file đang khuất
     let side = Some("Sidebar && !Input && !Search");
