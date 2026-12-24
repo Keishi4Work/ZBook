@@ -258,6 +258,15 @@ fn run<const MAP: bool>(src: &str, form: Form, out: &mut Sink<MAP>) -> u32 {
     };
     let mut i = 0;
     while let Some(&c) = chars.get(i) {
+        // Đường nhanh cho hầu hết chữ Latin và tiếng Việt dạng NFC.
+        if let Some(one) = table.get(c)
+            && c != '-'
+            && chars.get(i + 1).is_none_or(|n| ends_cluster(*n))
+        {
+            out.push(one, i);
+            i += 1;
+            continue;
+        }
         if c.is_whitespace() || is_unindexable(c) {
             if out.last != ' ' {
                 out.push(' ', i);
@@ -301,6 +310,15 @@ fn run<const MAP: bool>(src: &str, form: Form, out: &mut Sink<MAP>) -> u32 {
         i = j;
     }
     chars.len() as u32
+}
+
+/// Ký tự chắc chắn không gộp với ký tự đứng trước; `false` là chưa biết.
+fn ends_cluster(c: char) -> bool {
+    match c {
+        '\u{2}' | '\u{ad}' => false,
+        '\0'..='\u{2ff}' | '\u{1e00}'..='\u{1fff}' => true,
+        _ => false,
+    }
 }
 
 /// Ký tự có thể gộp với ký tự đứng trước khi sang NFC.
@@ -400,7 +418,7 @@ const LATIN_MORE: usize = 0x1e00;
 static BODY: LazyLock<Table> = LazyLock::new(|| Table::new(Form::Body));
 static FOLD: LazyLock<Table> = LazyLock::new(|| Table::new(Form::Fold));
 
-/// Kết quả tính sẵn cho chữ Latin, đủ mọi chữ tiếng Việt dạng NFC.
+/// Kết quả tính sẵn cho chữ Latin, đủ mọi chữ tiếng Việt dạng NFC. Không có khoảng trắng và ký tự ẩn.
 struct Table([char; LATIN + 0x100]);
 
 impl Table {
@@ -408,7 +426,7 @@ impl Table {
         let mut out = ['\0'; LATIN + 0x100];
         for (i, slot) in out.iter_mut().enumerate() {
             let code = if i < LATIN { i } else { i - LATIN + LATIN_MORE };
-            let Some(c) = char::from_u32(code as u32) else {
+            let Some(c) = char::from_u32(code as u32).filter(|c| !c.is_whitespace()) else {
                 continue;
             };
             let mut got = Vec::new();
