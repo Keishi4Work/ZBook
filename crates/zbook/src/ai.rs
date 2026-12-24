@@ -20,10 +20,11 @@ use zbook_ai::server::{Limits, LlamaServer, LoadedModel, ServerConfig, ServerSta
 use zbook_ai::tutor::Tutor;
 use zbook_core::anchor::TextPos;
 use zbook_core::gate::{Passage, PassageSet, SourceRef};
+use zbook_core::text::lines::join_lines;
 use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_pdf::runtime::{Found, locate};
 use zbook_store::{page, progress};
-use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Selected};
+use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Selected, Speed};
 
 /// Trỏ tới `llama-server` khác, để thử.
 const SERVER_ENV: &str = "ZBOOK_LLAMA_SERVER";
@@ -220,6 +221,17 @@ impl Inner {
         let state = lock(&self.state);
         let status = self.server.status().borrow().clone();
         let model = state.model.zip(state.config.model.as_ref());
+        let rung = match status.state {
+            ServerState::Starting { rung }
+            | ServerState::Ready { rung }
+            | ServerState::Busy { rung } => state.model.and_then(|m| m.ladder.get(rung)),
+            _ => None,
+        };
+        let speed = match rung {
+            Some(rung) if rung.is_cpu() => Speed::Cpu,
+            _ if status.slower => Speed::Partly,
+            _ => Speed::Full,
+        };
         AiInfo {
             state: match status.state {
                 _ if !state.config.enabled => AiState::Off,
@@ -237,7 +249,7 @@ impl Inner {
                 name: profile.name.clone(),
                 path: chosen.path.clone(),
             }),
-            slower: status.slower,
+            speed,
         }
     }
 
@@ -314,17 +326,14 @@ impl AiService for StoreAi {
                 .collect();
             let (mut passages, mut exact, mut term) = (Vec::new(), Vec::new(), Vec::new());
             for ix in (start.page.0..=end.page.0).take(around::PAGES).map(PageIx) {
-                let Some(text) = page::text(c, doc, ix)? else {
+                let Some(page) = page::text(c, doc, ix)? else {
                     continue;
                 };
+                let text = join_lines(&page.text);
                 let from = if ix == start.page { start.ch } else { 0 };
                 let to = if ix == end.page { end.ch } else { u32::MAX };
-                let chosen = around::bytes(&text.text, from, to);
-                term.extend(
-                    text.text[chosen.clone()]
-                        .split_whitespace()
-                        .map(str::to_owned),
-                );
+                let chosen = around::bytes(&text, from, to);
+                term.extend(text[chosen.clone()].split_whitespace().map(str::to_owned));
                 let source = SourceRef {
                     doc,
                     page: ix,
@@ -332,10 +341,10 @@ impl AiService for StoreAi {
                 };
                 let part = |range: std::ops::Range<usize>| Passage {
                     source,
-                    text: text.text[range].to_owned(),
+                    text: text[range].to_owned(),
                 };
-                exact.push(part(around::sentences(&text.text, chosen.clone())));
-                passages.push(part(around::context(&text.text, chosen)));
+                exact.push(part(around::sentences(&text, chosen.clone())));
+                passages.push(part(around::context(&text, chosen)));
             }
             Ok(Selected {
                 passages: PassageSet::from_selections(passages),

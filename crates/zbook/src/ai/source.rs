@@ -5,6 +5,7 @@ use zbook_ai::backend::AiError;
 use zbook_ai::retrieve::{PageText, Pages, PassageSource};
 use zbook_core::ProjectId;
 use zbook_core::gate::SourceRef;
+use zbook_core::text::lines::join_lines;
 use zbook_core::text::quality::{Lang, guess_lang};
 use zbook_store::{Store, evidence};
 
@@ -38,7 +39,7 @@ impl PassageSource for StoreSource {
                     page: e.page,
                     is_read: e.is_read,
                 },
-                text: e.text,
+                text: join_lines(&e.text),
             })
             .collect())
     }

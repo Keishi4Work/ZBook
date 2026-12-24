@@ -96,20 +96,20 @@ impl SettingsView {
 
     fn used(&self, m: &ModelProfile, info: &AiInfo, cx: &Context<Self>) -> Div {
         let t = theme(cx);
+        let slow = info.speed.why_slow();
         let failed = info.state == AiState::Failed;
         let (label, tone, sign) = match info.state {
             AiState::Failed => (s::AI_IS_DOWN, Tone::Bad, IconName::CircleAlert),
-            _ if info.slower => (s::SLOW, Tone::Warn, IconName::Gauge),
+            _ if slow.is_some() => (s::SLOW, Tone::Warn, IconName::Gauge),
             _ => (s::IN_USE, Tone::Good, IconName::Check),
         };
-        let now = match info.state {
+        let now = slow.unwrap_or(match info.state {
             AiState::Failed => s::MODEL_FAILED,
             AiState::Starting => s::MODEL_STARTING,
-            _ if info.slower => s::MODEL_SLOW,
             AiState::Ready => s::MODEL_UP,
             AiState::Busy => s::MODEL_BUSY,
             _ => s::MODEL_IDLE,
-        };
+        });
         let place = info.model.as_ref().map(|file| {
             hint(SharedString::from(file.path.display().to_string()), cx)
                 .w_full()

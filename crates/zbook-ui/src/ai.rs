@@ -41,6 +41,27 @@ impl AiState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Speed {
+    #[default]
+    Full,
+    /// GPU thiếu bộ nhớ nên một phần chạy bằng CPU.
+    Partly,
+    /// Không dùng được GPU.
+    Cpu,
+}
+
+impl Speed {
+    /// Vì sao chậm, để nói với người dùng.
+    pub fn why_slow(self) -> Option<&'static str> {
+        match self {
+            Self::Full => None,
+            Self::Partly => Some(crate::strings::AI_SLOWER),
+            Self::Cpu => Some(crate::strings::AI_ON_CPU),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelFile {
     pub name: String,
@@ -51,8 +72,7 @@ pub struct ModelFile {
 pub struct AiInfo {
     pub state: AiState,
     pub model: Option<ModelFile>,
-    /// Đang chạy dưới mức tốt nhất của model này, thường vì thiếu VRAM.
-    pub slower: bool,
+    pub speed: Speed,
 }
 
 /// Đoạn đang bôi đen.

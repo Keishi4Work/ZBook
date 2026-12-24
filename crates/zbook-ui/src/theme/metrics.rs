@@ -222,7 +222,7 @@ pub const DOT_GAP: f32 = 46.0;
 pub const FOCUS_UNDER: f32 = 2.0;
 /// Bề rộng thanh đoạn chọn khi có chữ trên nút.
 pub const SELECTION_BAR_W: f32 = 176.0;
-pub const SELECTION_BAR_AI_W: f32 = 484.0;
+pub const SELECTION_BAR_AI_W: f32 = 444.0;
 
 // Kéo thả
 pub const GHOST_DX: f32 = 10.0;

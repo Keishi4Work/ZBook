@@ -318,7 +318,6 @@ pub const MODEL_IDLE: &str = "Sẵn sàng. Model chỉ vào bộ nhớ khi bạn
 pub const MODEL_UP: &str = "Đang chạy trên máy này.";
 pub const MODEL_BUSY: &str = "Đang trả lời.";
 pub const MODEL_STARTING: &str = "Đang khởi động, câu hỏi của bạn vẫn được giữ.";
-pub const MODEL_SLOW: &str = "Thiếu bộ nhớ GPU nên chạy một phần bằng CPU, sẽ chậm hơn.";
 pub const MODEL_FAILED: &str = "Không chạy được sau nhiều lần thử. Bài viết của bạn vẫn còn.";
 pub const NO_RUNTIME: &str =
     "Bản cài này thiếu chương trình chạy AI (llama-server). Cài lại Zbook bản mới để dùng AI.";
@@ -958,6 +957,7 @@ pub const AI_KEY_POINTS: &str = "Đang tìm ý chính của đoạn…";
 pub const AI_COVERAGE: &str = "Đang xem còn thiếu ý nào…";
 pub const AI_SECOND_CHECK: &str = "Đang kiểm lần thứ hai…";
 pub const AI_SLOWER: &str = "GPU đang thiếu bộ nhớ, AI sẽ chậm hơn";
+pub const AI_ON_CPU: &str = "Không dùng được GPU, AI chạy bằng CPU nên chậm hơn";
 pub const NEEDS_MODEL: &str =
     "Cần một model AI trên máy này. Chọn một lần, sau đó chạy không cần mạng.";
 pub const PICK_MODEL: &str = "Chọn file có sẵn";

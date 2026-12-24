@@ -1063,7 +1063,8 @@ fn waiting_line(line: String, cx: &App) -> impl IntoElement + use<> {
 
 impl Render for Card {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let slower = self.running.is_some() && self.models.ai.read(cx).info().slower;
+        let running = self.running.is_some();
+        let slow = (self.models.ai.read(cx).info().speed.why_slow()).filter(|_| running);
         let (body, buttons) = (self.body(window, cx), self.buttons(cx));
         let (head, menu) = (self.head(cx), self.menu(cx));
         let t = theme(cx);
@@ -1082,8 +1083,8 @@ impl Render for Card {
             .max_h_full()
             .text(text::UI)
             .child(head)
-            .when(slower, |d| {
-                let banner = div()
+            .children(slow.map(|why| {
+                div()
                     .flex_none()
                     .h_row()
                     .gap(px(space::S8))
@@ -1092,9 +1093,8 @@ impl Render for Card {
                     .bg(t.warning_soft)
                     .text(text::LABEL)
                     .child(icon(IconName::Gauge, size::ICON, t.warning))
-                    .child(s::AI_SLOWER);
-                d.child(banner)
-            })
+                    .child(why)
+            }))
             .child(
                 div()
                     .id("card-body")
