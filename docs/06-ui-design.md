@@ -156,4 +156,4 @@ Keishi chưa duyệt các mục này. Cứ làm theo, và giữ cho dễ đổi.
 - **Tương phản:** đã tính lại bằng `src/ds.py`. Mọi màu chữ, nhấn, loại file, trạng thái đạt ít nhất 4,5:1 trên cả 4 nền. Trên `bg-selected` chỉ dùng `text-primary` và `text-secondary`.
 - **Icon:** Lucide 1.96.0, giấy phép ISC, ở `design/icons/`. File gốc có khối metadata khoảng 8 KB, nên cắt khi đóng gói.
 
-**Chưa kiểm chứng:** bản chạy thử là HTML, không chứng minh được framework Rust nào sẽ đạt cùng độ mượt. Hình vẽ nút cửa sổ kiểu Windows. Trên Linux giữ ba nút ở bên phải như hình, app tự vẽ thanh tiêu đề; theo vị trí nút của desktop là việc làm sau.
+**Chưa kiểm chứng:** bản chạy thử là HTML, không chứng minh được framework Rust nào sẽ đạt cùng độ mượt. Hình vẽ nút cửa sổ kiểu Windows. Trên GNOME, app tự vẽ thanh tiêu đề, còn nút nào hiện và nằm bên nào thì theo thiết lập của desktop (`07` mục 10.2b): mặc định chỉ có nút đóng.

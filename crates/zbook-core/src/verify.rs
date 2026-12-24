@@ -8,6 +8,7 @@ use std::ops::Range;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::gate::{PassageSet, SourceRef};
+use crate::text::normalize::{Form, normalize_str};
 
 /// Từ mức này trở lên thì coi là chép nguyên văn đoạn gốc.
 pub const COPIED: f32 = 0.8;
@@ -16,15 +17,9 @@ pub const REPEATED: f32 = 0.7;
 /// Tỉ lệ từ nội dung của câu người học có trong một câu gốc để coi là cùng chủ đề.
 pub const SAME_TOPIC: f32 = 0.5;
 
-/// Chữ thường, bỏ dấu, `đ` thành `d`, chỉ giữ chữ và số.
+/// Từ đã chuẩn hóa và bỏ dấu, cùng luật với cột `fold` của chỉ mục tìm kiếm.
 pub fn words(text: &str) -> Vec<String> {
-    let folded: String = text
-        .nfd()
-        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
-        .flat_map(char::to_lowercase)
-        .map(|c| if c == 'đ' { 'd' } else { c })
-        .collect();
-    folded
+    normalize_str(text, Form::Fold)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_owned)

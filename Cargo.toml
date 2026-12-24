@@ -1,31 +1,83 @@
 [workspace]
 resolver = "3"
-members = ["crates/zbook-core", "crates/zbook-ai", "xtask"]
+members = ["crates/*", "vendor/gpui-bidi", "vendor/zorite-editor", "vendor/zorite-markdown", "xtask"]
+# spikes là app thử, có workspace riêng
+exclude = ["spikes", "vendor/gpui_platform_linux"]
+default-members = ["crates/zbook-core"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+rust-version = "1.101"
 publish = false
+license = "UNLICENSED"
 
 [workspace.dependencies]
+# Trong repo
 zbook-core = { path = "crates/zbook-core" }
 zbook-ai = { path = "crates/zbook-ai" }
-async-stream = "0.3.6"
-async-trait = "0.1.92"
-bytes = "1.12.2"
-futures = "0.3.34"
-getrandom = "0.4.4"
-http-body-util = "0.1.5"
-hyper = { version = "1.13.1", features = ["client", "http1"] }
-hyper-util = { version = "0.1.22", features = ["tokio"] }
-libc = "0.2.192"
-proptest = "1.12.0"
+zbook-platform = { path = "crates/zbook-platform" }
+zbook-store = { path = "crates/zbook-store" }
+zbook-pdf = { path = "crates/zbook-pdf" }
+zbook-ingest = { path = "crates/zbook-ingest" }
+zbook-ui = { path = "crates/zbook-ui" }
+zorite-editor = { path = "vendor/zorite-editor" }
+zorite-markdown = { path = "vendor/zorite-markdown", default-features = false }
+
+# Giao diện: khóa đúng bản, không thêm crate nào kéo `gpui-pre` (CLAUDE.md)
+gpui = "=0.3.0"
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+
+# Lõi
+anyhow = "1"
+arrayvec = { version = "0.7", features = ["serde"] }
+blake3 = "1.8"
+flume = "0.12"
+jiff = "0.2"
+nucleo-matcher = "0.3"
+pdfium-render = "0.9.8"
+proptest = "1"
+rusqlite = { version = "0.44", features = ["bundled", "blob", "hooks", "backup"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["preserve_order"] }
-sha2 = "0.11.3"
-thiserror = "2.0.24"
-tokio = { version = "1.55.0", features = ["rt", "macros", "time", "process", "net", "io-util", "sync"] }
-toml = "1.2.3"
-unicode-normalization = "0.1.26"
-win32job = "2.1.0"
+# `preserve_order`: thứ tự trường trong schema là thứ tự model viết (lý do trước, nhãn sau).
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+tempfile = "3"
+thiserror = "2"
+unicode-normalization = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+windows = "0.101"
+zstd = "0.14"
+
+# AI: nói chuyện với `llama-server` trên máy
+async-stream = "0.3"
+async-trait = "0.1"
+bytes = "1"
+futures = "0.3"
+getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util", "sync"] }
+toml = "1"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Thư viện ngoài chạy tối ưu cả ở bản dev, để test và app thử không ì
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+# Bản vá: giữ chữ đang ghép khi chuyển cửa sổ trên GNOME Wayland (vendor/README.md)
+[patch.crates-io]
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }

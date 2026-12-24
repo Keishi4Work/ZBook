@@ -1,0 +1,402 @@
+//! Lớp kéo thả phủ cả cửa sổ. Lúc kéo chỉ view này vẽ lại; khung bên dưới lấy từ bộ nhớ đệm.
+
+use crate::model::Models;
+use crate::model::drag::{Drop, Source};
+use crate::strings as s;
+use crate::theme::tokens::{motion, radius, size, space, text};
+use crate::theme::tween::Tween;
+use crate::theme::{IconName, StyledExt, metrics, still, theme};
+use crate::ui::icon::pdf_icon;
+use crate::ui::{icon, kind_icon};
+use gpui::{
+    AnyElement, App, Bounds, Context, DragMoveEvent, ExternalPaths, InteractiveElement,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
+    SharedString, Styled, Window, canvas, div, prelude::FluentBuilder, px,
+};
+use std::path::Path;
+use zbook_core::workspace::Side;
+
+pub struct DragLayer {
+    models: Models,
+    at: Point<Pixels>,
+    pub drop: Option<Drop>,
+    zone: Option<Tween<Bounds<Pixels>>>,
+}
+
+impl DragLayer {
+    pub fn new(models: Models, cx: &mut Context<Self>) -> Self {
+        cx.observe(&models.drag, |this, drag, cx| {
+            if drag.read(cx).active.is_none() {
+                this.drop = None;
+                this.zone = None;
+            }
+            cx.notify();
+        })
+        .detach();
+        Self {
+            models,
+            at: Point::default(),
+            drop: None,
+            zone: None,
+        }
+    }
+
+    /// Cả app chỉ còn đúng tab đang kéo.
+    fn alone(&self, source: &Source, cx: &App) -> bool {
+        let layout = self.models.layout.read(cx);
+        let [pane] = layout.panes() else {
+            return false;
+        };
+        matches!(&pane.tabs[..], [tab] if Some(tab.kind) == source.kind())
+    }
+
+    /// Tính lại đích từ vị trí con trỏ.
+    fn aim(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.at = at;
+        let drag = self.models.drag.read(cx);
+        let Some(active) = &drag.active else { return };
+        let geometry = self.models.geometry.borrow();
+        let drop = geometry.drop_at(at, &active.source, self.alone(&active.source, cx));
+        let area = drop.and_then(|d| geometry.zone(d));
+        std::mem::drop(geometry);
+        if drop != self.drop {
+            let now = cx.background_executor().now();
+            self.zone = match (area, &self.zone) {
+                (None, _) => None,
+                (Some(to), Some(old)) if !still(cx) => {
+                    Some(Tween::new(old.value(now), to, motion::BASE, now))
+                }
+                (Some(to), _) => Some(Tween::new(to, to, motion::BASE, now)),
+            };
+            self.drop = drop;
+        }
+        cx.notify();
+    }
+
+    fn moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let held = event.pressed_button == Some(MouseButton::Left);
+        let dragging = self
+            .models
+            .drag
+            .update(cx, |drag, cx| drag.moved(event.position, held, cx));
+        if dragging {
+            self.aim(event.position, cx);
+        }
+    }
+
+    /// `true` khi vừa kết thúc một lần kéo: không để hàng bên dưới nhận thành một cú bấm.
+    fn released(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) -> bool {
+        let dragging = self.models.drag.read(cx).active.is_some();
+        if dragging {
+            self.aim(event.position, cx);
+        }
+        let drop = self.drop;
+        self.models
+            .drag
+            .update(cx, |drag, cx| drag.finish(drop, cx));
+        dragging
+    }
+
+    fn files(&mut self, paths: &ExternalPaths, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let paths = paths.paths().to_vec();
+        let label = paths
+            .first()
+            .and_then(|p| p.file_stem())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.models
+            .drag
+            .update(cx, |drag, cx| drag.files(paths, label.into(), cx));
+        self.aim(at, cx);
+    }
+
+    fn zone(&self, now: std::time::Instant, cx: &App) -> Option<AnyElement> {
+        let t = theme(cx);
+        let area = self.zone.as_ref()?.value(now);
+        let drop = self.drop?;
+        let (label, name) = match drop {
+            Drop::Edge(Side::Left) => (s::DROP_OPEN_LEFT, IconName::Columns2),
+            Drop::Edge(Side::Right) => (s::DROP_OPEN_RIGHT, IconName::Columns2),
+            _ => (s::DROP_OPEN_HERE, IconName::BookOpen),
+        };
+        let active = self.models.drag.read(cx).active.as_ref()?;
+        let project = &self.models.library.read(cx).current;
+        let (label, name): (SharedString, _) = match (&active.source, project) {
+            (Source::Files(_), Some(project)) => (
+                s::drop_add_open(&project.summary.name, label).into(),
+                IconName::FilePlus,
+            ),
+            _ => (label.into(), name),
+        };
+        Some(
+            div()
+                .absolute()
+                .left(area.left())
+                .top(area.top())
+                .w(area.size.width)
+                .h(area.size.height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::ROW))
+                .bg(t.accent_soft)
+                .border_2()
+                .border_color(t.accent)
+                .child(
+                    div()
+                        .h_row()
+                        .flex_none()
+                        .gap(px(space::S6))
+                        .h(px(size::BUTTON))
+                        .px(px(space::S12))
+                        .rounded(px(radius::CONTROL))
+                        .bg(t.accent)
+                        .text(text::UI)
+                        .medium()
+                        .text_color(t.accent_on)
+                        .child(icon(name, size::ICON, t.accent_on))
+                        .child(label),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Vạch chèn giữa hai hàng hoặc hai tab; khung quanh sidebar khi thả file để thêm.
+    fn marker(&self, cx: &App) -> Option<AnyElement> {
+        let t = theme(cx);
+        let geometry = self.models.geometry.borrow();
+        match self.drop? {
+            Drop::Reorder { group, index } => {
+                let (at, width) = geometry.insert_line(group, index)?;
+                let dot = metrics::INSERT_DOT;
+                Some(
+                    div()
+                        .absolute()
+                        .left(at.x)
+                        .top(at.y - px(dot / 2.0))
+                        .w(width)
+                        .h(px(dot))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(space::S4))
+                                .right(px(space::S4))
+                                .top(px((dot - metrics::INSERT_LINE) / 2.0))
+                                .h(px(metrics::INSERT_LINE))
+                                .rounded(px(metrics::INSERT_LINE / 2.0))
+                                .bg(t.accent),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .size(px(dot))
+                                .rounded(px(dot / 2.0))
+                                .bg(t.bg_chrome)
+                                .border_2()
+                                .border_color(t.accent),
+                        )
+                        .into_any_element(),
+                )
+            }
+            Drop::Strip { pane, index } => {
+                let at = geometry.tab_line(pane, index)?;
+                Some(
+                    div()
+                        .absolute()
+                        .left(at.x - px(metrics::INSERT_LINE / 2.0))
+                        .top(at.y)
+                        .w(px(metrics::INSERT_LINE))
+                        .h(px(size::TABS))
+                        .bg(t.accent)
+                        .into_any_element(),
+                )
+            }
+            Drop::Add => {
+                let side = geometry.sidebar?;
+                // Khung ôm nhóm PDF, nơi file sẽ hiện ra; nhóm đang gập thì ôm cả sidebar
+                let (top, bottom) = match geometry.lists[0].view {
+                    Some(list) => (list.top() - px(metrics::GROUP_H), list.bottom()),
+                    None => (
+                        side.top() + px(metrics::SIDE_SEARCH_H),
+                        side.bottom() - px(size::STATUSBAR + space::S4),
+                    ),
+                };
+                Some(
+                    div()
+                        .absolute()
+                        .left(side.left() + px(space::S4))
+                        .top(top)
+                        .w(side.size.width - px(space::S8))
+                        .h(bottom - top)
+                        .rounded(px(radius::CONTROL))
+                        .bg(t.accent_soft)
+                        .border_2()
+                        .border_color(t.accent)
+                        .into_any_element(),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    fn ghost(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        let t = theme(cx);
+        let active = self.models.drag.read(cx).active.as_ref()?;
+        let view = window.viewport_size();
+        let left = (self.at.x + px(metrics::GHOST_DX)).min(view.width - px(metrics::GHOST_MAX));
+        let top = (self.at.y + px(metrics::GHOST_DY)).min(view.height - px(size::INPUT));
+        let card = || {
+            div()
+                .absolute()
+                .h(px(size::INPUT))
+                .rounded(px(radius::CONTROL))
+                .bg(t.bg_raised)
+                .shadow(t.drag_shadow())
+        };
+        let files = match &active.source {
+            Source::Files(paths) => Some(paths.iter().filter(|p| is_pdf(p)).count().max(1)),
+            _ => None,
+        };
+        let lead = match active.source.kind() {
+            Some(kind) => kind_icon(kind, size::ICON, cx),
+            None => pdf_icon(size::ICON, cx),
+        };
+        let front = card()
+            .left(left)
+            .top(top)
+            .h_row()
+            .gap(px(space::S8))
+            .pl(px(space::S8 + space::S2))
+            .pr(px(space::S12))
+            .max_w(px(metrics::GHOST_MAX))
+            .text(text::UI)
+            .medium()
+            .child(lead)
+            .child(div().min_w_0().truncate().child(active.label.clone()))
+            .children(files.map(|n| {
+                div()
+                    .h_row()
+                    .flex_none()
+                    .justify_center()
+                    .min_w(px(space::S20))
+                    .h(px(space::S16 + space::S2))
+                    .px(px(metrics::GAP_TIGHT))
+                    .rounded(px((space::S16 + space::S2) / 2.0))
+                    .bg(t.accent)
+                    .text(text::SMALL)
+                    .semibold()
+                    .text_color(t.accent_on)
+                    .child(n.to_string())
+            }));
+        let tip = files
+            .filter(|_| self.drop == Some(Drop::Add))
+            .and_then(|n| {
+                let library = self.models.library.read(cx);
+                let project = library.current.as_ref()?.summary.name.clone();
+                Some(
+                    div()
+                        .absolute()
+                        .left(left)
+                        .top(top + px(size::INPUT + space::S8))
+                        .h_row()
+                        .h(px(size::BUTTON - space::S2))
+                        .px(px(space::S8))
+                        .rounded(px(radius::CONTROL))
+                        .bg(t.accent)
+                        .text(text::LABEL)
+                        .medium()
+                        .whitespace_nowrap()
+                        .text_color(t.accent_on)
+                        .child(s::drop_add(n, &project)),
+                )
+            });
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .children(files.filter(|n| *n > 1).map(|_| {
+                    card()
+                        .left(left + px(space::S6))
+                        .top(top + px(space::S6))
+                        .w(px(metrics::GHOST_MAX - space::S24))
+                        .opacity(0.7)
+                }))
+                .child(front)
+                .children(tip)
+                .into_any_element(),
+        )
+    }
+}
+
+pub fn is_pdf(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+impl Render for DragLayer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        if self.zone.as_ref().is_some_and(|z| !z.done(now)) {
+            window.request_animation_frame();
+        }
+        let dragging = self.models.drag.read(cx).active.is_some();
+        let view = cx.entity();
+        let listen = canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                let moved = view.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if !phase.capture() {
+                        return;
+                    }
+                    let models = &moved.read(cx).models;
+                    let drag = models.drag.read(cx);
+                    let files = drag
+                        .active
+                        .as_ref()
+                        .is_some_and(|a| matches!(a.source, Source::Files(_)));
+                    // File từ hệ điều hành đi theo `on_drag_move`, không có nút chuột
+                    if !files && (drag.is_pressed() || drag.active.is_some()) {
+                        moved.update(cx, |this, cx| this.moved(event, cx));
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase.capture()
+                        && event.button == MouseButton::Left
+                        && view.update(cx, |this, cx| this.released(event, cx))
+                    {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .font_family(crate::theme::tokens::font::UI)
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    let paths = event.drag(cx).clone();
+                    this.files(&paths, event.event.position, cx);
+                }),
+            )
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.files(paths, window.mouse_position(), cx);
+                let drop = this.drop;
+                this.models
+                    .drag
+                    .update(cx, |drag, cx| drag.finish(drop, cx));
+            }))
+            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                this.models.drag.update(cx, |drag, cx| drag.cancel(cx));
+            }))
+            .child(listen.size_full())
+            .when(dragging, |d| {
+                d.block_mouse_except_scroll()
+                    .children(self.zone(now, cx))
+                    .children(self.marker(cx))
+                    .children(self.ghost(window, cx))
+            })
+    }
+}

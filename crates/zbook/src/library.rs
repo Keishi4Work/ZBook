@@ -1,0 +1,619 @@
+//! [`LibraryService`] trên kho thật. Hàm của trait chỉ chuyển việc sang luồng nền; phần làm việc nằm ở [`Backend`].
+
+mod files;
+mod import;
+mod items;
+mod notes;
+mod rows;
+mod sink;
+
+use crate::log::Log;
+use anyhow::{Context, Result, anyhow, bail};
+use gpui::{App, Task};
+use rows::Rows;
+use sink::StoreSink;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use zbook_core::{DocId, NoteId, ProjectId};
+use zbook_ingest::{Ingest, IngestConfig, WorkerCommand};
+use zbook_platform::dirs::Dirs;
+use zbook_store::notes::fs::Trash;
+use zbook_store::notes::{Config, NoteEvent, NoteService, ProjectWatch, Timing, real_fs::RealFs};
+use zbook_store::progress::ReadSource;
+use zbook_store::{
+    OpenReport, Store, UserDb, doc, meta, note, now_ms, progress, project, project_file,
+};
+use zbook_ui::service::*;
+use zbook_ui::strings;
+
+pub struct Backend {
+    pub store: Store,
+    rows: Rows,
+    notes: NoteService,
+    /// `None` sau khi đã đóng app.
+    ingest: Mutex<Option<Ingest>>,
+    events: flume::Sender<AppEvent>,
+    dirs: Dirs,
+    log: Arc<Log>,
+    current: Mutex<Current>,
+    /// Một lượt đối chiếu hoặc đổi tên file ghi chú mỗi lúc.
+    sync: Mutex<()>,
+    settings: Mutex<Settings>,
+    /// Một lần ghi `config.json` mỗi lúc. Khác khóa của `settings` để luồng giao diện không phải chờ đĩa.
+    settings_file: Mutex<Option<Settings>>,
+    notice: Mutex<Option<String>>,
+}
+
+#[derive(Default)]
+struct Current {
+    project: Option<ProjectId>,
+    /// PDF của project đang mở, để worker làm chúng trước các project khác.
+    docs: Vec<DocId>,
+    /// Theo dõi thư mục của project đang mở.
+    _watch: Option<ProjectWatch>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Backend {
+    /// Mở kho và chạy các luồng nền. Phải đang giữ khóa của `data_dir`
+    /// ([`claim`](zbook_platform::single::claim)).
+    pub fn open(
+        dirs: Dirs,
+        worker: WorkerCommand,
+        trash: Arc<dyn Trash>,
+        log: Arc<Log>,
+    ) -> Result<(Arc<Self>, flume::Receiver<AppEvent>)> {
+        let store_log = log.clone();
+        let (store, report) = Store::open(&dirs.data, move |line| store_log.line(line))?;
+        let drafts_dir = dirs.data.join("drafts");
+        std::fs::create_dir_all(&drafts_dir).with_context(|| drafts_dir.display().to_string())?;
+        let (notes, note_events) = NoteService::start(Config {
+            fs: Arc::new(RealFs),
+            trash,
+            drafts_dir,
+            timing: Timing::default(),
+        });
+        notes.install_panic_hook();
+        let (events, events_rx) = flume::unbounded();
+        let rows = Rows::new(store.clone());
+        let sink = StoreSink::new(store.clone(), rows.clone(), events.clone(), log.clone());
+        let ingest = Ingest::start(IngestConfig::new(worker), Box::new(sink))?;
+        if std::thread::available_parallelism().is_ok_and(|n| n.get() >= 8) {
+            ingest.set_parallel(2);
+        }
+        let settings = files::read_settings(&dirs.config, &log);
+        let backend = Arc::new(Self {
+            store,
+            rows,
+            notes,
+            ingest: Mutex::new(Some(ingest)),
+            events,
+            settings_file: Mutex::new(Some(settings.clone())),
+            settings: Mutex::new(settings),
+            dirs,
+            log,
+            current: Mutex::default(),
+            sync: Mutex::default(),
+            notice: Mutex::new(notice(&report)),
+        });
+        let weak = Arc::downgrade(&backend);
+        std::thread::Builder::new()
+            .name("note-events".into())
+            .spawn(move || {
+                for event in note_events {
+                    let Some(backend) = weak.upgrade() else {
+                        return;
+                    };
+                    if let Err(e) = backend.note_event(event) {
+                        backend.log.line(&format!("ghi chú: {e:#}"));
+                    }
+                }
+            })?;
+        let resume = backend.clone();
+        std::thread::Builder::new()
+            .name("resume".into())
+            .spawn(move || {
+                if let Err(e) = resume.resume_work() {
+                    resume.log.line(&format!("làm tiếp việc dở: {e:#}"));
+                }
+            })?;
+        Ok((backend, events_rx))
+    }
+
+    /// Dừng theo thứ tự: chữ của ghi chú, cài đặt, worker, rồi kho. Gọi một lần, ngay trước khi thoát.
+    pub fn close(&self) {
+        self.notes.flush();
+        if let Err(e) = self.write_settings() {
+            self.log.line(&format!("ghi cài đặt: {e:#}"));
+        }
+        drop(lock(&self.ingest).take());
+        self.store.close();
+    }
+
+    fn write_settings(&self) -> Result<()> {
+        let mut written = lock(&self.settings_file);
+        let settings = lock(&self.settings).clone();
+        if written.as_ref() != Some(&settings) {
+            files::write_settings(&self.dirs.config, &settings)?;
+            *written = Some(settings);
+        }
+        Ok(())
+    }
+
+    fn with_ingest(&self, f: impl FnOnce(&Ingest)) {
+        if let Some(ingest) = &*lock(&self.ingest) {
+            f(ingest);
+        }
+    }
+
+    fn send(&self, event: AppEvent) {
+        let _ = self.events.send(event);
+    }
+
+    async fn startup(self: Arc<Self>) -> Result<Startup> {
+        let (projects, last) = self
+            .store
+            .read(|c| {
+                let all = project::list(c)?
+                    .into_iter()
+                    .map(|p| items::summary(c, p))
+                    .collect::<zbook_store::Result<Vec<_>>>()?;
+                Ok((all, project::recent(c, 1)?.pop()))
+            })
+            .await?;
+        let current = match last {
+            Some(p) => Some(self.clone().open_project(p.id).await?),
+            None => None,
+        };
+        Ok(Startup {
+            projects: projects.into_iter().map(files::check_folder).collect(),
+            current,
+            settings: lock(&self.settings).clone(),
+            jobs: JobStatus {
+                label: strings::JOB_IDLE.into(),
+                progress: None,
+            },
+            notice: lock(&self.notice).take().map(Into::into),
+        })
+    }
+
+    async fn open_project(self: Arc<Self>, id: ProjectId) -> Result<ProjectData> {
+        let p = self.project(id).await?;
+        match project_file::read(&p.folder) {
+            Ok(on_disk) => {
+                let now = now_ms();
+                self.store
+                    .user(move |c| project_file::refresh(c, id, on_disk.as_ref(), now))
+                    .await?;
+            }
+            // Vẫn mở được bằng kho; lần ghi sau tự giữ lại file lạ.
+            Err(e) => self.log.line(&format!("project.json: {e}")),
+        }
+        self.enter(id).await
+    }
+
+    /// Phần chung của mở, tạo và nhận project: note trên đĩa, việc nền, rồi dữ liệu để hiện.
+    async fn enter(self: Arc<Self>, id: ProjectId) -> Result<ProjectData> {
+        let p = self.project(id).await?;
+        if p.folder.is_dir() {
+            // Theo dõi trước rồi mới quét, để không sót thay đổi nào ở giữa
+            let watch = self.notes.watch(&p.folder);
+            if let Err(e) = &watch {
+                self.log.line(&format!("theo dõi thư mục: {e}"));
+            }
+            *lock(&self.current) = Current {
+                project: Some(id),
+                docs: Vec::new(),
+                _watch: watch.ok(),
+            };
+            if let Err(e) = self.sync_notes(&p) {
+                self.log.line(&format!("quét ghi chú: {e:#}"));
+            }
+            // File phụ còn sót từ lần thoát ngang. Nháp cần hỏi thì `NoteView` hỏi khi mở note.
+            drop(
+                self.notes
+                    .open_project(p.folder.clone(), p.uuid.clone())
+                    .recv_async()
+                    .await,
+            );
+        } else {
+            *lock(&self.current) = Current {
+                project: Some(id),
+                ..Current::default()
+            };
+        }
+        let now = now_ms();
+        self.store
+            .user(move |c| project::mark_opened(c, id, now))
+            .await?;
+        let data = self.rows.project(id)?;
+        let docs: Vec<DocId> = data.pdfs.iter().map(|d| d.id).collect();
+        if let current = &mut *lock(&self.current)
+            && current.project == Some(id)
+        {
+            current.docs.clone_from(&docs);
+        }
+        // PDF nằm trên ổ vừa cắm lại, hoặc vừa trở về chỗ cũ.
+        self.queue(docs).await?;
+        Ok(data)
+    }
+
+    async fn project(&self, id: ProjectId) -> Result<project::Project> {
+        self.store
+            .read(move |c| project::get(c, id))
+            .await?
+            .context("không thấy project này")
+    }
+
+    async fn create_project(self: Arc<Self>, new: NewProject) -> Result<ProjectData> {
+        let folder = new.folder.clone();
+        let taken = self
+            .store
+            .read(move |c| project::find_by_folder(c, &folder))
+            .await?
+            .filter(|p| p.removed_at.is_none());
+        if let Some(p) = taken {
+            bail!("thư mục này đã là project “{}”", p.name);
+        }
+        std::fs::create_dir_all(&new.folder)
+            .with_context(|| format!("không tạo được {}", new.folder.display()))?;
+        let (name, folder) = (new.name, new.folder);
+        let (id, _) = self
+            .store
+            .user(move |c| project::create(c, &name, &folder))
+            .await?;
+        // Project đã có rồi: file nào không vào được thì báo riêng, không coi như chưa tạo được project
+        if !new.pdfs.is_empty()
+            && let Err(e) = self.clone().add_pdfs(id, new.pdfs).await
+        {
+            self.log.line(&format!("nhập PDF: {e:#}"));
+            self.send(AppEvent::Failed(strings::failed(&format!("{e:#}")).into()));
+        }
+        self.enter(id).await
+    }
+
+    async fn adopt_project(self: Arc<Self>, folder: PathBuf) -> Result<ProjectData> {
+        let file = project_file::read(&folder)?;
+        let now = now_ms();
+        let (id, _) = self
+            .store
+            .user(move |c| {
+                project_file::open_folder(c, &folder, file.as_ref(), |old| old.is_dir(), now)
+            })
+            .await?;
+        self.enter(id).await
+    }
+
+    /// PDF không còn ở project nào thì thôi xử lý.
+    async fn drop_unused(&self, docs: Vec<DocId>) -> Result<()> {
+        let gone = self
+            .store
+            .read(move |c| {
+                let mut gone = Vec::new();
+                for d in docs {
+                    if doc::projects_of(c, d)?.is_empty() {
+                        gone.push(d);
+                    }
+                }
+                Ok(gone)
+            })
+            .await?;
+        self.with_ingest(|i| gone.into_iter().for_each(|d| i.remove(d)));
+        Ok(())
+    }
+
+    fn pdf(&self, project: ProjectId, id: DocId) -> Result<PdfItem> {
+        let item = self.rows.pdf(project, id)?;
+        item.context("PDF không còn trong project")
+    }
+
+    /// Báo hàng mới của một PDF tới mọi project đang có nó.
+    fn tell_pdf(&self, id: DocId) -> Result<()> {
+        for (project, item) in self.rows.everywhere(id)? {
+            self.send(AppEvent::Pdf { project, item });
+        }
+        Ok(())
+    }
+
+    async fn relocate_pdf(
+        self: Arc<Self>,
+        project: ProjectId,
+        id: DocId,
+        path: PathBuf,
+    ) -> Result<PdfItem> {
+        let stamp = zbook_ingest::hash_file(&path, &Default::default())
+            .with_context(|| format!("không đọc được {}", path.display()))?;
+        self.store
+            .user(move |c| {
+                let d = doc::get(c, id)?.ok_or(zbook_store::Error::NotFound("PDF"))?;
+                if d.hash != stamp.hash {
+                    return Err(zbook_store::Error::Invalid(
+                        "file này có nội dung khác PDF cũ".into(),
+                    ));
+                }
+                doc::add_path(c, id, &path, stamp.size, stamp.mtime, now_ms())
+            })
+            .await?;
+        self.queue(vec![id]).await?;
+        self.pdf(project, id)
+    }
+
+    async fn mark_read(self: Arc<Self>, id: DocId) -> Result<PdfItem> {
+        let current = lock(&self.current).project;
+        let project = self
+            .store
+            .user(move |c| {
+                let pages = doc::get(c, id)?.and_then(|d| d.page_count).unwrap_or(0);
+                let pages = (0..pages).map(zbook_core::PageIx);
+                progress::mark_read(c, id, pages, ReadSource::Manual, now_ms())?;
+                let all = doc::projects_of(c, id)?;
+                Ok(current.filter(|p| all.contains(p)).or(all.first().copied()))
+            })
+            .await?
+            .context("PDF không còn trong project nào")?;
+        self.pdf(project, id)
+    }
+
+    fn note_event(&self, event: NoteEvent) -> Result<()> {
+        match event {
+            NoteEvent::Saved {
+                note, hash, text, ..
+            } => {
+                let id = NoteId(note.0);
+                self.store
+                    .user(move |c| note::set_content_hash(c, id, hash.0))
+                    .recv()?;
+                self.index_note(id, hash.0, text.to_string())?;
+                self.tell_note(id)
+            }
+            NoteEvent::Renamed { note, rel_path } => {
+                let id = NoteId(note.0);
+                let (rel, title) = notes::rel_and_title(&rel_path);
+                self.store
+                    .user(move |c| note::rename(c, id, &rel, &title))
+                    .recv()?;
+                self.tell_note(id)
+            }
+            NoteEvent::Folder { project_dir } => self.folder_changed(&project_dir),
+            NoteEvent::OnDisk {
+                error: Some(why), ..
+            } => bail!("chưa ghi được nháp: {why}"),
+            // Của editor, khi có `NoteView`.
+            NoteEvent::State { .. }
+            | NoteEvent::Reload { .. }
+            | NoteEvent::OnDisk { .. }
+            | NoteEvent::Restarted => Ok(()),
+        }
+    }
+}
+
+fn notice(report: &OpenReport) -> Option<String> {
+    match &report.user {
+        UserDb::Opened | UserDb::Created => None,
+        UserDb::Restored { taken_at, .. } => {
+            let when = taken_at.and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok());
+            let when = when.map(|t| {
+                t.to_zoned(jiff::tz::TimeZone::system())
+                    .strftime("%H:%M ngày %d/%m/%Y")
+                    .to_string()
+            });
+            Some(strings::restored(when.as_deref()))
+        }
+        UserDb::Lost { .. } => Some(strings::DATA_LOST.into()),
+    }
+}
+
+/// Bản dùng trên luồng giao diện.
+pub struct StoreLibrary {
+    backend: Arc<Backend>,
+    events: RefCell<Option<flume::Receiver<AppEvent>>>,
+}
+
+impl StoreLibrary {
+    pub fn new(backend: Arc<Backend>, events: flume::Receiver<AppEvent>) -> Self {
+        Self {
+            backend,
+            events: RefCell::new(Some(events)),
+        }
+    }
+
+    fn go<T, F>(&self, cx: &App, work: impl FnOnce(Arc<Backend>) -> F) -> Task<Result<T>>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T>> + Send + 'static,
+    {
+        cx.background_executor().spawn(work(self.backend.clone()))
+    }
+
+    /// Lệnh ghi ngắn: xếp hàng ngay lúc gọi, nên hai lần bấm liền nhau không bị đảo thứ tự, và lệnh cuối trước khi
+    /// thoát app vẫn kịp vào hàng.
+    fn write<T: Send + 'static>(
+        &self,
+        cx: &App,
+        f: impl FnOnce(&zbook_store::Connection) -> zbook_store::Result<T> + Send + 'static,
+    ) -> Task<Result<T>> {
+        let reply = self.backend.store.user(f);
+        cx.background_executor()
+            .spawn(async move { Ok(reply.await?) })
+    }
+}
+
+impl LibraryService for StoreLibrary {
+    fn startup(&self, cx: &App) -> Task<Result<Startup>> {
+        self.go(cx, Backend::startup)
+    }
+
+    fn events(&self) -> Option<flume::Receiver<AppEvent>> {
+        self.events.borrow_mut().take()
+    }
+
+    fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>> {
+        self.go(cx, |b| b.open_project(id))
+    }
+
+    fn note_folder(
+        &self,
+        project_name: &str,
+        chosen: Option<PathBuf>,
+        cx: &App,
+    ) -> Task<Result<NoteFolder>> {
+        let name = project_name.to_owned();
+        self.go(cx, move |b| async move {
+            let documents = &b.dirs.documents;
+            Ok(files::note_folder(documents, &name, chosen))
+        })
+    }
+
+    fn preview_import(&self, paths: Vec<PathBuf>, cx: &App) -> Task<Result<ImportPreview>> {
+        self.go(cx, move |_| async move { Ok(import::preview(paths)) })
+    }
+
+    fn create_project(&self, new: NewProject, cx: &App) -> Task<Result<ProjectData>> {
+        self.go(cx, |b| b.create_project(new))
+    }
+
+    fn adopt_project(&self, folder: PathBuf, cx: &App) -> Task<Result<ProjectData>> {
+        self.go(cx, |b| b.adopt_project(folder))
+    }
+
+    fn rename_project(&self, id: ProjectId, name: String, cx: &App) -> Task<Result<()>> {
+        self.write(cx, move |c| project::rename(c, id, &name))
+    }
+
+    fn remove_project(&self, id: ProjectId, cx: &App) -> Task<Result<()>> {
+        let docs = self.write(cx, move |c| {
+            let docs = doc::list(c, id)?.into_iter().map(|d| d.doc.id).collect();
+            project::remove(c, id, now_ms())?;
+            Ok(docs)
+        });
+        self.go(cx, |b| async move { b.drop_unused(docs.await?).await })
+    }
+
+    fn add_pdfs(
+        &self,
+        project: ProjectId,
+        paths: Vec<PathBuf>,
+        cx: &App,
+    ) -> Task<Result<AddReport>> {
+        self.go(cx, |b| b.add_pdfs(project, paths))
+    }
+
+    fn remove_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>> {
+        let done = self.write(cx, move |c| doc::remove(c, project, id, now_ms()));
+        self.go(cx, move |b| async move {
+            done.await?;
+            b.drop_unused(vec![id]).await
+        })
+    }
+
+    fn restore_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>> {
+        let done = self.write(cx, move |c| doc::restore(c, project, id));
+        self.go(cx, move |b| async move {
+            done.await?;
+            // Trạng thái có thể đã đổi trong lúc hàng này bị gỡ
+            b.tell_pdf(id)?;
+            b.queue(vec![id]).await
+        })
+    }
+
+    fn relocate_pdf(
+        &self,
+        project: ProjectId,
+        id: DocId,
+        path: PathBuf,
+        cx: &App,
+    ) -> Task<Result<PdfItem>> {
+        self.go(cx, |b| b.relocate_pdf(project, id, path))
+    }
+
+    fn mark_read(&self, id: DocId, cx: &App) -> Task<Result<PdfItem>> {
+        self.go(cx, |b| b.mark_read(id))
+    }
+
+    fn mark_finished(&self, id: DocId, finished: bool, cx: &App) -> Task<Result<()>> {
+        self.write(cx, move |c| doc::set_finished(c, id, finished.then(now_ms)))
+    }
+
+    fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>> {
+        self.go(
+            cx,
+            move |b| async move { b.create_note(project, title).await },
+        )
+    }
+
+    fn companion_note(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<NoteItem>> {
+        self.go(
+            cx,
+            move |b| async move { b.companion_note(project, doc).await },
+        )
+    }
+
+    fn trash_note(&self, project: ProjectId, id: NoteId, cx: &App) -> Task<Result<()>> {
+        self.go(cx, move |b| async move { b.trash_note(project, id).await })
+    }
+
+    fn rename_item(
+        &self,
+        project: ProjectId,
+        item: ItemId,
+        name: String,
+        cx: &App,
+    ) -> Task<Result<()>> {
+        match item {
+            ItemId::Pdf(id) => self.write(cx, move |c| doc::set_title(c, id, &name)),
+            ItemId::Note(id) => self.go(cx, move |b| async move {
+                b.rename_note(project, id, name).await
+            }),
+        }
+    }
+
+    fn set_sort_key(
+        &self,
+        project: ProjectId,
+        item: ItemId,
+        key: String,
+        cx: &App,
+    ) -> Task<Result<()>> {
+        self.write(cx, move |c| match item {
+            ItemId::Pdf(id) => doc::set_sort_key(c, project, id, &key),
+            ItemId::Note(id) => note::set_sort_key(c, id, &key),
+        })
+    }
+
+    fn save_layout(&self, project: ProjectId, layout: SavedLayout, cx: &App) -> Task<Result<()>> {
+        match serde_json::to_string(&layout) {
+            Ok(json) => self.write(cx, move |c| project::set_layout(c, project, Some(&json))),
+            Err(e) => Task::ready(Err(anyhow!(e))),
+        }
+    }
+
+    fn save_settings(&self, settings: Settings, cx: &App) -> Task<Result<()>> {
+        *lock(&self.backend.settings) = settings;
+        self.go(cx, |b| async move { b.write_settings() })
+    }
+}
+
+/// Hàng đợi việc nền: xem [`import`]. Tạm dừng OCR còn hiệu lực qua lần mở sau.
+impl Backend {
+    fn resume_work(self: &Arc<Self>) -> Result<()> {
+        if self.store.read(meta::ocr_paused).recv()? {
+            self.with_ingest(Ingest::pause);
+        }
+        let docs = self.store.read(import::unfinished).recv()?;
+        self.queue_now(docs)?;
+        self.resume_import()?;
+        // Ghi chú có thể đã được sửa bằng app khác trong lúc Zbook tắt
+        for p in self.store.read(project::list).recv()? {
+            if p.folder.is_dir()
+                && let Err(e) = self.sync_notes(&p)
+            {
+                self.log.line(&format!("quét ghi chú: {e:#}"));
+            }
+        }
+        Ok(())
+    }
+}

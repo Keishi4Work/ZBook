@@ -1,0 +1,255 @@
+//! Một phiên bản app cho mỗi `data_dir` (07 mục 2). Đây là điều kiện an toàn dữ liệu: hai tiến trình sẽ dọn nhầm file
+//! phụ và nháp của nhau, nên phải có [`Instance`] trước khi mở DB.
+
+use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// Bản đang chạy có chừng này để nhận yêu cầu, hoặc để đóng xong.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Thứ lần mở app sau nhờ bản đang chạy làm.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Request {
+    /// Đường dẫn tuyệt đối hoặc link `zbook://`. Trống: chỉ đưa cửa sổ lên trước.
+    pub open: Vec<String>,
+    /// `XDG_ACTIVATION_TOKEN` của lần mở sau: thiếu nó thì Wayland không cho app tự lên trước.
+    pub token: Option<String>,
+}
+
+impl Request {
+    /// Từ tham số dòng lệnh. Đường dẫn tương đối tính từ thư mục hiện tại của tiến trình này.
+    pub fn from_args(args: impl IntoIterator<Item = OsString>) -> Self {
+        // Tên không phải UTF-8 thành đường dẫn sai, và app sẽ báo không đọc được file đó
+        let absolute = |a: OsString| match std::path::absolute(&a) {
+            Ok(p) if !a.to_string_lossy().starts_with("zbook:") => p.to_string_lossy().into_owned(),
+            _ => a.to_string_lossy().into_owned(),
+        };
+        Self {
+            open: args.into_iter().map(absolute).collect(),
+            token: std::env::var("XDG_ACTIVATION_TOKEN").ok(),
+        }
+    }
+}
+
+pub enum Claim {
+    Owner(Instance),
+    /// Đã có bản khác chạy và nó đã nhận yêu cầu.
+    Sent,
+}
+
+/// Giữ khóa tới khi tiến trình kết thúc.
+pub struct Instance {
+    lock: File,
+    requests: flume::Receiver<Request>,
+    closing: Arc<AtomicBool>,
+}
+
+impl Instance {
+    /// Yêu cầu từ các lần mở sau.
+    pub fn requests(&self) -> &flume::Receiver<Request> {
+        &self.requests
+    }
+
+    /// Gọi khi bắt đầu đóng app: từ đây lần mở sau phải chờ khóa rồi tự chạy, thay vì gửi yêu cầu vào chỗ không còn
+    /// ai đọc.
+    pub fn stop_listening(&self) {
+        self.closing.store(true, Ordering::Release);
+    }
+}
+
+/// Mở khóa hẳn chứ không chỉ đóng file: tiến trình con đang ở giữa `fork` và `exec` còn giữ một bản của handle.
+impl Drop for Instance {
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
+}
+
+/// Lấy khóa của `data_dir`, hoặc gửi `request` cho bản đang giữ khóa.
+pub fn claim(data_dir: &Path, request: &Request) -> io::Result<Claim> {
+    std::fs::create_dir_all(data_dir)?;
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(data_dir.join("zbook.lock"))?;
+    let end = Instant::now() + PATIENCE;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => {
+                let closing = Arc::new(AtomicBool::new(false));
+                return Ok(Claim::Owner(Instance {
+                    // Không mở được cổng nhận thì chỉ mất việc chuyển file từ lần mở sau, app vẫn phải chạy
+                    requests: channel::listen(data_dir, closing.clone())
+                        .unwrap_or_else(|_| flume::unbounded().1),
+                    lock,
+                    closing,
+                }));
+            }
+            Err(TryLockError::WouldBlock) => {
+                // Không ai nhận: bản kia đang mở hoặc đang đóng dở, thử lại cho tới khi nó xong
+                if channel::send(data_dir, request).is_ok() {
+                    return Ok(Claim::Sent);
+                }
+            }
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+        if Instant::now() >= end {
+            let why = "Zbook đang chạy nhưng không trả lời";
+            return Err(io::Error::new(io::ErrorKind::TimedOut, why));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(unix)]
+mod channel {
+    use super::Request;
+    use std::io::{self, Read, Write};
+    use std::net::Shutdown;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    const TIMEOUT: Duration = Duration::from_secs(2);
+    const MAX_BYTES: u64 = 1 << 20;
+
+    /// Trong `$XDG_RUNTIME_DIR/zbook/`, tên theo `data_dir`. Đường dẫn socket chỉ dài được 108 byte.
+    fn socket(data_dir: &Path) -> io::Result<PathBuf> {
+        let run = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty());
+        let Some(run) = run else {
+            return Ok(data_dir.join("zbook.sock"));
+        };
+        let dir = PathBuf::from(run).join("zbook");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
+        let data_dir = data_dir.canonicalize()?;
+        let id = blake3::hash(data_dir.as_os_str().as_encoded_bytes()).to_hex();
+        Ok(dir.join(format!("{}.sock", &id[..16])))
+    }
+
+    pub fn listen(
+        data_dir: &Path,
+        closing: Arc<AtomicBool>,
+    ) -> io::Result<flume::Receiver<Request>> {
+        let path = socket(data_dir)?;
+        // Đang giữ khóa nên socket còn sót là của phiên đã chết.
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let listener = UnixListener::bind(&path)?;
+        let (tx, rx) = flume::unbounded();
+        std::thread::Builder::new()
+            .name("single".into())
+            .spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let request = receive(&stream);
+                    if closing.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Ok(request) = request
+                        && tx.send(request).is_ok()
+                    {
+                        // Bên kia chỉ thoát khi thấy byte này
+                        let _ = stream.write_all(b"+");
+                    }
+                }
+            })?;
+        Ok(rx)
+    }
+
+    fn receive(stream: &UnixStream) -> io::Result<Request> {
+        stream.set_read_timeout(Some(TIMEOUT))?;
+        let mut bytes = Vec::new();
+        stream.take(MAX_BYTES).read_to_end(&mut bytes)?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    pub fn send(data_dir: &Path, request: &Request) -> io::Result<()> {
+        let mut stream = UnixStream::connect(socket(data_dir)?)?;
+        stream.set_write_timeout(Some(TIMEOUT))?;
+        stream.set_read_timeout(Some(TIMEOUT))?;
+        stream.write_all(&serde_json::to_vec(request)?)?;
+        stream.shutdown(Shutdown::Write)?;
+        stream.read_exact(&mut [0])
+    }
+}
+
+/// Windows: có khóa, chưa chuyển được yêu cầu sang bản đang chạy (M8).
+#[cfg(not(unix))]
+mod channel {
+    use super::Request;
+    use std::io;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    pub fn listen(_: &Path, _: Arc<AtomicBool>) -> io::Result<flume::Receiver<Request>> {
+        Ok(flume::unbounded().1)
+    }
+
+    pub fn send(_: &Path, _: &Request) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_second_instance_hands_over_and_the_lock_is_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let none = Request::default();
+        let Claim::Owner(first) = claim(dir.path(), &none).unwrap() else {
+            panic!("chưa ai giữ khóa");
+        };
+        let want = Request {
+            open: vec!["/sach/Giải tích.pdf".into()],
+            token: Some("t".into()),
+        };
+        assert!(matches!(claim(dir.path(), &want).unwrap(), Claim::Sent));
+        if cfg!(unix) {
+            let wait = Duration::from_secs(5);
+            assert_eq!(first.requests().recv_timeout(wait).unwrap(), want);
+        }
+        drop(first);
+        assert!(matches!(claim(dir.path(), &none).unwrap(), Claim::Owner(_)));
+    }
+
+    /// Mở lại ngay khi bản cũ đang ghi nốt: phải chờ rồi tự chạy, không được im lặng thoát.
+    #[test]
+    #[cfg(unix)]
+    fn launching_while_the_old_one_closes_waits_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let none = Request::default();
+        let Claim::Owner(old) = claim(dir.path(), &none).unwrap() else {
+            panic!("chưa ai giữ khóa");
+        };
+        old.stop_listening();
+        let closing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(old);
+        });
+        assert!(matches!(claim(dir.path(), &none).unwrap(), Claim::Owner(_)));
+        closing.join().unwrap();
+    }
+
+    #[test]
+    fn relative_paths_become_absolute_and_links_stay() {
+        let r = Request::from_args(["a.pdf".into(), "zbook://doc/1".into()]);
+        assert!(Path::new(&r.open[0]).is_absolute() && r.open[0].ends_with("a.pdf"));
+        assert_eq!(r.open[1], "zbook://doc/1");
+    }
+}

@@ -1,20 +1,22 @@
-//! Lệnh phụ của repo: `cargo xtask <lệnh>`.
+use anyhow::{Result, anyhow, bail};
 
+mod ci;
 mod eval;
+mod fetch_pdfium;
+mod gen_theme;
 
-use std::process::ExitCode;
-
-fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    let done = match args.next().as_deref() {
-        Some("eval") => eval::run(args),
-        _ => Err(format!("Các lệnh có sẵn:\n{}", eval::USAGE)),
-    };
-    match done {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("{e}");
-            ExitCode::FAILURE
-        }
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("ci") => ci::run(),
+        Some("gen-theme") => gen_theme::run(args.iter().any(|a| a == "--check")),
+        Some("fetch-pdfium") => match &args[1..] {
+            [system, into] => fetch_pdfium::run(system, into.as_ref()),
+            _ => bail!("dùng: fetch-pdfium <linux|windows> <thư mục>"),
+        },
+        Some("eval") => eval::run(args.into_iter().skip(1)).map_err(|e| anyhow!(e)),
+        other => bail!(
+            "lệnh không có: {other:?}. Dùng: ci, eval, gen-theme [--check], fetch-pdfium <linux|windows> <thư mục>"
+        ),
     }
 }

@@ -5,9 +5,10 @@
 
 use std::{
     collections::VecDeque,
+    io::Read,
     path::{Path, PathBuf},
     pin::Pin,
-    process::Stdio,
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     task::{Context, Poll},
     time::{Duration, Instant},
@@ -18,11 +19,12 @@ use futures::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
-    process::{Child, Command},
     runtime::Handle,
     sync::{mpsc, oneshot, watch},
     time::{sleep, timeout},
 };
+
+use zbook_platform::proc::{self, Priority};
 
 use crate::{
     backend::{
@@ -36,6 +38,8 @@ use crate::{
 /// Lượt ngắn hơn mức này cho tốc độ quá nhiễu, không dùng để xét xuống bậc.
 const MIN_TOKENS_FOR_SPEED: u32 = 16;
 const SLOW_TURNS: u8 = 3;
+/// Nhịp xem tiến trình con đã thoát chưa. Lượt đang chạy thấy đứt kết nối ngay, không chờ nhịp này.
+const EXIT_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServerState {
@@ -988,11 +992,20 @@ impl Inner {
             Some(d) => d,
             None => {
                 let mut cmd = self.command();
-                cmd.arg("--list-devices").stderr(Stdio::null());
-                let Ok(Ok(out)) = timeout(Duration::from_secs(20), cmd.output()).await else {
+                cmd.arg("--list-devices")
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null());
+                let mut server = Server::start(cmd).ok()?;
+                // Đọc cả đầu ra trên luồng riêng: hết hạn thì `server` bị drop, tiến trình chết và ống đóng.
+                let mut pipe = server.0.stdout.take()?;
+                let read = tokio::task::spawn_blocking(move || {
+                    let mut text = Vec::new();
+                    pipe.read_to_end(&mut text).map(|_| text)
+                });
+                let Ok(Ok(Ok(out))) = timeout(Duration::from_secs(20), read).await else {
                     return None;
                 };
-                let found = parse_devices(&String::from_utf8_lossy(&out.stdout));
+                let found = parse_devices(&String::from_utf8_lossy(&out));
                 *lock(&self.devices) = Some(found.clone());
                 found
             }
@@ -1005,14 +1018,13 @@ impl Inner {
 
     fn command(&self) -> Command {
         let mut cmd = Command::new(&self.binary);
-        cmd.stdin(Stdio::null()).kill_on_drop(true);
+        cmd.stdin(Stdio::null());
         // Biến LLAMA_ARG_* trong môi trường của người dùng sẽ đổi cấu hình đã đo.
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("LLAMA_") {
                 cmd.env_remove(key);
             }
         }
-        orphan::prepare(&mut cmd);
         cmd
     }
 
@@ -1059,8 +1071,7 @@ impl Inner {
             Some((out, err)) => cmd.stdout(out).stderr(err),
             None => cmd.stdout(Stdio::null()).stderr(Stdio::null()),
         };
-        let mut child = cmd.spawn().map_err(|_| StartError::CannotRun)?;
-        let tie = orphan::tie(&child);
+        let mut child = Server::start(cmd).map_err(|_| StartError::CannotRun)?;
 
         let endpoint = Endpoint::new(port, key);
         let healthy = async {
@@ -1077,7 +1088,7 @@ impl Inner {
         };
         if let Err(e) = up {
             // Chờ thoát hẳn để bậc sau không tranh VRAM với nó.
-            let _ = child.kill().await;
+            child.kill().await;
             return Err(e);
         }
         let (stop, stop_rx) = watch::channel(Stop::No);
@@ -1086,7 +1097,6 @@ impl Inner {
             Arc::downgrade(self),
             run,
             child,
-            tie,
             stop_rx,
             exited_tx,
         ));
@@ -1105,8 +1115,7 @@ impl Inner {
 async fn watchdog(
     inner: Weak<Inner>,
     run: u64,
-    mut child: Child,
-    _tie: orphan::Tie,
+    mut child: Server,
     mut stop: watch::Receiver<Stop>,
     exited: watch::Sender<bool>,
 ) {
@@ -1126,74 +1135,38 @@ async fn watchdog(
             }
         }
     };
-    let _ = child.kill().await;
+    child.kill().await;
     if died && let Some(inner) = inner.upgrade() {
         inner.on(Event::Died { run });
     }
     exited.send_replace(true);
 }
 
-/// Không để `llama-server` sống sót khi app bị giết: `kill_on_drop` không chạy trong ca đó.
-#[cfg(target_os = "linux")]
-mod orphan {
-    use tokio::process::{Child, Command};
+/// Tiến trình `llama-server`. Drop là tắt; app bị giết thì `zbook-platform` lo cho nó chết theo.
+struct Server(Child);
 
-    pub struct Tie;
+impl Server {
+    fn start(cmd: Command) -> std::io::Result<Self> {
+        proc::spawn(cmd, Priority::Normal).map(Self)
+    }
 
-    /// PDEATHSIG gắn với LUỒNG đã fork, không phải tiến trình cha: luồng đó thoát là con bị giết.
-    /// Vì vậy chỉ spawn trên luồng `net`, luồng sống suốt app.
-    pub fn prepare(cmd: &mut Command) {
-        // SAFETY: prctl an toàn với tín hiệu, không cấp phát, đúng yêu cầu của `pre_exec`.
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
+    async fn wait(&mut self) {
+        while matches!(self.0.try_wait(), Ok(None)) {
+            sleep(EXIT_POLL).await;
         }
     }
 
-    pub fn tie(_: &Child) -> Tie {
-        Tie
+    async fn kill(&mut self) {
+        let _ = self.0.kill();
+        self.wait().await;
     }
 }
 
-/// Job Object với `KILL_ON_JOB_CLOSE`: app chết thì Windows đóng handle và giết con.
-/// Chỉ mới kiểm biên dịch, CHƯA chạy thử trên Windows.
-#[cfg(windows)]
-mod orphan {
-    use tokio::process::{Child, Command};
-
-    pub struct Tie(
-        #[expect(dead_code, reason = "giữ handle mở tới khi con thoát")] Option<win32job::Job>,
-    );
-
-    pub fn prepare(cmd: &mut Command) {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    pub fn tie(child: &Child) -> Tie {
-        let job = || {
-            let mut info = win32job::ExtendedLimitInfo::new();
-            info.limit_kill_on_job_close();
-            let job = win32job::Job::create_with_limit_info(&info).ok()?;
-            job.assign_process(child.raw_handle()? as isize).ok()?;
-            Some(job)
-        };
-        Tie(job())
-    }
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-mod orphan {
-    use tokio::process::{Child, Command};
-
-    pub struct Tie;
-    pub fn prepare(_: &mut Command) {}
-    pub fn tie(_: &Child) -> Tie {
-        Tie
+impl Drop for Server {
+    fn drop(&mut self) {
+        // Đã thoát rồi thì `kill` không làm gì. `wait` để không sót xác tiến trình.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 

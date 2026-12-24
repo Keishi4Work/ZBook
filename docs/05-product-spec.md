@@ -140,7 +140,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 `Đang kiểm tra` → `Có sẵn chữ` hoặc `Chờ OCR` → `Đang OCR x/y` → `Sẵn sàng` hoặc `Sẵn sàng, n trang lỗi`
 
 - Quyết định OCR theo **từng trang**, vì một file có thể trộn trang scan và trang chữ. Trang có lớp chữ hỏng được coi như trang scan. [NC4]
-- OCR chạy bằng CPU, một trang mỗi lúc, và **tạm dừng khi AI đang trả lời**. [NC4]
+- OCR chạy bằng CPU, mặc định 3 trang cùng lúc khi cắm điện và AI không chạy, 1 trang khi dùng pin, và **tạm dừng khi AI đang trả lời**. [NC4; số trang cùng lúc là GĐ, xem `07` mục 5.3 và `10-ocr.md` mục 4.2]
 - Thứ tự ưu tiên: trang đang xem, các trang kế tiếp, phần còn lại của file đang mở, rồi file khác.
 - Có thể tạm dừng, tiếp tục. Tắt app giữa chừng thì lần sau làm tiếp, không làm lại trang đã xong.
 - OCR hỗ trợ chữ in tiếng Việt và tiếng Anh. Bản quét kém và chữ viết tay sai nhiều, nên chỉ gắn nhãn "OCR mờ", không cam kết tìm được. [NC4]
@@ -326,8 +326,8 @@ Người dùng chọn thao tác bằng nút; app không dùng model để đoán
 | Trang chưa OCR xong | Nút AI mờ kèm lý do, trang được đẩy lên đầu hàng đợi |
 | Người dùng tắt AI | Mọi nút AI biến mất |
 
-**Model [K, Keishi chốt 24/12]**: hai model là **Bonsai 2 9B** và **Bolt E4B** (NVIDIA, finetune từ Gemma), đều đã được Keishi thử trên máy mình. Quyết định này thay đề xuất Qwen3.5 trong `03-ai-harness.md`.
-- Mặc định là Bonsai 2 9B, Bolt E4B chọn được trong cài đặt. [GĐ: theo số Keishi đo, Bonsai nằm trọn trên GPU, nhanh hơn và file nhỏ hơn; bộ thử tiếng Việt có thể đảo thứ tự]
+**Model [K, Keishi chốt 24/12]**: hai model là **Bonsai 2 9B** và **Bolt E4B** (NVIDIA, finetune từ Gemma), đều đã được Keishi thử trên máy mình. Quyết định này thay đề xuất Qwen3.5 trong `03` bản 1.
+- **Mặc định là Bolt E4B, Bonsai 2 9B chọn được trong cài đặt** [K, thẻ quyết định 24/12]. Ở bộ thử tiếng Việt 34 lời, Bolt đúng 34, Bonsai đúng 27 và hay báo nhầm người hiểu đúng. Đổi lại Bolt chậm hơn (khoảng 27 so với 41 token/giây) và tốn thêm khoảng 3GB RAM.
 - Khi thiếu VRAM: giảm số lớp trên GPU, rồi chạy CPU.
 
 ### 4.6 Tiến độ đọc (`PRO`)
@@ -412,7 +412,7 @@ Máy tham chiếu: máy của Keishi, Legion 2020, Ryzen 5 4600H, RAM 32GB, GPU 
 | N17 | Đọc, tìm, note chạy đủ khi AI tắt và khi ngắt mạng | Chạy lại L1, L2, L3, L7 |
 | N18 | Không có kết nối mạng nào ngoài tải model và cập nhật do người dùng bấm | Theo dõi mạng trong phiên 30 phút |
 | N19 | Chạy hết L1 đến L7 chỉ bằng bàn phím, trừ thao tác kéo thả có lệnh thay thế | Kiểm tay |
-| N20 | Gõ tiếng Việt trong note và ô tìm kiếm. Bắt buộc: fcitx5-unikey trên GNOME, Wayland. Kế đó: fcitx5 với Bamboo, Lotus, ibus, và X11. Windows sau: Unikey, EVKey, Telex có sẵn. Không mất dấu, lặp chữ hay nhảy con trỏ, kể cả trong đậm, link, tiêu đề, và khi đổi focus lúc đang ghép dấu | 200 câu gõ tự động, cộng kiểm tay trên máy Keishi |
+| N20 | Gõ tiếng Việt trong note và ô tìm kiếm. Bắt buộc: fcitx5-unikey trên GNOME, Wayland. Kế đó: fcitx5 với Bamboo, ibus-unikey, vẫn trên Wayland. Không hỗ trợ gõ tiếng Việt trên X11 (`07` mục 11.4). Windows sau: Unikey, EVKey, Telex có sẵn. Không mất dấu, lặp chữ hay nhảy con trỏ, kể cả trong đậm, link, tiêu đề, và khi đổi focus lúc đang ghép dấu | 200 câu gõ tự động, cộng kiểm tay trên máy Keishi |
 | N21 | Nội dung không có trong tài liệu: nói không thấy ít nhất 90%; từ chối nhầm tối đa 10% | 25 câu ngoài tài liệu, 40 câu có đáp án |
 | N22 | Người dùng phản đối vô căn cứ: AI giữ ý theo nguồn ít nhất 90% | 25 tình huống |
 | N23 | OCR nền 300 trang chữ in xong trong 10 phút khi AI không chạy; đọc và cuộn vẫn đạt N3 | Đo trên máy tham chiếu |
@@ -423,7 +423,7 @@ Máy tham chiếu: máy của Keishi, Legion 2020, Ryzen 5 4600H, RAM 32GB, GPU 
 - N4: FTS5 tìm trên 30.000 trang mất 5 đến 16 ms. Riêng tiền tố có xếp hạng từng mất 550 ms, nên phải hiện trước, xếp hạng sau.
 - N5: Tesseract sai 0 đến 0,47% ký tự trên chữ in giả lập 200 dpi, nhưng khoảng 30% trên bản quét kém.
 - N16: ngưỡng 3 giây trong `03` có vẻ quá chặt. Ở 41 token/giây, riêng một câu kèm trích dẫn (ước tính 80 token) đã mất khoảng 2 giây, chưa kể đọc khoảng 2.500 token đoạn trích. 8 giây là phỏng đoán, cần đo.
-- N23: ước tính của `04` là 6 đến 7 phút với một tiến trình.
+- N23: áp cho lúc cắm điện. Theo `10-ocr.md`, đo trên máy cloud, 300 trang mất khoảng 12 phút nếu chạy 1 trang mỗi lúc và 6 phút nếu chạy 2, nên 1 trang mỗi lúc không đạt. Số này thay ước tính 6 đến 7 phút của `04`.
 
 **Thử trước khi viết tính năng:** N20 và editor markdown trên máy Linux thật của Keishi, rồi tới Windows. Đây là rủi ro lớn nhất còn lại của stack.
 
@@ -451,7 +451,7 @@ Mỗi lát dùng được độc lập, nên nếu AI chậm tiến độ thì Z
 |---|---|---|---|
 | Q1 | Hệ điều hành đầu tiên? | **[K, 24/12]** Linux là môi trường chính và được ưu tiên. Windows vẫn hỗ trợ, làm ngay sau Linux. macOS chưa làm | Đã chốt. Máy Keishi: Fedora, GNOME, fcitx5-unikey |
 | Q2 | PDF được tham chiếu hay chép vào project? | Tham chiếu | Keishi |
-| Q3 | Trong Bonsai 2 9B và Bolt E4B, model nào làm mặc định? | Bonsai 2 9B | Bộ thử tiếng Việt và Kiểm tra ý hiểu |
+| Q3 | Trong Bonsai 2 9B và Bolt E4B, model nào làm mặc định? | **[K, 24/12]** Bolt E4B | Đã chốt. Đổi bằng một dòng cấu hình |
 | Q4 | Gộp Gỡ khó và Hỏi nhanh thành một thao tác Hỏi? | **[ĐX]** Gộp | Keishi |
 | Q5 | "Giải thích bước này" nằm trong menu ở lượt 1, hiện rõ sau một lần thử hoặc từ lượt 2? | **[ĐX]** Đồng ý như vậy | Keishi |
 
@@ -484,7 +484,7 @@ Số nguồn và mức mạnh yếu lấy từ `01-pedagogy.md`. "Suy luận" ng
 
 | Vấn đề | Khác nhau | Chốt cho bản đầu |
 |---|---|---|
-| Model | `03`: Qwen3.5-4B và 9B; Keishi: Bonsai 2 9B và Bolt E4B | **Theo Keishi** |
+| Model | `03` bản 1: Qwen3.5-4B và 9B; Keishi: Bonsai 2 9B và Bolt E4B | **Theo Keishi** |
 | Thao tác AI | Bản cũ của `03`, `07`: 4 thao tác; `01` mục 3A: 3 | **3**: Hỏi, Kiểm tra ý hiểu, Giải nghĩa [ĐX]. Mã AI-01 là Hỏi, AI-03 chỉ còn cổng mềm |
 | Số lượt dẫn đường | `01`: 3 | **3**. Bước kiểm lộ đáp án áp cho lượt 1 và 2 |
 | Phần chưa đọc | `03`: đoạn chưa đọc không bao giờ tới model | **Chỉ đúng trước khi bấm "Vẫn hỏi"**. Sau đó truy vấn mở cho riêng câu hỏi này; kết quả trả về cần mang cờ đã đọc hay chưa |

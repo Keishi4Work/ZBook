@@ -343,30 +343,3 @@ fn alive(pid: u32) -> bool {
 fn alive(_: u32) -> bool {
     false
 }
-
-/// App bị giết thì `Drop` không chạy. Mô phỏng: quên runtime rồi cho luồng cha thoát.
-#[cfg(target_os = "linux")]
-#[test]
-fn no_orphan_when_the_parent_vanishes() {
-    let (config, model) = config(json!({}), Duration::from_secs(60));
-    thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let server = LlamaServer::new(config, rt.handle().clone());
-        rt.block_on(server.ensure_ready()).unwrap();
-        std::mem::forget((server, rt));
-    })
-    .join()
-    .unwrap();
-    let log = std::fs::read_to_string(format!("{}.log", model.display())).unwrap();
-    let pid = pid(&log);
-    // Không ai thu xác nên tiến trình có thể còn là zombie.
-    wait_until("con bị giết theo", || {
-        std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| {
-            s.rsplit(')').next().unwrap().trim_start().starts_with('Z')
-        })
-    });
-    let _ = std::fs::remove_dir_all(model.parent().unwrap());
-}

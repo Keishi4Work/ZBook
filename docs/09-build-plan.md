@@ -4,37 +4,37 @@ Dành cho phiên Claude Code build app. Thứ tự và nội dung mốc theo `07
 
 **Trạng thái tiêu chí:** `đạt` (đã đo hoặc test xanh, ghi số), `chờ đo` (cần máy Keishi), `chưa đạt`. Ghi vào `STATUS.md`. Chỉ `chưa đạt` mới chặn mốc sau.
 
-**Nền tảng.** Linux là môi trường chính của Keishi (Fedora, GNOME, fcitx5-unikey), Windows có dùng (Keishi, 24/12/2026). Fedora từ bản 43 bỏ phiên X11 của GNOME, nên **đích chính là Wayland**; X11 là phụ.
+**Nền tảng.** Linux là môi trường chính của Keishi (Fedora, GNOME, fcitx5-unikey), Windows có dùng (Keishi, 24/12/2026). Fedora từ bản 43 bỏ phiên X11 của GNOME, nên **chỉ nhắm Wayland**. Gõ tiếng Việt qua X11 với GPUI đang hỏng, không hỗ trợ (`07` mục 11.4).
 - Mỗi tiêu chí xong trên **Linux** trước. Đó là điều kiện để qua mốc.
 - Windows: từ M0, CI phải build và chạy test lõi trên `windows-latest`. Phần giao diện, gõ thật và số đo trên Windows gom vào M8, không chặn mốc trước.
-- Mã riêng từng hệ nằm sau một trait hoặc một module `platform`, không rải `cfg` trong view.
+- Mã riêng từng hệ nằm trong crate `zbook-platform` (`07` mục 2.3), không rải `cfg` ở nơi khác.
 
-**Ba cổng phải dừng chờ Keishi**
+**Ba cổng cần Keishi**
 
 | Cổng | Khi nào | Keishi làm gì | Trong lúc chờ |
 |---|---|---|---|
-| **G1** | Cuối M0 | Gõ thử tiếng Việt trên Linux khoảng 15 phút theo `m0-checklist.md`. Windows thử sau, không chặn | Làm M1, và phần lõi của M2, M3. Không viết `NoteView` |
-| **G2** | Cuối M4 | Dùng app với PDF thật vài ngày; đưa vài giáo trình cũ và bản scan để kiểm N5, N24 | Làm M5 |
+| **G1** | Cuối M0 | Gõ thử tiếng Việt trên Fedora khoảng 5 phút theo `m0-checklist.md`. Windows thử sau | Làm tiếp mọi mốc. Cổng này không chặn nữa, vì phần tự động của S1 đã đạt |
+| **G2** | Cuối M4 | Dùng app với PDF thật vài ngày; đưa vài giáo trình cũ và bản scan để kiểm N5, N24 | Làm M5, rồi M6 nếu vẫn chờ |
 | **G3** | Cuối M7 | Dùng Hỏi và Kiểm tra ý hiểu trên tài liệu đang học; xem các cặp bài mà bộ eval chấm sai | Làm M8 |
 
-Dừng thêm khi: S1 hỏng ở cả hai ô sau 3 vòng sửa (hỏi về Tauri); cần bỏ hay hạ một tính năng MVP; N13 không đạt với cả hai model.
+Dừng thêm khi: S1 hỏng ở cả hai ô sau 3 vòng sửa (hỏi về Tauri); cần bỏ hay hạ một tính năng MVP. Riêng N13 không đạt thì không dừng: làm đường lùi và báo Keishi ở G3.
 
 ---
 
 ## M0. Thử rủi ro
 
-Đọc: `07` mục 13 (M0), 9.1 đến 9.3, 11.1; `prototypes/editor-gpui030/README.md`; `04` mục 7, 8.
+Đọc: `07` mục 13 (M0), 2.3, 8.1, 9.1 đến 9.3, 11.1, 11.4; `prototypes/linux-ime-gpui/README.md`; `prototypes/editor-gpui030/README.md`; `04` mục 7, 8.
 
 - [ ] `rust-toolchain.toml`, workspace, CI: job chính `ubuntu-24.04` build, test và mở được một cửa sổ GPUI trống trong Xvfb; job `windows-latest` build và test lõi.
-- [ ] Fork `zorite-editor`, `zorite-markdown`, `gpui-bidi` vào `vendor/`, 95 test gốc và test tiếng Việt xanh.
+- [ ] Fork `zorite-editor`, `zorite-markdown`, `gpui-bidi` vào `vendor/`, rồi áp hai bản vá ở `prototypes/linux-ime-gpui/` (editor, và `gpui_platform_linux` qua `[patch.crates-io]`). 97/97 test của editor xanh.
 - [ ] `xtask fetch-runtime` theo bảng dưới, kiểm SHA-256.
 - [ ] `spikes`: hai ô nhập, câu mẫu, tự so kết quả, ghi nhật ký sự kiện bộ gõ. Có bản Linux chạy ngay; bản Windows cùng mã nguồn.
-- [ ] **Gõ tự động qua fcitx5 và Unikey thật** trong GNOME Shell không màn hình: `prototypes/ime-linux/gnome-wayland.sh`, rồi `x11.sh`. Chạy trên CI Ubuntu, xanh trước khi nhờ Keishi. Cả hai đã đúng với app đối chứng, chưa thử với GPUI.
-- [ ] Đường ghép có gạch chân là đường chính trên Linux: GPUI 0.3.0 nhận chữ qua `text-input-v3` (Wayland) và XIM (X11), không hỗ trợ surrounding text. Test cả mất focus lúc đang ghép: chữ phải còn. Theo mã của GPUI thì trên X11 phần đang ghép bị xóa khi mất focus, nên có thể phải sửa ở editor đã fork.
+- [ ] **Phép thử gõ tự động chạy trong CI Ubuntu**, mỗi lần đổi editor hay nâng GPUI: GNOME Shell không màn hình, fcitx5-unikey thật, 200 câu, đổi cửa sổ khi đang ghép dấu, Undo. Script và bản đã chạy đạt: `prototypes/linux-ime-gpui/`. Đường dẫn trong đó là máy thử, cần chỉnh.
+- [ ] Ô nhập của `gpui-kit` cũng chạy qua phép thử đó, vì ô tìm kiếm và ô Hỏi dùng nó.
 - [ ] `xtask m0` đo S2, S3, S4 và ghi JSON.
 - [ ] **G1.** Kết quả vào `docs/spikes.md`, kèm quyết định theo bảng S1 ở `07` mục 13.
 
-**Xong khi:** S1 trên Linux có kết luận; S2 đến S4 có số đo trên Linux. S1 trên Windows ghi `chờ đo`. Tốc độ đọc prompt dưới 280 token/giây với Bonsai thì áp các bước giảm ở `07` mục 9.9 trước M6.
+**Xong khi:** hai bản vá đã áp và phép thử gõ xanh trong CI; S2 đến S4 có số đo trên Linux của Keishi (hoặc `chờ đo`). Gõ tay trên Fedora và S1 trên Windows ghi `chờ đo`. Tốc độ đọc prompt dưới 340 token/giây với Bolt (model mặc định) hoặc 280 với Bonsai thì áp các bước giảm ở `07` mục 9.9 trước M6.
 
 | Gói | Nguồn đã kiểm là tải được ngày 24/12/2026 | SHA-256 |
 |---|---|---|
@@ -78,7 +78,8 @@ Trên Windows, chưa thử: Tesseract chỉ có bộ cài `.exe`, chưa có gói
 
 Đọc: `07` mục 5.2 đến 5.4, 6; `05` mục 4.3; `ui/search.md`; `ui/system.md` mục 3. Hình: `search/`, `system/Job*`.
 
-- [ ] Phát hiện trang cần OCR và lớp chữ hỏng, hàng đợi ưu tiên, tạm dừng nhớ qua lần mở sau.
+- [ ] Engine OCR nằm sau một trait trả chữ kèm tọa độ từng từ. M3 chỉ làm Tesseract. Lượt đọc lại bằng GPU (`10-ocr.md` mục 4.5) là sau M3, không thuộc mốc này.
+- [ ] Phát hiện trang cần OCR và lớp chữ hỏng, hàng đợi ưu tiên, số trang cùng lúc theo nguồn điện và AI (`07` mục 5.2, 5.3), tạm dừng nhớ qua lần mở sau.
 - [ ] Chỉ mục, ba bước tìm, đoạn trích, tô sáng, `Ctrl+F`, tìm mọi project.
 - [ ] Trung tâm việc nền, dựng lại chỉ mục khi hỏng.
 
@@ -95,7 +96,7 @@ Trên Windows, chưa thử: Tesseract chỉ có bộ cài `.exe`, chưa có gói
 
 ## M5. Note
 
-Chỉ bắt đầu khi S1 đạt. Đọc: `07` mục 3.5, 8; `05` mục 4.4; `ui/note.md`. Hình: `note/`.
+Bắt đầu được khi hai bản vá bộ gõ đã áp và phép thử gõ xanh trong CI. Đọc: `07` mục 3.5, 8; `05` mục 4.4; `ui/note.md`. Hình: `note/`.
 
 - [ ] **Đường lưu trước, giao diện sau:** `NoteBuffer`, `io-drafts`, xung đột, và D1 đến D13 xanh trước khi viết `NoteView`.
 - [ ] `NoteView` trên editor đã fork: ẩn cú pháp, menu `/`, công thức, callout "Từ AI", chip nguồn.
@@ -110,6 +111,7 @@ Chỉ bắt đầu khi S1 đạt. Đọc: `07` mục 3.5, 8; `05` mục 4.4; `ui
 
 - [ ] Vòng đời `llama-server`, chọn file có sẵn trước rồi mới tới tải, bậc thang VRAM, mọi trạng thái model.
 - [ ] `verify`, `gate`, `guide` là hàm thuần có test, viết trước khi nối model. Luồng chạy với `Scripted`.
+- [ ] **Thử bước kiểm lộ đáp án sớm**, trước khi dựng giao diện Hỏi. Đây là chỗ yếu nhất đã biết: chưa có bước này thì Bolt để lộ 2 trong 6 câu (`03` mục 7.1). Bắt đầu từ prompt và bộ câu thử ở `ai-eval/`.
 - [ ] Giải nghĩa, rồi Hỏi đủ 3 lượt, cổng mềm, Tóm tắt.
 - [ ] `xtask eval`: soạn bộ câu theo `03` mục 7.2 bằng tài liệu tự viết hoặc đã hết bản quyền; để chỗ cho Keishi thêm tài liệu thật.
 - [ ] **Đo N13 sớm** (`07` mục 13): chạy ba bước kiểm trên bộ 60 cặp với cả hai model, chưa cần giao diện.
@@ -122,13 +124,13 @@ Chỉ bắt đầu khi S1 đạt. Đọc: `07` mục 3.5, 8; `05` mục 4.4; `ui
 
 - [ ] Kiểm hai chiều, `verdict::headline` phủ mọi tổ hợp nhãn, hiện dần, "Sửa và kiểm lại", "Tôi không đồng ý".
 - [ ] Bộ eval N13, N22 theo 6 loại bài. Báo cáo kèm từng cặp chấm sai, không chỉ tỉ lệ.
-- [ ] Quyết định `paraphrase_judge` và model mặc định bằng số.
+- [ ] Quyết định `paraphrase_judge` bằng số cho từng model. Model mặc định đã chốt là Bolt.
 
 **Xong khi:** N13, N22 có số; L4, L5 chạy từ đầu tới cuối. Không đạt N13 thì phát hành ở đường lùi và nói rõ với Keishi. **G3.**
 
 ## M8. Đóng gói và Windows
 
-- [ ] **Linux:** `.rpm` cho Fedora trước, rồi AppImage cho các bản phân phối khác. Có file `.desktop` và đăng ký `zbook://`. Build trên Ubuntu 22.04 để chạy được với glibc cũ hơn, cài thử trên Fedora.
+- [ ] **Linux:** `.rpm` cho Fedora trước, rồi AppImage. Có file `.desktop` (`io.github.keishi4work.Zbook`) và đăng ký `zbook://`. Danh sách phụ thuộc ở `07` mục 13 (M8). Cài thử trên Fedora.
 - [ ] **Windows:** chạy lại S1 bằng `SendInput` và gõ tay với Unikey; D1 đến D13 với cách ghi file của Windows; N1 đến N7, N16, N20, N23.
 - [ ] Bộ cài Windows theo người dùng, không cần admin, đăng ký `zbook://`.
 - [ ] Danh sách giấy phép bên thứ ba (đọc lại bản gốc của Bolt, Bonsai, font, Tesseract).

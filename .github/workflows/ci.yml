@@ -1,0 +1,75 @@
+name: ci
+
+# Repo riêng tư, phút chạy tính tiền: push không chạy gì. Gắn nhãn `ci` một lần ngay trước khi merge; `ci-windows` chỉ
+# khi sửa phần riêng của Windows hoặc sắp ra bản Windows. Chạy lại: gỡ nhãn rồi gắn lại. Hằng ngày: `cargo run -p xtask -- ci`.
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        type: choice
+        options: [linux, windows]
+        default: linux
+  pull_request:
+    types: [labeled]
+
+concurrency:
+  # Có tên nhãn, để gắn một nhãn không liên quan không hủy lượt đang chạy
+  group: ci-${{ github.ref }}-${{ inputs.system || github.event.label.name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  PDFIUM: https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230
+
+jobs:
+  # Linux là môi trường chính: đủ mọi kiểm tra.
+  linux:
+    if: inputs.system == 'linux' || github.event.label.name == 'ci'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Lượt đỏ vẫn đã biên dịch xong: giữ lại, để lượt sau khỏi mất 25 phút trên Windows
+          cache-on-failure: true
+      - name: Thư viện hệ thống
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev \
+            tesseract-ocr tesseract-ocr-vie
+      - name: PDFium
+        run: |
+          mkdir -p "$RUNNER_TEMP/pdfium" && cd "$RUNNER_TEMP/pdfium"
+          curl -sSfL -o pdfium.tgz "$PDFIUM/pdfium-linux-x64.tgz"
+          echo "c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8  pdfium.tgz" | sha256sum -c
+          tar xzf pdfium.tgz
+          echo "ZBOOK_PDFIUM=$PWD/lib/libpdfium.so" >> "$GITHUB_ENV"
+          echo "ZBOOK_REQUIRE_RUNTIME=1" >> "$GITHUB_ENV"
+      - run: cargo run -q -p xtask -- ci
+
+  windows:
+    if: inputs.system == 'windows' || github.event.label.name == 'ci-windows'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Lượt đỏ vẫn đã biên dịch xong: giữ lại, để lượt sau khỏi mất 25 phút trên Windows
+          cache-on-failure: true
+      - name: PDFium
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pdfium" && cd "$RUNNER_TEMP/pdfium"
+          curl -sSfL -o pdfium.tgz "$PDFIUM/pdfium-win-x64.tgz"
+          echo "87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa  pdfium.tgz" | sha256sum -c
+          tar xzf pdfium.tgz
+          echo "ZBOOK_PDFIUM=$(cygpath -w "$PWD/bin/pdfium.dll")" >> "$GITHUB_ENV"
+      # Tesseract bản Windows chưa có gói giải nén sẵn, nên test OCR tự bỏ qua ở đây (09 mục M0).
+      - run: cargo test --workspace
+      - run: cargo build -p zbook
