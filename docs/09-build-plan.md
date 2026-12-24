@@ -4,7 +4,7 @@ Dành cho phiên Claude Code build app. Thứ tự và nội dung mốc theo `07
 
 **Trạng thái tiêu chí:** `đạt` (đã đo hoặc test xanh, ghi số), `chờ đo` (cần máy Keishi), `chưa đạt`. Ghi vào `STATUS.md`. Chỉ `chưa đạt` mới chặn mốc sau.
 
-**Nền tảng.** Linux là môi trường chính của Keishi, Windows có dùng (Keishi, 24/12/2026).
+**Nền tảng.** Linux là môi trường chính của Keishi (Fedora, GNOME, fcitx5-unikey), Windows có dùng (Keishi, 24/12/2026). Fedora từ bản 43 bỏ phiên X11 của GNOME, nên **đích chính là Wayland**; X11 là phụ.
 - Mỗi tiêu chí xong trên **Linux** trước. Đó là điều kiện để qua mốc.
 - Windows: từ M0, CI phải build và chạy test lõi trên `windows-latest`. Phần giao diện, gõ thật và số đo trên Windows gom vào M8, không chặn mốc trước.
 - Mã riêng từng hệ nằm sau một trait hoặc một module `platform`, không rải `cfg` trong view.
@@ -29,7 +29,7 @@ Dừng thêm khi: S1 hỏng ở cả hai ô sau 3 vòng sửa (hỏi về Tauri)
 - [ ] Fork `zorite-editor`, `zorite-markdown`, `gpui-bidi` vào `vendor/`, 95 test gốc và test tiếng Việt xanh.
 - [ ] `xtask fetch-runtime` theo bảng dưới, kiểm SHA-256.
 - [ ] `spikes`: hai ô nhập, câu mẫu, tự so kết quả, ghi nhật ký sự kiện bộ gõ. Có bản Linux chạy ngay; bản Windows cùng mã nguồn.
-- [ ] **Gõ tự động qua fcitx5 và Unikey thật** bằng `prototypes/ime-linux/run.sh`, chạy trên CI Ubuntu, xanh trước khi nhờ Keishi. Công thức này đã chạy đúng với `xterm`, chưa thử với GPUI.
+- [ ] **Gõ tự động qua fcitx5 và Unikey thật** trong GNOME Shell không màn hình: `prototypes/ime-linux/gnome-wayland.sh`, rồi `x11.sh`. Chạy trên CI Ubuntu, xanh trước khi nhờ Keishi. Cả hai đã đúng với app đối chứng, chưa thử với GPUI.
 - [ ] Đường ghép có gạch chân là đường chính trên Linux: GPUI 0.3.0 nhận chữ qua `text-input-v3` (Wayland) và XIM (X11), không hỗ trợ surrounding text. Test cả mất focus lúc đang ghép: chữ phải còn. Theo mã của GPUI thì trên X11 phần đang ghép bị xóa khi mất focus, nên có thể phải sửa ở editor đã fork.
 - [ ] `xtask m0` đo S2, S3, S4 và ghi JSON.
 - [ ] **G1.** Kết quả vào `docs/spikes.md`, kèm quyết định theo bảng S1 ở `07` mục 13.
@@ -41,7 +41,7 @@ Dừng thêm khi: S1 hỏng ở cả hai ô sau 3 vòng sửa (hỏi về Tauri)
 | **Linux:** llama.cpp b12939, Vulkan | `github.com/ggml-org/llama.cpp/releases/download/b12939/llama-b12939-bin-ubuntu-vulkan-x64.tar.gz` (36 MB) | `059d59e6debfc0888d2784d99413688fc5d7f2cbf1f51077b2523f9264d8a447` |
 | **Linux:** llama.cpp b12939, CUDA 12.8 | `…/llama-b12939-bin-ubuntu-cuda-12.8-x64.tar.gz` (230 MB) và `…/cudart-llama-b12939-bin-ubuntu-cuda-12.8-x64.tar.gz` (594 MB) | Tính lúc tải lần đầu rồi ghim |
 | **Linux:** PDFium 8230 | `github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-linux-x64.tgz` | `c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8` |
-| **Linux:** Tesseract | Gói `tesseract-ocr` của bản phân phối (Ubuntu 24.04: 5.3.4, đúng bản đã đo ở `04`) | Theo trình quản lý gói |
+| **Linux:** Tesseract | Gói của bản phân phối. Fedora: `tesseract`, `tesseract-langpack-vie`. Ubuntu 24.04: `tesseract-ocr` 5.3.4, đúng bản đã đo ở `04`; bản trên Fedora mới hơn nên đo lại N5 | Theo trình quản lý gói |
 | **Windows:** llama.cpp b12939, Vulkan | `github.com/ggml-org/llama.cpp/releases/download/b12939/llama-b12939-bin-win-vulkan-x64.zip` (38 MB) | `c12b1deb323c3ec7158d6c16184fcd701b7da2ec5ad1c7d929c50931d3c14edf` |
 | **Windows:** llama.cpp b12939, CUDA 12.4 | `…/llama-b12939-bin-win-cuda-12.4-x64.zip` (375 MB) và `…/cudart-llama-bin-win-cuda-12.4-x64.zip` (391 MB) | Tính lúc tải lần đầu rồi ghim |
 | **Windows:** PDFium 8230 | `github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-win-x64.tgz` | `87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa` |
@@ -128,7 +128,7 @@ Chỉ bắt đầu khi S1 đạt. Đọc: `07` mục 3.5, 8; `05` mục 4.4; `ui
 
 ## M8. Đóng gói và Windows
 
-- [ ] **Linux:** AppImage và `.deb`, có file `.desktop`, đăng ký `zbook://`. Build trên Ubuntu 22.04 để chạy được trên bản phân phối cũ hơn. Chỉnh thứ tự gói khi biết Keishi dùng bản phân phối nào.
+- [ ] **Linux:** `.rpm` cho Fedora trước, rồi AppImage cho các bản phân phối khác. Có file `.desktop` và đăng ký `zbook://`. Build trên Ubuntu 22.04 để chạy được với glibc cũ hơn, cài thử trên Fedora.
 - [ ] **Windows:** chạy lại S1 bằng `SendInput` và gõ tay với Unikey; D1 đến D13 với cách ghi file của Windows; N1 đến N7, N16, N20, N23.
 - [ ] Bộ cài Windows theo người dùng, không cần admin, đăng ký `zbook://`.
 - [ ] Danh sách giấy phép bên thứ ba (đọc lại bản gốc của Bolt, Bonsai, font, Tesseract).

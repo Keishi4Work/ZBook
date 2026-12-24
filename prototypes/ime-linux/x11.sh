@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gõ tiếng Việt tự động qua bộ gõ thật (fcitx5 + Unikey) trên X11 ảo, không cần màn hình.
-# Dùng: ./run.sh                      thử với xterm
-#       ./run.sh <lệnh mở app>        thử với app khác; app phải tự ghi chữ nhận được ra $ZBOOK_IME_OUT
+# Dùng: ./x11.sh                      thử với xterm
+#       ./x11.sh <lệnh mở app>        thử với app khác; app phải tự ghi chữ nhận được ra $ZBOOK_IME_OUT
 # Cần: fcitx5 fcitx5-unikey xdotool xvfb openbox xterm dbus-x11
 set -euo pipefail
 
