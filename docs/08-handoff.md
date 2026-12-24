@@ -1,0 +1,111 @@
+# 08. Bàn giao cho phiên Claude Code
+
+Cập nhật 24/12/2026. Mở đầu ở đây. Repo: `Keishi4Work/ZBook`.
+
+## 1. Zbook là gì, trong một phút
+
+App desktop Rust chạy local để học quanh PDF: mở nhiều PDF theo project như VSCode, tìm một từ trong mọi file kể cả bản scan, ghi note markdown cạnh trang đang đọc. AI chạy trên máy, với hai việc chính: **hỏi thì chỉ dẫn đường, không trả lời trọn**, và **"mình hiểu thế này, đúng không?"** thì trả lời thẳng như người thầy, kèm câu gốc.
+
+Hiện có: nghiên cứu, spec, kiến trúc, thiết kế giao diện. **Chưa có dòng code nào của app**, và chưa có gì chạy trên máy Windows của Keishi.
+
+| Thành phần | Ở đâu |
+|---|---|
+| Bản đồ tài liệu | `docs/README.md` |
+| Kế hoạch mốc, tiêu chí, cổng dừng | `docs/09-build-plan.md` |
+| Phiếu thử cho Keishi | `docs/m0-checklist.md` |
+| Hình mọi màn hình | `design/screens/`, mục lục ở `design/screens/README.md` |
+| Token, icon, mã sinh giao diện, đặc tả kéo thả | `design/tokens.json`, `design/icons/`, `design/src/` |
+| Mã thử editor và OCR | `prototypes/` |
+
+## 2. Việc của Keishi trước khi chạy
+
+1. Merge PR chứa gói này.
+2. Trên máy Legion, chạy phiên build trong Windows (PowerShell), **không dùng WSL**, vì app và bộ gõ phải là Windows thật.
+3. Cài sẵn: Git, [rustup](https://rustup.rs), Visual Studio Build Tools với mục "Desktop development with C++", 7-Zip, Claude Code. Chừa khoảng 15 GB đĩa trống.
+4. Ghi lại đường dẫn hai file model đã có: Bonsai 2 9B `Q2_0` và Bolt E4B `Q4_K_M`.
+5. Trong Claude Code gõ `/effort ultracode`. Chế độ này cho Claude tự chia việc cho nhiều agent, nên tốn hạn mức nhanh hơn hẳn. Một lượt chạy không hỏi được giữa chừng, vì vậy kế hoạch chia mỗi mốc thành một lượt riêng ([tài liệu](https://code.claude.com/docs/en/workflows)).
+
+Phiên build cũng chạy được trên cloud, nhưng khi đó Keishi phải tự tải bản build về để làm cả phần đo máy ở M0.
+
+## 3. Prompt khởi động
+
+Dán vào phiên mới, sửa hai đường dẫn:
+
+```text
+Bạn build Zbook từ repo này. Đọc CLAUDE.md, docs/08-handoff.md, docs/05-product-spec.md mục 1 đến 3, rồi docs/09-build-plan.md. Các tài liệu khác chỉ đọc đúng mục mà kế hoạch chỉ ra cho mốc đang làm.
+
+Máy này: Windows, Legion 2020, Ryzen 5 4600H, 32 GB RAM, GTX 1650 Ti.
+Bonsai: <đường dẫn file .gguf>
+Bolt: <đường dẫn file .gguf>
+Nếu bạn không ở trên máy Windows có GPU này thì nói ngay ở câu trả lời đầu tiên, và để các phép đo ở trạng thái "chờ đo".
+
+Làm lần lượt từ M0. Mỗi mốc là một workflow riêng, một nhánh, một PR. Trong một mốc:
+1. Chốt chữ ký giữa các crate, rồi mới chia việc cho nhiều agent, mỗi agent một crate.
+2. Viết test cho tiêu chí của mốc trước hoặc cùng lúc với code.
+3. Cho một agent không viết code đó soát lại, đối chiếu với spec và hình trong design/screens.
+4. Chạy test, cập nhật docs/STATUS.md với số đo thật, mở PR, báo tôi trong vài dòng.
+
+DỪNG và chờ tôi ở ba chỗ:
+- G1, cuối M0: chuẩn bị xong theo docs/m0-checklist.md rồi gọi tôi gõ thử Unikey. Trong lúc chờ, làm M1 và phần lõi của M2, M3. Không viết NoteView trước khi S1 đạt.
+- G2, cuối M4: tôi dùng thử với PDF thật.
+- G3, cuối M7: tôi dùng thử phần AI.
+Ngoài ra chỉ hỏi tôi khi phải bỏ hoặc hạ một tính năng MVP, khi gõ tiếng Việt vẫn hỏng sau 3 vòng sửa, hoặc trước một việc không hoàn tác được. Còn lại thì tự chọn, ghi vào docs/STATUS.md và đi tiếp.
+
+Không ghi "đạt" cho thứ chưa đo. Không merge vào main thay tôi.
+
+Bắt đầu với M0.
+```
+
+Hết hạn mức hoặc mở phiên mới thì dán: `Đọc CLAUDE.md và docs/STATUS.md, rồi làm tiếp Zbook theo docs/09-build-plan.md từ chỗ đang dở.`
+
+## 4. Chỗ các tài liệu nói khác nhau, đã chốt
+
+Các chỗ `05` mục 11 và `07` mục 15 đã nêu thì không lặp lại ở đây.
+
+| Chỗ | Nói khác nhau | Làm theo |
+|---|---|---|
+| Schema và số thao tác AI | `03` có chỗ còn 4 thao tác, thang 3 bậc | `05` mục 4.5, `07` mục 9.7 và 9.8: 3 thao tác, 3 lượt, kiểm hai chiều |
+| Lịch sử hội thoại gửi model | `03` dành 600 token cho 2 lượt gần nhất | Không gửi. Mỗi câu hỏi là một `AskSession` riêng (`07` mục 9.5) |
+| Số trang OCR cùng lúc | `04`: tối đa 3 | 1, lên 2 khi máy rảnh và cắm điện (`07` mục 5.3) |
+| Nhiều từ, đã có trang khớp đúng cụm | `ui/search` cũ: chỉ hiện cụm. Spec: cụm trước, rồi từng từ | Cụm trước; dưới 20 trang thì thêm nhóm "Có đủ các từ" ở cuối |
+| Trang xem trước khi bấm `↑↓` trong kết quả tìm | `07` cũ: trang nào đang hiện cũng tính. `ui/search`: không tính | Không tính cho tới khi `Enter`, bấm hoặc cuộn |
+| Note mới | `ui/library`: đặt tên trước. `ui/note`: tên theo tiêu đề | Cả hai: nút `+` đặt tên trước, `Ctrl+N` theo tiêu đề. File có ngay từ chữ đầu tiên |
+| Đổi tên note | `ui/library` cũ: sửa liên kết ở note khác. `07`: app không tự sửa note | Không tự sửa. Làm cùng `[[note]]` ở P1 |
+| Đổi thư mục dữ liệu | `ui/system` cũ: chuyển ngay. `07`: lúc mở lại app | Lúc mở lại app |
+| Mở app | `02`: vào thẳng tài liệu. Spec L7: thấy tiến độ và "Đọc tiếp" | Trang tổng quan, con trỏ sẵn ở "Đọc tiếp" |
+| Xem mã nguồn note bằng `Ctrl+Shift+M` | `02` có, spec chỉ một chế độ | Không làm ở MVP |
+| Bảng trong menu `/` | `02` có | Không, bảng là P1 |
+
+## 5. Phần kiến trúc đã sửa khi bàn giao
+
+Đọc lại `07` cho thấy bản trước có thể làm mất chữ. Đã viết lại mục 8.2 và 8.3, thêm 13 test ở mục 8.5. Các lỗi đã sửa, để người code hiểu vì sao phần này dài:
+
+- Bản nháp của lần sập trước bị xóa khi lần lưu sau thành công, dù người dùng chưa xem nó.
+- Khối trích vào note đang mở ở tab khuất bị chữ cũ trong editor đè mất.
+- App khác ghi file đúng lúc Zbook đang thay file: bản đó mất không báo.
+- Ổ mạng hoặc USB treo thì không bản nháp nào được ghi.
+- Editor gốc tự viết lại công thức `$$` ở chỗ người dùng không đụng tới.
+- Xóa hoặc đổi tên note trong lúc còn lần lưu đang chờ.
+- Ngoài note: trang OCR quá giờ hoặc app bị tắt ngang lúc đang vẽ từng làm trang đó bị ẩn luôn khỏi trình đọc.
+
+Một agent độc lập đã phản biện và tìm ra 10 chuỗi sự kiện; cả 10 đã được xử lý trong bản hiện tại. Bản sau cùng chưa được phản biện lần nữa, nên M5 có bước đó trước khi viết giao diện note.
+
+## 6. Còn chờ Keishi
+
+Phiên build đi theo cột "Tạm chọn", đổi lúc nào cũng được.
+
+| Câu hỏi | Tạm chọn | Đổi muộn thì tốn |
+|---|---|---|
+| Làm bản Windows trước? | Có | Nhiều: bộ gõ, đóng gói, đo máy đều theo Windows |
+| PDF để nguyên chỗ cũ, không chép vào project? | Để nguyên | Vừa: đổi cách nhập file, dữ liệu cũ vẫn dùng được |
+| Bài tập: AI giải thích từng bước, không giải trọn? | Từng bước | Ít |
+| Gộp Gỡ khó và Hỏi nhanh thành một nút Hỏi? | Gộp | Ít trước M6 |
+| "Giải thích bước này" nằm trong menu ở lượt đầu, hiện rõ sau một lần thử hoặc từ lượt 2? | Như vậy | Ít |
+
+## 7. Chưa ai kiểm chứng
+
+- Gõ Unikey trong GPUI trên Windows. Đây là rủi ro lớn nhất, nên M0 làm trước.
+- Tốc độ đọc prompt trên GTX 1650 Ti, quyết định câu đầu của AI có kịp 8 giây hay không.
+- Bonsai và Bolt có xác nhận đúng cách hiểu tiếng Việt hay không (N13). Không đạt thì tính năng lùi về đặt hai câu cạnh nhau, không đưa nhận định.
+- VRAM 4 GB là suy từ dòng card, Keishi chưa xác nhận.
+- Độ mượt: mọi bản chạy thử trên canvas là HTML, không phải Rust.

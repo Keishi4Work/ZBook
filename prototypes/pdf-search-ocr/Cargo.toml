@@ -1,0 +1,11 @@
+[package]
+name="proto"
+version="0.1.0"
+edition="2021"
+[dependencies]
+pdfium-render="0.9.8"
+rusqlite={version="0.44",features=["bundled"]}
+tantivy="0.27"
+unicode-normalization="0.1"
+[profile.release]
+debug=false
