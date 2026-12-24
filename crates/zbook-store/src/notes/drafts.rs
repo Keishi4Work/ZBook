@@ -167,6 +167,7 @@ struct Slot {
     has_file: bool,
     retry_at: Option<Duration>,
     failing: bool,
+    seen_closed: bool,
 }
 
 impl Slot {
@@ -180,6 +181,7 @@ impl Slot {
             has_file,
             retry_at: None,
             failing: false,
+            seen_closed: false,
         }
     }
 }
@@ -227,13 +229,14 @@ impl DraftEngine {
     pub fn poll(&mut self, now: Duration, force: bool) -> Option<Duration> {
         let mut next = None;
         for i in 0..self.slots.len() {
+            let closed = self.slots[i].shared.closed.load(Ordering::Acquire);
             let at = self.poll_slot(i, now, force);
+            self.slots[i].seen_closed = closed;
             next = [next, at].into_iter().flatten().min();
         }
         let registry = &self.registry;
         self.slots.retain(|s| {
-            let closed = s.shared.closed.load(Ordering::Acquire);
-            let done = closed && s.retry_at.is_none() && s.marks.is_empty();
+            let done = s.seen_closed && s.retry_at.is_none() && s.marks.is_empty();
             if done {
                 registry.remove(s.shared.uuid);
             }

@@ -1389,3 +1389,131 @@ mod review {
         assert_eq!(&*e.text(), "ngoài mới");
     }
 }
+
+#[test]
+fn rv_foreign_cuoi_file() {
+    use super::engine::Sidecar;
+    use super::text::Hash;
+    let t = tempfile::tempdir().unwrap();
+    let a = App::new(t.path());
+    let p = t.path().join("project");
+    let ext = b"b\xe0i gi\xe0"; // Latin-1, byte cuối là byte đầu của chuỗi 3 byte
+    let side = Sidecar {
+        project_uuid: "p".into(),
+        note_path: "a.md".into(),
+        target: p.join("a.md"),
+        base: Some(Hash::of(b"goc")),
+        new: Hash::of(b"cua zbook"),
+    };
+    for (n, x) in [("1", &ext[..]), ("2", &b"m\xe0"[..])] {
+        std::fs::write(
+            p.join(format!(".~zbook-{n}.json")),
+            serde_json::to_vec(&side).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(p.join(format!(".~zbook-{n}.tmp")), x).unwrap();
+    }
+    std::fs::write(p.join("a.md"), "ghi lan nua").unwrap();
+    let _ = a.pending();
+    let mut found = vec![];
+    for n in ["1", "2"] {
+        found.push(p.join(format!(".~zbook-{n}.tmp")).exists());
+    }
+    println!("{found:?}\n{}", everything(t.path()));
+    assert_eq!(found, [true, true]);
+}
+
+#[test]
+fn rv_go_ngay_sau_undelete() {
+    let t = tempfile::tempdir().unwrap();
+    let a = App::new(t.path());
+    let (mut e, _) = a.open(1, "a.md");
+    e.edit("mot");
+    a.saved("a.md", "mot");
+    a.external("a.md", "ngoai");
+    let d = wait(a.s.delete(note(t.path(), 1, "a.md"))).unwrap();
+    e.edit("mot hai");
+    std::thread::sleep(BOUND);
+    wait(a.s.undelete(d)).unwrap();
+    std::thread::sleep(BOUND * 2);
+    println!("{:?} {}", e.state(), everything(t.path()));
+    assert!(has(t.path(), "ngoai") && has(t.path(), "mot hai"));
+}
+
+#[test]
+fn rv_retain_bo_note_vua_dong() {
+    let t = tempfile::tempdir().unwrap();
+    let a = App::new(t.path());
+    let (mut e1, _) = a.open(1, "a.md");
+    let (mut e2, _) = a.open(2, "b.md");
+    e1.edit("goc a");
+    e2.edit("goc b");
+    a.saved("a.md", "goc a");
+    a.saved("b.md", "goc b");
+    a.external("a.md", "ngoai a");
+    a.external("b.md", "ngoai b");
+    std::thread::sleep(BOUND);
+    *a.fs.slow.lock().unwrap() = Some(("drafts".into(), Duration::from_millis(500)));
+    e2.edit("goc b them");
+    a.until("b xung dot", || e2.state() == NoteState::Conflict);
+    std::thread::sleep(Duration::from_millis(100)); // io-drafts dang ghi nhap b
+    a.fs.fail_when(|_, p| {
+        p.to_string_lossy()
+            .contains("drafts")
+            .then(|| io::ErrorKind::StorageFull.into())
+    });
+    e1.edit("CHU MOI GO");
+    drop(e1);
+    std::thread::sleep(Duration::from_millis(3000));
+    let f = a.s.flush();
+    println!("flush {f:?}");
+    a.fs.heal();
+    *a.fs.slow.lock().unwrap() = None;
+    std::thread::sleep(Duration::from_millis(1500));
+    println!("{}", everything(t.path()));
+    assert!(has(t.path(), "CHU MOI GO"), "{f:?}");
+}
+
+#[test]
+fn rv_xoa_note_file_da_mat() {
+    let t = tempfile::tempdir().unwrap();
+    let a = App::new(t.path());
+    let (mut e, _) = a.open(1, "a.md");
+    e.edit("BAN DUY NHAT");
+    a.saved("a.md", "BAN DUY NHAT");
+    std::fs::remove_file(t.path().join("project/a.md")).unwrap();
+    wait(a.s.delete(note(t.path(), 1, "a.md"))).unwrap();
+    assert!(has(t.path(), "BAN DUY NHAT"));
+}
+
+#[test]
+fn rv_symlink_hai_chang() {
+    use super::engine::Sidecar;
+    use super::text::Hash;
+    let t = tempfile::tempdir().unwrap();
+    let a = App::new(t.path());
+    let p = t.path().join("project");
+    for d in ["x", "y"] {
+        std::fs::create_dir(t.path().join(d)).unwrap();
+    }
+    let real = t.path().join("y/c.md");
+    std::fs::write(&real, "moi").unwrap();
+    std::os::unix::fs::symlink(&real, t.path().join("x/b.md")).unwrap();
+    std::os::unix::fs::symlink(t.path().join("x/b.md"), p.join("a.md")).unwrap();
+    let side = Sidecar {
+        project_uuid: "p".into(),
+        note_path: "a.md".into(),
+        target: real.clone(),
+        base: Some(Hash::of(b"goc")),
+        new: Hash::of(b"moi"),
+    };
+    std::fs::write(
+        t.path().join("y/.~zbook-1.json"),
+        serde_json::to_vec(&side).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(t.path().join("y/.~zbook-1.tmp"), "app khac ghi xen").unwrap();
+    assert_eq!(a.pending().len(), 1);
+    let (_e, d) = a.open(1, "a.md");
+    assert_eq!(d.len(), 1);
+}

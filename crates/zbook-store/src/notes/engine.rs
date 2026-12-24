@@ -956,7 +956,7 @@ impl Engine {
         let ours = self.bufs[i].encode(&snap);
         let unsaved = snap.rev > self.bufs[i].p.saved_rev;
         let disk = read_opt(&*self.fs, &note.path())?;
-        if unsaved && disk.as_ref() != Some(&ours) {
+        if (unsaved || (disk.is_none() && !ours.is_empty())) && disk.as_ref() != Some(&ours) {
             self.trash.trash_bytes(&name, &ours)?;
         }
         for other in self.bufs[i].p.others.clone() {

@@ -13,7 +13,7 @@ use super::text::{Hash, decode};
 
 /// Bản của Zbook luôn là UTF-8; ghi dở thì chỉ hỏng ở đúng ký tự cuối.
 fn foreign(bytes: &[u8]) -> bool {
-    std::str::from_utf8(bytes).is_err_and(|e| e.error_len().is_some())
+    std::str::from_utf8(bytes).is_err()
 }
 
 impl Engine {
@@ -50,9 +50,15 @@ impl Engine {
 
     /// Note là symlink thì file phụ nằm cạnh file thật, có thể ở ngoài project.
     fn recover_link(&mut self, project_dir: &Path, path: &Path, project_uuid: &str) {
-        let real = self.fs.link_target(path);
-        if let Some(dir) = real.as_deref().and_then(Path::parent) {
-            let _ = self.recover_dir(project_dir, dir, project_uuid, true);
+        let mut at = path.to_path_buf();
+        for _ in 0..40 {
+            let Some(next) = self.fs.link_target(&at) else {
+                break;
+            };
+            if let Some(dir) = next.parent() {
+                let _ = self.recover_dir(project_dir, dir, project_uuid, true);
+            }
+            at = next;
         }
     }
 
