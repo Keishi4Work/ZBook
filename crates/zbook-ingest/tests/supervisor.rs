@@ -995,7 +995,7 @@ fn missing_tesseract_only_stops_ocr() {
     s.memory
         .until("file có chữ vẫn xong", |r| r.ready(2).len() == 3);
     s.memory.until("báo bị chặn", |r| {
-        matches!(r.activity(), Some(Activity::Blocked(_)))
+        matches!(r.activity(), Some(Activity::OcrBlocked(_)))
     });
     s.memory.edit(|r| {
         assert!(r.attempts.is_empty(), "không tính vào số lần thử của trang");

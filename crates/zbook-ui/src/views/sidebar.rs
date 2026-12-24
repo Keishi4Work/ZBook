@@ -787,7 +787,10 @@ impl Sidebar {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .tooltip(Tip::build(jobs.label.clone(), None))
+                    .tooltip(Tip::build(
+                        jobs.detail.clone().unwrap_or(jobs.label.clone()),
+                        None,
+                    ))
                     .child(jobs.label.clone()),
             )
             .child(
