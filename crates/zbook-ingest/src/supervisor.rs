@@ -564,8 +564,24 @@ impl Supervisor {
                 dpi: OCR_DPI,
             },
         };
-        // Đường ống hỏng thì luồng đọc cũng thấy và báo `WorkerGone`, nên cứ coi như đã giao.
-        let _ = write_frame(&mut p.stdin, &msg);
+        match write_frame(&mut p.stdin, &msg) {
+            // Đường dẫn không viết được thành JSON (không phải Unicode).
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                let problem = OpenProblem::Unreadable(e.to_string());
+                match self.sink.problem(doc, &problem) {
+                    Ok(()) => self
+                        .board
+                        .get_mut(doc)
+                        .expect("vừa lấy ở trên")
+                        .block(problem),
+                    Err(e) => self.fault = Some(e.to_string()),
+                }
+                self.dirty = true;
+                return Ok(());
+            }
+            // Đường ống hỏng thì luồng đọc cũng thấy và báo `WorkerGone`, nên cứ coi như đã giao.
+            _ => {}
+        }
         s.ticks = 0;
         self.board.begin(&job);
         self.dirty = true;

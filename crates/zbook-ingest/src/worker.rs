@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use zbook_core::text::quality::{TextLayer, classify, ocr_quality};
-use zbook_core::tuning::{OCR_RETRY_BELOW, OCR_RETRY_DPI, WORKER_SILENCE_MS};
+use zbook_core::tuning::{OCR_RETRY_BELOW, OCR_RETRY_DPI, PAGES_PER_DOC, WORKER_SILENCE_MS};
 use zbook_core::{DocId, PageIx};
 use zbook_pdf::{Error as PdfError, GrayImage, OutlineItem, PageExtract, PageSize, PdfFile};
 
@@ -295,6 +295,11 @@ impl<B: Backend, W: Write> Worker<B, W> {
         let backend = &mut self.backend;
         let opened = catch_unwind(AssertUnwindSafe(|| backend.open(doc, path, password)))
             .unwrap_or_else(|_| Err(OpenProblem::Broken("lỗi bất ngờ khi mở".into())));
+        // `page_id` của kho chỉ chứa được chừng này trang mỗi file.
+        let opened = opened.and_then(|o| match o.pages.len() {
+            n if n as i64 <= PAGES_PER_DOC => Ok(o),
+            n => Err(OpenProblem::Broken(format!("file có {n} trang"))),
+        });
         match opened {
             Err(problem) => self.send(FromWorker::Broken { doc, problem }),
             Ok(OpenedDoc { pages }) => {

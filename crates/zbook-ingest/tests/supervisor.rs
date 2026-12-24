@@ -17,6 +17,7 @@ use zbook_ingest::*;
 use zbook_pdf::{CharBox, GrayImage, OutlineItem, PageExtract, PageSize, PdfFile};
 
 const FAKE: &str = "--worker-gia";
+const APP: &str = "--app-gia";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -24,13 +25,30 @@ fn main() -> ExitCode {
         return run_worker();
     }
     if args.iter().any(|a| a == FAKE) {
+        // Trên Windows worker không tự thoát khi app sập: việc đó là của Job Object, và test phải thấy nó làm được.
+        let orphaned = || {
+            if cfg!(unix) {
+                std::process::exit(0);
+            }
+        };
         let _ = serve(
             std::io::stdin(),
             std::io::stdout(),
             FakeBackend::default(),
-            || {},
+            orphaned,
         );
         return ExitCode::SUCCESS;
+    }
+    if let [mode, path] = &args[..]
+        && mode == APP
+    {
+        let config = IngestConfig {
+            silence: Duration::from_secs(60),
+            ..config(FAKE)
+        };
+        let service = Ingest::start(config, Box::new(Memory::default())).unwrap();
+        service.add(vec![job(1, path.into())]);
+        hang();
     }
     run_tests(&args)
 }
@@ -49,6 +67,7 @@ fn run_tests(args: &[String]) -> ExitCode {
         silent_tesseract_is_not_a_crash_but_silent_pdfium_is,
         file_that_kills_pdfium_on_open_is_broken,
         crash_in_outline_only_loses_the_outline,
+        odd_files_do_not_block_the_others,
         killed_worker_does_not_redo_finished_pages,
         only_missing_pages_are_done_after_restart,
         ocr_yields_to_ai_and_to_the_user,
@@ -60,6 +79,7 @@ fn run_tests(args: &[String]) -> ExitCode {
         broken_worker_program_blames_nobody,
         missing_tesseract_only_stops_ocr,
         dropping_the_service_ends_the_worker,
+        crash_of_the_app_ends_the_worker,
         real_mixed_file_becomes_searchable,
         real_legacy_font_and_hidden_text_are_recognized_again,
         real_locked_and_damaged_files,
@@ -651,6 +671,50 @@ fn crash_in_outline_only_loses_the_outline() {
     assert_eq!(s.count("outline"), 1);
 }
 
+fn odd_files_do_not_block_the_others() {
+    let s = stage();
+    let mut odd_path = job(2, PathBuf::new());
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        odd_path.path = std::ffi::OsString::from_vec(b"/a/\xff.pdf".to_vec()).into();
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        odd_path.path = std::ffi::OsString::from_wide(&[0x61, 0xD800]).into();
+    }
+    let huge = s.fake(
+        1,
+        Script {
+            pages: 100_001,
+            ..Default::default()
+        },
+    );
+    s.ingest.add(vec![
+        huge,
+        odd_path,
+        s.fake(
+            3,
+            Script {
+                pages: 2,
+                ..Default::default()
+            },
+        ),
+    ]);
+    s.memory
+        .until("file thứ ba vẫn xong", |r| r.ready(3).len() == 2);
+    s.finish();
+    s.memory.edit(|r| {
+        assert!(matches!(&r.problems[0], (DocId(1), OpenProblem::Broken(_))));
+        assert!(
+            matches!(&r.problems[1], (DocId(2), OpenProblem::Unreadable(_))),
+            "{:?}",
+            r.problems
+        );
+    });
+}
+
 fn killed_worker_does_not_redo_finished_pages() {
     let s = stage();
     s.ingest.add(vec![s.fake(
@@ -959,6 +1023,35 @@ fn dropping_the_service_ends_the_worker() {
     drop(s.ingest);
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(!alive(pid));
+}
+
+/// App chết ngang khi worker đang kẹt trong PDFium: không được để lại tiến trình nào.
+fn crash_of_the_app_ends_the_worker() {
+    let s = stage();
+    let stuck = s.fake(
+        1,
+        Script {
+            pages: 2,
+            scan: true,
+            hang_gray: vec![0],
+            ..Default::default()
+        },
+    );
+    let mut app = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut app = app.arg(APP).arg(&stuck.path).spawn().unwrap();
+    let wait = |what: &str, cond: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !cond() {
+            assert!(Instant::now() < deadline, "chờ mãi không thấy: {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait("worker kẹt", &|| s.count("gray 0 200") == 1);
+    let worker = s.done().last().unwrap().0;
+    assert!(alive(worker));
+    app.kill().unwrap();
+    app.wait().unwrap();
+    wait("worker chết theo app", &|| !alive(worker));
 }
 
 #[cfg(unix)]
