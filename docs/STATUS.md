@@ -80,7 +80,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | File hỏng theo việc nền | Tab báo lý do, không đưa file cho PDFium trong tiến trình của app |
 | Highlight dài hơn 16 trang | Không tô, nói rõ giới hạn (`ANCHOR_MAX_PAGES`) |
 | Tên `app_id` | `io.github.keishi4work.Zbook`, app thử gõ `…ZbookSpikes`: trùng tên file `.desktop` thì GNOME mới hiện icon |
-| Chỗ đặt PDFium, llama.cpp khi cài | `<thư mục chứa binary>/../lib/zbook`, giống nhau trong `.rpm` và AppImage |
+| Chỗ đặt PDFium, llama.cpp khi cài | `runtime/` cạnh binary, ở `/usr/lib/zbook`; `/usr/bin/zbook` là symlink, giống nhau trong `.rpm` và AppImage |
 | Icon app | Bản tạm: hai trang cạnh nhau, một dòng tô vàng. Keishi chưa duyệt |
 | Chỗ lưu kết quả thử gõ | Thư mục Tải về, vì AppImage không chạy trong repo |
 | Màu và cỡ chữ của `spikes/` | Ghi thẳng trong mã: app thử, bỏ sau M0 |

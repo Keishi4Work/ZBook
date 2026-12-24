@@ -3,12 +3,21 @@
 | File | Việc |
 |---|---|
 | `package.sh` | Binary đã build thành `.rpm` (chỉ `zbook`) và AppImage (`zbook`, `spikes`) |
-| `test-fedora.sh` | Trong container Fedora dùng một lần: cài và gỡ `.rpm`, kiểm `zbook://`, chạy và gõ tiếng Việt vào `spikes`. Chưa mở cửa sổ `zbook` |
+| `test-fedora.sh` | Trong container Fedora dùng một lần: cài và gỡ `.rpm`, kiểm `zbook://`, mở `zbook` rồi đọc một PDF, gõ tiếng Việt vào `spikes` |
+| `check-pdf.py` | Kiểm app đang chạy đã trích được chữ từ PDF |
 | `zbook.spec` | Gói `.rpm`: file, phụ thuộc, đăng ký `zbook://` |
 | `AppRun` | Lệnh chạy trong AppImage, kèm `--install-desktop` và `--remove-desktop` |
 | `*.desktop`, `icons/` | Mục trong menu và icon. Icon là bản tạm, Keishi chưa duyệt |
 
-Job **Gói cài Linux** (`.github/workflows/package-linux.yml`) làm cả hai bước. Bấm chạy ở tab Actions; gói nằm trong mục Artifacts của lần chạy, tên `zbook-linux`.
+Trên máy build Ubuntu: `package.sh`, rồi thử trong GNOME Shell không màn hình:
+
+```
+prototypes/ime-linux/gnome-wayland.sh dist/Zbook-spikes-*.AppImage       # gõ tiếng Việt
+ZBOOK_IME_OPEN_ONLY=io.github.keishi4work.Zbook ZBOOK_IME_THEN=$PWD/packaging/linux/check-pdf.py \
+    prototypes/ime-linux/gnome-wayland.sh dist/Zbook-0*.AppImage <thư mục có PDF>
+```
+
+Job **Gói cài Linux** (`.github/workflows/package-linux.yml`) build, đóng gói, rồi thử trên Fedora. Chỉ chạy khi bấm tay ở tab Actions, dành cho bản gửi Keishi; gói nằm trong mục Artifacts của lần chạy, tên `zbook-linux`.
 
 ## Người dùng cài thế nào
 
@@ -17,12 +26,12 @@ sudo dnf install ./zbook-0.1.0-1.x86_64.rpm      # cập nhật cũng bằng l�
 sudo dnf remove zbook                            # ghi chú và dữ liệu còn nguyên
 ```
 
-AppImage không cần cài: `chmod +x Zbook-*.AppImage` rồi chạy. Muốn có trong menu và mở được link `zbook://` thì chạy thêm với `--install-desktop`; đổi chỗ file thì chạy lại lệnh đó.
+AppImage không cần cài: `chmod +x Zbook-*.AppImage` rồi chạy. Muốn đọc được bản quét thì cần `sudo dnf install tesseract tesseract-langpack-vie`; bản `.rpm` tự kéo theo. Muốn có trong menu và mở được link `zbook://` thì chạy thêm với `--install-desktop`; đổi chỗ file thì chạy lại lệnh đó.
 
 ## App phải theo
 
 - **app_id** của cửa sổ là `io.github.keishi4work.Zbook` (`spikes`: `io.github.keishi4work.ZbookSpikes`), trùng tên file `.desktop`. Lệch thì GNOME trên Wayland không hiện icon.
-- **File đi kèm** (PDFium, llama.cpp) nằm ở `<thư mục chứa binary>/../lib/zbook`, giống nhau trong `.rpm` và AppImage. Đưa vào gói bằng `--runtime <thư mục>`.
+- **File đi kèm** nằm ở `runtime/` cạnh binary, đúng thứ tự tìm của `zbook-pdf::runtime`. Binary thật ở `lib/zbook/zbook`, `bin/zbook` là symlink. PDFium do `package.sh` tải và kiểm SHA-256; llama.cpp chưa đóng.
 - **Tiến trình con** mở bằng `current_exe()`. Không dựa vào `argv[0]`.
 - **Link** `zbook://…` tới qua tham số đầu tiên. App đang mở thì tiến trình mới phải chuyển link sang đó rồi thoát.
 - Không ghi gì cạnh binary: `/usr` và AppImage đều chỉ đọc.

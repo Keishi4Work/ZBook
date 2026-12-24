@@ -1,6 +1,7 @@
 name: Gói cài Linux
 
-# Phút chạy tính vào hạn mức của Keishi: chỉ bấm tay, khi ra bản cài hoặc sửa xong phần đóng gói.
+# Phút chạy tính vào hạn mức của Keishi: chỉ bấm tay, khi ra bản cho Keishi hoặc khi cần thử
+# trên Fedora. Việc thường ngày thì đóng gói và gõ thử ngay trên máy build (packaging/linux/README.md).
 on:
   workflow_dispatch:
 
