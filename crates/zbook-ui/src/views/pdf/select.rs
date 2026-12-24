@@ -51,9 +51,7 @@ pub fn hit(text: &PageText, at: [f32; 2], aspect: f32) -> Option<u32> {
         .filter(|(i, _)| text.chars.get(*i).is_some_and(|c| *c != '\n'))
         .min_by(|(_, a), (_, b)| {
             // Lệch dọc đắt gấp bốn lệch ngang, nhưng cột bên kia vẫn xa hơn dòng ngay cạnh.
-            let cost = |r: &[u16; 4]| {
-                away(x, r[0], r[2]) * aspect + away(y, r[1], r[3]) * 4.0
-            };
+            let cost = |r: &[u16; 4]| away(x, r[0], r[2]) * aspect + away(y, r[1], r[3]) * 4.0;
             cost(a).total_cmp(&cost(b))
         })?;
     let middle = (f32::from(b[0]) + f32::from(b[2])) / 2.0;
@@ -123,7 +121,14 @@ mod tests {
         let end = |row: u16| [13106, row * 13106, 13106, row * 13106 + 6553];
         PageText {
             chars: "ab\ncd\n".chars().collect(),
-            boxes: vec![cell(0, 0), cell(1, 0), end(0), cell(0, 1), cell(1, 1), end(1)],
+            boxes: vec![
+                cell(0, 0),
+                cell(1, 0),
+                end(0),
+                cell(0, 1),
+                cell(1, 1),
+                end(1),
+            ],
         }
     }
 

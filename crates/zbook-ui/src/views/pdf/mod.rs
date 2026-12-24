@@ -24,10 +24,10 @@ use crate::strings as s;
 use crate::theme::tokens::text;
 use crate::theme::{StyledExt, metrics, theme, tokens};
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, Corners, FocusHandle, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, Point, Render, RenderImage, ScrollDelta,
-    ScrollEvent, Size, Styled, Task, Window, accesskit::Role, canvas, div, fill, point,
-    prelude::FluentBuilder, px, relative, size,
+    App, AppContext, Bounds, ClipboardItem, Context, Corners, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render,
+    RenderImage, ScrollDelta, ScrollEvent, Size, StatefulInteractiveElement, Styled, Task, Window,
+    accesskit::Role, canvas, div, fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -175,7 +175,7 @@ impl PdfView {
             load: Load::Loading,
             sizes: Vec::new(),
             zoom: None,
-            center: ViewAnchor::default(),
+            center: ViewAnchor::START,
             jump: Some(jump.unwrap_or(PageIx(0))),
             pan: 0.0,
             glide: 0.0,
@@ -268,7 +268,9 @@ impl PdfView {
         self.settle_jump();
         self.down = dy > 0.0;
         let at = self.pages.offset(self.center) + dy;
-        self.center = self.pages.anchor(self.pages.clamp_center(at, self.height()));
+        self.center = self
+            .pages
+            .anchor(self.pages.clamp_center(at, self.height()));
     }
 
     fn height(&self) -> f64 {
@@ -322,11 +324,7 @@ impl PdfView {
         if zoom != self.laid_zoom {
             let first = self.laid_zoom == 0.0;
             self.laid_zoom = zoom;
-            self.pages = Pages::new(
-                &self.sizes,
-                f64::from(zoom),
-                f64::from(metrics::PAPER_GAP),
-            );
+            self.pages = Pages::new(&self.sizes, f64::from(zoom), f64::from(metrics::PAPER_GAP));
             if !first {
                 self.sharpen = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(SHARPEN_AFTER).await;
@@ -340,7 +338,9 @@ impl PdfView {
         }
         self.settle_jump();
         let at = self.pages.offset(self.center);
-        self.center = self.pages.anchor(self.pages.clamp_center(at, self.height()));
+        self.center = self
+            .pages
+            .anchor(self.pages.clamp_center(at, self.height()));
     }
 
     fn advance_glide(&mut self, window: &Window, cx: &Context<Self>) {
@@ -401,7 +401,15 @@ impl PdfView {
                 continue;
             };
             let key = self.key(page, at.width, paper);
-            self.request(key, at.height, (top, height), scale, urgency, &mut wanted, cx);
+            self.request(
+                key,
+                at.height,
+                (top, height),
+                scale,
+                urgency,
+                &mut wanted,
+                cx,
+            );
             let whole = at.bounds(at.top, at.height, scale);
             let strips = self.strips(key, &at, scale, &mut budget, &mut painted);
             frame.pages.push(PageFrame {
@@ -412,7 +420,11 @@ impl PdfView {
             frame.marks.extend(self.marks(page, whole));
         }
         // Một màn hình kế tiếp theo hướng cuộn.
-        let next = if self.down { top + height } else { top - height };
+        let next = if self.down {
+            top + height
+        } else {
+            top - height
+        };
         for page in self.pages.visible(next, next + height).map(PageIx) {
             if visible.contains(&page.0) {
                 continue;
@@ -420,7 +432,15 @@ impl PdfView {
             if let Some(at) = self.page_box(page, scale) {
                 let key = self.key(page, at.width, paper);
                 let ahead = Urgency::Ahead;
-                self.request(key, at.height, (next, height), scale, ahead, &mut wanted, cx);
+                self.request(
+                    key,
+                    at.height,
+                    (next, height),
+                    scale,
+                    ahead,
+                    &mut wanted,
+                    cx,
+                );
             }
         }
         // Trang lướt qua: rút yêu cầu còn trong hàng đợi.
@@ -614,7 +634,11 @@ impl PdfView {
     }
 
     /// Ký tự gần con trỏ nhất.
-    fn position_at(&mut self, at: Point<Pixels>, scale: f64) -> Option<zbook_core::anchor::TextPos> {
+    fn position_at(
+        &mut self,
+        at: Point<Pixels>,
+        scale: f64,
+    ) -> Option<zbook_core::anchor::TextPos> {
         let scroll = self.pages.offset(self.center) - self.height() / 2.0;
         let y = scroll + f64::from(f32::from(at.y - self.view.origin.y));
         let page = self.pages.anchor(y).page;
@@ -725,7 +749,8 @@ fn paper_bg(paper: PaperTheme) -> Hsla {
 impl Render for PdfView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let (sunken, edge, read, selection) = (t.bg_sunken, t.border_subtle, t.read, t.selection);
+        let (sunken, edge, read, selection) =
+            (t.bg_sunken, t.border_subtle, t.read, t.accent.opacity(0.25));
         let bg = paper_bg(self.models.prefs.read(cx).paper(t.dark));
         let ranges = self.item(cx).map(|p| p.read.clone()).unwrap_or_default();
         let total = self.page_count().max(1) as f32;
@@ -736,8 +761,7 @@ impl Render for PdfView {
                 window.paint_quad(fill(page.bounds, bg));
                 for (bounds, image) in page.strips {
                     let square = Corners::default();
-                    if let Err(error) =
-                        window.paint_image(bounds, bounds, square, image, 0, false)
+                    if let Err(error) = window.paint_image(bounds, bounds, square, image, 0, false)
                     {
                         eprintln!("zbook: không đưa được ảnh trang lên màn hình: {error}");
                     }
@@ -760,12 +784,16 @@ impl Render for PdfView {
             .on_action(cx.listener(|v, _: &PdfZoomIn, _, cx| v.step_zoom(true, cx)))
             .on_action(cx.listener(|v, _: &PdfZoomOut, _, cx| v.step_zoom(false, cx)))
             .on_action(cx.listener(|v, _: &PdfFit, _, cx| v.set_zoom(None, cx)))
-            .on_action(cx.listener(|v, _: &PdfLineUp, _, cx| {
-                v.glide_by(-f64::from(metrics::PDF_LINE), cx)
-            }))
-            .on_action(cx.listener(|v, _: &PdfLineDown, _, cx| {
-                v.glide_by(f64::from(metrics::PDF_LINE), cx)
-            }))
+            .on_action(
+                cx.listener(|v, _: &PdfLineUp, _, cx| {
+                    v.glide_by(-f64::from(metrics::PDF_LINE), cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|v, _: &PdfLineDown, _, cx| {
+                    v.glide_by(f64::from(metrics::PDF_LINE), cx)
+                }),
+            )
             .on_action(cx.listener(|v, _: &PdfScreenUp, _, cx| v.glide_by(-v.screen(), cx)))
             .on_action(cx.listener(|v, _: &PdfScreenDown, _, cx| v.glide_by(v.screen(), cx)))
             .on_action(cx.listener(|v, _: &PdfStart, _, cx| v.go_to(PageIx(0), cx)))

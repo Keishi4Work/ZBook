@@ -10,7 +10,9 @@ license.workspace = true
 anyhow.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
+image = { version = "0.25", default-features = false }
 zbook-core.workspace = true
+zbook-pdf.workspace = true
 zbook-ui.workspace = true
 
 [features]

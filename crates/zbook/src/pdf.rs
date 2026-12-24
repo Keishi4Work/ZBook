@@ -33,13 +33,12 @@ impl PdfSource for Pdfium {
         password: Option<String>,
         cx: &App,
     ) -> Task<Result<Vec<PageSize>, OpenError>> {
-        let locked = password.is_some();
         let ticket = self.thread.open(doc, path, password);
         cx.background_spawn(async move {
             let layout = ticket.recv().await.map_err(|e| match e {
                 Error::NotFound => OpenError::Missing,
-                Error::Password if locked => OpenError::WrongPassword,
-                Error::Password => OpenError::NeedsPassword,
+                Error::WrongPassword => OpenError::WrongPassword,
+                Error::PasswordRequired => OpenError::NeedsPassword,
                 other => OpenError::Broken(other.to_string().into()),
             })?;
             Ok(layout

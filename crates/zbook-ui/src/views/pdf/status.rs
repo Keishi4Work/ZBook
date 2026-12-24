@@ -39,12 +39,13 @@ impl Render for Status {
             DocStatus::Ocr { done, total } => Some((done, total)),
             _ => None,
         });
-        let button = |id: &'static str, name, label, act: fn(&mut PdfView, &mut Context<PdfView>)| {
-            let view = self.body.clone();
-            IconButton::new(id, name, label)
-                .small()
-                .on_click(move |_, _, cx| view.update(cx, act))
-        };
+        let button =
+            |id: &'static str, name, label, act: fn(&mut PdfView, &mut Context<PdfView>)| {
+                let view = self.body.clone();
+                IconButton::new(id, name, label)
+                    .small()
+                    .on_click(move |_, _, cx| view.update(cx, act))
+            };
         let group = || div().h_row().gap(px(space::S2));
         div()
             .id("pdf-status")
@@ -81,21 +82,30 @@ impl Render for Status {
                 )
                 .child(
                     group()
-                        .child(button("prev", IconName::ChevronLeft, s::PREV_PAGE, |v, cx| {
-                            v.turn(-1, cx)
-                        }))
+                        .child(button(
+                            "prev",
+                            IconName::ChevronLeft,
+                            s::PREV_PAGE,
+                            |v, cx| v.turn(-1, cx),
+                        ))
                         .child(format!("{} / {}", page.0 + 1, total))
-                        .child(button("next", IconName::ChevronRight, s::NEXT_PAGE, |v, cx| {
-                            v.turn(1, cx)
-                        })),
+                        .child(button(
+                            "next",
+                            IconName::ChevronRight,
+                            s::NEXT_PAGE,
+                            |v, cx| v.turn(1, cx),
+                        )),
                 )
                 .child(
                     group()
                         .flex_1()
                         .justify_end()
-                        .child(button("zoom-out", IconName::ZoomOut, s::ZOOM_OUT, |v, cx| {
-                            v.step_zoom(false, cx)
-                        }))
+                        .child(button(
+                            "zoom-out",
+                            IconName::ZoomOut,
+                            s::ZOOM_OUT,
+                            |v, cx| v.step_zoom(false, cx),
+                        ))
                         .child(format!("{}%", (body.zoom(cx) * 100.0).round()))
                         .child(button("zoom-in", IconName::ZoomIn, s::ZOOM_IN, |v, cx| {
                             v.step_zoom(true, cx)

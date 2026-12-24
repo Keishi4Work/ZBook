@@ -7,10 +7,17 @@ use zbook_core::PageIx;
 /// Điểm trong tài liệu, không phụ thuộc mức zoom (07 mục 7.1).
 ///
 /// `y_frac` là phần chiều cao của trang; khe dưới trang thì lớn hơn 1 một chút.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewAnchor {
     pub page: PageIx,
     pub y_frac: f64,
+}
+
+impl ViewAnchor {
+    pub const START: Self = Self {
+        page: PageIx(0),
+        y_frac: 0.0,
+    };
 }
 
 /// Vị trí mọi trang ở một mức zoom, theo pixel logic, tính từ đầu tài liệu.
@@ -50,7 +57,7 @@ impl Pages {
             .partition_point(|(top, _)| *top <= offset)
             .saturating_sub(1);
         let Some(&(top, height)) = self.rows.get(ix) else {
-            return ViewAnchor::default();
+            return ViewAnchor::START;
         };
         ViewAnchor {
             page: PageIx(ix as u32),

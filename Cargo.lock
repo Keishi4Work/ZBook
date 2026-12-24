@@ -9117,7 +9117,9 @@ dependencies = [
  "anyhow",
  "gpui",
  "gpui-kit",
+ "image",
  "zbook-core",
+ "zbook-pdf",
  "zbook-ui",
 ]
 
