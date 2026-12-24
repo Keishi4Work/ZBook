@@ -1,0 +1,20 @@
+[package]
+name = "zbook-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+zbook-core.workspace = true
+zbook-ingest.workspace = true
+zbook-pdf.workspace = true
+zbook-store.workspace = true
+gpui.workspace = true
+gpui-kit.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true
