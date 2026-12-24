@@ -66,15 +66,25 @@ fn on_ring(bounds: Bounds<Pixels>, turn: f32) -> gpui::Point<Pixels> {
 
 /// Dải trang đã đọc, đúng vị trí thật trong file; vạch đứng là chỗ dừng gần nhất.
 pub fn read_map(read: &[Range<u32>], total: u32, last: Option<u32>, cx: &App) -> Div {
+    read_map_tall(read, total, last, metrics::PROGRESS_H, cx)
+}
+
+pub fn read_map_tall(
+    read: &[Range<u32>],
+    total: u32,
+    last: Option<u32>,
+    height: f32,
+    cx: &App,
+) -> Div {
     let t = theme(cx);
     let at = move |page: u32| relative(page as f32 / total.max(1) as f32);
     let bar = div()
         .absolute()
         .left_0()
         .right_0()
-        .top(px((metrics::READ_MAP_H - metrics::PROGRESS_H) / 2.0))
-        .h(px(metrics::PROGRESS_H))
-        .rounded(px(metrics::PROGRESS_H / 2.0))
+        .top(px((metrics::READ_MAP_H - height) / 2.0))
+        .h(px(height))
+        .rounded(px(height / 2.0))
         .overflow_hidden()
         .bg(t.track())
         .children(read.iter().map(|r| {

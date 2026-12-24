@@ -2,15 +2,18 @@
 
 use super::rows::Rows;
 use crate::log::Log;
+use crate::pdf::BlockedPages;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use zbook_core::text::quality::Lang;
+use zbook_core::tuning::PAGE_MAX_CRASHES;
 use zbook_core::{DocId, PageIx};
 use zbook_ingest::{
     Activity, DocProgress, IngestSink, OcrReason, OpenProblem, PageContent, SinkError, SinkResult,
     Status, TextSource,
 };
 use zbook_pdf::{OutlineItem, PageSize};
+use zbook_platform::install;
 use zbook_store::doc::DocState;
 use zbook_store::{Connection, Error, Store, doc, page};
 use zbook_ui::service::{AppEvent, JobStatus};
@@ -21,6 +24,7 @@ pub struct StoreSink {
     rows: Rows,
     events: flume::Sender<AppEvent>,
     log: Arc<Log>,
+    crashing: BlockedPages,
     last: Vec<DocProgress>,
     /// Lý do việc nền đang bị chặn, để chỉ ghi log một lần.
     blocked: Option<String>,
@@ -29,12 +33,19 @@ pub struct StoreSink {
 }
 
 impl StoreSink {
-    pub fn new(store: Store, rows: Rows, events: flume::Sender<AppEvent>, log: Arc<Log>) -> Self {
+    pub fn new(
+        store: Store,
+        rows: Rows,
+        events: flume::Sender<AppEvent>,
+        log: Arc<Log>,
+        crashing: BlockedPages,
+    ) -> Self {
         Self {
             store,
             rows,
             events,
             log,
+            crashing,
             last: Vec::new(),
             blocked: None,
             dirty: BTreeSet::new(),
@@ -160,7 +171,11 @@ impl IngestSink for StoreSink {
     }
 
     fn page_crashed(&mut self, doc: DocId, page: PageIx) -> SinkResult {
-        self.user(move |c| doc::add_crash(c, doc, page)).map(|_| ())
+        let times = self.user(move |c| doc::add_crash(c, doc, page))?;
+        if times >= PAGE_MAX_CRASHES {
+            self.crashing.add(doc, [page]);
+        }
+        Ok(())
     }
 
     fn language(&mut self, doc: DocId, lang: Lang) -> SinkResult {
@@ -181,7 +196,7 @@ impl IngestSink for StoreSink {
             }
         }
         let blocked = match &status.activity {
-            Activity::Blocked(why) => Some(why.clone()),
+            Activity::Blocked(why) | Activity::OcrBlocked(why) => Some(why.clone()),
             _ => None,
         };
         if blocked != self.blocked {
@@ -199,10 +214,12 @@ fn jobs(status: &Status) -> JobStatus {
     let sum = |f: fn(&DocProgress) -> u32| status.docs.iter().map(f).sum::<u32>();
     let done = sum(|d| d.ready + d.failed);
     let total = done + sum(|d| d.pending + d.need_ocr);
+    let mut detail = None;
     let label = match &status.activity {
         Activity::Idle => {
             return JobStatus {
                 label: strings::JOB_IDLE.into(),
+                detail,
                 progress: None,
             };
         }
@@ -210,10 +227,19 @@ fn jobs(status: &Status) -> JobStatus {
         Activity::Ocr => strings::JOB_OCR.into(),
         Activity::WaitingForAi => strings::JOB_WAITING_AI.into(),
         Activity::Paused => strings::JOB_PAUSED.into(),
-        Activity::Blocked(why) => strings::job_blocked(why).into(),
+        Activity::Blocked(why) => {
+            detail = Some(why.clone().into());
+            strings::JOB_BLOCKED.into()
+        }
+        Activity::OcrBlocked(why) => {
+            let how = install::tesseract().map(strings::install_and_reopen);
+            detail = Some(how.unwrap_or_else(|| why.clone()).into());
+            strings::JOB_OCR_BLOCKED.into()
+        }
     };
     JobStatus {
         label,
+        detail,
         progress: (total > 0).then_some(done as f32 / total as f32),
     }
 }

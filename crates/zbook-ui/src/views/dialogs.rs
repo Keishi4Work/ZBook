@@ -1,12 +1,14 @@
-use crate::actions::{Cancel, LIST, ListConfirm, keys};
+use crate::actions::{Cancel, LIST, ListConfirm, MarkPages, keys};
 use crate::model::Models;
-use crate::service::{ImportPreview, NewProject, NoteFolder, ProjectSummary};
+use crate::service::{
+    ImportPreview, Mark, NewProject, NoteFolder, PageMark, PdfItem, ProjectSummary,
+};
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::icon::pdf_icon;
 use crate::ui::menu::float;
-use crate::ui::{Button, field, icon};
+use crate::ui::{Button, field, icon, segmented};
 use gpui::{
     AnyElement, App, AppContext, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, Render,
@@ -16,8 +18,9 @@ use gpui::{
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::input::{InputEvent, InputState};
+use std::ops::Range;
 use std::path::PathBuf;
-use zbook_core::ProjectId;
+use zbook_core::{DocId, ProjectId};
 
 /// Số file hiện tên trong hộp tạo project; còn lại gộp thành một dòng.
 const LISTED: usize = 3;
@@ -442,5 +445,146 @@ impl Render for AskDialog {
             .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DismissEvent)))
             .children(body)
             .child(acts)
+    }
+}
+
+/// Đánh dấu theo khoảng trang, cho PDF không có mục lục.
+pub struct RangeDialog {
+    models: Models,
+    doc: DocId,
+    title: SharedString,
+    total: u32,
+    from: Entity<InputState>,
+    to: Entity<InputState>,
+    mark: PageMark,
+}
+
+impl EventEmitter<DismissEvent> for RangeDialog {}
+
+impl Focusable for RangeDialog {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.from.focus_handle(cx)
+    }
+}
+
+impl RangeDialog {
+    pub fn new(models: Models, pdf: &PdfItem, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let total = pdf.page_count.unwrap_or(0);
+        // Gợi ý khoảng chưa đọc đầu tiên tới hết file
+        let read = pdf.read.iter().chain(&pdf.skipped);
+        let first = (0..total).find(|p| read.clone().all(|r| !r.contains(p)));
+        let mut number = |n: u32| {
+            let input = cx.new(|cx| InputState::new(window, cx).default_value(n.to_string()));
+            cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.confirm(window, cx),
+                _ => cx.notify(),
+            })
+            .detach();
+            input
+        };
+        let (from, to) = (number(first.unwrap_or(0) + 1), number(total));
+        from.update(cx, |input, cx| input.select_all(window, cx));
+        Self {
+            models,
+            doc: pdf.id,
+            title: pdf.title.clone(),
+            total,
+            from,
+            to,
+            mark: PageMark::Read,
+        }
+    }
+
+    /// Khoảng đang gõ, `None` khi chưa hợp lệ.
+    pub fn pages(&self, cx: &App) -> Option<Range<u32>> {
+        let number = |input: &Entity<InputState>| input.read(cx).value().trim().parse::<u32>().ok();
+        let (from, to) = (number(&self.from)?, number(&self.to)?);
+        (1 <= from && from <= to && to <= self.total).then(|| from - 1..to)
+    }
+
+    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pages) = self.pages(cx) else { return };
+        let count = pages.end - pages.start;
+        let said = match self.mark {
+            PageMark::Read => s::marked_read(count, &self.title),
+            PageMark::Unread => s::marked_unread(count, &self.title),
+            PageMark::Skip => s::skipped(count, &self.title),
+            PageMark::Count => s::counted(count, &self.title),
+        };
+        let action = MarkPages {
+            marks: vec![Mark {
+                doc: self.doc,
+                pages,
+                mark: self.mark,
+            }],
+            said: said.into(),
+        };
+        cx.emit(DismissEvent);
+        self.models.dispatch(action, window, cx);
+    }
+}
+
+impl Render for RangeDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let view = cx.entity();
+        let pages = self.pages(cx);
+        let count = pages.as_ref().map_or(0, |p| p.end - p.start);
+        let number = |input, label| {
+            div()
+                .w(px(metrics::NUMBER_W))
+                .child(field(input, label, None, window, cx))
+        };
+        let kinds = [
+            (PageMark::Read, s::READ),
+            (PageMark::Unread, s::UNREAD),
+            (PageMark::Skip, s::SKIPPED_PAGES),
+        ];
+        let kinds = segmented("mark-as", &kinds, self.mark, cx, move |mark, _, cx| {
+            view.update(cx, |this, cx| {
+                this.mark = mark;
+                cx.notify();
+            })
+        });
+        frame(
+            s::mark_range_title(&self.title).into(),
+            metrics::DIALOG_W,
+            cx,
+        )
+        .on_action(cx.listener(|this, _: &ListConfirm, window, cx| this.confirm(window, cx)))
+        .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DismissEvent)))
+        .child(
+            div()
+                .h_row()
+                .gap(px(space::S8))
+                .text_color(t.text_secondary)
+                .child(s::FROM_PAGE)
+                .child(number(&self.from, s::FROM_PAGE))
+                .child(s::TO_PAGE)
+                .child(number(&self.to, s::TO_PAGE))
+                .child(s::out_of(self.total)),
+        )
+        .child(
+            div()
+                .id("mark-kinds")
+                .role(Role::RadioGroup)
+                .aria_label(s::MARK_AS)
+                .flex()
+                .mt(px(space::S4))
+                .child(kinds),
+        )
+        .child(
+            buttons()
+                .child(
+                    Button::new("cancel", s::CANCEL)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                )
+                .child(
+                    Button::new("confirm", s::mark_n_pages(count))
+                        .primary()
+                        .disabled(pages.is_none())
+                        .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                ),
+        )
     }
 }

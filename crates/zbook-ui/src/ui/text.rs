@@ -1,3 +1,4 @@
+use super::KeepFocus;
 use crate::actions::key_parts;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{StyledExt, metrics, theme};
@@ -85,9 +86,9 @@ pub fn marked(title: SharedString, ranges: &[Range<usize>], cx: &App) -> StyledT
 }
 
 /// Nhóm chọn một trong vài mục.
-pub fn segmented<T: PartialEq + Copy + 'static>(
+pub fn segmented<T: PartialEq + Copy + 'static, L: Clone + Into<SharedString>>(
     id: &'static str,
-    items: &[(T, &'static str)],
+    items: &[(T, L)],
     on: T,
     cx: &App,
     choose: impl Fn(T, &mut Window, &mut App) + 'static,
@@ -102,14 +103,16 @@ pub fn segmented<T: PartialEq + Copy + 'static>(
         .bg(t.bg_sunken)
         .children(items.iter().enumerate().map(|(i, (value, label))| {
             let (value, choose, active) = (*value, choose.clone(), *value == on);
+            let label: SharedString = label.clone().into();
             let ring = t.focus_ring();
             div()
                 .id((id, i))
                 .test_support()
                 .role(Role::RadioButton)
-                .aria_label(*label)
+                .aria_label(label.clone())
                 .aria_selected(active)
                 .tab_index(0)
+                .keep_focus()
                 .h_row()
                 .h(px(size::HIT_MIN))
                 .px(px(space::S8 + space::S2))
@@ -130,7 +133,7 @@ pub fn segmented<T: PartialEq + Copy + 'static>(
                 })
                 .focus_visible(move |s| s.shadow(ring))
                 .on_click(move |_, window, cx| choose(value, window, cx))
-                .child(*label)
+                .child(label)
         }))
 }
 

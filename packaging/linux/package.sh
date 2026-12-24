@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # Đóng gói binary đã build thành .rpm và AppImage.
 #
-#   package.sh zbook  target/release/zbook  [--runtime <thư mục>]   ->  .rpm và AppImage
-#   package.sh spikes target/release/spikes                         ->  chỉ AppImage
+#   package.sh zbook  target/release/zbook     ->  .rpm và AppImage, kèm PDFium
+#   package.sh spikes target/release/spikes    ->  chỉ AppImage
 #
-# --runtime: nội dung chép vào lib/zbook (libpdfium.so, llama/...). App tìm nó ở
-#            <thư mục chứa binary>/../lib/zbook, giống nhau trong cả hai loại gói.
 # Biến:      VERSION (0.1.0), RELEASE (1), OUT (dist/).
 # Cần:       rpmbuild, patchelf, rsvg-convert, curl, file.
 set -euo pipefail
@@ -14,15 +12,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 for need in rpmbuild patchelf rsvg-convert curl file; do
     command -v $need >/dev/null || { echo "Thiếu lệnh: $need" >&2; exit 1; }
 done
-[[ $# -ge 2 ]] || { sed -n '2,11p' "$0" | cut -c3-; exit 2; }
-app=$1 binary=$(realpath "$2"); shift 2
-runtime=
-while [[ $# -gt 0 ]]; do
-    case $1 in
-        --runtime) runtime=$(realpath "$2"); shift 2 ;;
-        *) echo "Không hiểu tham số: $1" >&2; exit 2 ;;
-    esac
-done
+[[ $# -eq 2 ]] || { sed -n '2,8p' "$0" | cut -c3-; exit 2; }
+app=$1 binary=$(realpath "$2")
 case $app in
     zbook) appid=io.github.keishi4work.Zbook ;;
     spikes) appid=io.github.keishi4work.ZbookSpikes ;;
@@ -46,8 +37,12 @@ fetch() { # tên url sha256
 
 # Cây thư mục chung của hai loại gói.
 root=$work/root/usr
-install -Dm755 "$binary" "$root/bin/$app"
-strip --strip-debug "$root/bin/$app"
+# Binary nằm chung chỗ với file đi kèm, vì app tìm runtime/ cạnh chính nó. Trong bin/ chỉ là
+# symlink: current_exe() của tiến trình trả về đường dẫn thật.
+install -Dm755 "$binary" "$root/lib/$app/$app"
+strip --strip-debug "$root/lib/$app/$app"
+mkdir -p "$root/bin"
+ln -s "../lib/$app/$app" "$root/bin/$app"
 install -Dm644 "$here/$appid.desktop" "$root/share/applications/$appid.desktop"
 svg=$here/icons/io.github.keishi4work.Zbook.svg
 install -Dm644 "$svg" "$root/share/icons/hicolor/scalable/apps/$appid.svg"
@@ -55,8 +50,16 @@ for s in 48 128 256; do
     mkdir -p "$root/share/icons/hicolor/${s}x$s/apps"
     rsvg-convert -w $s -h $s "$svg" -o "$root/share/icons/hicolor/${s}x$s/apps/$appid.png"
 done
-mkdir -p "$root/lib/zbook"
-if [[ -n $runtime ]]; then cp -a "$runtime/." "$root/lib/zbook/"; fi
+if [[ $app == zbook ]]; then
+    # Cùng bản và SHA-256 với bảng ở docs/09-build-plan.md, mục M0.
+    pdfium=$(fetch pdfium-8230.tgz https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-linux-x64.tgz \
+        c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8)
+    mkdir -p "$work/pdfium" "$root/lib/zbook/runtime/pdfium"
+    tar xzf "$pdfium" -C "$work/pdfium"
+    install -m755 "$work/pdfium/lib/libpdfium.so" "$root/lib/zbook/runtime/pdfium/"
+    cp -r "$work/pdfium/LICENSE" "$root/lib/zbook/runtime/pdfium/"
+    if [[ -d $work/pdfium/licenses ]]; then cp -r "$work/pdfium/licenses" "$root/lib/zbook/runtime/pdfium/"; fi
+fi
 
 if [[ $app == zbook ]]; then
     rpmbuild -bb --quiet --target x86_64 \
@@ -75,7 +78,7 @@ ldd "$binary" | awk '$1 ~ /^lib(xkbcommon|xkbcommon-x11|xcb-xkb)\.so/ { print $3
     while read -r lib; do install -Dm755 "$lib" "$appdir/usr/lib/bundled/$(basename "$lib")"; done
 if [[ -d $appdir/usr/lib/bundled ]]; then
     # shellcheck disable=SC2016
-    patchelf --force-rpath --set-rpath '$ORIGIN/../lib/bundled' "$appdir/usr/bin/$app"
+    patchelf --force-rpath --set-rpath '$ORIGIN/../bundled' "$appdir/usr/lib/$app/$app"
     # shellcheck disable=SC2016
     patchelf --force-rpath --set-rpath '$ORIGIN' "$appdir"/usr/lib/bundled/*
 fi

@@ -36,7 +36,7 @@ impl Rows {
     pub fn pdf(&self, project: ProjectId, id: DocId) -> Result<Option<PdfItem>> {
         let item = self
             .store
-            .read(move |c| items::pdf(c, project, id))
+            .read(move |c| items::pdf(c, project, id, items::next_rev()))
             .recv()?;
         Ok(item.map(|item| self.check(item)))
     }
@@ -46,9 +46,10 @@ impl Rows {
         let rows = self
             .store
             .read(move |c| {
+                let rev = items::next_rev();
                 let mut rows = Vec::new();
                 for project in doc::projects_of(c, id)? {
-                    rows.extend(items::pdf(c, project, id)?.map(|item| (project, item)));
+                    rows.extend(items::pdf(c, project, id, rev)?.map(|item| (project, item)));
                 }
                 Ok(rows)
             })

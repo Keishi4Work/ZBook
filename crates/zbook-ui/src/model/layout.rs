@@ -33,6 +33,9 @@ pub struct Layout {
     /// Bề rộng vùng pane, `Shell` ghi lại trước mỗi lần vẽ.
     pub area: f32,
     motion_task: Option<Task<()>>,
+    /// Số riêng của từng pane, đi theo pane khi pane kia đóng hay mở.
+    pane_ids: [u64; 2],
+    last_pane: u64,
 }
 
 /// Vị trí một pane trong vùng pane, tính bằng px.
@@ -63,17 +66,41 @@ impl Layout {
             split: saved.split.clamp(0.1, 0.9),
             folded: saved.folded,
             recent: saved.recent.into_iter().filter(|i| exists(*i)).collect(),
+            pane_ids: [1, 2],
+            last_pane: 2,
             ..Self::default()
         }
     }
 
     /// Đổi sang bố cục khác. Bề rộng vùng pane là của cửa sổ nên giữ nguyên.
     pub fn replace(&mut self, next: Self, cx: &mut Context<Self>) {
+        let last = self.last_pane;
         *self = Self {
             area: self.area,
+            pane_ids: if next.panes().len() == self.panes().len() {
+                self.pane_ids
+            } else {
+                [last + 1, last + 2]
+            },
+            last_pane: last + 2,
             ..next
         };
         cx.notify();
+    }
+
+    /// Về đúng các tab lúc chụp `before`; bề rộng pane và nhóm gập giữ như bây giờ.
+    pub fn restore(&mut self, before: SavedLayout, home: bool, cx: &mut Context<Self>) {
+        self.workspace.restore(before.workspace);
+        self.recent = before.recent;
+        self.home = home;
+        cx.notify();
+    }
+
+    /// Số riêng của pane đang ở vị trí `index`.
+    pub fn pane_id(&self, index: usize) -> Option<u64> {
+        self.pane_ids[..self.panes().len().clamp(1, 2)]
+            .get(index)
+            .copied()
     }
 
     pub fn save(&self) -> SavedLayout {
@@ -376,11 +403,20 @@ impl Layout {
 
     fn start_opening(&mut self, pane: usize, cx: &mut Context<Self>) {
         self.split = self.default_split();
+        self.last_pane += 1;
+        self.pane_ids = if pane == 0 {
+            [self.last_pane, self.pane_ids[0]]
+        } else {
+            [self.pane_ids[0], self.last_pane]
+        };
         self.start(side_of(pane), None, cx);
     }
 
     fn start_closing(&mut self, pane: usize, mut before: Vec<Pane>, cx: &mut Context<Self>) {
         let closing = before.swap_remove(pane);
+        if pane == 0 {
+            self.pane_ids.swap(0, 1);
+        }
         self.start(side_of(pane), Some(closing), cx);
     }
 

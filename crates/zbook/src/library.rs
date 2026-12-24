@@ -4,31 +4,45 @@ mod files;
 mod import;
 mod items;
 mod notes;
+mod reading;
 mod rows;
 mod sink;
 
 use crate::log::Log;
+use crate::pdf::BlockedPages;
 use anyhow::{Context, Result, anyhow, bail};
-use gpui::{App, Task};
+use gpui::{App, SharedString, Task};
 use rows::Rows;
 use sink::StoreSink;
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use zbook_core::{DocId, NoteId, ProjectId};
-use zbook_ingest::{Ingest, IngestConfig, WorkerCommand};
+use zbook_core::query::Query;
+use zbook_core::reading::ReadEvent;
+use zbook_core::{DocId, NoteId, PageIx, ProjectId};
+use zbook_ingest::{Ingest, IngestConfig, View, WorkerCommand};
 use zbook_platform::dirs::Dirs;
 use zbook_store::notes::fs::Trash;
 use zbook_store::notes::{Config, NoteEvent, NoteService, ProjectWatch, Timing, real_fs::RealFs};
-use zbook_store::progress::ReadSource;
 use zbook_store::{
-    OpenReport, Store, UserDb, doc, meta, note, now_ms, progress, project, project_file,
+    Fts5, Generation, OpenReport, Store, UserDb, doc, meta, note, now_ms, passage, progress,
+    progress::DocView, project, project_file, search,
 };
+use zbook_ui::model::progress::ProgressData;
+use zbook_ui::model::reading::ReadPlace;
+use zbook_ui::model::search::{GroupKey, HitPos, SearchHit, SearchRequest, SearchResults};
 use zbook_ui::service::*;
 use zbook_ui::strings;
 
+/// Số lần tìm gần đây hiện dưới ô tìm.
+const RECENT_SHOWN: usize = 10;
+/// Số trang mỗi đợt của `Ctrl+F`.
+const FIND_PAGES: usize = 100;
+
 pub struct Backend {
     pub store: Store,
+    pub blocked: BlockedPages,
     rows: Rows,
     notes: NoteService,
     /// `None` sau khi đã đóng app.
@@ -37,6 +51,7 @@ pub struct Backend {
     dirs: Dirs,
     log: Arc<Log>,
     current: Mutex<Current>,
+    turns: AtomicU64,
     /// Một lượt đối chiếu hoặc đổi tên file ghi chú mỗi lúc.
     sync: Mutex<()>,
     settings: Mutex<Settings>,
@@ -47,6 +62,8 @@ pub struct Backend {
 
 #[derive(Default)]
 struct Current {
+    /// Lần gọi mở project; lần cũ xong sau không được giành chỗ của lần mới.
+    turn: u64,
     project: Option<ProjectId>,
     /// PDF của project đang mở, để worker làm chúng trước các project khác.
     docs: Vec<DocId>,
@@ -80,7 +97,14 @@ impl Backend {
         notes.install_panic_hook();
         let (events, events_rx) = flume::unbounded();
         let rows = Rows::new(store.clone());
-        let sink = StoreSink::new(store.clone(), rows.clone(), events.clone(), log.clone());
+        let blocked = BlockedPages::default();
+        let sink = StoreSink::new(
+            store.clone(),
+            rows.clone(),
+            events.clone(),
+            log.clone(),
+            blocked.clone(),
+        );
         let ingest = Ingest::start(IngestConfig::new(worker), Box::new(sink))?;
         if std::thread::available_parallelism().is_ok_and(|n| n.get() >= 8) {
             ingest.set_parallel(2);
@@ -88,6 +112,7 @@ impl Backend {
         let settings = files::read_settings(&dirs.config, &log);
         let backend = Arc::new(Self {
             store,
+            blocked,
             rows,
             notes,
             ingest: Mutex::new(Some(ingest)),
@@ -97,6 +122,7 @@ impl Backend {
             dirs,
             log,
             current: Mutex::default(),
+            turns: AtomicU64::new(0),
             sync: Mutex::default(),
             notice: Mutex::new(notice(&report)),
         });
@@ -144,6 +170,16 @@ impl Backend {
         Ok(())
     }
 
+    /// File ghi trang đang vẽ, cho [`Pdfium::start`](crate::pdf::Pdfium::start).
+    pub fn draw_marker(&self) -> PathBuf {
+        self.dirs.data.join("pdf-render.mark")
+    }
+
+    /// Trang đang xem ở mỗi pane, pane đang focus đứng trước: trích chữ và OCR các trang này trước.
+    pub fn set_views(&self, views: Vec<View>) {
+        self.with_ingest(|i| i.set_views(views));
+    }
+
     fn with_ingest(&self, f: impl FnOnce(&Ingest)) {
         if let Some(ingest) = &*lock(&self.ingest) {
             f(ingest);
@@ -154,7 +190,19 @@ impl Backend {
         let _ = self.events.send(event);
     }
 
-    async fn startup(self: Arc<Self>) -> Result<Startup> {
+    /// Số thứ tự cho [`enter`](Self::enter). Lấy ngay lúc người dùng bấm.
+    fn turn(&self) -> u64 {
+        self.turns.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn set_current(&self, next: Current) {
+        let mut current = lock(&self.current);
+        if current.turn <= next.turn {
+            *current = next;
+        }
+    }
+
+    async fn startup(self: Arc<Self>, turn: u64) -> Result<Startup> {
         let (projects, last) = self
             .store
             .read(|c| {
@@ -166,7 +214,7 @@ impl Backend {
             })
             .await?;
         let current = match last {
-            Some(p) => Some(self.clone().open_project(p.id).await?),
+            Some(p) => Some(self.clone().open_project(p.id, turn).await?),
             None => None,
         };
         Ok(Startup {
@@ -175,13 +223,14 @@ impl Backend {
             settings: lock(&self.settings).clone(),
             jobs: JobStatus {
                 label: strings::JOB_IDLE.into(),
+                detail: None,
                 progress: None,
             },
             notice: lock(&self.notice).take().map(Into::into),
         })
     }
 
-    async fn open_project(self: Arc<Self>, id: ProjectId) -> Result<ProjectData> {
+    async fn open_project(self: Arc<Self>, id: ProjectId, turn: u64) -> Result<ProjectData> {
         let p = self.project(id).await?;
         match project_file::read(&p.folder) {
             Ok(on_disk) => {
@@ -193,11 +242,11 @@ impl Backend {
             // Vẫn mở được bằng kho; lần ghi sau tự giữ lại file lạ.
             Err(e) => self.log.line(&format!("project.json: {e}")),
         }
-        self.enter(id).await
+        self.enter(id, turn).await
     }
 
     /// Phần chung của mở, tạo và nhận project: note trên đĩa, việc nền, rồi dữ liệu để hiện.
-    async fn enter(self: Arc<Self>, id: ProjectId) -> Result<ProjectData> {
+    async fn enter(self: Arc<Self>, id: ProjectId, turn: u64) -> Result<ProjectData> {
         let p = self.project(id).await?;
         if p.folder.is_dir() {
             // Theo dõi trước rồi mới quét, để không sót thay đổi nào ở giữa
@@ -205,11 +254,12 @@ impl Backend {
             if let Err(e) = &watch {
                 self.log.line(&format!("theo dõi thư mục: {e}"));
             }
-            *lock(&self.current) = Current {
+            self.set_current(Current {
+                turn,
                 project: Some(id),
                 docs: Vec::new(),
                 _watch: watch.ok(),
-            };
+            });
             if let Err(e) = self.sync_notes(&p) {
                 self.log.line(&format!("quét ghi chú: {e:#}"));
             }
@@ -221,10 +271,11 @@ impl Backend {
                     .await,
             );
         } else {
-            *lock(&self.current) = Current {
+            self.set_current(Current {
+                turn,
                 project: Some(id),
                 ..Current::default()
-            };
+            });
         }
         let now = now_ms();
         self.store
@@ -249,7 +300,7 @@ impl Backend {
             .context("không thấy project này")
     }
 
-    async fn create_project(self: Arc<Self>, new: NewProject) -> Result<ProjectData> {
+    async fn create_project(self: Arc<Self>, new: NewProject, turn: u64) -> Result<ProjectData> {
         let folder = new.folder.clone();
         let taken = self
             .store
@@ -273,10 +324,10 @@ impl Backend {
             self.log.line(&format!("nhập PDF: {e:#}"));
             self.send(AppEvent::Failed(strings::failed(&format!("{e:#}")).into()));
         }
-        self.enter(id).await
+        self.enter(id, turn).await
     }
 
-    async fn adopt_project(self: Arc<Self>, folder: PathBuf) -> Result<ProjectData> {
+    async fn adopt_project(self: Arc<Self>, folder: PathBuf, turn: u64) -> Result<ProjectData> {
         let file = project_file::read(&folder)?;
         let now = now_ms();
         let (id, _) = self
@@ -285,7 +336,7 @@ impl Backend {
                 project_file::open_folder(c, &folder, file.as_ref(), |old| old.is_dir(), now)
             })
             .await?;
-        self.enter(id).await
+        self.enter(id, turn).await
     }
 
     /// PDF không còn ở project nào thì thôi xử lý.
@@ -342,20 +393,17 @@ impl Backend {
         self.pdf(project, id)
     }
 
-    async fn mark_read(self: Arc<Self>, id: DocId) -> Result<PdfItem> {
-        let current = lock(&self.current).project;
-        let project = self
-            .store
-            .user(move |c| {
-                let pages = doc::get(c, id)?.and_then(|d| d.page_count).unwrap_or(0);
-                let pages = (0..pages).map(zbook_core::PageIx);
-                progress::mark_read(c, id, pages, ReadSource::Manual, now_ms())?;
-                let all = doc::projects_of(c, id)?;
-                Ok(current.filter(|p| all.contains(p)).or(all.first().copied()))
-            })
-            .await?
-            .context("PDF không còn trong project nào")?;
-        self.pdf(project, id)
+    /// Hàng mới của các PDF vừa đổi, sau khi đã ghi xong. Vì đã ghi nên đọc lại hỏng thì không báo lỗi: nơi gọi
+    /// sẽ tưởng chưa ghi và ghi thêm lần nữa.
+    fn changed(&self, project: ProjectId, docs: Vec<DocId>) -> Vec<PdfItem> {
+        let mut out = Vec::new();
+        for id in docs {
+            match self.rows.pdf(project, id) {
+                Ok(item) => out.extend(item),
+                Err(e) => self.log.line(&format!("đọc lại PDF {}: {e}", id.0)),
+            }
+        }
+        out
     }
 
     fn note_event(&self, event: NoteEvent) -> Result<()> {
@@ -411,11 +459,13 @@ fn notice(report: &OpenReport) -> Option<String> {
 pub struct StoreLibrary {
     backend: Arc<Backend>,
     events: RefCell<Option<flume::Receiver<AppEvent>>>,
+    searches: Generation,
 }
 
 impl StoreLibrary {
     pub fn new(backend: Arc<Backend>, events: flume::Receiver<AppEvent>) -> Self {
         Self {
+            searches: backend.store.new_search(),
             backend,
             events: RefCell::new(Some(events)),
         }
@@ -442,9 +492,23 @@ impl StoreLibrary {
     }
 }
 
+impl StoreLibrary {
+    /// Câu đọc ngắn trên một bản chụp của kho.
+    fn read<T: Send + 'static>(
+        &self,
+        cx: &App,
+        f: impl FnOnce(&zbook_store::Connection) -> zbook_store::Result<T> + Send + 'static,
+    ) -> Task<Result<T>> {
+        let reply = self.backend.store.read(f);
+        cx.background_executor()
+            .spawn(async move { Ok(reply.await?) })
+    }
+}
+
 impl LibraryService for StoreLibrary {
     fn startup(&self, cx: &App) -> Task<Result<Startup>> {
-        self.go(cx, Backend::startup)
+        let turn = self.backend.turn();
+        self.go(cx, move |b| b.startup(turn))
     }
 
     fn events(&self) -> Option<flume::Receiver<AppEvent>> {
@@ -452,7 +516,8 @@ impl LibraryService for StoreLibrary {
     }
 
     fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>> {
-        self.go(cx, |b| b.open_project(id))
+        let turn = self.backend.turn();
+        self.go(cx, move |b| b.open_project(id, turn))
     }
 
     fn note_folder(
@@ -473,11 +538,13 @@ impl LibraryService for StoreLibrary {
     }
 
     fn create_project(&self, new: NewProject, cx: &App) -> Task<Result<ProjectData>> {
-        self.go(cx, |b| b.create_project(new))
+        let turn = self.backend.turn();
+        self.go(cx, move |b| b.create_project(new, turn))
     }
 
     fn adopt_project(&self, folder: PathBuf, cx: &App) -> Task<Result<ProjectData>> {
-        self.go(cx, |b| b.adopt_project(folder))
+        let turn = self.backend.turn();
+        self.go(cx, move |b| b.adopt_project(folder, turn))
     }
 
     fn rename_project(&self, id: ProjectId, name: String, cx: &App) -> Task<Result<()>> {
@@ -530,12 +597,69 @@ impl LibraryService for StoreLibrary {
         self.go(cx, |b| b.relocate_pdf(project, id, path))
     }
 
-    fn mark_read(&self, id: DocId, cx: &App) -> Task<Result<PdfItem>> {
-        self.go(cx, |b| b.mark_read(id))
+    fn mark_pages(
+        &self,
+        project: ProjectId,
+        marks: Vec<Mark>,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
+        let done = self.write(cx, move |c| reading::mark_pages(c, &marks, now_ms()));
+        self.go(
+            cx,
+            move |b| async move { Ok(b.changed(project, done.await?)) },
+        )
     }
 
-    fn mark_finished(&self, id: DocId, finished: bool, cx: &App) -> Task<Result<()>> {
-        self.write(cx, move |c| doc::set_finished(c, id, finished.then(now_ms)))
+    fn dwell(&self, id: DocId, cx: &App) -> Task<Result<Vec<(PageIx, u64)>>> {
+        self.read(cx, move |c| reading::dwell(c, id))
+    }
+
+    fn record_reading(
+        &self,
+        project: ProjectId,
+        events: Vec<ReadEvent>,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
+        let done = self.write(cx, move |c| reading::record_reading(c, &events, now_ms()));
+        self.go(
+            cx,
+            move |b| async move { Ok(b.changed(project, done.await?)) },
+        )
+    }
+
+    fn save_place(
+        &self,
+        project: ProjectId,
+        place: ReadPlace,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
+        let view = DocView {
+            page: place.page,
+            y_frac: place.top.into(),
+            // Mức zoom chưa được nhớ: lần nào mở cũng vừa bề rộng.
+            zoom: 1.0,
+            fit: "width".into(),
+        };
+        let doc = place.doc;
+        let done = self.write(cx, move |c| progress::save_view(c, doc, &view, now_ms()));
+        self.go(cx, move |b| async move {
+            done.await?;
+            Ok(b.changed(project, vec![doc]))
+        })
+    }
+
+    fn mark_finished(
+        &self,
+        project: ProjectId,
+        id: DocId,
+        finished: bool,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
+        let done = self.write(cx, move |c| doc::set_finished(c, id, finished.then(now_ms)));
+        self.go(cx, move |b| async move {
+            done.await?;
+            Ok(b.changed(project, vec![id]))
+        })
     }
 
     fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>> {
@@ -582,6 +706,75 @@ impl LibraryService for StoreLibrary {
             ItemId::Pdf(id) => doc::set_sort_key(c, project, id, &key),
             ItemId::Note(id) => note::set_sort_key(c, id, &key),
         })
+    }
+
+    fn progress(&self, project: ProjectId, cx: &App) -> Task<Result<ProgressData>> {
+        self.read(cx, move |c| reading::progress(c, project))
+    }
+
+    fn set_stuck(&self, id: i64, stuck: bool, cx: &App) -> Task<Result<()>> {
+        self.write(cx, move |c| passage::set_stuck(c, id, stuck, now_ms()))
+    }
+
+    /// Bảng tìm và `Ctrl+F` cùng gọi hàm này, nên lượt mới không được hủy lượt của bên kia: mọi lượt dùng chung một
+    /// `Generation`. Bỏ [`Task`] thì truy vấn còn xếp hàng không chạy nữa.
+    fn search(&self, request: SearchRequest, cx: &App) -> Task<Result<SearchResults>> {
+        let store = &self.backend.store;
+        let reply = store.search(self.searches, move |c| reading::search(c, &request));
+        cx.background_executor()
+            .spawn(async move { Ok(reply.await?) })
+    }
+
+    fn search_more(
+        &self,
+        request: SearchRequest,
+        group: GroupKey,
+        offset: usize,
+        cx: &App,
+    ) -> Task<Result<Vec<SearchHit>>> {
+        self.read(cx, move |c| {
+            reading::search_more(c, &request, group, offset)
+        })
+    }
+
+    /// Đọc từng đợt trang, để file dài không chiếm luồng đọc và bỏ [`Task`] là dừng ở đợt đang chạy.
+    fn find_in_file(&self, item: ItemId, query: Query, cx: &App) -> Task<Result<Vec<HitPos>>> {
+        let id = match item {
+            ItemId::Pdf(id) => id,
+            ItemId::Note(id) => {
+                return self.read(cx, move |c| reading::find_in_note(c, id, &query));
+            }
+        };
+        self.go(cx, move |b| async move {
+            let query = Arc::new(query);
+            let words = query.clone();
+            let found = move |c: &_| search::pages_in_doc(&Fts5(c), &words, id);
+            let pages: Vec<PageIx> = (b.store.read(found).await?.iter())
+                .map(|hit| hit.page)
+                .collect();
+            let mut out = Vec::new();
+            for part in pages.chunks(FIND_PAGES) {
+                let (part, words) = (part.to_vec(), query.clone());
+                let read = move |c: &_| reading::find_on_pages(c, id, &part, &words);
+                out.extend(b.store.read(read).await?);
+            }
+            Ok(out)
+        })
+    }
+
+    fn recent_searches(&self, cx: &App) -> Task<Result<Vec<SharedString>>> {
+        self.read(cx, |c| {
+            let recent = search::recent(c, RECENT_SHOWN)?;
+            Ok(recent.into_iter().map(Into::into).collect())
+        })
+    }
+
+    fn remember_search(&self, query: String, cx: &App) -> Task<Result<()>> {
+        self.write(cx, move |c| search::remember(c, &query, now_ms()))
+    }
+
+    fn forget_search(&self, query: Option<String>, cx: &App) -> Task<Result<()>> {
+        self.write(cx, move |c| search::forget(c, query.as_deref()))
     }
 
     fn save_layout(&self, project: ProjectId, layout: SavedLayout, cx: &App) -> Task<Result<()>> {

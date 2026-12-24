@@ -1,11 +1,12 @@
 //! Mọi thao tác là một action có tên: phím tắt, menu, bảng lệnh và test cùng gọi (07 mục 10.1).
 //! Bảng phím theo `docs/06-ui-design.md` mục 5.
 
-use crate::service::ItemId;
-use gpui::{Action, App, KeyBinding, actions};
+use crate::model::search::SearchScope;
+use crate::service::{ItemId, Mark};
+use gpui::{Action, App, KeyBinding, SharedString, actions};
 use std::path::PathBuf;
 use zbook_core::workspace::TabId;
-use zbook_core::{DocId, ProjectId};
+use zbook_core::{DocId, PageIx, ProjectId};
 
 actions!(
     zbook,
@@ -15,6 +16,13 @@ actions!(
         /// Bảng lệnh.
         CommandPalette,
         SearchProject,
+        /// `Ctrl+F`: tìm trong file đang mở ở pane đang focus.
+        FindInFile,
+        FindNext,
+        FindPrevious,
+        CloseFind,
+        /// Về chỗ đang đọc trước cú nhảy gần nhất.
+        GoBack,
         ToggleSplit,
         FocusLeftPane,
         FocusRightPane,
@@ -68,6 +76,18 @@ actions!(
         ListDown,
         ListConfirm,
         ListConfirmBeside,
+        // Trang PDF
+        PdfZoomIn,
+        PdfZoomOut,
+        /// Vừa bề rộng.
+        PdfFit,
+        PdfLineUp,
+        PdfLineDown,
+        PdfScreenUp,
+        PdfScreenDown,
+        PdfStart,
+        PdfEnd,
+        PdfCopy,
     ]
 );
 
@@ -90,6 +110,31 @@ pub struct OpenItem {
     pub keep: bool,
 }
 
+/// Mở một file ở đúng trang. Ghi chỗ cũ để quay lại được.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct OpenPage {
+    pub item: ItemId,
+    pub page: Option<PageIx>,
+    pub place: Place,
+}
+
+/// Đánh dấu tay các trang. `said` là lời báo kèm "Hoàn tác"; rỗng thì không báo.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct MarkPages {
+    pub marks: Vec<Mark>,
+    pub said: SharedString,
+}
+
+/// Gỡ hoặc đặt lại dấu "còn vướng" của một đoạn.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct SetStuck {
+    pub passage: i64,
+    pub stuck: bool,
+}
+
 macro_rules! item_actions {
     ($($(#[$doc:meta])* $name:ident($ty:ty);)*) => {$(
         $(#[$doc])*
@@ -107,6 +152,10 @@ item_actions! {
     OpenCompanion(DocId);
     MarkRead(DocId);
     MarkFinished(DocId);
+    MarkUnfinished(DocId);
+    /// Hộp đánh dấu theo khoảng trang.
+    MarkRange(DocId);
+    SetSearchScope(SearchScope);
     LocatePdf(DocId);
     OpenProject(ProjectId);
     RenameProject(ProjectId);
@@ -118,17 +167,29 @@ item_actions! {
     SearchContent(String);
     /// Danh sách file không phải PDF vừa bị bỏ qua.
     ShowSkipped(Vec<PathBuf>);
+    /// Báo một việc không làm được.
+    ShowError(String);
 }
 
 pub const SHELL: &str = "Zbook";
 pub const SIDEBAR: &str = "Sidebar";
 /// Mọi lớp nổi có danh sách: mở nhanh, menu.
 pub const LIST: &str = "List";
+/// Bảng tìm trong nội dung, nằm trong sidebar.
+pub const SEARCH: &str = "Search";
+/// Tab Tiến độ.
+pub const PROGRESS: &str = "Progress";
+/// Thanh tìm trong một file.
+pub const FIND: &str = "Find";
+pub const PDF: &str = "Pdf";
 
 /// Phím dùng ở cả bảng phím lẫn nhãn trên menu.
 pub mod keys {
     pub const QUICK_OPEN: &str = "ctrl-p";
     pub const SEARCH_PROJECT: &str = "ctrl-shift-f";
+    pub const FIND: &str = "ctrl-f";
+    pub const BACK: &str = "alt-left";
+    pub const PREVIOUS: &str = "shift-enter";
     pub const SPLIT: &str = "ctrl-\\";
     pub const LEFT_PANE: &str = "ctrl-1";
     pub const RIGHT_PANE: &str = "ctrl-2";
@@ -161,6 +222,7 @@ pub fn key_parts(binding: &str) -> Vec<String> {
             "shift" => "Shift".to_owned(),
             "up" => "↑".to_owned(),
             "down" => "↓".to_owned(),
+            "left" => "←".to_owned(),
             "delete" => "Del".to_owned(),
             "escape" => "Esc".to_owned(),
             "enter" => "Enter".to_owned(),
@@ -173,13 +235,16 @@ pub fn key_parts(binding: &str) -> Vec<String> {
 /// Gắn phím. Gọi sau `gpui_kit::init` để thắng phím của ô nhập khi cùng ngữ cảnh.
 pub fn bind_keys(cx: &mut App) {
     let shell = Some(SHELL);
-    let side = Some("Sidebar && !Input");
+    // Bảng tìm che danh sách file: phím của hàng không được đụng tới file đang khuất
+    let side = Some("Sidebar && !Input && !Search");
     // `List` là lớp cha; ô tìm bên trong có ngữ cảnh `Input`.
     let list = Some("List");
     let list_input = Some("List > Input");
     cx.bind_keys([
         KeyBinding::new(keys::QUICK_OPEN, QuickOpen, shell),
         KeyBinding::new(keys::SEARCH_PROJECT, SearchProject, shell),
+        KeyBinding::new(keys::FIND, FindInFile, shell),
+        KeyBinding::new(keys::BACK, GoBack, shell),
         KeyBinding::new(keys::SPLIT, ToggleSplit, shell),
         KeyBinding::new(keys::LEFT_PANE, FocusLeftPane, shell),
         KeyBinding::new(keys::RIGHT_PANE, FocusRightPane, shell),
@@ -201,17 +266,61 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f10", RowMenu, side),
         KeyBinding::new("menu", RowMenu, side),
     ]);
-    for context in [list, list_input] {
+    let pdf = Some(PDF);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-=", PdfZoomIn, pdf),
+        KeyBinding::new("ctrl-+", PdfZoomIn, pdf),
+        KeyBinding::new("ctrl--", PdfZoomOut, pdf),
+        KeyBinding::new("ctrl-0", PdfFit, pdf),
+        KeyBinding::new("up", PdfLineUp, pdf),
+        KeyBinding::new("down", PdfLineDown, pdf),
+        KeyBinding::new("pageup", PdfScreenUp, pdf),
+        KeyBinding::new("pagedown", PdfScreenDown, pdf),
+        KeyBinding::new("home", PdfStart, pdf),
+        KeyBinding::new("end", PdfEnd, pdf),
+        KeyBinding::new("ctrl-c", PdfCopy, pdf),
+        KeyBinding::new("ctrl-z", UndoLast, pdf),
+    ]);
+    let (search, search_input) = (Some(SEARCH), Some("Search > Input"));
+    for context in [list, list_input, search_input, search] {
         cx.bind_keys([
             KeyBinding::new("up", ListUp, context),
             KeyBinding::new("down", ListDown, context),
-            KeyBinding::new(keys::CONFIRM, ListConfirm, context),
-            KeyBinding::new(keys::CONFIRM_BESIDE, ListConfirmBeside, context),
             KeyBinding::new(keys::CANCEL, Cancel, context),
         ]);
     }
+    // Bàn phím đang ở một nút trong bảng tìm thì Enter là bấm nút đó
+    for context in [list, list_input, search_input] {
+        cx.bind_keys([
+            KeyBinding::new(keys::CONFIRM, ListConfirm, context),
+            KeyBinding::new(keys::CONFIRM_BESIDE, ListConfirmBeside, context),
+        ]);
+    }
+    let progress = Some(PROGRESS);
+    cx.bind_keys([
+        KeyBinding::new("up", RowUp, progress),
+        KeyBinding::new("down", RowDown, progress),
+        KeyBinding::new("left", RowFold, progress),
+        KeyBinding::new("right", RowUnfold, progress),
+        KeyBinding::new("enter", RowOpen, progress),
+        KeyBinding::new("shift-f10", RowMenu, progress),
+        KeyBinding::new("menu", RowMenu, progress),
+    ]);
+    // Ô nhập có thể tự dùng hai phím này
+    cx.bind_keys([
+        KeyBinding::new(keys::FIND, FindInFile, Some("Zbook > Input")),
+        KeyBinding::new(keys::BACK, GoBack, Some("Zbook > Input")),
+    ]);
     // Esc trong ô đổi tên và hộp thoại cũng phải ra tới app.
     cx.bind_keys([KeyBinding::new(keys::CANCEL, Cancel, Some("Zbook > Input"))]);
+    // Sau cùng, để Esc ở đây chỉ đóng thanh tìm
+    let find_input = Some("Find > Input");
+    cx.bind_keys([
+        KeyBinding::new(keys::CONFIRM, FindNext, find_input),
+        KeyBinding::new(keys::PREVIOUS, FindPrevious, find_input),
+        KeyBinding::new(keys::CANCEL, CloseFind, Some("Find")),
+        KeyBinding::new(keys::CANCEL, CloseFind, find_input),
+    ]);
 }
 
 #[cfg(test)]

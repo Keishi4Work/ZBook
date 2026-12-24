@@ -9177,9 +9177,11 @@ name = "zbook"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "flume",
  "gpui",
  "gpui-kit",
+ "image",
  "jiff 0.2.46",
  "serde",
  "serde_json",
@@ -9303,6 +9305,7 @@ dependencies = [
  "flume",
  "gpui",
  "gpui-kit",
+ "image",
  "jiff 0.2.46",
  "nucleo-matcher",
  "serde",

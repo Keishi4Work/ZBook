@@ -177,7 +177,7 @@ pub fn snippets(
 }
 
 /// Chỗ đáng cho người dùng thấy nhất: đúng dấu và cả cụm trước.
-fn best_hit(hits: &[Hit]) -> usize {
+pub fn best_hit(hits: &[Hit]) -> usize {
     (0..hits.len())
         .min_by_key(|&i| (!hits[i].phrase, !hits[i].accent_exact, i))
         .unwrap_or(0)
@@ -197,15 +197,26 @@ pub fn hits_on_page(
 
 // --- Note ---
 
+/// Một note khớp. Note thường ngắn nên trả cả chữ, để nơi gọi cắt đoạn trích cho từng chỗ.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteHit {
     pub note: NoteId,
     pub accent_exact: bool,
-    pub snippet: Snippet,
+    pub text: String,
+    /// Mọi chỗ khớp, theo ký tự của `text`.
+    pub hits: Vec<Hit>,
 }
 
-/// Tìm trong note của project hoặc mọi project, khớp cụm, đúng dấu trước rồi theo hạng. Phạm vi một PDF thì rỗng.
-pub fn notes(conn: &Connection, query: &Query, scope: Scope, limit: usize) -> Result<Vec<NoteHit>> {
+/// Tìm trong note của project hoặc mọi project, đúng dấu trước rồi theo hạng. Phạm vi một PDF thì rỗng.
+/// `only`: chỉ một note. `AllTerms` không trả lại note đã khớp cụm.
+pub fn notes(
+    conn: &Connection,
+    query: &Query,
+    how: Match,
+    scope: Scope,
+    only: Option<NoteId>,
+    limit: usize,
+) -> Result<Vec<NoteHit>> {
     let project = match scope {
         Scope::Doc(_) => return Ok(Vec::new()),
         Scope::Project(p) => p.0,
@@ -214,7 +225,11 @@ pub fn notes(conn: &Connection, query: &Query, scope: Scope, limit: usize) -> Re
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for &col in query.columns() {
-        let Some(expr) = query.phrase_match(col) else {
+        let expr = match how {
+            Match::Phrase => query.phrase_match(col),
+            Match::AllTerms => query.all_terms_match(col),
+        };
+        let Some(expr) = expr else {
             continue;
         };
         let ids = all(
@@ -222,9 +237,9 @@ pub fn notes(conn: &Connection, query: &Query, scope: Scope, limit: usize) -> Re
             "SELECT rowid FROM note_fts WHERE note_fts MATCH ?1
                AND rowid IN (SELECT n.id FROM u.note n JOIN u.project p ON p.id = n.project_id
                              WHERE n.removed_at IS NULL AND p.removed_at IS NULL
-                               AND (?2 = 0 OR n.project_id = ?2))
-             ORDER BY rank LIMIT ?3",
-            (expr, project, limit as i64),
+                               AND (?2 = 0 OR n.project_id = ?2) AND (?3 = 0 OR n.id = ?3))
+             ORDER BY rank",
+            (expr, project, only.map_or(0, |n| n.0)),
             |r| r.get::<_, i64>(0),
         )?;
         for id in ids {
@@ -242,10 +257,14 @@ pub fn notes(conn: &Connection, query: &Query, scope: Scope, limit: usize) -> Re
             )?;
             let Some(text) = text else { continue };
             let hits = query.find_in(&text);
+            if how == Match::AllTerms && hits.iter().any(|h| h.phrase) {
+                continue;
+            }
             out.push(NoteHit {
                 note: NoteId(id),
                 accent_exact: col == Column::Body,
-                snippet: snippet(&text, &hits, best_hit(&hits), SNIPPET_CHARS),
+                text,
+                hits,
             });
         }
     }

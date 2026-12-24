@@ -15,8 +15,10 @@ use crate::actions::SHELL;
 use crate::model::drag::{Dropped, SharedGeometry};
 use crate::model::layout::Layout;
 use crate::model::library::Library;
+use crate::model::menus::{Menus, OpenMenu};
 use crate::model::prefs::{Prefs, SaveFailed};
-use crate::model::{Drag, Models};
+use crate::model::reading::ReadPlace;
+use crate::model::{Drag, Models, Reading, Search};
 use crate::service::{AppEvent, LibraryService, PdfItem, ProjectData, SavedLayout, Settings};
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
@@ -27,13 +29,15 @@ use gpui::{
     AnyView, App, AppContext, Bounds, Context, CursorStyle, DismissEvent, Entity, EntityId,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    StyleRefinement, Styled, Subscription, Task, Window, anchored, canvas, deferred, div, point,
-    prelude::FluentBuilder, px, rgba,
+    ScrollEvent, StyleRefinement, Styled, Subscription, Task, Window, anchored, canvas, deferred,
+    div, point, prelude::FluentBuilder, px, rgba,
 };
 use gpui_kit::TestSupportExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+use zbook_core::ProjectId;
+use zbook_core::reading::ReadEvent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
@@ -76,6 +80,12 @@ impl Default for Options {
     }
 }
 
+/// Lượt ghi thời gian đọc đang chờ.
+type Recording = (ProjectId, Vec<ReadEvent>, Task<Result<Vec<PdfItem>>>);
+
+/// Lượt ghi chỗ đang đọc đang chờ.
+type SavingPlace = (ProjectId, ReadPlace, Task<Result<Vec<PdfItem>>>);
+
 pub struct Shell {
     pub models: Models,
     pub sidebar: Entity<Sidebar>,
@@ -98,7 +108,11 @@ pub struct Shell {
     pub(super) waiting: Vec<PathBuf>,
     /// Số lần mở project, để kết quả nạp chậm của lần trước không đè lần sau.
     pub(super) opening: u64,
+    /// Đã gọi mở một project mà chưa hiện nó.
+    pub(super) entering: bool,
     layout_save: Option<Task<()>>,
+    /// Thời gian đọc chưa ghi được, thử lại ở nhịp sau.
+    pub(super) unsaved_reading: Vec<ReadEvent>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -121,11 +135,20 @@ impl Shell {
         let library = cx.new(|_| Library::new(service.clone()));
         let layout = cx.new(|_| Layout::load(SavedLayout::default(), true, |_| true));
         let prefs = cx.new(|cx| Prefs::new(settings, appearance, service.clone(), cx));
+        let search = cx.new(|_| Search::default());
+        let reading = {
+            let (layout, library, search) = (layout.clone(), library.clone(), search.clone());
+            let service = service.clone();
+            cx.new(|cx| Reading::new(layout, library, search, service, cx))
+        };
         let models = Models {
             library,
             layout,
             prefs,
             drag: cx.new(|_| Drag::default()),
+            search,
+            reading,
+            menus: cx.new(|_| Menus),
             geometry: SharedGeometry::default(),
             service,
             root: cx.focus_handle(),
@@ -156,6 +179,18 @@ impl Shell {
                 }
                 PanesEvent::Focus => this.focus_main(window, cx),
             }),
+            cx.subscribe_in(
+                &models.menus,
+                window,
+                |this, _, open: &OpenMenu, window, cx| {
+                    this.menu(
+                        std::mem::take(&mut *open.entries.borrow_mut()),
+                        open.at,
+                        window,
+                        cx,
+                    )
+                },
+            ),
             cx.observe_window_appearance(window, |this, window, cx| {
                 let appearance = window.appearance();
                 this.models
@@ -174,7 +209,17 @@ impl Shell {
             }),
             cx.on_app_quit(|this, cx| {
                 let save = this.save_layout_now(cx);
+                let mut events = std::mem::take(&mut this.unsaved_reading);
+                events.extend(this.models.reading.update(cx, |r, _| r.flush()));
+                let read = this.record(events, cx);
+                let places = this.save_places(true, cx);
                 async move {
+                    for (_, _, place) in places {
+                        place.await.ok();
+                    }
+                    if let Some((_, _, read)) = read {
+                        read.await.ok();
+                    }
                     if let Some(save) = save {
                         save.await.ok();
                     }
@@ -206,14 +251,119 @@ impl Shell {
             loaded: false,
             waiting: Vec::new(),
             opening: 0,
+            entering: false,
             layout_save: None,
+            unsaved_reading: Vec::new(),
             _subscriptions: subscriptions,
         };
         this.start(window, cx);
         this
     }
 
+    /// Đếm thời gian đọc các trang đang nhìn thấy.
+    fn count_reading(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut failing = false;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(metrics::READ_TICK_MS))
+                    .await;
+                let task = this.update_in(cx, |this, window, cx| {
+                    let on = window.is_window_active();
+                    let mut events = std::mem::take(&mut this.unsaved_reading);
+                    events.extend(this.models.reading.update(cx, |r, cx| r.tick(on, cx)));
+                    this.save_places(false, cx).into_iter().for_each(|saving| {
+                        this.watch_place(saving, cx);
+                    });
+                    this.record(events, cx)
+                });
+                let Ok(task) = task else { return };
+                let Some((project, events, task)) = task else {
+                    continue;
+                };
+                let result = task.await;
+                let alive = this.update(cx, |this, cx| match result {
+                    Ok(items) => {
+                        failing = false;
+                        this.show_pdfs(project, items, cx);
+                    }
+                    Err(error) => {
+                        // Bộ đếm đã coi là phát xong: giữ lại để ghi ở nhịp sau, và chỉ báo một lần
+                        this.unsaved_reading.splice(0..0, events);
+                        if !std::mem::replace(&mut failing, true) {
+                            this.say(Toast::error(s::failed(&error.to_string())), cx);
+                        }
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn record(&mut self, events: Vec<ReadEvent>, cx: &App) -> Option<Recording> {
+        if events.is_empty() {
+            return None;
+        }
+        let Some(project) = self.models.library.read(cx).project_id() else {
+            self.unsaved_reading = events;
+            return None;
+        };
+        let task = (self.models.service).record_reading(project, events.clone(), cx);
+        Some((project, events, task))
+    }
+
+    /// Ghi chỗ đang đọc của các PDF đang mở.
+    pub(super) fn save_places(&mut self, now: bool, cx: &mut Context<Self>) -> Vec<SavingPlace> {
+        let Some(project) = self.models.library.read(cx).project_id() else {
+            return Vec::new();
+        };
+        let places = self.models.reading.update(cx, |r, _| r.places(now));
+        (places.into_iter())
+            .map(|place| {
+                let task = self.models.service.save_place(project, place, cx);
+                (project, place, task)
+            })
+            .collect()
+    }
+
+    /// Hỏng thì thử lại ở nhịp sau, không báo: mất mát nhiều nhất là chỗ đọc của lần trước.
+    pub(super) fn watch_place(&self, (project, place, task): SavingPlace, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(items) => this.show_pdfs(project, items, cx),
+                Err(_) => (this.models.reading).update(cx, |r, _| r.place_not_saved(place)),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Thay các hàng PDF vừa đổi. Đã sang project khác thì bỏ.
+    pub(super) fn show_pdfs(
+        &mut self,
+        project: ProjectId,
+        items: Vec<crate::service::PdfItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.models.library.update(cx, |library, cx| {
+            if library.project_id() != Some(project) {
+                return;
+            }
+            let changed = items
+                .into_iter()
+                .fold(false, |any, i| library.replace_pdf(i) | any);
+            if changed {
+                cx.notify();
+            }
+        });
+    }
+
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.count_reading(window, cx);
         let task = self.models.service.startup(cx);
         self.run(task, window, cx, |this, startup, window, cx| {
             this.side_width = startup
@@ -312,7 +462,11 @@ impl Shell {
     }
 
     /// Nạp lại project sau khi một thao tác không ghi được: màn hình phải đúng với thứ đã lưu.
-    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Project của kết quả đang chờ có thể vừa mở hỏng: lần mở sau không được tự nhảy
+        self.models
+            .search
+            .update(cx, |search, _| search.waiting = None);
         let Some(id) = self.models.library.read(cx).project_id() else {
             return;
         };
@@ -341,6 +495,7 @@ impl Shell {
         self.undo = None;
         // Màn hình vừa có project: kết quả của lần bấm trước đó tới sau thì bỏ
         self.opening += 1;
+        self.entering = false;
         let saved = project
             .as_ref()
             .map(|p| p.layout.clone())
@@ -354,6 +509,10 @@ impl Shell {
         self.models
             .layout
             .update(cx, |layout, cx| layout.replace(next, cx));
+        self.models.reading.update(cx, |reading, _| reading.clear());
+        (self.models.search).update(cx, |search, cx| search.leave_project(cx));
+        (self.panes).update(cx, |panes, cx| panes.leave_project(cx));
+        self.land_waiting(cx);
         self.focus_main(window, cx);
     }
 
@@ -514,6 +673,10 @@ impl Shell {
                 then_open,
             } => self.rename(*item, name, *then_open, window, cx),
             SidebarEvent::Done => window.focus(&self.sidebar.focus_handle(cx), cx),
+            SidebarEvent::Read => {
+                self.peek = false;
+                self.focus_main(window, cx);
+            }
         }
     }
 
@@ -775,10 +938,17 @@ impl Render for Shell {
         let has_toast = self.toast.read(cx).toast.is_some();
         let popup = self.popup_layer(cx);
         let actions = super::shell_actions::listeners(div().id("shell"), cx);
+        let reading = self.models.reading.downgrade();
+        let touch = move |cx: &mut App| {
+            reading.update(cx, |reading, cx| reading.touch(cx)).ok();
+        };
+        let key = touch.clone();
         let t = theme(cx);
         actions
             .track_focus(&self.models.root)
             .key_context(SHELL)
+            .capture_key_down(move |_, _, cx| key(cx))
+            .child(watch_mouse(touch))
             .size_full()
             .relative()
             .v_stack()
@@ -845,6 +1015,28 @@ impl Render for Shell {
             .when(self.resizing_side, |d| d.child(self.resize_side(cx)))
             .child(self.drag_layer.clone())
     }
+}
+
+/// Báo mỗi khi chuột động đậy, kể cả khi phần tử khác đã nhận sự kiện.
+fn watch_mouse(touch: impl Fn(&mut App) + Clone + 'static) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let scroll = touch.clone();
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, cx| {
+                if phase.capture() {
+                    touch(cx);
+                }
+            });
+            window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+                if phase.capture() {
+                    scroll(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Cỡ nhỏ nhất của cửa sổ, từ token.

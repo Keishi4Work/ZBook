@@ -3,16 +3,26 @@
 pub mod drag;
 pub mod layout;
 pub mod library;
+pub mod menus;
 pub mod prefs;
+pub mod progress;
+pub mod reading;
+pub mod search;
 
 pub use drag::Drag;
 pub use layout::Layout;
 pub use library::Library;
+pub use menus::Menus;
 pub use prefs::Prefs;
+pub use reading::Reading;
+pub use search::Search;
 
 use crate::service::LibraryService;
+use crate::theme::metrics;
 use gpui::{Action, App, Entity, FocusHandle, Window};
 use std::rc::Rc;
+use zbook_core::PageIx;
+use zbook_core::workspace::{TabId, TabKind, Target};
 
 /// Các entity mà view nào cũng cần. Chép rẻ.
 #[derive(Clone)]
@@ -21,6 +31,9 @@ pub struct Models {
     pub layout: Entity<Layout>,
     pub prefs: Entity<Prefs>,
     pub drag: Entity<Drag>,
+    pub search: Entity<Search>,
+    pub reading: Entity<Reading>,
+    pub menus: Entity<Menus>,
     pub geometry: drag::SharedGeometry,
     pub service: Rc<dyn LibraryService>,
     /// Gốc của cửa sổ: mọi action đi qua đây.
@@ -35,5 +48,40 @@ impl Models {
         window.defer(cx, move |window, cx| {
             root.dispatch_action(&action, window, cx)
         });
+    }
+
+    /// Chữ đang chọn trong một tab, gọn thành một dòng, để điền sẵn ô tìm.
+    pub fn selected_text(&self, tab: TabId, cx: &App) -> Option<String> {
+        let text = self.search.read(cx).selected_in(tab)?;
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        (line.chars().count() <= metrics::SEARCH_PREFILL).then_some(line)
+    }
+
+    /// Mở một file ở đúng trang và nhớ chỗ vừa rời để quay lại.
+    pub fn open_page(
+        &self,
+        kind: TabKind,
+        page: Option<PageIx>,
+        target: Target,
+        cx: &mut App,
+    ) -> TabId {
+        let before = self.layout.read(cx);
+        let home = before.shows_home();
+        let before = [0, 1].map(|i| before.active_in(i).filter(|_| !home));
+        let opened = (self.layout).update(cx, |layout, cx| layout.open(kind, target, false, cx));
+        self.reading.update(cx, |reading, cx| {
+            // Pane mới tạo thì chưa có chỗ nào để về
+            let from = before.get(opened.pane).copied().flatten();
+            let Some(from) = from.filter(|_| !opened.new_pane) else {
+                return;
+            };
+            let spot = reading.spot(from);
+            if (spot.kind, spot.page) != (kind, page) {
+                reading.leave(opened.pane, spot, cx);
+                reading.land(opened.pane, opened.tab, page, cx);
+            }
+        });
+        (self.search).update(cx, |search, cx| search.jump(opened.tab, page, None, cx));
+        opened.tab
     }
 }

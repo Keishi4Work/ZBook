@@ -6,9 +6,14 @@ use gpui::{App, SharedString, Task};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::PathBuf;
+use zbook_core::query::Query;
+use zbook_core::reading::ReadEvent;
 use zbook_core::workspace::{TabKind, Workspace};
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 
+use crate::model::progress::{ProgressData, count, cut, join, overlap};
+use crate::model::reading::ReadPlace;
+use crate::model::search::{GroupKey, HitPos, SearchHit, SearchRequest, SearchResults};
 use crate::theme::ThemeMode;
 
 /// Một hàng trong sidebar.
@@ -76,6 +81,16 @@ pub enum DocStatus {
     Broken(SharedString),
 }
 
+impl DocStatus {
+    /// Có file để đọc, kể cả khi chưa nhận dạng chữ xong.
+    pub fn can_open(&self) -> bool {
+        !matches!(
+            self,
+            Self::Missing | Self::DriveOff(_) | Self::Locked | Self::Broken(_)
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PdfItem {
     pub id: DocId,
@@ -85,7 +100,11 @@ pub struct PdfItem {
     pub page_count: Option<u32>,
     /// Các khoảng trang đã đọc, đếm từ 0, tăng dần, không chồng nhau.
     pub read: Vec<Range<u32>>,
+    /// Các khoảng trang bỏ qua khỏi tiến độ, cùng quy ước với `read`. Trang vừa đọc vừa bỏ qua thì không tính.
+    pub skipped: Vec<Range<u32>>,
+    /// Trang đọc gần nhất, và phần của trang đó đã trôi qua mép trên vùng nhìn.
     pub last_page: Option<PageIx>,
+    pub last_top: f32,
     pub status: DocStatus,
     /// Người dùng đã xác nhận xong.
     pub finished: bool,
@@ -94,15 +113,80 @@ pub struct PdfItem {
 }
 
 impl PdfItem {
+    /// Trang đã đọc, không kể trang bỏ qua.
     pub fn read_pages(&self) -> u32 {
-        self.read.iter().map(|r| r.end - r.start).sum()
+        count(&self.read_shown())
+    }
+
+    /// Các khoảng đã đọc sau khi trừ trang bỏ qua.
+    pub fn read_shown(&self) -> Vec<Range<u32>> {
+        self.skipped
+            .iter()
+            .fold(self.read.clone(), |read, gone| cut(&read, gone))
+    }
+
+    /// Số trang tính vào tiến độ.
+    pub fn counted_pages(&self) -> Option<u32> {
+        Some(self.page_count?.saturating_sub(count(&self.skipped)))
+    }
+
+    pub fn all_read(&self) -> bool {
+        self.counted_pages()
+            .is_some_and(|n| n > 0 && self.read_pages() >= n)
     }
 
     /// `None` khi chưa đọc trang nào.
     pub fn percent(&self) -> Option<u32> {
-        let (read, total) = (self.read_pages(), self.page_count.filter(|n| *n > 0)?);
+        let (read, total) = (self.read_pages(), self.counted_pages().filter(|n| *n > 0)?);
         (read > 0).then(|| percent(read, total))
     }
+
+    pub fn mark(&mut self, pages: &Range<u32>, mark: PageMark) {
+        debug_assert!(self.page_count.is_none_or(|n| pages.end <= n));
+        match mark {
+            PageMark::Read => self.read = join(&self.read, pages),
+            PageMark::Unread => self.read = cut(&self.read, pages),
+            PageMark::Skip => self.skipped = join(&self.skipped, pages),
+            PageMark::Count => self.skipped = cut(&self.skipped, pages),
+        }
+    }
+
+    /// Các thao tác hoàn tác `mark` trên `pages`, tính từ trạng thái trước khi đánh dấu.
+    /// Chỉ đụng phần `mark` làm đổi: "chưa đọc" còn xóa cả thời gian đã xem.
+    pub fn undo(&self, pages: &Range<u32>, mark: PageMark) -> Vec<Mark> {
+        let without = |gone: &[Range<u32>]| {
+            (gone.iter()).fold(vec![pages.clone()], |left, gone| cut(&left, gone))
+        };
+        let (parts, back) = match mark {
+            PageMark::Read => (without(&self.read), PageMark::Unread),
+            PageMark::Unread => (overlap(&self.read, pages), PageMark::Read),
+            PageMark::Skip => (without(&self.skipped), PageMark::Count),
+            PageMark::Count => (overlap(&self.skipped, pages), PageMark::Skip),
+        };
+        let mark = |pages| Mark {
+            doc: self.id,
+            pages,
+            mark: back,
+        };
+        parts.into_iter().map(mark).collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub doc: DocId,
+    pub pages: Range<u32>,
+    pub mark: PageMark,
+}
+
+/// Đánh dấu tay cho một khoảng trang. "Đã đọc" và "bỏ qua" độc lập với nhau.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageMark {
+    Read,
+    Unread,
+    Skip,
+    /// Tính lại trang đã bỏ qua.
+    Count,
 }
 
 /// Phần trăm làm tròn như hình: 47/212 là 22%.
@@ -210,7 +294,7 @@ pub struct AddReport {
     pub skipped: Vec<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaperTheme {
     #[default]
@@ -248,6 +332,8 @@ impl Default for Settings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobStatus {
     pub label: SharedString,
+    /// Lý do và cách sửa, hiện khi rê chuột. `None` thì chỉ lặp lại `label` cho đủ chữ.
+    pub detail: Option<SharedString>,
     /// 0 đến 1, `None` khi không có việc nào.
     pub progress: Option<f32>,
 }
@@ -340,8 +426,38 @@ pub trait LibraryService: 'static {
         path: PathBuf,
         cx: &App,
     ) -> Task<Result<PdfItem>>;
-    fn mark_read(&self, id: DocId, cx: &App) -> Task<Result<PdfItem>>;
-    fn mark_finished(&self, id: DocId, finished: bool, cx: &App) -> Task<Result<()>>;
+    /// Đánh dấu tay, theo đúng thứ tự, được hết hoặc không gì cả. "Chưa đọc" cũng xóa thời gian đã xem.
+    /// Trả về các hàng đã đổi, như chúng nằm trong `project`.
+    fn mark_pages(
+        &self,
+        project: ProjectId,
+        marks: Vec<Mark>,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>>;
+    /// Thời gian đã xem của từng trang, để tính tiếp khi mở lại file.
+    fn dwell(&self, _: DocId, _: &App) -> Task<Result<Vec<(PageIx, u64)>>> {
+        Task::ready(Ok(Vec::new()))
+    }
+    /// Ghi thời gian xem và trang vừa thành đã đọc. Trả về các hàng có tiến độ đổi.
+    fn record_reading(
+        &self,
+        _: ProjectId,
+        _: Vec<ReadEvent>,
+        _: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
+        Task::ready(Ok(Vec::new()))
+    }
+    /// Nhớ chỗ đang đọc để lần sau mở lại đúng đó. Trả về các hàng đã đổi.
+    fn save_place(&self, _: ProjectId, _: ReadPlace, _: &App) -> Task<Result<Vec<PdfItem>>> {
+        Task::ready(Ok(Vec::new()))
+    }
+    fn mark_finished(
+        &self,
+        project: ProjectId,
+        id: DocId,
+        finished: bool,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>>;
 
     fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>>;
     /// Mở hoặc tạo ghi chú gắn với PDF.
@@ -365,13 +481,83 @@ pub trait LibraryService: 'static {
         cx: &App,
     ) -> Task<Result<()>>;
 
+    /// Chương và các đoạn đã đánh dấu, cho tab Tiến độ.
+    fn progress(&self, _: ProjectId, _: &App) -> Task<Result<ProgressData>> {
+        Task::ready(Ok(ProgressData::default()))
+    }
+    /// Đánh dấu hoặc gỡ "còn vướng" của một đoạn.
+    fn set_stuck(&self, _passage: i64, _stuck: bool, _: &App) -> Task<Result<()>> {
+        Task::ready(Err(anyhow::anyhow!("chưa nối dữ liệu tiến độ")))
+    }
+
+    /// Tìm trong nội dung. Bỏ [`Task`] là hủy truy vấn.
+    fn search(&self, _: SearchRequest, _: &App) -> Task<Result<SearchResults>> {
+        Task::ready(Err(anyhow::anyhow!("chưa nối chỉ mục tìm kiếm")))
+    }
+    /// Các chỗ khớp tiếp theo của một file, nối đúng thứ tự `hits` của [`Self::search`].
+    fn search_more(
+        &self,
+        _: SearchRequest,
+        _: GroupKey,
+        _offset: usize,
+        _: &App,
+    ) -> Task<Result<Vec<SearchHit>>> {
+        Task::ready(Err(anyhow::anyhow!("chưa nối chỉ mục tìm kiếm")))
+    }
+    /// Mọi chỗ khớp trong một file theo thứ tự đọc, cho `Ctrl+F`.
+    fn find_in_file(&self, _: ItemId, _: Query, _: &App) -> Task<Result<Vec<HitPos>>> {
+        Task::ready(Err(anyhow::anyhow!("chưa nối chỉ mục tìm kiếm")))
+    }
+    /// Các lần tìm đã mở ít nhất một kết quả, mới nhất trước.
+    fn recent_searches(&self, _: &App) -> Task<Result<Vec<SharedString>>> {
+        Task::ready(Ok(Vec::new()))
+    }
+    fn remember_search(&self, _query: String, _: &App) -> Task<Result<()>> {
+        Task::ready(Ok(()))
+    }
+    /// `None`: xóa hết.
+    fn forget_search(&self, _query: Option<String>, _: &App) -> Task<Result<()>> {
+        Task::ready(Ok(()))
+    }
+
     fn save_layout(&self, project: ProjectId, layout: SavedLayout, cx: &App) -> Task<Result<()>>;
     fn save_settings(&self, settings: Settings, cx: &App) -> Task<Result<()>>;
 }
 
 #[cfg(test)]
 mod tests {
-    use super::percent;
+    use super::{PageMark, percent};
+
+    #[test]
+    fn skipped_pages_leave_both_sides_of_the_count() {
+        let mut pdf = crate::fake::sample_pdf(420, &[0..142, 172..198]);
+        pdf.mark(&(369..391), PageMark::Skip);
+        assert_eq!((pdf.read_pages(), pdf.counted_pages()), (168, Some(398)));
+        pdf.mark(&(0..10), PageMark::Skip);
+        assert_eq!((pdf.read_pages(), pdf.counted_pages()), (158, Some(388)));
+    }
+
+    #[test]
+    fn undo_puts_back_only_what_the_mark_changed() {
+        let mut pdf = crate::fake::sample_pdf(100, &[0..10, 20..30]);
+        pdf.mark(&(25..28), PageMark::Skip);
+        let before = pdf.clone();
+        for mark in [
+            PageMark::Read,
+            PageMark::Unread,
+            PageMark::Skip,
+            PageMark::Count,
+        ] {
+            let undo = pdf.undo(&(5..60), mark);
+            pdf.mark(&(5..60), mark);
+            let skips = matches!(mark, PageMark::Skip | PageMark::Count);
+            for m in undo {
+                assert_eq!(matches!(m.mark, PageMark::Skip | PageMark::Count), skips);
+                pdf.mark(&m.pages, m.mark);
+            }
+            assert_eq!(pdf, before);
+        }
+    }
 
     #[test]
     fn percent_rounds_like_the_screens() {

@@ -251,6 +251,18 @@ impl Workspace {
         self.move_tab(tab, Target::Side(Side::Right))
     }
 
+    /// Trả lại các pane và tab như lúc chụp `before`. `TabId` đã cấp từ đó tới giờ không dùng lại.
+    pub fn restore(&mut self, before: Self) {
+        let next_tab = self.next_tab.max(before.next_tab);
+        *self = Self { next_tab, ..before };
+    }
+
+    /// Hai bố cục có cùng các tab ở cùng chỗ, không kể đang mở tab nào.
+    pub fn same_tabs(&self, other: &Self) -> bool {
+        let tabs = |w: &Self| w.panes.iter().map(|p| p.tabs.clone()).collect::<Vec<_>>();
+        tabs(self) == tabs(other)
+    }
+
     /// Chuyển sang tab kế theo thứ tự dùng gần nhất trong pane đang focus (nhấn nhanh `Ctrl+Tab`).
     /// Danh sách khi giữ phím lấy từ [`Pane::recent`], thả ra thì gọi [`Workspace::activate`].
     pub fn cycle_recent(&mut self) -> Option<TabId> {

@@ -2,6 +2,8 @@
 # Gõ tiếng Việt tự động qua fcitx5 + Unikey trong GNOME Shell thật (Wayland), không cần màn hình hay GPU.
 # Đây là đường gần nhất với máy của Keishi: app -> text-input-v3 -> GNOME Shell -> giao diện IBus của fcitx5 -> Unikey.
 # Dùng: ./gnome-wayland.sh                 thử với app GTK 4 đối chứng
+#       ZBOOK_IME_OPEN_ONLY=<app_id> ./gnome-wayland.sh <lệnh mở app>   chỉ kiểm cửa sổ có mở, không gõ
+#         thêm ZBOOK_IME_THEN=<lệnh> để chạy một phép kiểm khi cửa sổ đã mở
 #       ./gnome-wayland.sh <lệnh mở app>   thử với app khác; app phải tự ghi chữ nhận được ra $ZBOOK_IME_OUT
 # Cần: gnome-shell fcitx5 fcitx5-unikey python3-dbus python3-gi gir1.2-gtk-4.0 dbus
 set -euo pipefail
@@ -63,6 +65,20 @@ gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell \
 
 if [[ $# -gt 0 ]]; then "$@" & else GSK_RENDERER=cairo "$PY" "$HERE/gtk_control.py" >/dev/null 2>&1 & fi
 PIDS+=($!)
+if [[ -n "${ZBOOK_IME_OPEN_ONLY:-}" ]]; then
+  for _ in $(seq 60); do
+    WINDOWS=$(gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell \
+      -m org.gnome.Shell.Eval 'global.get_window_actors().map(a => a.meta_window.get_wm_class()).join(" ")')
+    if [[ "$WINDOWS" == *"$ZBOOK_IME_OPEN_ONLY"[\"\ ]* ]]; then
+      echo "Cửa sổ đang mở: $WINDOWS"
+      if [[ -z "${ZBOOK_IME_THEN:-}" ]] || "$ZBOOK_IME_THEN"; then echo "ĐẠT"; exit 0; fi
+      break
+    fi
+    sleep 0.5
+  done
+  echo "HỎNG. Cửa sổ đang mở: $WINDOWS"
+  exit 1
+fi
 sleep "${ZBOOK_IME_WAIT:-4}"
 # GNOME Shell không màn hình chỉ báo có bàn phím khi phím đầu tiên tới, và GPUI đợi lúc đó mới mở
 # text-input. Nhấn Shift trước rồi mới bật Unikey, nếu không những chữ đầu đi thẳng, không qua bộ gõ.
