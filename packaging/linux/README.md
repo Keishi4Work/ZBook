@@ -3,12 +3,19 @@
 | File | Việc |
 |---|---|
 | `package.sh` | Binary đã build thành `.rpm` (chỉ `zbook`) và AppImage (`zbook`, `spikes`) |
-| `test-fedora.sh` | Trong container Fedora dùng một lần: cài và gỡ `.rpm`, kiểm `zbook://`, chạy và gõ tiếng Việt vào `spikes`. Chưa mở cửa sổ `zbook` |
+| `test-fedora.sh` | Trong container Fedora dùng một lần: cài và gỡ `.rpm`, kiểm `zbook://`, mở `zbook` rồi đọc một PDF, gõ tiếng Việt vào `spikes` |
+| `check-pdf.py` | Kiểm app đang chạy đã trích được chữ từ PDF |
 | `zbook.spec` | Gói `.rpm`: file, phụ thuộc, đăng ký `zbook://` |
 | `AppRun` | Lệnh chạy trong AppImage, kèm `--install-desktop` và `--remove-desktop` |
 | `*.desktop`, `icons/` | Mục trong menu và icon. Icon là bản tạm, Keishi chưa duyệt |
 
-Trên máy build Ubuntu: `package.sh`, rồi `prototypes/ime-linux/gnome-wayland.sh <file AppImage>` để mở và gõ thử trong GNOME Shell không màn hình.
+Trên máy build Ubuntu: `package.sh`, rồi thử trong GNOME Shell không màn hình:
+
+```
+prototypes/ime-linux/gnome-wayland.sh dist/Zbook-spikes-*.AppImage       # gõ tiếng Việt
+ZBOOK_IME_OPEN_ONLY=io.github.keishi4work.Zbook ZBOOK_IME_THEN=$PWD/packaging/linux/check-pdf.py \
+    prototypes/ime-linux/gnome-wayland.sh dist/Zbook-0*.AppImage <thư mục có PDF>
+```
 
 Job **Gói cài Linux** (`.github/workflows/package-linux.yml`) build, đóng gói, rồi thử trên Fedora. Chỉ chạy khi bấm tay ở tab Actions, dành cho bản gửi Keishi; gói nằm trong mục Artifacts của lần chạy, tên `zbook-linux`.
 
