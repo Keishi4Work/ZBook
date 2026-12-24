@@ -248,6 +248,8 @@ impl Default for Settings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobStatus {
     pub label: SharedString,
+    /// Lý do và cách sửa, hiện khi rê chuột. `None` thì chỉ lặp lại `label` cho đủ chữ.
+    pub detail: Option<SharedString>,
     /// 0 đến 1, `None` khi không có việc nào.
     pub progress: Option<f32>,
 }

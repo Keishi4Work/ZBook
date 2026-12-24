@@ -402,6 +402,7 @@ impl LibraryService for MemoryLibrary {
                 } else {
                     crate::strings::JOB_IDLE.into()
                 },
+                detail: None,
                 progress: ocr,
             },
             notice: None,

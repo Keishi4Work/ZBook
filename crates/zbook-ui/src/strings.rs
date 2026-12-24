@@ -35,6 +35,8 @@ pub const OR: &str = "hoặc ";
 pub const PICK_FILES: &str = "chọn file";
 pub const SETTINGS: &str = "Cài đặt";
 pub const JOB_OCR: &str = "Đang nhận dạng chữ";
+pub const JOB_BLOCKED: &str = "Không lấy được chữ từ PDF";
+pub const JOB_OCR_BLOCKED: &str = "Chưa đọc được bản scan";
 pub const JOB_IDLE: &str = "Sẵn sàng";
 pub const JOB_CHECKING: &str = "Đang lấy chữ từ PDF";
 pub const JOB_PAUSED: &str = "Đã tạm dừng nhận dạng chữ";
@@ -260,8 +262,8 @@ pub fn ocr(done: u32, total: u32) -> String {
     format!("Nhận dạng chữ {done}/{total}")
 }
 
-pub fn job_blocked(why: &str) -> String {
-    format!("Không lấy được chữ từ PDF: {why}")
+pub fn install_and_reopen(command: &str) -> String {
+    format!("Chạy lệnh này rồi mở lại Zbook: {command}")
 }
 
 /// Mở app bằng bản sao lưu. `when` là ngày giờ của bản đó.

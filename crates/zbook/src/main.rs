@@ -16,6 +16,7 @@ use zbook::log::Log;
 use zbook::pdf::Pdfium;
 use zbook_ingest::WorkerCommand;
 use zbook_platform::dirs::{self, Dirs};
+use zbook_platform::quit;
 use zbook_platform::single::{self, Claim, Instance, Request};
 use zbook_store::notes::trash_bin::OsTrash;
 use zbook_ui::fake::MemoryLibrary;
@@ -31,13 +32,31 @@ const FIRST_SIZE: (f32, f32) = (1440.0, 900.0);
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
-    match args.peek().and_then(|a| a.to_str()) {
-        // Tiến trình con trích chữ và OCR (07 mục 5.1): rẽ trước khi đụng tới giao diện
-        Some("--worker") => return zbook_ingest::run_worker(),
+    // Tiến trình con trích chữ và OCR (07 mục 5.1): rẽ trước khi đụng tới giao diện
+    if args.peek().is_some_and(|a| a == "--worker") {
+        return zbook_ingest::run_worker();
+    }
+    // Trước mọi luồng khác
+    let (ask, quit) = flume::bounded(1);
+    if let Err(e) = quit::on_request(move || {
+        let _ = ask.send(());
+    }) {
+        eprintln!("zbook: không nhận được tín hiệu thoát: {e}");
+    }
+    let sample = match args.peek().and_then(|a| a.to_str()) {
         // Dữ liệu mẫu trong bộ nhớ, để chụp giao diện. Không đụng kho thật.
-        Some("--sample") => return run_sample(MemoryLibrary::sample()),
-        Some("--empty") => return run_sample(MemoryLibrary::empty()),
-        _ => {}
+        Some("--sample") => Some(MemoryLibrary::sample()),
+        Some("--empty") => Some(MemoryLibrary::empty()),
+        _ => None,
+    };
+    if let Some(library) = sample {
+        return run(
+            Rc::new(library),
+            Rc::new(Placeholders),
+            Request::default(),
+            None,
+            quit,
+        );
     }
     let Some(dirs) = dirs::locate() else {
         eprintln!("zbook: không biết thư mục nhà của người dùng");
@@ -51,6 +70,7 @@ fn main() -> ExitCode {
             return fatal(
                 &format!("{}: {e}", dirs.data.display()),
                 &Log::open(&dirs.data),
+                quit,
             );
         }
     };
@@ -62,7 +82,7 @@ fn main() -> ExitCode {
             log.line(&format!("không mở được kho: {e:#}"));
             // Cửa sổ báo lỗi không nhận file, nên lần mở sau phải tự chạy
             drop(instance);
-            return fatal(&format!("{e:#}"), &log);
+            return fatal(&format!("{e:#}"), &log, quit);
         }
     };
     let views = backend.clone();
@@ -76,7 +96,7 @@ fn main() -> ExitCode {
     let service = Rc::new(StoreLibrary::new(backend.clone(), events));
     // Khóa giữ tới khi kho đóng xong
     let instance = Rc::new(instance);
-    let code = run(service, content, request, Some(instance.clone()));
+    let code = run(service, content, request, Some(instance.clone()), quit);
     pdf.close();
     backend.close();
     code
@@ -91,24 +111,16 @@ fn open(
     Backend::open(dirs, worker, trash, log)
 }
 
-fn run_sample(library: MemoryLibrary) -> ExitCode {
-    run(
-        Rc::new(library),
-        Rc::new(Placeholders),
-        Request::default(),
-        None,
-    )
-}
-
 fn run(
     service: Rc<dyn LibraryService>,
     content: Rc<dyn ContentProvider>,
     first: Request,
     instance: Option<Rc<Instance>>,
+    quit: flume::Receiver<()>,
 ) -> ExitCode {
     let failed = Rc::new(RefCell::new(None));
     let seen = failed.clone();
-    start(move |cx| {
+    start(quit, move |cx| {
         let requests = instance.map(|instance| {
             let requests = instance.requests().clone();
             cx.on_app_quit(move |_| {
@@ -189,20 +201,21 @@ fn paths(request: Request) -> Vec<PathBuf> {
 }
 
 /// Cửa sổ chỉ để báo lỗi. Thoát với mã lỗi.
-fn fatal(why: &str, log: &Log) -> ExitCode {
+fn fatal(why: &str, log: &Log, quit: flume::Receiver<()>) -> ExitCode {
     eprintln!("zbook: {why}");
     let view = Fatal {
         why: why.to_owned().into(),
         log: log.path.display().to_string().into(),
     };
-    start(move |cx| {
+    start(quit, move |cx| {
         open_window(cx, move |_, cx| cx.new(|_| view)).detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
     ExitCode::FAILURE
 }
 
-fn start(then: impl FnOnce(&mut App) + 'static) {
+/// `quit`: hệ điều hành xin app thoát.
+fn start(quit: flume::Receiver<()>, then: impl FnOnce(&mut App) + 'static) {
     gpui_kit::application()
         .with_assets(assets::Assets)
         .run(|cx: &mut App| {
@@ -212,6 +225,12 @@ fn start(then: impl FnOnce(&mut App) + 'static) {
                 eprintln!("zbook: không nạp được font: {error}");
             }
             actions::bind_keys(cx);
+            cx.spawn(async move |cx| {
+                if quit.recv_async().await.is_ok() {
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
             then(cx);
             cx.activate(true);
         });

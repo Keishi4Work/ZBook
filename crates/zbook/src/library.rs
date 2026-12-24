@@ -185,6 +185,7 @@ impl Backend {
             settings: lock(&self.settings).clone(),
             jobs: JobStatus {
                 label: strings::JOB_IDLE.into(),
+                detail: None,
                 progress: None,
             },
             notice: lock(&self.notice).take().map(Into::into),
