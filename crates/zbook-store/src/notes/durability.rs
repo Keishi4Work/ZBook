@@ -392,6 +392,7 @@ fn d4_go_mot_chu_truoc_khi_ban_moi_nap_xong() {
         assert!(!e.accept_reload(&offer));
         app.until("xung đột", || e.state() == NoteState::Conflict);
         assert_eq!(app.file("a.md"), "ngoài");
+        assert_eq!(&*wait(app.s.other(NoteId(1))).unwrap(), "ngoài");
         app.until("nháp", || has(&dir.path().join("drafts"), "gốc x"));
 
         wait(app.s.resolve(NoteId(1), choice)).unwrap();

@@ -124,6 +124,11 @@ impl NoteEditor {
         self.shared.persist.load().state
     }
 
+    /// Mọi chữ đang có trong editor đã nằm trong file.
+    pub fn in_file(&self) -> bool {
+        self.shared.in_file()
+    }
+
     /// Người dùng tự chọn bỏ chữ chưa lưu được, để đóng app.
     pub fn give_up(&self) {
         self.shared
@@ -354,6 +359,11 @@ impl NoteService {
 
     pub fn append(&self, note: NoteRef, block: String) -> Reply<Inserted> {
         self.run(move |e, now| e.append(&note, &block, now))
+    }
+
+    /// Bản của app khác khi đang `Conflict`: đúng bản mà [`Choice::KeepOther`] sẽ lấy.
+    pub fn other(&self, id: NoteId) -> Reply<Arc<str>> {
+        self.run(move |e, _| e.other(id))
     }
 
     pub fn resolve(&self, id: NoteId, choice: Choice) -> Reply<()> {
