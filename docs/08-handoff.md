@@ -67,7 +67,7 @@ Các chỗ `05` mục 11 và `07` mục 15 đã nêu thì không lặp lại ở
 | Chỗ | Nói khác nhau | Làm theo |
 |---|---|---|
 | Model mặc định | Hình cài đặt và `ai/S1`: Bonsai 2 9B | Bolt E4B, Keishi chọn 24/12 |
-| Số trang OCR cùng lúc | `04`: tối đa 3 | 1, lên 2 khi máy rảnh và cắm điện (`07` mục 5.3) |
+| Số trang OCR cùng lúc | `04`: 1, tối đa 3 khi rảnh | 3 khi cắm điện, 4 khi máy rảnh, 1 khi dùng pin, 0 khi AI đang trả lời (`07` mục 5.3) |
 | Nhiều từ, đã có trang khớp đúng cụm | `ui/search` cũ: chỉ hiện cụm. Spec: cụm trước, rồi từng từ | Cụm trước; dưới 20 trang thì thêm nhóm "Có đủ các từ" ở cuối |
 | Trang xem trước khi bấm `↑↓` trong kết quả tìm | `07` cũ: trang nào đang hiện cũng tính. `ui/search`: không tính | Không tính cho tới khi `Enter`, bấm hoặc cuộn |
 | Note mới | `ui/library`: đặt tên trước. `ui/note`: tên theo tiêu đề | Cả hai: nút `+` đặt tên trước, `Ctrl+N` theo tiêu đề. File có ngay từ chữ đầu tiên |
@@ -102,6 +102,7 @@ Phiên build đi theo cột "Tạm chọn", đổi lúc nào cũng được.
 |---|---|---|
 | PDF để nguyên chỗ cũ, không chép vào project? | Để nguyên | Vừa: đổi cách nhập file, dữ liệu cũ vẫn dùng được |
 | Bài tập: AI giải thích từng bước, không giải trọn? | Từng bước | Ít |
+| OCR: 3 đến 4 trang cùng lúc, và sau M3 thêm model đọc lại trang quét kém bằng GPU? | Tesseract trước; lượt GPU chỉ làm nếu máy Keishi đọc dưới 20 giây mỗi trang (`10-ocr.md`) | Ít: engine nằm sau một trait |
 | Gộp Gỡ khó và Hỏi nhanh thành một nút Hỏi? | Gộp | Ít trước M6 |
 | "Giải thích bước này" nằm trong menu ở lượt đầu, hiện rõ sau một lần thử hoặc từ lượt 2? | Như vậy | Ít |
 

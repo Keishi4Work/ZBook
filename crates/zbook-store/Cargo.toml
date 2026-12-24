@@ -1,0 +1,26 @@
+[package]
+name = "zbook-store"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+arc-swap = "1.9.5"
+blake3 = "1.8.9"
+flume = "0.12.0"
+notify = "9.0.1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+thiserror = "2.0.24"
+trash = "5.4.2"
+unicode-normalization = "0.1.26"
+uuid = { version = "1.30.0", features = ["v4", "serde"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.7", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
