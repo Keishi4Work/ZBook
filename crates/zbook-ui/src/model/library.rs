@@ -30,9 +30,16 @@ pub struct Library {
     pub jobs: JobStatus,
     /// Hàng vừa được báo là trùng.
     pub flagged: Option<ItemId>,
-    /// PDF tới trước khi project của nó hiện ra.
-    early: Vec<(ProjectId, PdfItem)>,
+    /// Sự kiện tới trước khi hàng của nó có mặt.
+    early: Vec<Early>,
     pub service: Rc<dyn LibraryService>,
+}
+
+struct Early {
+    project: ProjectId,
+    item: PdfItem,
+    /// Đây là PDF mới thêm, không phải trạng thái mới của hàng đã có.
+    added: bool,
 }
 
 /// Một PDF vừa gỡ, đủ để trả lại chỗ cũ.
@@ -61,19 +68,44 @@ impl Library {
     pub fn show(&mut self, project: Option<ProjectData>) {
         self.current = project;
         self.flagged = None;
-        for (project, item) in std::mem::take(&mut self.early) {
-            self.add_pdf(project, item);
+        let current = self.project_id();
+        for early in std::mem::take(&mut self.early) {
+            if current == Some(early.project)
+                && !self.replace_pdf(early.item.clone())
+                && early.added
+            {
+                self.add_pdf(early.item);
+            }
         }
         self.sync_summary();
     }
 
-    /// `false` khi project này không mở, hoặc đã có hàng đó.
-    fn add_pdf(&mut self, project: ProjectId, item: PdfItem) -> bool {
-        let new = self.project_id() == Some(project) && self.pdf(item.id).is_none();
-        if new {
-            self.put_pdf(RemovedPdf { item, index: 0 });
+    /// Thêm hàng vào project đang mở, đúng chỗ theo `sort_key`. `false` khi đã có hàng đó.
+    pub fn add_pdf(&mut self, item: PdfItem) -> bool {
+        if self.pdf(item.id).is_some() {
+            return self.replace_pdf(item);
         }
-        new
+        let (id, project) = (item.id, self.project_id());
+        self.put_pdf(RemovedPdf { item, index: 0 });
+        let mine = |e: &Early| Some(e.project) == project && e.item.id == id;
+        if let Some(at) = self.early.iter().position(mine) {
+            let early = self.early.swap_remove(at);
+            self.replace_pdf(early.item);
+        }
+        true
+    }
+
+    fn keep_early(&mut self, new: Early) {
+        let same = |e: &&mut Early| e.project == new.project && e.item.id == new.item.id;
+        match self.early.iter_mut().find(same) {
+            Some(old) => {
+                old.added |= new.added;
+                if new.item.rev >= old.item.rev {
+                    old.item = new.item;
+                }
+            }
+            None => self.early.push(new),
+        }
     }
 
     pub fn project_id(&self) -> Option<ProjectId> {
@@ -199,7 +231,7 @@ impl Library {
         }
     }
 
-    /// Thay một hàng đã có bằng bản mới từ dịch vụ. Hàng đã bị gỡ thì thôi.
+    /// Thay một hàng đã có bằng bản mới từ dịch vụ. `false` khi không có hàng đó hoặc không có gì mới.
     pub fn replace_pdf(&mut self, item: PdfItem) -> bool {
         let Some(old) = self
             .current
@@ -208,6 +240,9 @@ impl Library {
         else {
             return false;
         };
+        if item.rev < old.rev {
+            return false;
+        }
         let changed = *old != item;
         *old = item;
         self.sync_summary();
@@ -256,15 +291,27 @@ impl Library {
         let current = self.project_id();
         match event {
             AppEvent::Pdf { project, item } => {
-                // Hàng vừa bị gỡ: sự kiện tới muộn không được làm nó sống lại
-                return current == Some(project) && self.replace_pdf(item);
+                if current == Some(project) && self.pdf(item.id).is_some() {
+                    return self.replace_pdf(item);
+                }
+                // Hàng chưa tới, hoặc vừa bị gỡ: `added` là `false` nên nó không sống lại
+                self.keep_early(Early {
+                    project,
+                    item,
+                    added: false,
+                });
+                return false;
             }
             AppEvent::PdfAdded { project, item } => {
                 if current != Some(project) {
-                    self.early.push((project, item));
+                    self.keep_early(Early {
+                        project,
+                        item,
+                        added: true,
+                    });
                     return false;
                 }
-                let added = self.add_pdf(project, item);
+                let added = self.add_pdf(item);
                 self.sync_summary();
                 return added;
             }
@@ -277,6 +324,15 @@ impl Library {
                     None => return false,
                 }
             }
+            AppEvent::Notes { project, items } => {
+                match self.current.as_mut().filter(|_| current == Some(project)) {
+                    Some(p) if p.notes != items => p.notes = items,
+                    _ => return false,
+                }
+                self.sync_summary();
+            }
+            // Khung báo thẳng bằng toast.
+            AppEvent::Failed(_) => return false,
             AppEvent::Projects(projects) => self.projects = projects,
             AppEvent::Jobs(jobs) => {
                 if self.jobs == jobs {

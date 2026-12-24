@@ -150,6 +150,7 @@ pub const PROGRESS_TAB: &str = "Tiến độ";
 pub const PROGRESS_LATER: &str = "Bảng tiến độ theo chương có ở bản sau.";
 pub const FILE_MISSING: &str = "Không tìm thấy file";
 pub const FILE_BROKEN: &str = "Không mở được file";
+pub const ENCRYPTION_UNSUPPORTED: &str = "Kiểu mã hóa này chưa được hỗ trợ";
 pub const NEEDS_PASSWORD: &str = "Cần mật khẩu";
 /// Cho chỗ hẹp.
 pub const LOCKED: &str = "Có khóa";
@@ -252,6 +253,27 @@ pub fn restored(when: Option<&str>) -> String {
 
 pub const DATA_LOST: &str =
     "Dữ liệu bị hỏng và không có bản sao lưu nào dùng được. File hỏng vẫn được giữ lại.";
+
+pub const CANNOT_START: &str = "Zbook chưa mở được dữ liệu";
+pub const CANNOT_START_HINT: &str = "Chưa có gì bị xóa. Đóng Zbook, xử lý lỗi bên dưới rồi mở lại.";
+
+pub fn log_at(path: &str) -> String {
+    format!("Chi tiết nằm trong {path}")
+}
+
+/// Tên của ghi chú kèm một PDF, cũng là tên file.
+pub fn companion_title(pdf: &str) -> String {
+    format!("Ghi chú {pdf}")
+}
+
+/// Các file vừa thêm mà không đọc được.
+pub fn unreadable(titles: &[String]) -> String {
+    match titles {
+        [one] => format!("Không đọc được {one}"),
+        [first, rest @ ..] => format!("Không đọc được {first} và {} file khác", rest.len()),
+        [] => String::new(),
+    }
+}
 
 pub fn drive(name: &str) -> String {
     format!("Ổ {name}")

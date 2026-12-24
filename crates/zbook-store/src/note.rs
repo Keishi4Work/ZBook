@@ -253,6 +253,16 @@ pub fn index(
     })
 }
 
+/// Hash của nội dung đang nằm trong chỉ mục. Kết nối đọc.
+pub fn indexed(conn: &Connection, id: NoteId) -> Result<Option<[u8; 32]>> {
+    first(
+        conn,
+        "SELECT content_hash FROM note_text WHERE note_id = ?1",
+        [id.0],
+        |r| r.get(0),
+    )
+}
+
 /// Bỏ note khỏi chỉ mục. Kết nối `db-text`.
 pub fn unindex(conn: &Connection, id: NoteId) -> Result<()> {
     atomic(conn, || {

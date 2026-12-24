@@ -723,6 +723,20 @@ impl Shell {
         });
     }
 
+    /// File mở từ ngoài app: thêm vào project đang mở rồi hiện file đầu tiên; chưa có project thì hỏi tạo.
+    pub fn open_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        if !self.loaded {
+            self.waiting.extend(paths);
+        } else if self.project(cx).is_some() {
+            self.add_files(paths, Some(Target::Focused), window, cx);
+        } else {
+            self.name_project(paths, window, cx);
+        }
+    }
+
     /// Thêm PDF vào project. `open` là chỗ mở file đầu tiên khi thả vào pane.
     fn add_files(
         &mut self,
@@ -760,8 +774,8 @@ impl Shell {
         let count = added.len();
         let same = duplicates.first().copied();
         let toast = self.models.library.update(cx, |library, cx| {
-            if let Some(project) = &mut library.current {
-                project.pdfs.extend(added);
+            for item in added {
+                library.add_pdf(item);
             }
             library.flagged = same.map(ItemId::Pdf);
             library.sync_summary();

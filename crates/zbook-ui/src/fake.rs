@@ -156,6 +156,7 @@ impl State {
             last_page: None,
             status: DocStatus::Checking,
             finished: false,
+            rev: 0,
         }
     }
 }
@@ -249,6 +250,7 @@ fn sample_project() -> Project {
                 DocStatus::Ready
             },
             finished: false,
+            rev: 0,
         })
         .collect();
     let notes: Vec<NoteItem> = [
@@ -346,6 +348,7 @@ fn small_project(
             last_page: PageIx::from_display(read),
             status: DocStatus::Ready,
             finished: false,
+            rev: 0,
         })
         .collect();
     Project {
@@ -614,7 +617,7 @@ impl LibraryService for MemoryLibrary {
         let title = {
             let mut state = self.state.borrow_mut();
             match state.doc(doc) {
-                Ok(d) => format!("Ghi chú {}", d.title),
+                Ok(d) => crate::strings::companion_title(&d.title),
                 Err(e) => return Task::ready(Err(e)),
             }
         };

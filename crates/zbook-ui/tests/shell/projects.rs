@@ -158,6 +158,83 @@ fn events_from_the_service_reach_the_rows(cx: &mut TestAppContext) {
     assert_eq!(seen, Some(DocStatus::Ready));
 }
 
+/// Kết quả của `add_pdfs` và sự kiện nền tới bằng hai đường, không đường nào chờ đường nào.
+#[gpui::test]
+fn a_newer_state_wins_whatever_order_it_comes_in(cx: &mut TestAppContext) {
+    use zbook_core::DocId;
+    use zbook_ui::service::{AppEvent, DocStatus, PdfItem};
+    let app = Zbook::home(cx);
+    let old = app
+        .service
+        .project(ProjectId(1))
+        .and_then(|p| p.pdfs.last().cloned())
+        .expect("một PDF");
+    let item = |id, rev, status| PdfItem {
+        id: DocId(id),
+        rev,
+        status,
+        ..old.clone()
+    };
+    let send = |event, cx: &mut TestAppContext| {
+        app.service.send(event);
+        app.settle(cx);
+    };
+    let status = |id, cx: &mut TestAppContext| {
+        app.on(cx, |_, cx| {
+            let library = app.shell.read(cx).models.library.read(cx);
+            library.pdf(DocId(id)).map(|p| p.status.clone())
+        })
+    };
+    let project = ProjectId(1);
+
+    // Đọc xong trước khi hàng của nó tới
+    let done = item(901, 8, DocStatus::Ready);
+    send(
+        AppEvent::Pdf {
+            project,
+            item: done,
+        },
+        cx,
+    );
+    assert_eq!(status(901, cx), None, "trạng thái không tự tạo ra hàng");
+    let first = item(901, 7, DocStatus::Checking);
+    send(
+        AppEvent::PdfAdded {
+            project,
+            item: first.clone(),
+        },
+        cx,
+    );
+    assert_eq!(status(901, cx), Some(DocStatus::Ready));
+    send(
+        AppEvent::Pdf {
+            project,
+            item: first,
+        },
+        cx,
+    );
+    assert_eq!(status(901, cx), Some(DocStatus::Ready), "bản cũ tới muộn");
+
+    // Cùng PDF ở project khác không được lấy nhầm
+    let other = item(902, 9, DocStatus::Missing);
+    send(
+        AppEvent::Pdf {
+            project: ProjectId(2),
+            item: other,
+        },
+        cx,
+    );
+    let here = item(902, 5, DocStatus::Queued);
+    send(
+        AppEvent::PdfAdded {
+            project,
+            item: here,
+        },
+        cx,
+    );
+    assert_eq!(status(902, cx), Some(DocStatus::Queued));
+}
+
 #[gpui::test]
 fn closing_the_window_saves_the_layout(cx: &mut TestAppContext) {
     let app = Zbook::reading(cx);

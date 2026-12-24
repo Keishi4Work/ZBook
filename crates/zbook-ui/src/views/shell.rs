@@ -17,7 +17,7 @@ use crate::model::layout::Layout;
 use crate::model::library::{Library, RemovedPdf};
 use crate::model::prefs::{Prefs, SaveFailed};
 use crate::model::{Drag, Models};
-use crate::service::{LibraryService, ProjectData, SavedLayout, Settings};
+use crate::service::{AppEvent, LibraryService, ProjectData, SavedLayout, Settings};
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
 use crate::theme::tween::Tween;
@@ -31,6 +31,7 @@ use gpui::{
     prelude::FluentBuilder, px, rgba,
 };
 use gpui_kit::TestSupportExt;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -92,7 +93,9 @@ pub struct Shell {
     resizing_side: bool,
     /// Bề rộng đang thấy của sidebar.
     side: Tween<f32>,
-    loaded: bool,
+    pub(super) loaded: bool,
+    /// File hệ điều hành đưa vào trước khi app nạp xong.
+    pub(super) waiting: Vec<PathBuf>,
     /// Số lần mở project, để kết quả nạp chậm của lần trước không đè lần sau.
     pub(super) opening: u64,
     layout_save: Option<Task<()>>,
@@ -201,6 +204,7 @@ impl Shell {
             resizing_side: false,
             side: Tween::new(0.0, 0.0, motion::LAYOUT, now),
             loaded: false,
+            waiting: Vec::new(),
             opening: 0,
             layout_save: None,
             _subscriptions: subscriptions,
@@ -235,6 +239,8 @@ impl Shell {
             let now = cx.background_executor().now();
             let width = this.docked(window, cx);
             this.side = Tween::new(width, width, motion::LAYOUT, now);
+            let waiting = std::mem::take(&mut this.waiting);
+            this.open_files(waiting, window, cx);
         });
         let Some(events) = self.models.service.events() else {
             return;
@@ -247,6 +253,11 @@ impl Shell {
                     .await;
                 let batch: Vec<_> = std::iter::once(first).chain(events.try_iter()).collect();
                 let alive = this.update(cx, |this, cx| {
+                    for event in &batch {
+                        if let AppEvent::Failed(why) = event {
+                            this.say(Toast::error(why.clone()), cx);
+                        }
+                    }
                     this.models.library.update(cx, |library, cx| {
                         let mut changed = false;
                         for event in batch {

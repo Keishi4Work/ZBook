@@ -89,6 +89,8 @@ pub struct PdfItem {
     pub status: DocStatus,
     /// Người dùng đã xác nhận xong.
     pub finished: bool,
+    /// Tăng theo thứ tự đọc từ kho. Kết quả của lệnh và sự kiện nền tới bằng hai đường, nên bản số nhỏ tới sau thì bỏ.
+    pub rev: u64,
 }
 
 impl PdfItem {
@@ -266,6 +268,13 @@ pub enum AppEvent {
         project: ProjectId,
         item: NoteItem,
     },
+    /// Danh sách ghi chú sau khi có file được thêm, đổi tên hoặc xóa ngoài app.
+    Notes {
+        project: ProjectId,
+        items: Vec<NoteItem>,
+    },
+    /// Việc nền hỏng mà người dùng cần biết, viết thành câu.
+    Failed(SharedString),
     Projects(Vec<ProjectSummary>),
     Jobs(JobStatus),
 }

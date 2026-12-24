@@ -1,0 +1,443 @@
+//! Đưa file vào project và vào hàng đợi của worker (07 mục 5, N1, N7).
+
+use super::{Backend, items, lock};
+use crate::library::files;
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{Metadata, read_dir};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
+use zbook_core::{DocId, ProjectId};
+use zbook_ingest::{DocJob, FileStamp, HashRun, KnownPage, Picked, hash_file, pick};
+use zbook_store::doc::{Added, DocPath, DocState, NewDoc};
+use zbook_store::{Connection, Error, doc, meta, now_ms, page};
+use zbook_ui::service::{AddReport, AppEvent, ImportFile, ImportPreview};
+use zbook_ui::strings;
+
+/// Chờ băm chừng này rồi trả kết quả; file xong sau đó tới qua [`AppEvent::PdfAdded`]. Đủ cho vài chục file thường
+/// mà chưa thành "app đứng".
+const WINDOW: Duration = Duration::from_millis(400);
+
+/// Một file người dùng đã thả nhưng chưa vào kho.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Pending {
+    project: i64,
+    path: PathBuf,
+}
+
+/// PDF trong những gì vừa thả, kể cả trong thư mục, và các file lẻ không phải PDF.
+fn collect(paths: Vec<PathBuf>) -> (Vec<Picked>, Vec<PathBuf>) {
+    let (mut found, mut skipped) = (Vec::new(), Vec::new());
+    for path in paths {
+        // Tính từ thư mục hiện tại thì lần mở sau không tìm lại được
+        let path = std::path::absolute(&path).unwrap_or(path);
+        if path.is_dir() {
+            walk(&path, &mut found);
+        } else if pick([path.clone()]).is_empty() {
+            skipped.push(path);
+        } else {
+            found.push(path);
+        }
+    }
+    (pick(found), skipped)
+}
+
+/// Bỏ qua thư mục ẩn, liên kết tới thư mục và thư mục không đọc được.
+fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = read_dir(dir) else { return };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
+    for e in entries {
+        let hidden = e.file_name().to_string_lossy().starts_with('.');
+        let Ok(kind) = e.file_type() else { continue };
+        if hidden {
+            continue;
+        }
+        if kind.is_dir() {
+            walk(&e.path(), found);
+        } else {
+            found.push(e.path());
+        }
+    }
+}
+
+pub fn preview(paths: Vec<PathBuf>) -> ImportPreview {
+    let only_dir = match &paths[..] {
+        [one] if one.is_dir() => Some(one.clone()),
+        _ => None,
+    };
+    let (found, skipped) = collect(paths);
+    let parent = |p: &Picked| p.path.parent().map(Path::to_path_buf);
+    let shared = found
+        .first()
+        .and_then(parent)
+        .filter(|dir| found.iter().all(|p| parent(p).as_ref() == Some(dir)));
+    ImportPreview {
+        suggested_name: only_dir
+            .or(shared)
+            .and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned().into())),
+        pdfs: found
+            .into_iter()
+            .map(|p| ImportFile {
+                path: p.path,
+                title: p.title.into(),
+                page_count: None,
+            })
+            .collect(),
+        skipped,
+    }
+}
+
+fn pending(c: &Connection) -> zbook_store::Result<Vec<Pending>> {
+    // Không đọc được thì coi như không còn việc dở: cùng lắm người dùng thả lại file
+    Ok(meta::get(c, meta::PENDING_IMPORT)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
+}
+
+fn set_pending(c: &Connection, list: &[Pending]) -> zbook_store::Result<()> {
+    let json = (!list.is_empty()).then(|| serde_json::to_string(list));
+    meta::set(c, meta::PENDING_IMPORT, json.transpose()?.as_deref())
+}
+
+fn forget(c: &Connection, gone: &Pending) -> zbook_store::Result<()> {
+    let mut list = pending(c)?;
+    list.retain(|p| p != gone);
+    set_pending(c, &list)
+}
+
+/// PDF còn việc phải làm, theo thứ tự project rồi thứ tự người dùng xếp.
+pub fn unfinished(c: &Connection) -> zbook_store::Result<Vec<DocId>> {
+    let mut docs = page::docs_to_open(c)?;
+    for state in [page::PageState::Pending, page::PageState::NeedOcr] {
+        for (doc, _) in page::queue(c, state)? {
+            if !docs.contains(&doc) {
+                docs.push(doc);
+            }
+        }
+    }
+    Ok(docs)
+}
+
+fn known(state: page::PageState) -> zbook_ingest::PageState {
+    match state {
+        page::PageState::Pending => zbook_ingest::PageState::Pending,
+        page::PageState::NeedOcr => zbook_ingest::PageState::NeedOcr,
+        page::PageState::Ready => zbook_ingest::PageState::Ready,
+        page::PageState::Failed => zbook_ingest::PageState::Failed,
+    }
+}
+
+/// Việc của một PDF, cùng mọi nơi có thể có file. `None` khi không còn gì để làm.
+fn job(c: &Connection, id: DocId) -> zbook_store::Result<Option<(doc::Doc, Vec<DocPath>, DocJob)>> {
+    let Some(d) = doc::get(c, id)? else {
+        return Ok(None);
+    };
+    // Khóa hoặc hỏng thì chờ người dùng
+    if matches!(d.state, DocState::Locked | DocState::Broken) || doc::projects_of(c, id)?.is_empty()
+    {
+        return Ok(None);
+    }
+    let mut pages: Vec<KnownPage> = page::list(c, id)?
+        .into_iter()
+        .map(|p| KnownPage {
+            state: known(p.state),
+            tries: p.tries,
+        })
+        .collect();
+    let opened = d.state == DocState::Ok && d.page_count == Some(pages.len() as u32);
+    if !opened {
+        pages.clear();
+    } else if !pages.iter().any(|p| {
+        use zbook_ingest::PageState::{NeedOcr, Pending};
+        matches!(p.state, Pending | NeedOcr)
+    }) {
+        return Ok(None);
+    }
+    let job = DocJob {
+        doc: id,
+        path: PathBuf::new(),
+        password: None,
+        pages,
+        want_outline: page::outline(c, id)?.is_none(),
+        want_language: page::lang(c, id)?.is_none(),
+    };
+    Ok(Some((d, doc::paths(c, id)?, job)))
+}
+
+fn mtime(m: &Metadata) -> i64 {
+    let since = m.modified().map(|t| t.duration_since(UNIX_EPOCH));
+    since.map_or(0, |t| match t {
+        Ok(d) => d.as_millis() as i64,
+        Err(before) => -(before.duration().as_millis() as i64),
+    })
+}
+
+impl Backend {
+    pub(super) async fn add_pdfs(
+        self: Arc<Self>,
+        project: ProjectId,
+        paths: Vec<PathBuf>,
+    ) -> Result<AddReport> {
+        let (files, skipped) = collect(paths);
+        let new: Vec<Pending> = files
+            .iter()
+            .map(|p| Pending {
+                project: project.0,
+                path: p.path.clone(),
+            })
+            .collect();
+        // Ghi lại trước khi băm: app tắt giữa chừng thì lần mở sau làm tiếp
+        self.store
+            .user(move |c| {
+                let mut list = pending(c)?;
+                for p in new {
+                    if !list.contains(&p) {
+                        list.push(p);
+                    }
+                }
+                set_pending(c, &list)
+            })
+            .await?;
+        let report = Arc::new(Mutex::new(Some(AddReport {
+            skipped,
+            ..AddReport::default()
+        })));
+        // `done` đóng khi luồng nhập kết thúc
+        let (alive, done) = flume::bounded::<()>(0);
+        let (backend, open) = (self.clone(), report.clone());
+        std::thread::Builder::new()
+            .name("import".into())
+            .spawn(move || {
+                let _alive = alive;
+                backend.import(project, files, &open);
+            })?;
+        let _ = done.recv_timeout(WINDOW);
+        let mut report = lock(&report).take().unwrap_or_default();
+        // File nhỏ có thể đã trích chữ xong trong lúc chờ
+        for item in &mut report.added {
+            *item = self.pdf(project, item.id).await?;
+        }
+        Ok(report)
+    }
+
+    /// Các file bị bỏ dở ở lần chạy trước.
+    pub(super) fn resume_import(self: &Arc<Self>) -> Result<()> {
+        let mut left = self.store.read(pending).recv()?;
+        while let Some(first) = left.first().map(|p| p.project) {
+            let (mine, rest) = left.into_iter().partition(|p| p.project == first);
+            left = rest;
+            let files = pick(mine.into_iter().map(|p: Pending| p.path));
+            self.import(ProjectId(first), files, &Mutex::new(None));
+        }
+        Ok(())
+    }
+
+    /// Băm và thêm theo đúng thứ tự đã thả. `report` còn mở thì ghi vào đó, đã lấy đi thì báo bằng sự kiện.
+    fn import(
+        self: &Arc<Self>,
+        project: ProjectId,
+        files: Vec<Picked>,
+        report: &Mutex<Option<AddReport>>,
+    ) {
+        let mut failed = Vec::new();
+        if let Err(e) = self.import_all(project, &files, report, &mut failed) {
+            self.log.line(&format!("nhập PDF: {e:#}"));
+            // Đang đóng app: danh sách dở còn trong kho, lần mở sau làm tiếp
+            if !matches!(e.downcast_ref(), Some(Error::Closed)) {
+                self.send(AppEvent::Failed(strings::failed(&format!("{e:#}")).into()));
+            }
+        }
+        if !failed.is_empty() {
+            self.send(AppEvent::Failed(strings::unreadable(&failed).into()));
+        }
+    }
+
+    fn import_all(
+        self: &Arc<Self>,
+        project: ProjectId,
+        files: &[Picked],
+        report: &Mutex<Option<AddReport>>,
+        failed: &mut Vec<String>,
+    ) -> Result<()> {
+        let run = HashRun::start(files.iter().map(|p| p.path.clone()).collect())?;
+        let (mut early, mut next) = (BTreeMap::new(), 0);
+        for hashed in run.results() {
+            early.insert(hashed.index, hashed.stamp);
+            while let Some(stamp) = early.remove(&next) {
+                let file = &files[next];
+                next += 1;
+                match stamp {
+                    Ok(stamp) => self.import_one(project, file, stamp, report)?,
+                    Err(e) => {
+                        self.log.line(&format!("không đọc được file vừa thêm: {e}"));
+                        failed.push(file.title.clone());
+                        let gone = Pending {
+                            project: project.0,
+                            path: file.path.clone(),
+                        };
+                        self.store.user(move |c| forget(c, &gone)).recv()?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn import_one(
+        self: &Arc<Self>,
+        project: ProjectId,
+        file: &Picked,
+        stamp: FileStamp,
+        report: &Mutex<Option<AddReport>>,
+    ) -> Result<()> {
+        let new = NewDoc {
+            hash: stamp.hash,
+            title: file.title.clone(),
+            path: file.path.clone(),
+            size: stamp.size,
+            mtime: stamp.mtime,
+        };
+        let (id, added) = self
+            .store
+            .user(move |c| {
+                forget(
+                    c,
+                    &Pending {
+                        project: project.0,
+                        path: new.path.clone(),
+                    },
+                )?;
+                doc::add(c, project, &new, now_ms())
+            })
+            .recv()?;
+        if added == Added::AlreadyInProject {
+            if let Some(r) = &mut *lock(report)
+                && !r.duplicates.contains(&id)
+            {
+                r.duplicates.push(id);
+            }
+            // Có thể vừa thả lại từ chỗ mới, sau khi chỗ cũ mất
+            self.queue_now(vec![id])?;
+            self.tell_pdf(project, id)?;
+            return Ok(());
+        }
+        let item = self
+            .store
+            .read(move |c| items::pdf(c, project, id))
+            .recv()?;
+        let item = files::check_pdf(item.context("PDF vừa thêm đã bị gỡ")?);
+        match &mut *lock(report) {
+            Some(r) => r.added.push(item),
+            None => self.send(AppEvent::PdfAdded { project, item }),
+        }
+        self.queue_now(vec![id])
+    }
+
+    pub(super) fn tell_pdf(&self, project: ProjectId, id: DocId) -> Result<()> {
+        let item = self
+            .store
+            .read(move |c| items::pdf(c, project, id))
+            .recv()?;
+        if let Some(item) = item {
+            let item = files::check_pdf(item);
+            self.send(AppEvent::Pdf { project, item });
+        }
+        Ok(())
+    }
+
+    pub(super) async fn queue(self: &Arc<Self>, docs: Vec<DocId>) -> Result<()> {
+        // Có thể phải băm lại file lớn, nên không giữ luồng của giao diện lại chờ
+        let backend = self.clone();
+        std::thread::Builder::new()
+            .name("queue".into())
+            .spawn(move || {
+                if let Err(e) = backend.queue_now(docs) {
+                    backend.log.line(&format!("xếp hàng PDF: {e:#}"));
+                }
+            })?;
+        Ok(())
+    }
+
+    /// Đưa các PDF còn việc vào hàng đợi. File không thấy thì thôi: hàng ở sidebar đã ghi "Thiếu file".
+    pub(super) fn queue_now(&self, docs: Vec<DocId>) -> Result<()> {
+        let found = self
+            .store
+            .read(move |c| {
+                docs.into_iter()
+                    .filter_map(|id| job(c, id).transpose())
+                    .collect::<zbook_store::Result<Vec<_>>>()
+            })
+            .recv()?;
+        for (d, paths, mut job) in found {
+            if let Some(path) = self.locate(&d, &paths)? {
+                job.path = path;
+                self.with_ingest(|i| i.add(vec![job]));
+            }
+        }
+        Ok(())
+    }
+
+    /// Nơi đang có đúng nội dung này. Giờ sửa hoặc kích thước khác thì băm lại rồi mới tin.
+    fn locate(&self, d: &doc::Doc, paths: &[DocPath]) -> Result<Option<PathBuf>> {
+        for p in paths {
+            let Ok(m) = std::fs::metadata(&p.path) else {
+                continue;
+            };
+            if m.len() == p.size && mtime(&m) == p.mtime {
+                return Ok(Some(p.path.clone()));
+            }
+            match hash_file(&p.path, &AtomicBool::new(false)) {
+                Ok(now) if now.hash == d.hash => {
+                    let (id, path) = (d.id, p.path.clone());
+                    self.store
+                        .user(move |c| doc::add_path(c, id, &path, now.size, now.mtime, now_ms()))
+                        .recv()?;
+                    return Ok(Some(p.path.clone()));
+                }
+                // Số hiệu, không ghi tên file: log có thể được gửi đi
+                Ok(_) => self
+                    .log
+                    .line(&format!("file của PDF {} đã đổi nội dung", d.id.0)),
+                Err(e) => self
+                    .log
+                    .line(&format!("không đọc được PDF {}: {e}", d.id.0)),
+            }
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folders_are_opened_and_other_files_are_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        std::fs::create_dir_all(at("Sách/b")).unwrap();
+        std::fs::create_dir_all(at("Sách/.git")).unwrap();
+        for f in [
+            "Sách/b/2.pdf",
+            "Sách/1.PDF",
+            "Sách/anh.png",
+            "Sách/.git/x.pdf",
+            "ghi.txt",
+        ] {
+            std::fs::write(at(f), "").unwrap();
+        }
+        let p = preview(vec![at("Sách")]);
+        let titles: Vec<_> = p.pdfs.iter().map(|f| f.title.as_ref()).collect();
+        assert_eq!(titles, ["1", "2"]);
+        assert_eq!(p.suggested_name.as_deref(), Some("Sách"));
+        assert!(p.skipped.is_empty(), "file lạ trong thư mục không cần nhắc");
+
+        let p = preview(vec![at("Sách/1.PDF"), at("ghi.txt")]);
+        assert_eq!(p.suggested_name.as_deref(), Some("Sách"));
+        assert_eq!(p.skipped, [at("ghi.txt")]);
+    }
+}

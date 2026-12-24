@@ -1,0 +1,508 @@
+//! Thư viện thật từ đầu tới cuối: kho trên đĩa, worker là chính `zbook --worker`, PDF mẫu trong `tests/fixtures`.
+
+use gpui::TestAppContext;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use zbook::library::{Backend, StoreLibrary};
+use zbook::log::Log;
+use zbook_core::query::Query;
+use zbook_core::{DocId, PageIx};
+use zbook_ingest::WorkerCommand;
+use zbook_platform::dirs::Dirs;
+use zbook_store::notes::trash_bin::DirTrash;
+use zbook_store::{Fts5, Scope, meta, page, search};
+use zbook_ui::service::*;
+
+struct Home {
+    dir: tempfile::TempDir,
+}
+
+struct Zbook {
+    backend: Arc<Backend>,
+    library: StoreLibrary,
+    events: flume::Receiver<AppEvent>,
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures")
+        .join(name)
+}
+
+/// Thiếu PDFium thì bỏ qua test, trừ khi CI đòi phải có.
+fn runtime_ready() -> bool {
+    match zbook_pdf::check_library() {
+        Ok(()) => true,
+        Err(e) if std::env::var_os("ZBOOK_REQUIRE_RUNTIME").is_some_and(|v| v == "1") => {
+            panic!("{e}")
+        }
+        Err(e) => {
+            eprintln!("bỏ qua: {e}");
+            false
+        }
+    }
+}
+
+impl Home {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in ["pdf", "Tài liệu", "thùng rác"] {
+            std::fs::create_dir(dir.path().join(sub)).unwrap();
+        }
+        Self { dir }
+    }
+
+    fn path(&self, rel: &str) -> PathBuf {
+        self.dir.path().join(rel)
+    }
+
+    /// Chép một PDF mẫu vào `pdf/`.
+    fn pdf(&self, name: &str) -> PathBuf {
+        let to = self.path("pdf").join(name);
+        std::fs::copy(fixture(name), &to).unwrap();
+        to
+    }
+
+    fn open(&self, cx: &TestAppContext) -> Zbook {
+        // Kết quả tới từ luồng thật, nên test phải được phép chờ
+        cx.executor().allow_parking();
+        let dirs = Dirs {
+            config: self.path("config"),
+            data: self.path("data"),
+            documents: self.path("Tài liệu"),
+        };
+        std::fs::create_dir_all(&dirs.data).unwrap();
+        let worker = WorkerCommand {
+            program: env!("CARGO_BIN_EXE_zbook").into(),
+            args: vec!["--worker".into()],
+            envs: Vec::new(),
+            log: None,
+        };
+        let trash = Arc::new(DirTrash {
+            dir: self.path("thùng rác"),
+        });
+        let log = Arc::new(Log::open(&dirs.data));
+        let (backend, events) = Backend::open(dirs, worker, trash, log).unwrap();
+        let library = StoreLibrary::new(backend.clone(), events);
+        let events = library.events().unwrap();
+        Zbook {
+            backend,
+            library,
+            events,
+        }
+    }
+
+    fn project(&self, name: &str, pdfs: Vec<PathBuf>) -> NewProject {
+        NewProject {
+            name: name.into(),
+            folder: self.path("Tài liệu/Zbook").join(name),
+            pdfs,
+        }
+    }
+}
+
+impl Zbook {
+    /// Chờ sự kiện cho tới khi `done`.
+    fn until<T>(&self, what: &str, mut done: impl FnMut(AppEvent) -> Option<T>) -> T {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            match self.events.recv_deadline(end) {
+                Ok(event) => {
+                    if let Some(v) = done(event) {
+                        return v;
+                    }
+                }
+                Err(_) => panic!("chờ quá lâu: {what}"),
+            }
+        }
+    }
+
+    fn until_pdf(&self, id: DocId, want: &DocStatus) -> PdfItem {
+        self.until(&format!("{id:?} thành {want:?}"), |e| match e {
+            AppEvent::Pdf { item, .. } if item.id == id && item.status == *want => Some(item),
+            _ => None,
+        })
+    }
+
+    fn pages_with(&self, text: &str) -> Vec<(DocId, PageIx)> {
+        let query = Query::parse(text);
+        let read =
+            move |c: &zbook_store::Connection| search::first_hits(&Fts5(c), &query, Scope::All);
+        let hits = self.backend.store.read(read).recv().unwrap();
+        hits.into_iter().map(|h| (h.doc, h.page)).collect()
+    }
+
+    fn notes_with(&self, text: &str) -> usize {
+        let query = Query::parse(text);
+        let read = move |c: &zbook_store::Connection| search::notes(c, &query, Scope::All, 10);
+        self.backend.store.read(read).recv().unwrap().len()
+    }
+}
+
+/// Hàng của PDF có tên này.
+fn row<'a>(p: &'a ProjectData, title: &str) -> &'a PdfItem {
+    p.pdfs
+        .iter()
+        .find(|d| d.title.as_ref() == title)
+        .unwrap_or_else(|| panic!("không thấy {title}"))
+}
+
+fn titles(p: &ProjectData) -> Vec<&str> {
+    p.notes.iter().map(|n| n.title.as_ref()).collect()
+}
+
+macro_rules! ask {
+    ($cx:ident, $app:expr, $method:ident($($arg:expr),*)) => {
+        $cx.update(|cx| $app.library.$method($($arg,)* cx)).await
+    };
+}
+
+#[gpui::test]
+async fn a_new_project_becomes_searchable_and_survives_a_restart(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let start = ask!(cx, app, startup()).unwrap();
+    assert!(start.projects.is_empty() && start.current.is_none() && start.notice.is_none());
+
+    let files = ["chu-viet.pdf", "scan.pdf", "hong.pdf", "mat-khau.pdf"].map(|f| home.pdf(f));
+    let before: Vec<_> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
+    let made = ask!(
+        cx,
+        app,
+        create_project(home.project("Xác suất", files.to_vec()))
+    )
+    .unwrap();
+    let names: Vec<_> = made.pdfs.iter().map(|p| p.title.as_ref()).collect();
+    assert_eq!(names, ["chu-viet", "scan", "hong", "mat-khau"]);
+
+    let id = |title| row(&made, title).id;
+    // Các file xong theo thứ tự bất kỳ
+    let mut left = vec![id("chu-viet"), id("scan"), id("hong"), id("mat-khau")];
+    let mut seen_ocr = false;
+    app.until("mọi file có kết quả", |e| {
+        if let AppEvent::Pdf { item, .. } = e {
+            seen_ocr |= matches!(item.status, DocStatus::Ocr { .. } | DocStatus::Queued);
+            let end = match item.status {
+                DocStatus::Ready => item.id == id("chu-viet") || item.id == id("scan"),
+                DocStatus::Broken(_) => item.id == id("hong"),
+                DocStatus::Locked => item.id == id("mat-khau"),
+                _ => false,
+            };
+            if end {
+                left.retain(|d| *d != item.id);
+            }
+        }
+        left.is_empty().then_some(())
+    });
+    assert!(seen_ocr, "bản quét phải đi qua OCR");
+    assert_eq!(app.pages_with("ky vong co dieu kien")[0].0, id("chu-viet"));
+    let scanned = app.pages_with("vị trí cân bằng");
+    assert!(scanned.iter().any(|(d, _)| *d == id("scan")), "{scanned:?}");
+    let after: Vec<_> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
+    assert_eq!(before, after, "PDF gốc phải còn nguyên");
+
+    let mut layout = SavedLayout {
+        split: 0.3,
+        ..SavedLayout::default()
+    };
+    layout.recent.push(ItemId::Pdf(id("scan")));
+    let project = made.summary.id;
+    ask!(cx, app, save_layout(project, layout.clone())).unwrap();
+    let settings = Settings {
+        note_serif: true,
+        ..Settings::default()
+    };
+    ask!(cx, app, save_settings(settings.clone())).unwrap();
+    ask!(cx, app, mark_finished(id("scan"), true)).unwrap();
+    app.backend.close();
+    drop(app);
+
+    let app = home.open(cx);
+    let start = ask!(cx, app, startup()).unwrap();
+    assert_eq!(start.settings, settings);
+    let current = start.current.expect("mở lại project lần trước");
+    assert_eq!(current.layout, layout);
+    assert_eq!(row(&current, "chu-viet").status, DocStatus::Ready);
+    assert_eq!(row(&current, "scan").status, DocStatus::Ready);
+    assert!(row(&current, "scan").finished);
+    assert_eq!(row(&current, "mat-khau").status, DocStatus::Locked);
+    assert!(matches!(row(&current, "hong").status, DocStatus::Broken(_)));
+    assert!(row(&current, "scan").page_count > Some(0));
+    app.backend.close();
+}
+
+#[gpui::test]
+async fn adding_reports_duplicates_and_skipped_files(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let made = ask!(
+        cx,
+        app,
+        create_project(home.project("A", vec![home.pdf("tron.pdf")]))
+    )
+    .unwrap();
+    let project = made.summary.id;
+    let copy = home.path("pdf/bản sao.pdf");
+    std::fs::copy(fixture("tron.pdf"), &copy).unwrap();
+    std::fs::write(home.path("pdf/ghi.txt"), "").unwrap();
+    let paths = vec![copy, home.path("pdf/ghi.txt"), home.pdf("nfd.pdf")];
+    let report = ask!(cx, app, add_pdfs(project, paths)).unwrap();
+    assert_eq!(report.duplicates, [made.pdfs[0].id]);
+    assert_eq!(report.skipped, [home.path("pdf/ghi.txt")]);
+    let added: Vec<_> = report.added.iter().map(|p| p.title.as_ref()).collect();
+    assert_eq!(added, ["nfd"]);
+    app.until_pdf(report.added[0].id, &DocStatus::Ready);
+
+    // Gỡ rồi thêm lại: về chỗ cũ, không phải trích chữ lần nữa
+    let id = made.pdfs[0].id;
+    ask!(cx, app, remove_pdf(project, id)).unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(now.pdfs.len(), 1);
+    ask!(cx, app, restore_pdf(project, id)).unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(now.pdfs[0].id, id);
+
+    let missing = home.path("pdf/không có.pdf");
+    let report = ask!(cx, app, add_pdfs(project, vec![missing])).unwrap();
+    assert_eq!(report, AddReport::default());
+    let why = app.until("báo file không đọc được", |e| match e {
+        AppEvent::Failed(why) => Some(why),
+        _ => None,
+    });
+    assert!(why.contains("không có"), "{why}");
+    let left = app
+        .backend
+        .store
+        .read(|c| meta::get(c, meta::PENDING_IMPORT));
+    assert_eq!(left.recv().unwrap(), None);
+    app.backend.close();
+}
+
+/// N1: tắt app khi đang băm thì lần mở sau thêm nốt.
+#[gpui::test]
+async fn an_import_cut_short_is_finished_next_time(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let made = ask!(cx, app, create_project(home.project("A", Vec::new()))).unwrap();
+    let project = made.summary.id;
+    let left = serde_json::json!([{ "project": project.0, "path": home.pdf("nfd.pdf") }]);
+    let set = move |c: &zbook_store::Connection| {
+        meta::set(c, meta::PENDING_IMPORT, Some(&left.to_string()))
+    };
+    app.backend.store.user(set).recv().unwrap();
+    app.backend.close();
+    drop(app);
+
+    let app = home.open(cx);
+    let item = app.until("file còn dở", |e| match e {
+        AppEvent::PdfAdded { project: p, item } if p == project => Some(item),
+        _ => None,
+    });
+    assert_eq!(item.title.as_ref(), "nfd");
+    app.until_pdf(item.id, &DocStatus::Ready);
+    app.backend.close();
+}
+
+/// Trang chưa làm xong của lần chạy trước được làm nốt, trang đã xong giữ nguyên (N7).
+#[gpui::test]
+async fn unfinished_pages_continue_after_a_restart(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let made = ask!(
+        cx,
+        app,
+        create_project(home.project("A", vec![home.pdf("chu-viet.pdf")]))
+    );
+    let id = made.unwrap().pdfs[0].id;
+    app.until_pdf(id, &DocStatus::Ready);
+    let undo = move |c: &zbook_store::Connection| {
+        c.execute_batch(&format!(
+            "UPDATE page SET state = 'pending', text = NULL WHERE doc_id = {} AND page = 0;
+             UPDATE page SET text_rev = 41 WHERE doc_id = {} AND page = 1;",
+            id.0, id.0
+        ))?;
+        Ok(())
+    };
+    app.backend.store.text(undo).recv().unwrap();
+    app.backend.close();
+    drop(app);
+
+    let app = home.open(cx);
+    app.until_pdf(id, &DocStatus::Ready);
+    let text = |n| {
+        let read = app
+            .backend
+            .store
+            .read(move |c| page::text(c, id, PageIx(n)));
+        read.recv().unwrap().expect("trang có chữ")
+    };
+    assert!(text(0).text.contains("Kỳ vọng"));
+    assert_eq!(text(1).text_rev, 41, "trang đã xong không được làm lại");
+    app.backend.close();
+}
+
+#[gpui::test]
+async fn a_moved_pdf_is_found_again_only_if_it_is_the_same_file(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let old = home.pdf("nfd.pdf");
+    let made = ask!(
+        cx,
+        app,
+        create_project(home.project("A", vec![old.clone()]))
+    )
+    .unwrap();
+    let (project, id) = (made.summary.id, made.pdfs[0].id);
+    app.until_pdf(id, &DocStatus::Ready);
+
+    let new = home.path("chỗ mới.pdf");
+    std::fs::rename(&old, &new).unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(now.pdfs[0].status, DocStatus::Missing);
+    let other = ask!(cx, app, relocate_pdf(project, id, home.pdf("tron.pdf")));
+    assert!(other.is_err());
+    let back = ask!(cx, app, relocate_pdf(project, id, new.clone())).unwrap();
+    assert_eq!((back.path, back.status), (new, DocStatus::Ready));
+    app.backend.close();
+}
+
+#[gpui::test]
+async fn notes_follow_the_files_in_the_folder(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let new = home.project("Ghi", Vec::new());
+    std::fs::create_dir_all(&new.folder).unwrap();
+    let file = |name: &str| new.folder.join(name);
+    std::fs::write(file("có sẵn.md"), "nội dung từ trước").unwrap();
+    let app = home.open(cx);
+    let folder = ask!(cx, app, note_folder("Ghi", None)).unwrap();
+    assert_eq!(
+        (folder.path, folder.existing_notes),
+        (new.folder.clone(), 1)
+    );
+    let made = ask!(cx, app, create_project(new.clone())).unwrap();
+    let project = made.summary.id;
+    assert_eq!(titles(&made), ["có sẵn"]);
+    assert_eq!(app.notes_with("noi dung tu truoc"), 1);
+
+    let note = ask!(cx, app, create_note(project, "Kỳ vọng".into())).unwrap();
+    assert_eq!(note.path, file("Kỳ vọng.md"));
+    assert_eq!(std::fs::read(&note.path).unwrap(), b"");
+    let second = ask!(cx, app, create_note(project, "Kỳ vọng".into())).unwrap();
+    assert_eq!(second.title.as_ref(), "Kỳ vọng (2)");
+
+    // Sửa, đổi tên và thêm bằng app khác
+    std::fs::write(&note.path, "phép chiếu trực giao").unwrap();
+    let renamed = app.until("nội dung mới", |e| match e {
+        AppEvent::Notes { items, .. } => (app.notes_with("trực giao") == 1).then_some(items),
+        _ => None,
+    });
+    assert_eq!(renamed.len(), 3);
+    std::fs::rename(&note.path, file("Đổi ngoài.md")).unwrap();
+    std::fs::remove_file(&second.path).unwrap();
+    let items = app.until("đổi tên ngoài app", |e| match e {
+        AppEvent::Notes { items, .. } if items.len() == 2 => Some(items),
+        _ => None,
+    });
+    let same = items
+        .iter()
+        .find(|n| n.id == note.id)
+        .expect("vẫn là note cũ");
+    assert_eq!(same.title.as_ref(), "Đổi ngoài");
+
+    // Đổi tên trong app
+    let taken = ask!(
+        cx,
+        app,
+        rename_item(project, ItemId::Note(note.id), "có sẵn".into())
+    );
+    assert!(taken.is_err());
+    ask!(
+        cx,
+        app,
+        rename_item(project, ItemId::Note(note.id), "Chiếu".into())
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(file("Chiếu.md")).unwrap(),
+        "phép chiếu trực giao"
+    );
+
+    ask!(cx, app, trash_note(project, note.id)).unwrap();
+    assert!(!file("Chiếu.md").exists());
+    assert_eq!(
+        std::fs::read_dir(home.path("thùng rác")).unwrap().count(),
+        1
+    );
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(titles(&now), ["có sẵn"]);
+    assert_eq!(app.notes_with("trực giao"), 0);
+    app.backend.close();
+}
+
+#[gpui::test]
+async fn a_lost_folder_does_not_delete_the_notes(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let new = home.project("Ổ rời", Vec::new());
+    let made = ask!(cx, app, create_project(new.clone())).unwrap();
+    let project = made.summary.id;
+    let note = ask!(cx, app, create_note(project, "Một".into())).unwrap();
+    let away = home.path("tạm");
+    std::fs::rename(&new.folder, &away).unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert!(now.summary.folder_missing);
+    assert_eq!(titles(&now), ["Một"]);
+    std::fs::rename(&away, &new.folder).unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(now.notes[0].id, note.id);
+    app.backend.close();
+}
+
+#[gpui::test]
+async fn a_companion_note_is_made_once(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let made = ask!(
+        cx,
+        app,
+        create_project(home.project("A", vec![home.pdf("nfd.pdf")]))
+    )
+    .unwrap();
+    let (project, pdf) = (made.summary.id, made.pdfs[0].id);
+    let first = ask!(cx, app, companion_note(project, pdf)).unwrap();
+    assert_eq!(first.title.as_ref(), "Ghi chú nfd");
+    let again = ask!(cx, app, companion_note(project, pdf)).unwrap();
+    assert_eq!(first.id, again.id);
+
+    // Cùng thư mục thì không tạo project thứ hai
+    let twice = NewProject {
+        name: "B".into(),
+        ..home.project("A", Vec::new())
+    };
+    assert!(ask!(cx, app, create_project(twice)).is_err());
+    ask!(cx, app, remove_project(project)).unwrap();
+    assert!(ask!(cx, app, startup()).unwrap().projects.is_empty());
+    assert!(first.path.is_file(), "gỡ project không đụng file nào");
+    let back = ask!(cx, app, adopt_project(made.summary.folder.clone())).unwrap();
+    assert_eq!((back.summary.id, back.pdfs.len()), (project, 1));
+    app.backend.close();
+}
