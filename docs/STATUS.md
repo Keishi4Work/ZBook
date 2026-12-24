@@ -6,7 +6,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Làm tiếp theo thứ tự này:**
 
-1. Ghép các PR đang mở: 5 (app thử gõ, đóng gói Fedora), 10 (bảng tìm, tab Tiến độ), 12 (màn hình đọc PDF, nháp), 14 (lõi AI, nháp). Các PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (PR 14: `gate`, `guide`, `verdict`, `verify`).
+1. Ghép các PR đang mở: 10 (bảng tìm, tab Tiến độ), 12 (màn hình đọc PDF, nháp), 14 (lõi AI, nháp). Các PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (PR 14: `gate`, `guide`, `verdict`, `verify`).
 2. `crates/zbook-platform` theo `07` mục 2.3: khóa một phiên bản cho mỗi `data_dir` **trước khi mở DB**, luồng `proc-spawn`, `PDEATHSIG`, ưu tiên thấp cho worker, tìm thư viện ở `../lib/zbook`. Dời các `cfg` theo hệ điều hành về đây.
 3. Nối dữ liệu thật ở `crates/zbook`: `LibraryService` với `zbook-store`, `IngestSink` với `Ingest`, `ContentProvider` với `PdfView`. Báo người dùng khi `OpenReport.user` là `Restored` hoặc `Lost`. Đường lưu ghi chú: xem mục "Cách dùng đường lưu note" ở dưới.
 4. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
@@ -16,10 +16,11 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 | Mốc | Trạng thái | Ghi chú |
 |---|---|---|
-| M0 | Gần xong | Editor và `gpui_platform_linux` đã vá trong `vendor/`; app thử ở `spikes/` (PR 5). Còn: `xtask fetch-runtime`, `xtask m0` đo S2 đến S4 |
+| M0 | Gần xong | Editor và `gpui_platform_linux` đã vá trong `vendor/`; app thử gõ ở `spikes/`. Còn: `xtask fetch-runtime`, `xtask m0` đo S2 đến S4 |
 | M1 | Gần xong | Lõi, kho, khung app xong. Còn: nối kho thật vào khung, hộp "file khác nội dung" khi Tìm lại |
 | M2 | Phần lõi xong | Mở, vẽ, trích chữ, mục lục, luồng vẽ, worker. Còn: `PdfView`, chọn chữ, highlight, `gen-corpus`, `bench` |
 | M3 | Phần lõi xong | OCR, lập lịch, chỉ mục, tìm ba bước. Còn: nối `IngestSink` vào kho, giao diện tìm, trung tâm việc nền |
+| M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux". Còn: đóng app `zbook` thật, giấy phép bên thứ ba, Windows |
 | M5 | Đường lưu ghi chú xong | `crates/zbook-store/src/notes/`. Chưa nối DB, chưa có `NoteView` |
 
 ## Tiêu chí
@@ -67,6 +68,12 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | Đường lưu ghi chú: hệ file không có `RENAME_EXCHANGE` | Dời file cũ sang tên phụ, rồi đổi tên bản mới vào mà không đè, thay cho "hash lại rồi rename" |
 | Đường lưu ghi chú: file người dùng đặt chỉ đọc | Không ghi, báo "Chưa lưu được" |
 | Đường lưu ghi chú: hai cửa sổ Zbook chạy cùng lúc | **Chưa xử lý ở tầng này.** Bin `zbook` phải bảo đảm một tiến trình cho mỗi `data_dir` |
+| Tên `app_id` | `io.github.keishi4work.Zbook`, app thử gõ `…ZbookSpikes`: trùng tên file `.desktop` thì GNOME mới hiện icon |
+| Chỗ đặt PDFium, llama.cpp khi cài | `<thư mục chứa binary>/../lib/zbook`, giống nhau trong `.rpm` và AppImage |
+| Icon app | Bản tạm: hai trang cạnh nhau, một dòng tô vàng. Keishi chưa duyệt |
+| Chỗ lưu kết quả thử gõ | Thư mục Tải về, vì AppImage không chạy trong repo |
+| Màu và cỡ chữ của `spikes/` | Ghi thẳng trong mã: app thử, bỏ sau M0 |
+| Khi nào chạy job "Gói cài Linux" | Bấm tay, hoặc PR sửa phần đóng gói (mỗi lần 11 phút). Phép thử gõ cho mỗi lần sửa editor vẫn phải có trong CI chính |
 | Chuỗi giao diện | `crates/zbook-ui/src/strings.rs`, chưa dùng `.ftl` |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa
@@ -79,6 +86,10 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | `zbook-store/src/project_file.rs` | Sau khi khôi phục sao lưu, chưa gộp PDF mới hơn từ `project.json`; nhận cả đường dẫn UNC và tương đối từ file lạ; tên trống thì không mở được thư mục | nối kho |
 | `zbook-store/src/backup.rs` | "Sao lưu ngay" đẩy mất bản của các ngày trước, vì giữ 7 file chứ không phải 7 ngày | có nút Sao lưu |
 | `zbook-store/src/project.rs`, `create_with` | Tạo project trên thư mục của project đang mở thì đổi tên nó | nối kho |
+| `zbook-store/src/backup.rs`, `restore_latest` | Bản sao lưu mới nhất không đọc được (cấm đọc, chỉ đọc, lỗi đĩa) thì kho không bao giờ mở được, dù còn bản cũ lành | nối kho |
+| `zbook-store/src/project_file.rs`, `keep_foreign` | Sau khi khôi phục sao lưu, lần đổi đầu tiên đè mất danh sách PDF mới hơn trong `project.json`, không giữ bản chép; file không đọc được cũng bị đè | nối kho |
+| `zbook-store/src/project_file.rs` | `project.json` bị xóa thì không tự ghi lại khi mở project | nối kho |
+| `zbook-ui`, `open_project` | Mở project chậm rồi đổi ý (bấm lại project cũ, tạo project, gỡ project): kết quả về muộn vẫn chiếm màn hình | nối kho |
 | `zbook-ingest/src/supervisor.rs`, `waiting_on_time()` | Có thể thức 4 lần mỗi giây sau một lần worker chết | M8 |
 
 ## Còn yếu, đã biết

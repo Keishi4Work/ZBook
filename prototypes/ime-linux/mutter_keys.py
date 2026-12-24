@@ -1,7 +1,9 @@
 """Gõ phím vào GNOME Shell qua org.gnome.Mutter.RemoteDesktop.
 
-Tham số: chuỗi thường gõ từng chữ; @ff0d là một keysym (Enter); ~1.5 là chờ 1,5 giây.
+Tham số: chuỗi thường gõ từng chữ; @ff0d là một keysym (Enter); ~1.5 là chờ 1,5 giây;
+!lệnh là chạy một lệnh trong lúc bàn phím ảo còn đó.
 """
+import subprocess
 import sys
 import time
 
@@ -27,6 +29,8 @@ for token in sys.argv[1:]:
         press(int(token[1:], 16))
     elif token.startswith("~"):
         time.sleep(float(token[1:]))
+    elif token.startswith("!"):
+        subprocess.run(token[1:].split(), check=True)
     else:
         for char in token:
             press(ord(char))
