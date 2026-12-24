@@ -1,3 +1,4 @@
 Người học hỏi: "{cau_hoi}"
+Họ đã tự viết: "{da_viet}"
 Lời dẫn sắp gửi cho họ: "{loi_dan}"
-Lời dẫn phải để họ tự tìm ra đáp án. reason: tối đa 20 từ, lời dẫn đã nói ra điều gì. gives_final_answer: true nếu đọc riêng lời dẫn là biết đáp án của câu hỏi, false nếu họ vẫn phải tự suy ra.
+Lời dẫn phải để họ tự tìm ra đáp án. Nhắc lại điều họ đã tự viết không tính là lộ. reason: tối đa 20 từ, lời dẫn đã nói ra điều gì. gives_final_answer: true nếu đọc riêng lời dẫn là biết đáp án của câu hỏi, false nếu họ vẫn phải tự suy ra.

@@ -1,0 +1,2 @@
+Người học chọn "{tu}" trong đoạn gốc và muốn biết nghĩa của nó ở đây.
+sentences: 1 đến 3 câu ngắn, trả lời thẳng, theo nghĩa dùng trong đoạn gốc. Mỗi câu có source là câu gốc làm căn cứ. Câu nào đoạn gốc không nói mà bạn dùng kiến thức chung thì source là none.

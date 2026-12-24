@@ -15,6 +15,11 @@ pub const POINT: &str = include_str!("../../../assets/prompts/ask_point.txt");
 pub const RESPOND: &str = include_str!("../../../assets/prompts/ask_respond.txt");
 pub const SMALLER: &str = include_str!("../../../assets/prompts/ask_smaller.txt");
 pub const EXPLAIN: &str = include_str!("../../../assets/prompts/ask_explain.txt");
+pub const LINK: &str = include_str!("../../../assets/prompts/link_question.txt");
+pub const DISPUTE: &str = include_str!("../../../assets/prompts/dispute.txt");
+pub const DEFINE: &str = include_str!("../../../assets/prompts/define.txt");
+pub const SUMMARY: &str = include_str!("../../../assets/prompts/summary.txt");
+pub const KEYWORDS: &str = include_str!("../../../assets/prompts/keywords.txt");
 pub const LEAK: &str = include_str!("../../../assets/prompts/leak_check.txt");
 
 pub fn system(passages: &PassageSet) -> String {
@@ -83,8 +88,13 @@ pub fn one_of(values: Value) -> Value {
 }
 
 /// Một khóa cho mỗi mục `h1..hn` hoặc `k1..kn`, nên model không bỏ sót hay thêm mục nào.
-pub fn per_item(prefix: char, count: usize, item: &Value) -> Vec<(String, Value)> {
-    (1..=count)
+pub fn per_item(
+    prefix: char,
+    numbers: impl IntoIterator<Item = usize>,
+    item: &Value,
+) -> Vec<(String, Value)> {
+    numbers
+        .into_iter()
         .map(|i| (format!("{prefix}{i}"), item.clone()))
         .collect()
 }

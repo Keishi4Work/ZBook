@@ -16,7 +16,7 @@ pub enum Reason {
     Failed,
 }
 
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum AiError {
     #[error("AI không sẵn sàng: {0:?}")]
     Unavailable(Reason),

@@ -1,0 +1,3 @@
+Người học vừa diễn đạt đúng đoạn gốc:
+{loi}
+question: MỘT câu hỏi "Vì sao…?" ngắn, nối ý họ vừa viết với một ý khác trong đoạn gốc, trả lời được từ đoạn gốc. Kết thúc bằng dấu hỏi.

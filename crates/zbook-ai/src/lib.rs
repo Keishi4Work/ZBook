@@ -3,9 +3,11 @@
 //! nên từ đây không có đường nào ghi vào note.
 
 pub mod backend;
+pub mod json_stream;
 pub mod model;
 pub mod net;
 pub mod prompt;
+pub mod retrieve;
 pub mod scripted;
 pub mod server;
 pub mod tutor;

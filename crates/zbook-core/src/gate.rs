@@ -152,6 +152,31 @@ pub fn select(hits: Vec<Hit>, scope: ReadScope) -> Decision {
     }
 }
 
+/// Phạm vi tóm tắt dài nhất, khoảng 5 đoạn trích.
+pub const SUMMARY_CHARS: usize = 6_000;
+
+/// Cổng cho Tóm tắt: người học chỉ định trang nên không xét điểm phủ. `None` khi phần được phép
+/// đọc dài quá sức chứa của model.
+pub fn for_summary(pages: Vec<Passage>, scope: ReadScope) -> Option<Decision> {
+    let (open, unread): (Vec<Passage>, Vec<Passage>) = match scope {
+        ReadScope::AllForThisQuestion(_) => (pages, Vec::new()),
+        ReadScope::ReadOnly => pages.into_iter().partition(|p| p.source.is_read),
+    };
+    let also_unread: Vec<SourceRef> = unread.iter().map(|p| p.source).collect();
+    if open.iter().map(|p| p.text.chars().count()).sum::<usize>() > SUMMARY_CHARS {
+        return None;
+    }
+    let passages = PassageSet::new(open);
+    Some(match (passages.is_empty(), also_unread.is_empty()) {
+        (false, _) => Decision::Open {
+            passages,
+            also_unread,
+        },
+        (true, false) => Decision::Unread(also_unread),
+        (true, true) => Decision::NotFound,
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

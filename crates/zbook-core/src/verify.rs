@@ -31,6 +31,30 @@ pub fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Chữ thường, NFC, bỏ dấu câu và khoảng trắng thừa nhưng giữ dấu tiếng Việt. Để so hai bản của một câu.
+pub fn fold_case(text: &str) -> String {
+    let lower: String = text.nfc().flat_map(char::to_lowercase).collect();
+    lower
+        .split(char::is_whitespace)
+        .map(|w| w.trim_matches(|c: char| matches!(c, '.' | ',' | '…' | '"' | '“' | '”')))
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Câu gốc chung nhiều từ nội dung nhất với câu của người học. Bằng nhau thì lấy câu đứng trước.
+pub fn closest(claim: &str, passages: &PassageSet) -> Option<Cited> {
+    let claim = content_words(claim).join(" ");
+    let mut best: Option<(f32, usize)> = None;
+    for (i, s) in passages.sentences().enumerate() {
+        let score = similarity(&claim, &content_words(s.text).join(" "));
+        if best.is_none_or(|(b, _)| score > b) {
+            best = Some((score, i));
+        }
+    }
+    cite(passages, &format!("s{}", best?.1 + 1))
+}
+
 /// Tách câu theo dấu kết câu có khoảng trắng theo sau, và theo dòng.
 /// Mọi khoảng byte trả về đã cắt khoảng trắng hai đầu và chứa ít nhất một chữ hoặc số.
 pub fn split_sentences(text: &str) -> Vec<Range<usize>> {
@@ -100,6 +124,17 @@ const STOP: &[&str] = &[
     "are", "of", "to", "in", "and", "or", "it", "that", "this", "for", "on", "as", "be", "by",
     "not",
 ];
+
+/// Từ dùng để hỏi, không mang nội dung cần tìm.
+const ASK: &[&str] = &[
+    "gi", "sao", "nao", "tai", "bao", "nhieu", "ai", "dau", "ha", "nhi", "vay", "ban", "noi",
+    "giai", "thich", "dinh", "nghia", "khac", "what", "why", "how", "when", "where", "which",
+    "who", "does", "do", "did", "the", "mean", "explain", "can", "should",
+];
+
+pub fn is_question_filler(folded: &str) -> bool {
+    STOP.contains(&folded) || ASK.contains(&folded)
+}
 
 pub fn content_words(text: &str) -> Vec<String> {
     words(text)
