@@ -48,7 +48,7 @@ fn config(script: Value, idle: Duration) -> (ServerConfig, PathBuf) {
     let config = ServerConfig {
         binary: env!("CARGO_BIN_EXE_fake-llama-server").into(),
         model: Some(LoadedModel {
-            profile: model::default_model().clone(),
+            profile: model::find("bonsai2-9b-q2_0").unwrap().clone(),
             path: model.clone(),
         }),
         enabled: true,

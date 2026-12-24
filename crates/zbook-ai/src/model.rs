@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn embedded_list_is_usable() {
         assert_eq!(models().iter().filter(|m| m.default).count(), 1);
-        assert_eq!(default_model().id, "bonsai2-9b-q2_0");
+        assert_eq!(default_model().id, "bolt-e4b-q4_k_m");
         for m in models() {
             assert!(
                 m.sha256.len() == 64 && m.sha256.bytes().all(|b| b"0123456789abcdef".contains(&b))
@@ -135,8 +135,7 @@ mod tests {
                 Some(m.ladder.len() - 1)
             );
         }
-        assert!(find("bolt-e4b-q4_k_m").unwrap().thinking_budget_zero);
-        assert!(!default_model().thinking_budget_zero);
+        assert!(models().iter().all(|m| m.thinking_budget_zero));
     }
 
     #[test]

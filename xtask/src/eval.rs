@@ -1234,6 +1234,7 @@ impl Watch {
             first: None,
         }
     }
+    #[allow(dead_code, reason = "dùng khi nối Tutor vào eval")]
     fn seen(&mut self) {
         self.first.get_or_insert(self.start.elapsed().as_secs_f64());
     }

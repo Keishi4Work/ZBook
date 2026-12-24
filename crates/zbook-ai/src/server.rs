@@ -1430,7 +1430,7 @@ mod tests {
     }
 
     #[test]
-    fn thinking_budget_only_for_bolt_with_schema() {
+    fn thinking_is_off_for_both_models() {
         let schema = json!({"type": "object", "properties": {"z": {}, "a": {}}});
         let with = GenRequest::without_passages(Op::Keywords, "câu hỏi".into(), schema.clone(), 64)
             .with_seed(7);
@@ -1452,8 +1452,8 @@ mod tests {
                 .get("thinking_budget_tokens")
                 .is_none()
         );
-        let bonsai = chat_body(model::default_model(), &with);
-        assert!(bonsai.get("thinking_budget_tokens").is_none());
+        let bonsai = chat_body(model::find("bonsai2-9b-q2_0").unwrap(), &with);
+        assert_eq!(bonsai["thinking_budget_tokens"], 0);
         for body in [&body, &bonsai] {
             assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
             assert_eq!(body["cache_prompt"], true);

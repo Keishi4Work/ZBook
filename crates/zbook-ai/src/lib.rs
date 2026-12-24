@@ -6,4 +6,6 @@ pub mod backend;
 pub mod model;
 pub mod net;
 pub mod prompt;
+pub mod scripted;
 pub mod server;
+pub mod tutor;
