@@ -1,0 +1,33 @@
+[package]
+name = "zbook"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+flume.workspace = true
+gpui.workspace = true
+gpui-kit.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zbook-core.workspace = true
+zbook-ingest.workspace = true
+zbook-pdf.workspace = true
+zbook-platform.workspace = true
+zbook-store.workspace = true
+zbook-ui.workspace = true
+
+[features]
+# Điều khiển app từ ngoài để chụp ảnh và thử; không có trong bản phát hành.
+driver = ["gpui-kit/driver"]
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

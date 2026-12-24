@@ -1,0 +1,9 @@
+//! Khung app chạy trong cửa sổ không màn hình: phím, chuột và kéo thả đi đúng đường thật của GPUI.
+
+mod drag;
+mod files;
+mod harness;
+mod panes;
+mod projects;
+mod quick_open;
+mod settings;
