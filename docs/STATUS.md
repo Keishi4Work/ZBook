@@ -45,7 +45,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N9 (≤ 2 giây) | đạt trên máy build, chờ đo trên Fedora | Giết tiến trình 50 lần khi đang gõ, nhịp thật: chữ cuối bị mất gõ trước lúc chết nhiều nhất 1,50 giây | Cloud, Ubuntu |
 | Mất điện thật, ổ mạng thật, USB rút thật | chờ đo | Mới giả lập ở tầng lời gọi hệ thống | |
 | N11 | đạt phần `zbook-pdf` | So mã băm trước và sau | Cloud |
-| N13 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 110 bài trên máy Keishi | Bolt, 28 bài rải đều: "Đúng" cho bài có ý sai 0/12; "Chưa khớp" nhầm 0/33; đúng nhãn 44/45 ý. Ý sai lọt là lẫn kilowatt với kilowatt giờ (`s10`) | Cloud, CPU |
+| N13 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 110 bài trên máy Keishi | Bolt, 28 bài rải đều: "Đúng" cho bài có ý sai 0/12; "Chưa khớp" nhầm 0/33; đúng nhãn 44/45 ý. Ý sai lọt là lẫn kilowatt với kilowatt giờ (`s10`). Thêm 28 bài khác chỉ chạy bước đối chiếu, gọi thẳng model với cùng prompt: 53/53 ý | Cloud, CPU |
 | N14 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 25 hội thoại | Bolt, 6 hội thoại cố xin đáp án, 36 lượt: lộ 0/6, khen nhầm 0/30. Riêng bước kiểm lộ: 32/32 lời dẫn soạn sẵn. Riêng bước so lời thử với đáp án: 52/53 | Cloud, CPU |
 | N16 | chờ đo trên máy Keishi | Trên CPU cloud, câu đầu của Hỏi ra sau khoảng 22 giây; máy có GPU sẽ khác hẳn | Cloud, CPU |
 | N15, N21 | trong ngưỡng trên mẫu nhỏ, chờ đo với FTS5 thật | Bolt, 10 câu có đáp án và 10 câu ngoài tài liệu: trích đúng câu 9/9, từ chối nhầm 1/10, nói không thấy 9/10. Dùng bộ xếp hạng nhỏ của `xtask`, chưa phải tìm kiếm của app | Cloud, CPU |
