@@ -7626,10 +7626,16 @@ struct ShapeCaches {
 }
 
 impl ShapeCaches {
+    /// Zbook: `row` is the one with free space under it. A row folded away
+    /// (height 0) takes that space with it.
+    fn has_gap(&self, row: usize, row_height: Pixels) -> bool {
+        self.gap.get().is_some_and(|(at, _)| at == row) && row_height > px(0.)
+    }
+
     /// Zbook: the space the host keeps free under `row`.
-    fn gap_below(&self, row: usize) -> Pixels {
+    fn gap_below(&self, row: usize, row_height: Pixels) -> Pixels {
         match self.gap.get() {
-            Some((at, height)) if at == row => height,
+            Some((_, height)) if self.has_gap(row, row_height) => height,
             _ => px(0.),
         }
     }

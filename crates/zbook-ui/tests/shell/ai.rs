@@ -50,7 +50,7 @@ pub struct Ai {
     hear: flume::Receiver<()>,
     llm: Arc<Scripted>,
     /// Lượt đọc đoạn chờ tới khi được thả.
-    held: RefCell<Option<flume::Receiver<()>>>,
+    pub held: RefCell<Option<flume::Receiver<()>>>,
     retried: Cell<bool>,
     chosen: RefCell<Vec<PathBuf>>,
     shelf: Arc<Shelf>,

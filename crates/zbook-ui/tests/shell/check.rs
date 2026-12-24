@@ -3,12 +3,13 @@
 
 use crate::ai::{Ai, BOTH, COVERED, FIXED, LINK, POINTS, Reading, SAID, TWO, reading_beside};
 use crate::quote::BLOCK;
-use gpui::{Focusable, Pixels, TestAppContext, px};
+use gpui::{Focusable, InputEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use gpui_kit::test::{ClickOptions, TestWindowExt};
 use zbook_ai::backend::Op;
 use zbook_ui::actions;
 use zbook_ui::ai::AiState;
 use zbook_ui::strings as s;
+use zbook_ui::views::note::SaveState;
 
 const WRONG: &str = "con số cố định";
 const STILL: &str = r#"{"h1":{"source":"s2","why":"Vẫn khác","status":"trai","wrong_phrase":""}}"#;
@@ -281,6 +282,200 @@ fn disagreeing_never_types_into_the_note(cx: &mut TestAppContext) {
     assert!(r.has("ai-card", cx) && typing_in_note(&r, cx));
     r.app().press("escape", cx);
     assert!(!r.has("ai-card", cx) && typing_in_note(&r, cx));
+}
+
+/// Đang gõ dở lý do không đồng ý.
+fn disputing(cx: &mut TestAppContext) -> Reading {
+    let r = writing(replies(), cx);
+    r.app().press("ctrl-enter", cx);
+    let second = SAID.find("Nó là").unwrap();
+    r.w.press_button(("disagree", second), cx);
+    r.app().typed("Vì tính ", cx);
+    r
+}
+
+/// Gõ nốt lý do: chữ vào ô lý do, không vào ghi chú.
+fn assert_reason_goes_on(r: &Reading, text: &str, cx: &mut TestAppContext) {
+    assert!(r.has("never-mind", cx), "ô lý do phải còn");
+    r.app().typed("ra được một số", cx);
+    assert_eq!(r.w.text(cx), text);
+    assert!(r.has("never-mind", cx) && !typing_in_note(r, cx));
+}
+
+#[gpui::test]
+fn a_reload_leaves_the_reason_box(cx: &mut TestAppContext) {
+    let r = disputing(cx);
+    // Chính đoạn này đổi, chữ ở cả trên lẫn dưới đổi, rồi trích dẫn mất hẳn
+    let around = |text: &str| {
+        text.replace("# Kỳ vọng", "# Kỳ vọng 1")
+            .replace("ba", "bốn")
+    };
+    let (own, both) = (note().replace("cố định.", "cố định!"), around(&note()));
+    for disk in [own, both, "Chỉ còn dòng này".to_owned()] {
+        r.w.fake.reload(&disk);
+        r.app().settle(cx);
+        assert_reason_goes_on(&r, &disk, cx);
+    }
+    // Xong ô lý do thì khối không còn đoạn văn nào cũng đi
+    r.w.press_button("never-mind", cx);
+    assert!(!r.has("ai-card", cx) && typing_in_note(&r, cx));
+}
+
+#[gpui::test]
+fn the_reason_box_outlives_the_ai_and_a_conflict(cx: &mut TestAppContext) {
+    let r = disputing(cx);
+    r.ai.set(AiState::Off);
+    r.app().settle(cx);
+    assert_reason_goes_on(&r, &note(), cx);
+    r.ai.set(AiState::Ready);
+    r.w.fake.disk().other = note().replace("hai", "hai khác");
+    r.w.fake.turn(SaveState::Conflict);
+    r.w.wait(3000, cx);
+    assert!(!r.has("note-compare", cx), "đang gõ thì chưa hỏi");
+    assert_reason_goes_on(&r, &note(), cx);
+    r.w.fake.turn(SaveState::Ok);
+    r.w.wait(500, cx);
+    assert_reason_goes_on(&r, &note(), cx);
+    // Gõ xong thì mới hỏi
+    r.w.fake.turn(SaveState::Conflict);
+    r.w.press_button("never-mind", cx);
+    r.w.wait(3000, cx);
+    assert!(r.has("note-compare", cx));
+}
+
+#[gpui::test]
+fn the_result_returns_with_its_paragraph(cx: &mut TestAppContext) {
+    let r = writing(replies(), cx);
+    r.app().press("ctrl-enter", cx);
+    let calls = r.ai.calls();
+    // Backspace quá tay nhập đoạn văn vào trích dẫn
+    r.w.put_caret(note().find(SAID).unwrap(), cx);
+    r.app().press("backspace backspace", cx);
+    assert!(!r.has("ai-card", cx) && marked(&r, cx).is_empty());
+    r.app().press("ctrl-z ctrl-z", cx);
+    assert_eq!(r.w.text(cx), note());
+    assert_in_place(&r, "Nó là", "hai", cx);
+    // Bản mới trên đĩa đổi chữ ở trên và ở dưới
+    let disk = note()
+        .replace("# Kỳ", "Mở đầu\n\n# Kỳ")
+        .replace("ba", "bốn");
+    r.w.fake.reload(&disk);
+    r.app().settle(cx);
+    assert_in_place(&r, "Nó là", "hai", cx);
+    assert_eq!(marked(&r, cx), [WRONG]);
+    assert!(r.has("fix", cx));
+    assert_eq!(r.ai.calls(), calls);
+}
+
+#[gpui::test]
+fn composing_never_blocks_the_button(cx: &mut TestAppContext) {
+    let r = writing(replies(), cx);
+    r.w.compose(" nữa", cx);
+    r.w.press_button("check-words", cx);
+    assert!(r.has("ai-card", cx) && typing_in_note(&r, cx));
+    let more = note().replace(SAID, &format!("{SAID} nữa"));
+    assert_eq!(r.w.text(cx), more);
+    // Ở đoạn không kiểm tra được thì phím vẫn là của trình soạn
+    r.w.put_caret(end_of(&more, "hai"), cx);
+    r.w.compose("x", cx);
+    r.app().press("ctrl-enter", cx);
+    assert_ne!(r.w.text(cx), more.replace("hai", "haix"));
+}
+
+#[gpui::test]
+fn esc_only_folds_a_block_in_sight(cx: &mut TestAppContext) {
+    let r = writing(replies(), cx);
+    r.app().press("ctrl-enter", cx);
+    r.ai.set(AiState::Off);
+    r.app().settle(cx);
+    r.app().press("escape", cx);
+    r.ai.set(AiState::Ready);
+    r.app().settle(cx);
+    assert!(r.has("ai-card", cx));
+    // Màn "Dùng bản nào?" che cả ghi chú
+    r.w.fake.disk().other = note().replace("hai", "hai khác");
+    r.w.fake.turn(SaveState::Conflict);
+    r.w.wait(3000, cx);
+    assert!(r.has("note-compare", cx));
+    r.app().press("escape", cx);
+    r.w.fake.turn(SaveState::Ok);
+    r.w.wait(500, cx);
+    assert!(!r.has("note-compare", cx) && r.has("ai-card", cx));
+}
+
+const OTHER: &str =
+    "> Câu khác.\n> [Giáo trình Xác suất, tr. 1](zbook://doc/0000000000000001?p=1&s=1&e=6&r=1)";
+
+#[gpui::test]
+fn a_new_block_clears_the_old_marks(cx: &mut TestAppContext) {
+    let text = format!("# Kỳ vọng\n\n{BLOCK}\n\n{SAID}\n\n{OTHER}\n\nĐoạn thứ hai.\n\nba");
+    let r = reading_beside(&text, Ai::new(replies()), cx);
+    r.app().act(actions::FocusRightPane, cx);
+    r.w.put_caret(end_of(&text, SAID), cx);
+    r.app().press("ctrl-enter", cx);
+    assert_eq!(marked(&r, cx), [WRONG]);
+    // Lúc này AI không trả lời được, nên không có kết quả mới nào thay chỗ gạch chân
+    r.ai.set(AiState::Failed);
+    r.app().settle(cx);
+    r.w.put_caret(end_of(&text, "thứ hai."), cx);
+    r.app().press("ctrl-enter", cx);
+    assert_in_place(&r, "Đoạn thứ", "ba", cx);
+    assert!(marked(&r, cx).is_empty());
+}
+
+#[gpui::test]
+fn an_answer_never_moves_the_page_being_read(cx: &mut TestAppContext) {
+    let text = format!("{}\n\n{}", crate::note::long_note(), note());
+    let r = reading_beside(&text, Ai::new(replies()), cx);
+    r.app().act(actions::FocusRightPane, cx);
+    r.w.put_caret(end_of(&text, SAID), cx);
+    let (go, held) = flume::unbounded();
+    *r.ai.held.borrow_mut() = Some(held);
+    r.app().press("ctrl-enter", cx);
+    let at = r.app().pane(1, cx).center();
+    let up = ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(2000.0))),
+        ..Default::default()
+    };
+    r.app().on(cx, |window, cx| {
+        window.dispatch_event(up.to_platform_input(), cx);
+    });
+    r.app().settle(cx);
+    let top =
+        |cx: &mut TestAppContext| (r.w).editor(cx, |e, _, _| e.painted_bounds().unwrap().top());
+    let before = top(cx);
+    go.send(()).unwrap();
+    r.app().settle(cx);
+    assert!((top(cx) - before).abs() < px(2.0));
+}
+
+#[gpui::test]
+fn the_keyboard_returns_to_the_note(cx: &mut TestAppContext) {
+    let r = disputing(cx);
+    r.w.press_button("never-mind", cx);
+    assert!(typing_in_note(&r, cx));
+    // Bấm vào chỗ trống của khối không lấy bàn phím
+    let head = r.card_bounds(cx).origin + point(px(100.0), px(10.0));
+    r.app().click(head, ClickOptions::default(), cx);
+    assert!(typing_in_note(&r, cx));
+}
+
+#[gpui::test]
+fn the_block_goes_with_a_folded_heading(cx: &mut TestAppContext) {
+    let r = writing(replies(), cx);
+    r.app().press("ctrl-enter", cx);
+    r.w.put_caret(3, cx);
+    let line = (r.w).editor(cx, |e, _, _| e.painted_bounds().unwrap().origin);
+    let before = top_of(&r, "hai", cx);
+    // Nút gập nằm sau chữ của tiêu đề
+    let folded = (20..300).step_by(8).any(|x| {
+        let at = line + point(px(x as f32), px(12.0));
+        r.app().click(at, ClickOptions::default(), cx);
+        before - top_of(&r, "hai", cx) > px(60.0)
+    });
+    assert!(folded, "không gập được tiêu đề");
+    assert!(!r.has("ai-card", cx));
 }
 
 /// Đo riêng, xem `typing_in_a_long_note_is_quick`.

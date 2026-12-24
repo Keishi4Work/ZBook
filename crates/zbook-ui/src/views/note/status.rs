@@ -1,7 +1,7 @@
 //! Thanh dưới của pane ghi chú: đã lưu hay chưa, và số từ (docs/ui/note.md, Thanh dưới).
 
 use super::{Load, NoteView, SaveState};
-use crate::actions::{NoteCheck, keys};
+use crate::actions::keys;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
@@ -75,9 +75,7 @@ impl Render for Status {
                 .rounded(px(radius::CONTROL))
                 .hover(move |d| d.bg(hover))
                 .tooltip(Tip::build(s::CHECK, Some(keys::CONFIRM_BESIDE)))
-                .on_click(move |_, window, cx| {
-                    view.update(cx, |v, cx| v.check_here(&NoteCheck, window, cx))
-                })
+                .on_click(move |_, window, cx| view.update(cx, |v, cx| v.check_clicked(window, cx)))
                 .child(icon(
                     IconName::MessageSquareCheck,
                     size::ICON,

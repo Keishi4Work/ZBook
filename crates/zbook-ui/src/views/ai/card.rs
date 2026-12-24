@@ -72,6 +72,8 @@ pub enum CardEvent {
     Show(Cited),
     /// Mở một trang chưa đọc.
     Open(SourceRef),
+    /// Bàn phím về lại ghi chú, khối vẫn mở.
+    Leave,
     /// Sửa đoạn văn trong ghi chú; khoảng là cụm lệch, tính trong lời đã kiểm.
     Fix(Option<Range<usize>>),
 }
@@ -353,6 +355,24 @@ impl Card {
         &self.input
     }
 
+    /// Đang gõ lý do không đồng ý: chỗ duy nhất gõ được trong khối của ghi chú. Khối biến mất lúc này thì phần
+    /// còn lại của câu rơi vào ghi chú.
+    pub fn is_disputing(&self) -> bool {
+        self.disputing.is_some()
+    }
+
+    pub fn types_reason(&self, window: &Window, cx: &App) -> bool {
+        self.is_disputing() && self.reason.focus_handle(cx).is_focused(window)
+    }
+
+    /// Không còn gì để gõ trong thẻ: thẻ cạnh trang sách giữ bàn phím để Esc thu nó, khối trong ghi chú thì trả lại.
+    fn rest(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.note {
+            Some(_) => cx.emit(CardEvent::Leave),
+            None => window.focus(&self.focus, cx),
+        }
+    }
+
     /// Bàn phím vào ô viết nếu đang có, không thì vào thẻ.
     pub fn enter(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(question) = self.question() {
@@ -360,7 +380,7 @@ impl Card {
         } else if self.writing() {
             self.input.update(cx, |input, cx| input.focus(window, cx));
         } else {
-            window.focus(&self.focus, cx);
+            self.rest(window, cx);
         }
     }
 
@@ -502,8 +522,8 @@ impl Card {
             }
         }));
         if self.focus.contains_focused(window, cx) {
-            // Ô viết vừa biến mất, bàn phím ở lại trong thẻ
-            window.focus(&self.focus, cx);
+            // Ô viết vừa biến mất
+            self.rest(window, cx);
         }
     }
 
@@ -663,7 +683,7 @@ impl Card {
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if self.menu.take().is_some() {
-            window.focus(&self.focus, cx);
+            self.rest(window, cx);
         } else if self.disputing.take().is_some() {
             self.enter(window, cx);
         } else if !self.keep_question(window, cx) {
@@ -696,7 +716,7 @@ impl Card {
     fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.more().get(index).copied();
         self.menu = None;
-        window.focus(&self.focus, cx);
+        self.rest(window, cx);
         match chosen {
             Some(More::Explain) => self.run(Step::Ask(AskEvent::ExplainStep), window, cx),
             Some(More::SaveWords) => self.save_words(cx),
@@ -914,9 +934,11 @@ impl Card {
                 .filter(|why| why.split_whitespace().count() >= WHY_WORDS)
                 .map(str::to_owned),
         };
-        let idle = self.running.is_none() && !self.is_editing();
+        // Chữ của ghi chú đổi trong lúc đang gõ lý do thì ô đó vẫn phải còn
+        let asking = self.disputing == Some(start);
+        let idle = self.running.is_none() && (asking || !self.is_editing());
         let dispute = (idle && claim.label == Label::Conflict).then(|| {
-            if self.disputing == Some(start) {
+            if asking {
                 self.dispute_box(start, window, cx).into_any_element()
             } else {
                 let view = cx.entity();
@@ -978,7 +1000,7 @@ impl Card {
                 .on_click(move |_, window, cx| {
                     view.update(cx, |this, cx| {
                         this.disputing = None;
-                        window.focus(&this.focus, cx);
+                        this.rest(window, cx);
                         cx.notify();
                     })
                 });

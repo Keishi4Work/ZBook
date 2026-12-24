@@ -188,7 +188,8 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | "Tôi đã học phần này rồi" | Chỉ đánh dấu những trang đang kể ra trên thẻ |
 | Đoạn nào trong ghi chú kiểm tra được | Đoạn chữ hoặc danh sách ngay dưới một trích dẫn PDF, kể cả khi cách nhiều dòng trống. Tiêu đề, khối code, công thức và lời trong khối "Từ AI" thì không. Chỗ khác thì `Ctrl+Enter` vẫn là xuống dòng như cũ |
 | Mỗi ghi chú một khối kiểm tra | Kiểm tra đoạn khác thì khối cũ mất. Thu khối thì kết quả còn, `Ctrl+Enter` ở đúng đoạn đó mở lại, không hỏi model nếu chữ chưa đổi. Đóng ghi chú là hết |
-| Xóa trích dẫn ở trên đoạn đang kiểm tra | Bỏ khối, vì không còn gì để so |
+| Xóa trích dẫn ở trên đoạn đang kiểm tra | Ẩn khối, vì không còn gì để so. Đoạn đó trở lại (`Ctrl+Z`, hoặc bản trên đĩa có nó) thì khối hiện lại với kết quả cũ |
+| Đang gõ lý do "Tôi không đồng ý" trong khối của ghi chú | Ô lý do ở yên dù đoạn văn đổi, bản trên đĩa đổi hay AI tắt, và "Dùng bản nào?" chờ gõ xong mới hỏi: ô này biến mất giữa câu thì phần còn lại rơi vào ghi chú |
 | Bấm chip trang trong khối | Sang pane kia và làm sáng đúng câu đó, như bấm trích dẫn |
 | Câu "vì sao lệch" dưới 4 chữ | Không hiện: Bonsai có lúc chỉ trả lời "ngược lại" |
 | Trích vào ghi chú kèm đang đóng | Để sẵn một dòng trống ở cuối file, để chữ gõ tiếp không thành một phần của trích dẫn trong app markdown khác |

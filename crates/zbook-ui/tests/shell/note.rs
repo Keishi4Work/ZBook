@@ -41,7 +41,7 @@ pub struct Disk {
     state: SaveState,
     /// Người dùng đã gõ thêm sau khi file được đọc.
     refuse: bool,
-    other: String,
+    pub other: String,
     /// Mở file mất chừng này.
     pub open_ms: u64,
     /// Đọc bản kia mất chừng này, như trên ổ mạng.
@@ -83,7 +83,7 @@ impl Fake {
         self.tell(NoteChange::State);
     }
 
-    fn reload(&self, text: &str) {
+    pub fn reload(&self, text: &str) {
         self.tell(NoteChange::Reload(Reload {
             text: text.into(),
             key: Arc::new(()),

@@ -231,7 +231,7 @@ impl Element for EditorElement {
                 for (i, h) in heights.iter().enumerate() {
                     let tbl = tables.get(i).and_then(Option::as_ref);
                     let (top, bot) = line_pads(backgrounds[i], tbl);
-                    let bot = bot + editor.shape_caches.gap_below(i);
+                    let bot = bot + editor.shape_caches.gap_below(i, *h);
                     y += top;
                     new_tops.push(y);
                     let row_h = *h * rows[i] as f32;
@@ -482,11 +482,11 @@ impl Element for EditorElement {
             y += top_pad;
             line_tops.push(y);
             y += *lh * wrap_rows[idx] as f32;
-            let gap = editor.shape_caches.gap_below(idx);
-            if editor.shape_caches.gap.get().is_some_and(|g| g.0 == idx) {
+            y += bot_pad;
+            if editor.shape_caches.has_gap(idx, *lh) {
                 gap_top = Some(bounds.origin.y + y);
+                y += editor.shape_caches.gap_below(idx, *lh);
             }
-            y += gap + bot_pad;
         }
         editor.shape_caches.gap_top.set(gap_top);
 
@@ -3184,7 +3184,7 @@ fn shape_document(
         if idx > 0 {
             let (tp, bp) = line_pads(out.backgrounds[idx - 1], out.tables[idx - 1].as_ref());
             y_acc += tp + bp + out.heights[idx - 1] * out.wrap_rows[idx - 1] as f32;
-            y_acc += caches.gap_below(idx - 1);
+            y_acc += caches.gap_below(idx - 1, out.heights[idx - 1]);
         }
 
         // A ready mermaid block renders as its diagram (on the first line) with the

@@ -668,12 +668,13 @@ impl NoteView {
         }
     }
 
-    /// Nút vừa bấm sắp biến mất: trả bàn phím về trình soạn, trừ khi người dùng đang ở chỗ khác.
+    /// Nút vừa bấm sắp biến mất: trả bàn phím về trình soạn, trừ khi người dùng đang ở chỗ khác hay đang gõ lý do
+    /// trong khối kiểm tra.
     fn take_focus_back(&self, window: &mut Window, cx: &mut Context<Self>) {
         let models = &self.models;
         let here = models.layout.read(cx).workspace.active_tab().map(|t| t.id) == Some(self.tab.id);
         let mine = self.focus.contains_focused(window, cx) || models.root.is_focused(window);
-        if here && mine {
+        if here && mine && !self.types_reason(window, cx) {
             window.focus(&self.editor.focus_handle(cx), cx);
         }
     }
