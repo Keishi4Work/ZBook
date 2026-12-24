@@ -891,7 +891,6 @@ async fn a_typed_question_only_reads_what_was_read(cx: &mut TestAppContext) {
     let found = &passages.passages()[0];
     // Câu ngắt dòng trên trang tới model thành một câu liền
     assert!(found.source.is_read, "{:?}", found.text);
-    eprintln!("{:?}", found.text);
     assert!(
         found
             .text
