@@ -2,8 +2,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock, RwLockReadGuard};
 use std::time::Duration;
 
 use super::fs::{FileId, NoteFs};
@@ -24,6 +24,8 @@ pub struct TestFs {
     pub hooks: Mutex<Vec<(u64, Hook)>>,
     /// Trả lỗi cho phép ghi nào khớp.
     pub rule: Mutex<Option<Rule>>,
+    /// Mỗi phép đang chạy giữ khóa đọc, để `kill` chờ được phép cuối.
+    busy: RwLock<()>,
     /// Đường dẫn có chữ này thì mỗi lần ghi chậm chừng này.
     pub slow: Mutex<Option<(String, Duration)>>,
 }
@@ -37,6 +39,16 @@ impl TestFs {
 
     pub fn fail_when(&self, f: impl Fn(&str, &Path) -> Option<io::Error> + Send + 'static) {
         *self.rule.lock().unwrap() = Some(Box::new(f));
+    }
+
+    /// Như giết tiến trình: khi hàm này trả về, không phép nào còn chạy và không phép nào chạy thêm.
+    pub fn kill(&self) {
+        self.dead.store(true, Ordering::SeqCst);
+        drop(self.busy.write().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    fn busy(&self) -> RwLockReadGuard<'_, ()> {
+        self.busy.read().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn heal(&self) {
@@ -91,10 +103,12 @@ impl TestFs {
 
 impl NoteFs for TestFs {
     fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
+        let _busy = self.busy();
         self.whole("read", p)?;
         RealFs.read(p)
     }
     fn write_new(&self, p: &Path, b: &[u8]) -> io::Result<()> {
+        let _busy = self.busy();
         if self.step("write", p)? {
             let _ = std::fs::write(p, &b[..b.len() / 2]);
             return Err(io::Error::other("đã chết"));
@@ -108,6 +122,7 @@ impl NoteFs for TestFs {
             .write_all(b)
     }
     fn exchange(&self, a: &Path, b: &Path) -> io::Result<()> {
+        let _busy = self.busy();
         if self.no_exchange.load(Ordering::SeqCst) {
             return Err(io::ErrorKind::Unsupported.into());
         }
@@ -115,6 +130,7 @@ impl NoteFs for TestFs {
         RealFs.exchange(a, b)
     }
     fn replace_with_backup(&self, t: &Path, target: &Path, b: &Path) -> io::Result<()> {
+        let _busy = self.busy();
         if self.no_exchange.load(Ordering::SeqCst) {
             return Err(io::ErrorKind::Unsupported.into());
         }
@@ -122,29 +138,36 @@ impl NoteFs for TestFs {
         RealFs.replace_with_backup(t, target, b)
     }
     fn rename_noreplace(&self, a: &Path, b: &Path) -> io::Result<()> {
+        let _busy = self.busy();
         self.whole("rename", b)?;
         RealFs.rename_noreplace(a, b)
     }
     fn rename_replace(&self, a: &Path, b: &Path) -> io::Result<()> {
+        let _busy = self.busy();
         self.whole("rename", b)?;
         RealFs.rename_replace(a, b)
     }
     fn remove(&self, p: &Path) -> io::Result<()> {
+        let _busy = self.busy();
         self.whole("remove", p)?;
         RealFs.remove(p)
     }
     fn sync_dir(&self, d: &Path) -> io::Result<()> {
+        let _busy = self.busy();
         self.whole("sync", d)
     }
     fn list(&self, d: &Path) -> io::Result<Vec<(PathBuf, bool)>> {
+        let _busy = self.busy();
         self.whole("read", d)?;
         RealFs.list(d)
     }
     fn file_id(&self, p: &Path) -> io::Result<FileId> {
+        let _busy = self.busy();
         self.whole("read", p)?;
         RealFs.file_id(p)
     }
     fn resolve(&self, p: &Path) -> io::Result<PathBuf> {
+        let _busy = self.busy();
         self.whole("read", p)?;
         RealFs.resolve(p)
     }

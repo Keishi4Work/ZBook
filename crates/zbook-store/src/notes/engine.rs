@@ -6,7 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,7 @@ pub enum NoteEvent {
 }
 
 pub(super) struct Opened {
+    pub token: u64,
     pub shared: Arc<Shared>,
     pub text: Arc<str>,
     pub drafts: Vec<DraftInfo>,
@@ -168,11 +169,14 @@ impl Buf {
     }
 
     pub fn has_editor(&self) -> bool {
-        self.shared.editor.load(Ordering::Acquire)
+        self.shared.editor.load(Ordering::Acquire) != 0
     }
 
-    fn set_editor(&self, on: bool) {
-        self.shared.editor.store(on, Ordering::Release);
+    fn grant_editor(&self) -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let token = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.shared.editor.store(token, Ordering::Release);
+        token
     }
 
     /// Bản chụp mới nhất; nếu editor vừa nhận bản nạp lại thì dựa theo bản đó.
@@ -351,8 +355,9 @@ impl Engine {
             .filter(|d| same_note(&d.file.note_path, &p.rel_path))
             .collect();
         // Chỉ nhận là có editor khi chắc chắn trả được kết quả; nếu không note kẹt ở `AlreadyOpen`.
-        self.bufs[i].set_editor(true);
+        let token = self.bufs[i].grant_editor();
         Ok(Opened {
+            token,
             shared,
             text,
             drafts,
@@ -389,7 +394,10 @@ impl Engine {
     /// Editor đã đóng. Chữ chưa vào file thì đã hoặc sẽ nằm trong nháp.
     pub(super) fn close(&mut self, id: NoteId, now: Duration) {
         let Some(i) = self.find(id) else { return };
-        self.bufs[i].set_editor(false);
+        // Một editor khác có thể đã mở lại note này trong lúc lệnh đóng còn xếp hàng.
+        if self.bufs[i].has_editor() {
+            return;
+        }
         self.save(i, now);
         self.settle(i);
     }

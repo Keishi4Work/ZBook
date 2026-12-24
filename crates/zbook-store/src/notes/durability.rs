@@ -87,9 +87,8 @@ impl App {
         wait(self.s.open_project(self.root.join("project"), "p".into())).unwrap()
     }
 
-    /// Như giết tiến trình: từ đây không gì chạm đĩa nữa.
     fn kill(self) {
-        self.fs.dead.store(true, Ordering::SeqCst);
+        self.fs.kill();
     }
 
     fn file(&self, name: &str) -> String {
@@ -978,6 +977,7 @@ mod review {
             let (e, s2) = (t.e.clone(), s.clone());
             t.fs.before_step(t.fs.steps.load(Ordering::SeqCst) + step, move || {
                 type_(&s2, "gốc một hai");
+                s2.editor.store(0, Ordering::SeqCst);
                 std::thread::spawn(move || {
                     e.lock().unwrap().close(NoteId(1), Duration::from_secs(5))
                 });
@@ -1017,6 +1017,7 @@ mod review {
         t.fs.before_step(t.fs.steps.load(Ordering::SeqCst), move || {
             std::fs::write(p, "ngoài").unwrap();
             type_(&s2, "gốc hai");
+            s2.editor.store(0, Ordering::SeqCst);
             std::thread::spawn(move || e.lock().unwrap().close(NoteId(1), Duration::from_secs(5)));
             std::thread::sleep(Duration::from_millis(100));
         });
@@ -1050,6 +1051,31 @@ mod review {
         std::thread::sleep(BOUND);
         let r = wait(app.s.open(note(dir.path(), 1, "a.md")));
         assert!(r.is_ok(), "{:?}", r.err());
+    }
+
+    /// Windows CI bắt được: đóng rồi mở lại khi ổ còn chậm, lệnh đóng xếp sau lệnh mở.
+    #[test]
+    fn r4c_dong_roi_mo_lai_ngay_khi_o_cham() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        app.external("a.md", "gốc");
+        let steps = app.fs.steps.load(Ordering::SeqCst);
+        app.fs
+            .before_step(steps, || std::thread::sleep(Duration::from_millis(300)));
+        let first = app.s.open(note(dir.path(), 1, "a.md"));
+        std::thread::sleep(Duration::from_millis(50));
+        drop(first);
+        let mut e = wait(app.s.open(note(dir.path(), 1, "a.md")))
+            .unwrap()
+            .editor;
+        // Lệnh đóng của lần mở đầu tới sau không được nhả editor này.
+        std::thread::sleep(BOUND);
+        assert!(matches!(
+            wait(app.s.open(note(dir.path(), 1, "a.md"))),
+            Err(NoteError::AlreadyOpen)
+        ));
+        e.edit("gốc thêm");
+        app.saved("a.md", "gốc thêm");
     }
 
     // 5

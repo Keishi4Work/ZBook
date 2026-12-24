@@ -17,7 +17,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 
 | Mã | Trạng thái | Số đo | Máy |
 |---|---|---|---|
-| D1 đến D13 | đạt trên máy build | 20 test ở `notes/durability.rs`; thêm 20 test cho 15 lỗi do hai lượt soát độc lập tìm ra, 1 test watcher; bài ngẫu nhiên `notes/sim.rs` 12.000 chuỗi không mất chữ | Cloud, Ubuntu, hệ file thật, không `fsync` trong bài ngẫu nhiên |
+| D1 đến D13 | đạt trên máy build | 20 test ở `notes/durability.rs`; thêm test cho từng lỗi do hai lượt soát độc lập và CI Windows tìm ra; bài ngẫu nhiên `notes/sim.rs` 9.000 chuỗi không mất chữ (Windows trên CI: 400 chuỗi, từ nay 120) | Cloud, Ubuntu, hệ file thật, không `fsync` trong bài ngẫu nhiên |
 | N9 (≤ 2 giây) | đạt trên máy build, chờ đo trên Fedora | Giết tiến trình 50 lần khi đang gõ, nhịp thật: chữ cuối bị mất gõ trước lúc chết nhiều nhất 1,50 giây | Cloud, Ubuntu |
 | Mất điện thật, ổ mạng thật, USB rút thật | chờ đo | Mới giả lập ở tầng lời gọi hệ thống | |
 
@@ -38,3 +38,5 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 - Đóng tab: bỏ `NoteEditor`. Thoát app: gọi `flush`; còn note nào `Nowhere` thì không được thoát.
 - `Restarted` hoặc `Interrupted`: gọi lại lệnh vừa rồi, không phải dựng lại gì.
 - Lệnh chèn trích dẫn trả `UseEditor` thì tự chèn vào editor đang mở.
+
+**Bước kế tiếp của đường lưu note:** nối `NoteEvent::Saved`, `Renamed`, `Folder` vào DB của `zbook-store`; một tiến trình cho mỗi `data_dir` và `install_panic_hook` ở bin `zbook`; rồi `NoteView` theo `docs/ui/note.md`.

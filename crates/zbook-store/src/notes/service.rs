@@ -66,6 +66,7 @@ pub struct NoteService {
 /// Đầu của editor. Mỗi note có tối đa một; hai tab cùng note dùng chung nó.
 pub struct NoteEditor {
     note: NoteId,
+    token: u64,
     shared: Arc<Shared>,
     notes: flume::Sender<NoteMsg>,
     drafts: flume::Sender<DraftMsg>,
@@ -139,6 +140,7 @@ impl NoteEditor {
 impl Drop for NoteEditor {
     /// Đóng tab. Việc ghi thuộc về `io-notes`, nên bỏ editor không làm mất gì.
     fn drop(&mut self) {
+        self.shared.release_editor(self.token);
         let id = self.note;
         let _ = self
             .notes
@@ -310,6 +312,7 @@ impl NoteService {
             Ok(OpenNote {
                 editor: NoteEditor {
                     note: id,
+                    token: o.token,
                     shared: o.shared,
                     notes,
                     drafts,

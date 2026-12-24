@@ -326,7 +326,7 @@ impl World {
                 let tokens = self.tokens.clone();
                 let at = self.live.fs.steps.load(Ordering::SeqCst) + self.rng.below(14);
                 self.live.fs.before_step(at, move || {
-                    if s.closed.load(Ordering::SeqCst) || !s.editor.load(Ordering::SeqCst) {
+                    if s.closed.load(Ordering::SeqCst) || s.editor.load(Ordering::SeqCst) == 0 {
                         return;
                     }
                     let old = s.latest.load_full();
@@ -363,7 +363,8 @@ impl World {
             63..=70 => self.accept(),
             71..=74 => self.live.engine.external_change(self.now),
             75..=79 => {
-                if let Some(_s) = self.editor.take() {
+                if let Some(s) = self.editor.take() {
+                    s.editor.store(0, Ordering::SeqCst);
                     self.live.engine.close(self.note.id, self.now);
                 }
             }
@@ -392,7 +393,8 @@ impl World {
             }
             91 => {
                 if let Ok(d) = self.live.engine.delete(&self.note.clone(), self.now) {
-                    if self.editor.take().is_some() {
+                    if let Some(s) = self.editor.take() {
+                        s.editor.store(0, Ordering::SeqCst);
                         self.live.engine.close(self.note.id, self.now);
                     }
                     if self.rng.below(2) == 0 {
@@ -489,7 +491,8 @@ fn khong_chuoi_su_kien_nao_lam_mat_chu() {
     let seeds: u64 = std::env::var("ZBOOK_SIM_SEEDS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(400);
+        // NTFS trên CI chậm hơn nhiều lần; 400 chuỗi mất gần 4 phút.
+        .unwrap_or(if cfg!(windows) { 120 } else { 400 });
     let from: u64 = std::env::var("ZBOOK_SIM_FROM")
         .ok()
         .and_then(|s| s.parse().ok())

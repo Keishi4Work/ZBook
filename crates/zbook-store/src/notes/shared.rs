@@ -79,8 +79,9 @@ pub struct Shared {
     pub panic_rev: AtomicU64,
     /// `rev` cao nhất đã "Lưu nơi khác" hoặc người dùng tự chọn bỏ.
     pub elsewhere_rev: AtomicU64,
-    /// Có editor đang giữ note này, kể cả ở tab khuất.
-    pub editor: AtomicBool,
+    /// Số hiệu của editor đang giữ note này, kể cả ở tab khuất; 0 là không có. Có số hiệu để một
+    /// editor đã đóng không nhả nhầm editor mở sau nó.
+    pub editor: AtomicU64,
     /// `io-notes` đã bỏ buffer; chỉ còn chờ `io-drafts` dọn.
     pub closed: AtomicBool,
     /// Giữ trong lúc ghi hoặc xóa nháp thường, kể từ trước khi đọc `latest`: nếu không, `io-drafts`
@@ -99,11 +100,18 @@ impl Shared {
             draft_rev: AtomicU64::new(0),
             panic_rev: AtomicU64::new(0),
             elsewhere_rev: AtomicU64::new(0),
-            editor: AtomicBool::new(false),
+            editor: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             draft_io: Mutex::new(()),
             handed_over: AtomicBool::new(false),
         }
+    }
+
+    /// Editor số `token` không còn. Gọi được từ mọi luồng.
+    pub fn release_editor(&self, token: u64) {
+        let _ = self
+            .editor
+            .compare_exchange(token, 0, Ordering::AcqRel, Ordering::Acquire);
     }
 
     /// `rev` cao nhất đã chắc chắn nằm trong file (hoặc Thùng rác, sau khi người dùng chọn).
