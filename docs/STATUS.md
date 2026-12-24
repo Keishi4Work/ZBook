@@ -7,7 +7,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 **Làm tiếp theo thứ tự này:**
 
 1. Dựng bản cài thử có AI (`RELEASE` lớn hơn 9).
-2. Phần còn lại của AI: tải model ngay trong app, "Đánh dấu còn vướng", nhật ký lượt AI (`ai_turn`, `attempt`), "Tóm tắt" có giao diện, dừng việc nền khi AI đang trả lời.
+2. Phần còn lại của AI: tải model ngay trong app, "Đánh dấu còn vướng", nhật ký lượt AI (`ai_turn`, `attempt`), "Tóm tắt" có giao diện.
 3. Phần còn lại của ghi chú (`docs/ui/note.md`): dấu ở lề PDF (NOTE-06), kéo đoạn chọn sang ghi chú, hình chip của liên kết, thanh định dạng, vẽ công thức, khối "Từ AI".
 4. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 5. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
