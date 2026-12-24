@@ -14,6 +14,7 @@ use super::drafts::{self, DraftEngine, DraftInfo, DraftMsg};
 use super::engine::{Choice, Deleted, DraftChoice, Engine, Inserted, NoteEvent, NoteRef, Offer};
 use super::fs::{NoteFs, Trash};
 use super::shared::{Base, NoteId, NoteState, Registry, Shared, Snapshot};
+use super::watch::{self, ProjectWatch};
 use super::{NoteError, Result, Timing};
 
 pub type Reply<T> = flume::Receiver<Result<T>>;
@@ -47,6 +48,8 @@ type Cmd = Box<dyn FnOnce(&mut Engine, Duration) + Send>;
 enum NoteMsg {
     Wake,
     Run(Cmd),
+    /// Watcher báo thư mục này có thay đổi.
+    Disk(PathBuf),
     Stop,
 }
 
@@ -207,8 +210,21 @@ impl NoteService {
                     dtx.clone(),
                     start.elapsed(),
                 );
+                // Hạn xử lý và các thư mục vừa có thay đổi. Tính từ sự kiện đầu, để một app ghi liên
+                // tục không đẩy lùi việc kiểm mãi.
+                let mut changed: Option<(Duration, Vec<PathBuf>)> = None;
                 loop {
-                    let due = e.poll(start.elapsed());
+                    let now = start.elapsed();
+                    if let Some((_, dirs)) = changed.take_if(|c| c.0 <= now) {
+                        e.external_change(now);
+                        for project_dir in dirs {
+                            let _ = ev.send(NoteEvent::Folder { project_dir });
+                        }
+                    }
+                    let due = [e.poll(start.elapsed()), changed.as_ref().map(|c| c.0)]
+                        .into_iter()
+                        .flatten()
+                        .min();
                     let mut msg = next_msg(&notes_rx, start, due);
                     if msg.is_none() && due.is_none() {
                         return;
@@ -217,6 +233,13 @@ impl NoteService {
                         match m {
                             NoteMsg::Wake => {}
                             NoteMsg::Run(f) => f(&mut e, start.elapsed()),
+                            NoteMsg::Disk(dir) => {
+                                let at = start.elapsed() + timing.watch_merge;
+                                let (_, dirs) = changed.get_or_insert((at, vec![]));
+                                if !dirs.contains(&dir) {
+                                    dirs.push(dir);
+                                }
+                            }
                             NoteMsg::Stop => return,
                         }
                         msg = notes_rx.try_recv().ok();
@@ -342,7 +365,17 @@ impl NoteService {
         self.run(move |e, _| e.save_as(id, &path))
     }
 
-    /// "Thử lại", và khi watcher báo hoặc cửa sổ lấy focus.
+    /// Theo dõi thư mục project cho tới khi bỏ giá trị trả về. Hàm này đi hết các thư mục con, nên
+    /// gọi ngoài luồng giao diện. Lỗi (ổ mạng, hết hạn mức inotify) thì app vẫn an toàn vì mỗi lần
+    /// ghi đều đọc lại file trước; chỉ không tự nạp lại cho tới khi [`Self::check_disk`].
+    pub fn watch(&self, project_dir: &Path) -> notify::Result<ProjectWatch> {
+        let (tx, dir) = (self.notes.clone(), project_dir.to_path_buf());
+        watch::start(project_dir, move || {
+            let _ = tx.send(NoteMsg::Disk(dir.clone()));
+        })
+    }
+
+    /// "Thử lại", và khi cửa sổ lấy focus.
     pub fn check_disk(&self) -> Reply<()> {
         self.run(|e, now| {
             e.external_change(now);

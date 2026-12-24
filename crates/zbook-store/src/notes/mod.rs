@@ -21,11 +21,13 @@ mod sim;
 pub(crate) mod test_fs;
 pub mod text;
 pub mod trash_bin;
+pub mod watch;
 
 pub use drafts::DraftInfo;
 pub use engine::{Choice, Deleted, DraftChoice, Inserted, NoteEvent, NoteRef, Offer};
 pub use service::{Config, Durability, NoteEditor, NoteService, OpenNote};
 pub use shared::{NoteId, NoteState};
+pub use watch::ProjectWatch;
 
 use std::io;
 use std::time::Duration;
@@ -71,6 +73,8 @@ pub struct Timing {
     pub retry_fast: Duration,
     /// Nhịp tự thử lại khi `Blocked` hoặc `Missing`.
     pub retry_slow: Duration,
+    /// Gộp các sự kiện của watcher trong chừng này.
+    pub watch_merge: Duration,
     /// Thời gian chờ file khi đóng, trước khi chờ nháp thay thế.
     pub flush_wait: Duration,
 }
@@ -83,6 +87,7 @@ impl Default for Timing {
             draft_after: Duration::from_millis(1600),
             retry_fast: Duration::from_millis(330),
             retry_slow: Duration::from_secs(5),
+            watch_merge: Duration::from_millis(300),
             flush_wait: Duration::from_secs(2),
         }
     }

@@ -70,6 +70,10 @@ pub enum NoteEvent {
         note: NoteId,
         error: Option<String>,
     },
+    /// Trong thư mục project có file đổi, thêm hoặc mất: quét lại danh sách note.
+    Folder {
+        project_dir: PathBuf,
+    },
     /// Một luồng lưu note vừa sập và đã được dựng lại.
     Restarted,
 }

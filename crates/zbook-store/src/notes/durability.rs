@@ -30,6 +30,7 @@ fn fast() -> Timing {
         draft_after: t.draft_after / 5,
         retry_fast: t.retry_fast / 5,
         retry_slow: Duration::from_millis(200),
+        watch_merge: t.watch_merge / 5,
         flush_wait: t.flush_wait / 5,
     }
 }
@@ -430,6 +431,32 @@ fn nap_lai_khi_chua_sua_thi_khong_hoi() {
     assert_eq!(&*e.text(), "ngoài\n");
     e.edit("ngoài\nthêm\n");
     app.saved("a.md", "ngoài\r\nthêm\r\n");
+}
+
+#[test]
+fn watcher_tu_nap_lai_va_khong_tu_kich_hoat() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let project = dir.path().join("project");
+    let _w = app.s.watch(&project).unwrap();
+    let (mut e, _) = app.open(1, "a.md");
+    e.edit("gốc");
+    app.saved("a.md", "gốc");
+    app.external("a.md", "ngoài");
+    assert!(e.accept_reload(&app.reload()));
+    assert_eq!(&*e.text(), "ngoài");
+    std::fs::rename(project.join("a.md"), project.join("mới.md")).unwrap();
+    app.until("nhận ra tên mới", || {
+        app.ev.drain().any(
+            |x| matches!(x, NoteEvent::Renamed { rel_path, .. } if rel_path == Path::new("mới.md")),
+        )
+    });
+    // Mỗi lần kiểm đều đọc file; việc đọc đó không được làm watcher báo tiếp.
+    std::thread::sleep(BOUND * 2);
+    app.ev.drain();
+    std::thread::sleep(BOUND * 2);
+    let extra = app.ev.drain().count();
+    assert_eq!(extra, 0, "watcher tự kích hoạt mãi");
 }
 
 // ---- D5 ----
