@@ -1,0 +1,1 @@
+Tóm tắt đoạn gốc cho người học. sentences: 3 đến 6 câu, cả thảy dưới 120 từ, đi theo thứ tự của đoạn gốc. Mỗi câu nói một ý và dựa trên đúng một câu gốc ở source.

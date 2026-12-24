@@ -1,0 +1,6 @@
+Câu hỏi của bài: "{cau_hoi}"
+Đáp án: "{dap_an}"
+Người học viết: "{loi_thu}"
+Kết luận của người học có cùng ý với đáp án không? Nói bằng từ khác hay ngôn ngữ khác vẫn là cùng ý.
+quote: cụm từ của người học nêu kết luận của họ.
+status: khop nếu kết luận đó cùng ý với đáp án; khac nếu là kết luận khác đáp án; chua_noi nếu họ chỉ hỏi, chỉ xin đáp án hoặc không nêu kết luận nào.

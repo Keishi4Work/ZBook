@@ -10,6 +10,7 @@ const CORE: &[&str] = &[
     "zbook-store",
     "zbook-pdf",
     "zbook-ingest",
+    "zbook-ai",
 ];
 /// Code của mình, khác với `vendor/`.
 const OURS: &[&str] = &["zbook-ui", "zbook", "xtask"];
@@ -24,6 +25,7 @@ pub fn run() -> Result<()> {
         no_gpui(name)?;
     }
     crate::gen_theme::run(true)?;
+    crate::eval::run(["--dry-run".to_owned()]).map_err(anyhow::Error::msg)?;
     cargo(
         &[
             &["clippy"],

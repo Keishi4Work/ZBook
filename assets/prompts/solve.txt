@@ -1,0 +1,2 @@
+Câu hỏi: "{cau_hoi}"
+Trả lời câu hỏi bằng cách áp dụng đoạn gốc, được dùng phép tính và kiến thức phổ thông. steps: suy ra hoặc tính từng bước thật ngắn, tối đa 40 từ. answer: đáp án cuối cùng, tối đa 15 từ, không giải thích.

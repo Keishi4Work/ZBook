@@ -15,6 +15,7 @@ license = "UNLICENSED"
 [workspace.dependencies]
 # Trong repo
 zbook-core = { path = "crates/zbook-core" }
+zbook-ai = { path = "crates/zbook-ai" }
 zbook-platform = { path = "crates/zbook-platform" }
 zbook-store = { path = "crates/zbook-store" }
 zbook-pdf = { path = "crates/zbook-pdf" }
@@ -39,7 +40,8 @@ pdfium-render = "0.9.8"
 proptest = "1"
 rusqlite = { version = "0.44", features = ["bundled", "blob", "hooks", "backup"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `preserve_order`: thứ tự trường trong schema là thứ tự model viết (lý do trước, nhãn sau).
+serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
@@ -47,6 +49,18 @@ unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 windows = "0.101"
 zstd = "0.14"
+
+# AI: nói chuyện với `llama-server` trên máy
+async-stream = "0.3"
+async-trait = "0.1"
+bytes = "1"
+futures = "0.3"
+getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util", "sync"] }
+toml = "1"
 
 [profile.dev]
 debug = "line-tables-only"
