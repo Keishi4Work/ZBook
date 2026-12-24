@@ -19,9 +19,10 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M0 | Gần xong | Editor và `gpui_platform_linux` đã vá trong `vendor/`; app thử gõ ở `spikes/`. Còn: `xtask fetch-runtime`, `xtask m0` đo S2 đến S4 |
 | M1 | Gần xong | Lõi, kho, khung app xong. Còn: nối kho thật vào khung, hộp "file khác nội dung" khi Tìm lại |
 | M2 | Phần lõi xong | Mở, vẽ, trích chữ, mục lục, luồng vẽ, worker. Còn: `PdfView`, chọn chữ, highlight, `gen-corpus`, `bench` |
-| M3 | Phần lõi xong | OCR, lập lịch, chỉ mục, tìm ba bước. Còn: nối `IngestSink` vào kho, giao diện tìm, trung tâm việc nền |
+| M3 | Phần lõi xong | OCR, lập lịch, chỉ mục, tìm ba bước. Bảng tìm và `Ctrl+F` đã có, chạy bằng dữ liệu mẫu (PR 10). Còn: nối `IngestSink` và tìm kiếm thật, trung tâm việc nền |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux". Còn: đóng app `zbook` thật, giấy phép bên thứ ba, Windows |
 | M5 | Đường lưu ghi chú xong | `crates/zbook-store/src/notes/`. Chưa nối DB, chưa có `NoteView` |
+| M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: xong giao diện, chạy bằng dữ liệu mẫu (PR 10) |
 
 ## Tiêu chí
 
@@ -80,7 +81,7 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | Có trang mới nhận dạng xong khi đang tìm | Gom 1 giây rồi tìm lại một lần, kết quả mới gắn "Mới" |
 | Nút "Quay lại" sau khi nhảy tới trang | Tự ẩn khi đã cuộn quá 2 trang |
 | `Ctrl+F` khi đang gõ | Tính từ trang đang xem, không trôi theo từng chữ |
-| Tính thời gian đọc | Mỗi giây một lần, chỉ pane đang focus, cửa sổ đang mở và có chuột hoặc phím gần đây |
+| Tính thời gian đọc | Mỗi giây một lần, mọi pane đang hiện PDF, khi cửa sổ đang focus và có chuột hoặc phím trong 60 giây qua |
 | "Đã rõ" ở tab Tiến độ | Gỡ ngay, có "Hoàn tác" |
 | PDF bỏ qua hết mọi trang | Ghi "Bỏ qua", không tính vào tổng |
 
@@ -99,6 +100,10 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | `zbook-store/src/project_file.rs` | `project.json` bị xóa thì không tự ghi lại khi mở project | nối kho |
 | `zbook-ui`, `open_project` | Mở project chậm rồi đổi ý (bấm lại project cũ, tạo project, gỡ project): kết quả về muộn vẫn chiếm màn hình | nối kho |
 | `zbook-ingest/src/supervisor.rs`, `waiting_on_time()` | Có thể thức 4 lần mỗi giây sau một lần worker chết | M8 |
+
+## Gõ tiếng Việt vào ô tìm (24/12/2026)
+
+GNOME Shell 46 ẩn, fcitx5 5.1.7, Unikey kiểu Telex, bài gõ ở `prototypes/linux-ime-gpui/`: đúng 46/46 câu ở "Tìm trong project" và 22/22 câu ở `Ctrl+F`. Chưa thử trên Fedora thật, chưa thử kiểu Backspace của Unikey trên Windows.
 
 ## Còn yếu, đã biết
 
