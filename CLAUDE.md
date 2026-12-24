@@ -30,6 +30,8 @@ Khi tài liệu lệch nhau: lời Keishi, rồi `docs/05-product-spec.md`, rồ
 
 ## Cách làm
 - Một nhánh và một PR cho mỗi mốc, không đẩy thẳng lên `main`. Keishi cho phép tự merge PR của mình (24/12/2026) khi CI xanh và đã có một agent khác soát. Không force-push `main`, không xóa lịch sử.
+- **Tiết kiệm GitHub Actions** (Keishi, 24/12/2026): repo riêng tư, mỗi phút chạy đều tính tiền. Kiểm tra ở máy của phiên bằng `cargo run -p xtask -- ci` (Actions chạy đúng lệnh này), gom commit rồi push một lần. Push không kích hoạt Actions; đừng thêm trigger `push` hay `pull_request` tự chạy.
+- Ngay trước khi merge PR có code: gắn nhãn `ci` **một lần** (Linux). Chạy lại thì gỡ nhãn rồi gắn lại, sau khi đã sửa xong ở máy. Nhãn `ci-windows` chỉ khi sửa phần riêng của Windows trong `zbook-platform`, cách lưu file, worker, hoặc sắp ra bản Windows. PR chỉ sửa tài liệu không cần CI. "Gói cài Linux" chỉ bấm tay khi ra bản cài.
 - Test chạy trước khi báo xong. Ghi rõ từng tiêu chí: đạt trên máy build, chờ đo trên máy Keishi, chưa đạt. Không ghi "đạt" cho thứ chưa đo.
 - Hành vi chưa có trong tài liệu: chọn cách đơn giản nhất, ghi một dòng vào `docs/STATUS.md`. Chỉ hỏi Keishi khi nó đổi mục tiêu hoặc không quay lại được.
 - Các cổng G1 đến G3 cần Keishi, việc làm trong lúc chờ ghi ở `docs/09-build-plan.md`. G1 không chặn mốc nào.

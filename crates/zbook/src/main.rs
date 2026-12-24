@@ -1,0 +1,216 @@
+//! Zbook: khởi động, nối dịch vụ với giao diện rồi mở cửa sổ.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use anyhow::{Context as _, Result};
+use gpui::{
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, Render, Task, TitlebarOptions,
+    Window, WindowBounds, WindowDecorations, WindowOptions, px, size,
+};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::Arc;
+use zbook::library::{Backend, StoreLibrary};
+use zbook::log::Log;
+use zbook_ingest::WorkerCommand;
+use zbook_platform::dirs::{self, Dirs};
+use zbook_platform::single::{self, Claim, Instance, Request};
+use zbook_store::notes::trash_bin::OsTrash;
+use zbook_ui::fake::MemoryLibrary;
+use zbook_ui::service::LibraryService;
+use zbook_ui::views::fatal::Fatal;
+use zbook_ui::views::shell::{Options, Shell, window_min};
+use zbook_ui::{actions, assets, strings};
+
+/// Cỡ cửa sổ lần mở đầu tiên.
+const FIRST_SIZE: (f32, f32) = (1440.0, 900.0);
+
+fn main() -> ExitCode {
+    let mut args = std::env::args_os().skip(1).peekable();
+    match args.peek().and_then(|a| a.to_str()) {
+        // Tiến trình con trích chữ và OCR (07 mục 5.1): rẽ trước khi đụng tới giao diện
+        Some("--worker") => return zbook_ingest::run_worker(),
+        // Dữ liệu mẫu trong bộ nhớ, để chụp giao diện. Không đụng kho thật.
+        Some("--sample") => return run(Rc::new(MemoryLibrary::sample()), Request::default(), None),
+        Some("--empty") => return run(Rc::new(MemoryLibrary::empty()), Request::default(), None),
+        _ => {}
+    }
+    let Some(dirs) = dirs::locate() else {
+        eprintln!("zbook: không biết thư mục nhà của người dùng");
+        return ExitCode::FAILURE;
+    };
+    let request = Request::from_args(args);
+    let instance = match single::claim(&dirs.data, &request) {
+        Ok(Claim::Sent) => return ExitCode::SUCCESS,
+        Ok(Claim::Owner(instance)) => instance,
+        Err(e) => {
+            return fatal(
+                &format!("{}: {e}", dirs.data.display()),
+                &Log::open(&dirs.data),
+            );
+        }
+    };
+    let log = Arc::new(Log::open(&dirs.data));
+    // Kho mở trước giao diện: mở hỏng thì phải nói, không được hiện thư viện trống
+    let (backend, events) = match open(dirs, log.clone()) {
+        Ok(opened) => opened,
+        Err(e) => {
+            log.line(&format!("không mở được kho: {e:#}"));
+            // Cửa sổ báo lỗi không nhận file, nên lần mở sau phải tự chạy
+            drop(instance);
+            return fatal(&format!("{e:#}"), &log);
+        }
+    };
+    let service = Rc::new(StoreLibrary::new(backend.clone(), events));
+    // Khóa giữ tới khi kho đóng xong
+    let instance = Rc::new(instance);
+    let code = run(service, request, Some(instance.clone()));
+    backend.close();
+    code
+}
+
+fn open(
+    dirs: Dirs,
+    log: Arc<Log>,
+) -> Result<(Arc<Backend>, flume::Receiver<zbook_ui::service::AppEvent>)> {
+    let worker = WorkerCommand::this_exe().context("không biết file chạy của Zbook")?;
+    let trash = Arc::new(OsTrash::new(dirs.data.join("trash")));
+    Backend::open(dirs, worker, trash, log)
+}
+
+fn run(
+    service: Rc<dyn LibraryService>,
+    first: Request,
+    instance: Option<Rc<Instance>>,
+) -> ExitCode {
+    let failed = Rc::new(RefCell::new(None));
+    let seen = failed.clone();
+    start(move |cx| {
+        let requests = instance.map(|instance| {
+            let requests = instance.requests().clone();
+            cx.on_app_quit(move |_| {
+                instance.stop_listening();
+                async {}
+            })
+            .detach();
+            requests
+        });
+        let opened = open_window(cx, move |window, cx| {
+            // Bản để chụp ảnh luôn vẽ nút cửa sổ, cho giống Windows
+            let window_controls = cfg!(any(windows, feature = "driver"))
+                || matches!(
+                    window.window_decorations(),
+                    gpui::Decorations::Client { .. }
+                );
+            let options = Options {
+                window_controls,
+                ..Options::default()
+            };
+            cx.new(|cx| {
+                let mut shell = Shell::new(service, options, window, cx);
+                shell.open_files(paths(first), window, cx);
+                shell
+            })
+        });
+        cx.spawn(async move |cx| {
+            let (window, shell) = match opened.await {
+                Ok(opened) => opened,
+                Err(error) => {
+                    seen.replace(Some(error));
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            };
+            if let Some(requests) = requests {
+                follow(requests, window, shell, cx).await;
+            }
+        })
+        .detach();
+    });
+    match failed.take() {
+        Some(error) => {
+            eprintln!("zbook: không mở được cửa sổ: {error}");
+            ExitCode::FAILURE
+        }
+        None => ExitCode::SUCCESS,
+    }
+}
+
+/// Lần mở sau của app chuyển yêu cầu sang đây.
+async fn follow(
+    requests: flume::Receiver<Request>,
+    window: AnyWindowHandle,
+    shell: Entity<Shell>,
+    cx: &mut AsyncApp,
+) {
+    while let Ok(request) = requests.recv_async().await {
+        let shown = window.update(cx, |_, window, cx| {
+            window.activate_window();
+            shell.update(cx, |shell, cx| shell.open_files(paths(request), window, cx));
+        });
+        if shown.is_err() {
+            return;
+        }
+    }
+}
+
+/// Link `zbook://` chờ `NoteView`.
+fn paths(request: Request) -> Vec<PathBuf> {
+    let links = |a: &String| !a.starts_with("zbook:");
+    request
+        .open
+        .into_iter()
+        .filter(links)
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// Cửa sổ chỉ để báo lỗi. Thoát với mã lỗi.
+fn fatal(why: &str, log: &Log) -> ExitCode {
+    eprintln!("zbook: {why}");
+    let view = Fatal {
+        why: why.to_owned().into(),
+        log: log.path.display().to_string().into(),
+    };
+    start(move |cx| {
+        open_window(cx, move |_, cx| cx.new(|_| view)).detach();
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+    });
+    ExitCode::FAILURE
+}
+
+fn start(then: impl FnOnce(&mut App) + 'static) {
+    gpui_kit::application()
+        .with_assets(assets::Assets)
+        .run(|cx: &mut App| {
+            gpui_kit::init(cx);
+            if let Err(error) = assets::load_fonts(cx) {
+                // Thiếu font thì GPUI dùng font hệ thống: chữ vẫn đọc được
+                eprintln!("zbook: không nạp được font: {error}");
+            }
+            actions::bind_keys(cx);
+            then(cx);
+            cx.activate(true);
+        });
+}
+
+fn open_window<V: Render>(
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Task<Result<(AnyWindowHandle, Entity<V>)>> {
+    let bounds = Bounds::centered(None, size(px(FIRST_SIZE.0), px(FIRST_SIZE.1)), cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(strings::APP.into()),
+            appears_transparent: true,
+            traffic_light_position: None,
+        }),
+        window_min_size: Some(window_min()),
+        window_decorations: Some(WindowDecorations::Client),
+        app_id: Some("io.github.keishi4work.Zbook".into()),
+        ..WindowOptions::default()
+    };
+    gpui_kit::open_window(options, cx, build)
+}

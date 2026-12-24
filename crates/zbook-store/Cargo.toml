@@ -1,20 +1,25 @@
 [package]
 name = "zbook-store"
-version = "0.1.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
 
 [dependencies]
+zbook-core.workspace = true
 arc-swap = "1.9.5"
-blake3 = "1.8.9"
-flume = "0.12.0"
+blake3.workspace = true
+flume.workspace = true
 notify = "9.0.1"
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
-thiserror = "2.0.24"
+rusqlite.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+thiserror.workspace = true
 trash = "5.4.2"
-unicode-normalization = "0.1.26"
-uuid = { version = "1.30.0", features = ["v4", "serde"] }
+unicode-normalization.workspace = true
+uuid.workspace = true
+zstd.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1.7", features = ["fs"] }
@@ -23,4 +28,8 @@ rustix = { version = "1.1.7", features = ["fs"] }
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
-tempfile = "3.27.0"
+proptest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,152 @@
+//! Kích thước lấy từ `design/zbook.css` và `design/src/*.py` mà `tokens.json` không có. Chỉ ở đây, không ở view.
+
+/// Cỡ chữ gốc của ô nhập trong `gpui-component` (dòng 1,25 rem = 20 px).
+pub const REM: f32 = 16.0;
+
+/// Viền focus và viền ô nhập đang gõ.
+pub const FOCUS_LINE: f32 = 2.0;
+pub const HAIRLINE: f32 = 1.0;
+
+pub const ICON_SM: f32 = 14.0;
+pub const ICON_XS: f32 = 12.0;
+pub const ICON_LG: f32 = 24.0;
+
+// Thanh tiêu đề
+pub const OMNI_W: f32 = 360.0;
+pub const OMNI_H: f32 = 26.0;
+pub const WINDOW_BUTTON_W: f32 = 46.0;
+/// Chỗ cho ba nút của macOS.
+pub const TRAFFIC_LIGHTS: f32 = 72.0;
+
+// Sidebar
+pub const SIDE_SEARCH_H: f32 = 44.0;
+pub const SIDE_PROGRESS_H: f32 = 40.0;
+pub const GROUP_H: f32 = 28.0;
+pub const GROUP_GAP: f32 = 11.0;
+/// Bước hàng: 28 cộng khe 1.
+pub const ROW_STEP: f32 = 29.0;
+/// Ghi chú cao tối đa bao nhiêu phần khi hai nhóm không vừa.
+pub const NOTES_MAX_FRAC: f32 = 0.4;
+/// Vạch chèn khi kéo xếp.
+pub const INSERT_LINE: f32 = 2.0;
+pub const INSERT_DOT: f32 = 7.0;
+/// Khoảng đệm hai bên danh sách hàng.
+pub const LIST_PAD: f32 = 6.0;
+/// Ô đổi tên lùi ra để chữ không nhảy.
+pub const RENAME_H: f32 = 24.0;
+pub const EMPTY_DROP_H: f32 = 116.0;
+
+// Tab
+pub const TAB_MAX: f32 = 220.0;
+pub const TAB_MIN: f32 = 104.0;
+pub const TAB_LINE: f32 = 2.0;
+
+// Pane
+/// Hai pane 360 và vạch chia.
+pub const TWO_PANES_MIN: f32 = 721.0;
+/// Pane hẹp hơn mức này thì thanh dưới chỉ còn icon.
+pub const PANE_COMPACT: f32 = 480.0;
+pub const SPLIT_PDF_NOTE: f32 = 0.55;
+/// Một lần bấm lệnh nới pane.
+pub const SPLIT_STEP: f32 = 0.05;
+
+// Trang giữ chỗ
+pub const PAPER_W: f32 = 612.0;
+pub const PAPER_H: f32 = 792.0;
+pub const PAPER_PAD_X: f32 = 64.0;
+pub const PAPER_PAD_Y: f32 = 52.0;
+/// Lề hai bên trang khi vừa bề rộng.
+pub const PAPER_MARGIN: f32 = 28.0;
+pub const PAPER_ZOOM: (f32, f32) = (0.4, 1.25);
+pub const NOTE_PAD_X: f32 = 32.0;
+pub const NOTE_PAD_Y: f32 = 28.0;
+pub const MESSAGE_W: f32 = 380.0;
+/// Các dòng của khung chờ: phần bề rộng của cột chữ, theo `design/screens/pdf/Loading.png`.
+pub const PAPER_LINES: [f32; 12] = [
+    0.52, 1.0, 0.96, 0.98, 0.72, 0.0, 1.0, 0.94, 0.99, 0.97, 0.4, 0.0,
+];
+pub const PAPER_LINE_H: f32 = 10.0;
+pub const PAPER_LINE_GAP: f32 = 15.0;
+pub const PAPER_GAP: f32 = 12.0;
+pub const READ_MAP_W: f32 = 3.0;
+
+// Kéo thả
+pub const GHOST_DX: f32 = 10.0;
+pub const GHOST_DY: f32 = 8.0;
+pub const GHOST_MAX: f32 = 220.0;
+/// Nới vùng nhận quanh danh sách khi xếp lại.
+pub const REORDER_SLOP: (f32, f32) = (10.0, 20.0);
+
+// Trang tổng quan
+pub const HOME_W: f32 = 800.0;
+pub const HOME_TOP: f32 = 40.0;
+pub const HOME_TOP_NEW: f32 = 56.0;
+pub const HOME_GAP: f32 = 22.0;
+pub const HOME_GAP_NEW: f32 = 28.0;
+pub const HOME_ROW: f32 = 36.0;
+pub const HOME_NAME_W: f32 = 200.0;
+pub const HOME_META_W: f32 = 170.0;
+pub const HOME_NOTE_META_W: f32 = 120.0;
+pub const RESUME_BUTTON: f32 = 36.0;
+pub const PREVIEW_W: f32 = 416.0;
+pub const PREVIEW_H: f32 = 250.0;
+pub const PREVIEW_ZOOM: f32 = 0.4;
+pub const RING_STROKE: f32 = 2.0;
+pub const READ_MAP_H: f32 = 14.0;
+pub const PROGRESS_H: f32 = 4.0;
+
+// Màn chưa có project
+pub const WELCOME_W: f32 = 560.0;
+pub const WELCOME_DROP_H: f32 = 220.0;
+pub const WELCOME_LIFT: f32 = 40.0;
+pub const EMPTY_W: f32 = 440.0;
+pub const EMPTY_LIFT: f32 = 60.0;
+
+// Lớp nổi
+pub const QUICK_OPEN_W: f32 = 560.0;
+pub const QUICK_OPEN_TOP: f32 = 40.0;
+pub const QUICK_ROW: f32 = 32.0;
+pub const QUICK_VISIBLE: usize = 8;
+pub const MENU_W: f32 = 240.0;
+pub const PROJECT_MENU_W: f32 = 320.0;
+pub const PROJECT_ROW: f32 = 44.0;
+pub const PROJECT_SUBMENU_W: f32 = 200.0;
+pub const TAB_LIST_W: f32 = 280.0;
+pub const DIALOG_W: f32 = 420.0;
+pub const DIALOG_WIDE_W: f32 = 460.0;
+pub const DIALOG_TOP: f32 = 140.0;
+/// Hộp hỏi ngắn.
+pub const ASK_TOP: f32 = 250.0;
+pub const TOAST_BOTTOM: f32 = 42.0;
+pub const SETTINGS_W: f32 = 802.0;
+pub const SETTINGS_H: f32 = 602.0;
+pub const SETTINGS_NAV_W: f32 = 184.0;
+pub const THEME_CARD_H: f32 = 74.0;
+pub const SKETCH_LINE: f32 = 3.0;
+pub const SKETCH_TITLE: f32 = 5.0;
+
+/// Hoàn tác và thông báo giữ 8 giây.
+pub const TOAST_MS: u64 = 8_000;
+/// Gộp sự kiện nền theo khung hình 60 Hz.
+pub const FRAME_MS: u64 = 16;
+/// Chờ người dùng thao tác xong rồi mới ghi bố cục.
+pub const LAYOUT_SAVE_MS: u64 = 300;
+pub const TOOLTIP_MS: u64 = 500;
+/// Nền tối sau hộp thoại (`design/src/library.py`, `scrim`).
+pub const SCRIM: u32 = 0x0000_0038;
+
+pub const NOTE_SIZE: (u32, u32) = (14, 20);
+
+/// Khoảng giữa icon nhỏ và chữ đi liền nó.
+pub const GAP_TIGHT: f32 = 5.0;
+/// Hộp cài đặt không cao quá phần này của cửa sổ.
+pub const DIALOG_MAX_FRAC: f32 = 0.94;
+/// Bề rộng trang giấy trong hình xem trước của thẻ Đọc tiếp.
+pub const PREVIEW_PAGE_W: f32 = 0.9;
+/// Phần sidebar trong thẻ chọn theme.
+pub const SKETCH_SIDE: f32 = 0.26;
+
+/// Độ mờ của nút không dùng được, của hàng đang bị kéo đi, của phím tắt trên nút đặc.
+pub const DISABLED: f32 = 0.45;
+pub const LIFTED: f32 = 0.5;
+pub const KEY_DIM: f32 = 0.75;

@@ -1380,14 +1380,30 @@ mod review {
             .before_step(app.fs.steps.load(Ordering::SeqCst) + 1, move || {
                 e2.lock().unwrap().edit("gốc x CHỮ MỚI");
                 let end = Instant::now() + Duration::from_secs(3);
-                while !has(&drafts, "CHỮ MỚI") && Instant::now() < end {
+                // `io-drafts` cũng có thể tới bước này trước; khi đó đợi nháp là nó tự đợi mình.
+                let own = std::thread::current().name() == Some("io-drafts");
+                while !own && !has(&drafts, "CHỮ MỚI") && Instant::now() < end {
                     std::thread::sleep(Duration::from_millis(5));
                 }
             });
+        app.ev.drain();
         wait(app.s.resolve(NoteId(1), Choice::KeepOther)).unwrap();
-        let took = e.lock().unwrap().accept_reload(&app.reload());
+        // Chữ mới tới sau lần kiểm cuối thì engine mời nạp lại; tới trước thì nó báo xung đột lần
+        // nữa. Cả hai đều đúng, miễn chữ mới còn nguyên.
+        let took = loop {
+            match app.ev.recv_timeout(Duration::from_secs(5)).unwrap() {
+                NoteEvent::Reload { offer, .. } => break e.lock().unwrap().accept_reload(&offer),
+                NoteEvent::State {
+                    state: NoteState::Conflict,
+                    ..
+                } => break false,
+                _ => continue,
+            }
+        };
+        assert!(!took, "đã nạp bản khác đè lên chữ vừa gõ");
         std::thread::sleep(BOUND * 2);
-        assert!(has(dir.path(), "CHỮ MỚI"), "mất chữ; accept_reload={took}");
+        assert!(has(dir.path(), "CHỮ MỚI"), "mất chữ trên đĩa");
+        assert!(e.lock().unwrap().text().contains("CHỮ MỚI"));
     }
 
     // 8b: buffer không editor không bao giờ được bỏ, mở lại thấy chữ cũ

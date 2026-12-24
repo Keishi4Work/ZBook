@@ -1,3 +1,69 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "vendor/gpui-bidi", "vendor/zorite-editor", "vendor/zorite-markdown", "xtask"]
+# spikes là app thử, có workspace riêng
+exclude = ["spikes", "vendor/gpui_platform_linux"]
+default-members = ["crates/zbook-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+publish = false
+license = "UNLICENSED"
+
+[workspace.dependencies]
+# Trong repo
+zbook-core = { path = "crates/zbook-core" }
+zbook-platform = { path = "crates/zbook-platform" }
+zbook-store = { path = "crates/zbook-store" }
+zbook-pdf = { path = "crates/zbook-pdf" }
+zbook-ingest = { path = "crates/zbook-ingest" }
+zbook-ui = { path = "crates/zbook-ui" }
+zorite-editor = { path = "vendor/zorite-editor" }
+zorite-markdown = { path = "vendor/zorite-markdown", default-features = false }
+
+# Giao diện: khóa đúng bản, không thêm crate nào kéo `gpui-pre` (CLAUDE.md)
+gpui = "=0.3.0"
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+
+# Lõi
+anyhow = "1"
+arrayvec = { version = "0.7", features = ["serde"] }
+blake3 = "1.8"
+flume = "0.12"
+jiff = "0.2"
+nucleo-matcher = "0.3"
+pdfium-render = "0.9.8"
+proptest = "1"
+rusqlite = { version = "0.44", features = ["bundled", "blob", "hooks", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+thiserror = "2"
+unicode-normalization = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+windows = "0.101"
+zstd = "0.14"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Thư viện ngoài chạy tối ưu cả ở bản dev, để test và app thử không ì
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+# Bản vá: giữ chữ đang ghép khi chuyển cửa sổ trên GNOME Wayland (vendor/README.md)
+[patch.crates-io]
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
