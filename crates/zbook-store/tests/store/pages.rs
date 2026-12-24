@@ -54,6 +54,8 @@ fn life_of_a_page() {
     );
     // Trang trắng thật: xong với chữ rỗng.
     page::write_ready(t, &content(d, 3, "")).unwrap();
+    let blank = page::text_and_geom(t, d, PageIx(3)).unwrap().unwrap();
+    assert!(blank.0.text.is_empty() && blank.1.is_empty());
     assert_eq!(counts(d).status(), TextStatus::ReadyWithErrors(1));
 
     assert_eq!(page::retry_failed(t, d, None).unwrap(), 1);

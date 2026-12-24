@@ -38,23 +38,24 @@ struct Vocabulary {
 impl Vocabulary {
     fn new(rng: &mut Rng) -> Self {
         const ONSETS: &[&str] = &[
-            "", "b", "c", "ch", "d", "đ", "g", "gi", "h", "kh", "l", "m", "n", "ng", "nh", "ph", "qu",
-            "r", "s", "t", "th", "tr", "v", "x",
+            "", "b", "c", "ch", "d", "đ", "g", "gi", "h", "kh", "l", "m", "n", "ng", "nh", "ph",
+            "qu", "r", "s", "t", "th", "tr", "v", "x",
         ];
         const RIMES: &[&str] = &[
             "a", "à", "á", "ả", "ã", "ạ", "an", "àn", "án", "ang", "áng", "anh", "ành", "ao", "ay",
-            "ắc", "ặt", "ăn", "ân", "ấp", "ập", "âu", "ầu", "e", "en", "ẻ", "ê", "ế", "ên", "ến", "i",
-            "ì", "ích", "iên", "iền", "iếp", "iệt", "inh", "ình", "o", "ó", "oan", "oán", "ong", "ông",
-            "ô", "ố", "ộ", "ôi", "ội", "ơ", "ờ", "ơn", "ợp", "u", "ủ", "ụ", "ung", "ùng", "uy", "uyết",
-            "ư", "ử", "ừ", "ứng", "ừng", "ươi", "ường", "ương", "ước", "ượng", "ưu", "ọng", "ọc", "ục",
+            "ắc", "ặt", "ăn", "ân", "ấp", "ập", "âu", "ầu", "e", "en", "ẻ", "ê", "ế", "ên", "ến",
+            "i", "ì", "ích", "iên", "iền", "iếp", "iệt", "inh", "ình", "o", "ó", "oan", "oán",
+            "ong", "ông", "ô", "ố", "ộ", "ôi", "ội", "ơ", "ờ", "ơn", "ợp", "u", "ủ", "ụ", "ung",
+            "ùng", "uy", "uyết", "ư", "ử", "ừ", "ứng", "ừng", "ươi", "ường", "ương", "ước", "ượng",
+            "ưu", "ọng", "ọc", "ục",
         ];
         const PREFIXES: &[&str] = &[
-            "inter", "trans", "comp", "cont", "prob", "func", "dist", "integr", "cond", "theor", "anal",
-            "algo", "rand", "stat", "vari", "expo", "matr", "vect", "line", "nor",
+            "inter", "trans", "comp", "cont", "prob", "func", "dist", "integr", "cond", "theor",
+            "anal", "algo", "rand", "stat", "vari", "expo", "matr", "vect", "line", "nor",
         ];
         const STEMS: &[&str] = &[
-            "a", "act", "al", "ect", "en", "er", "est", "ib", "ic", "id", "if", "in", "ion", "ist", "it",
-            "iv", "ol", "or", "os", "ul", "um", "un", "ur", "ut", "y", "ov", "ab", "ep",
+            "a", "act", "al", "ect", "en", "er", "est", "ib", "ic", "id", "if", "in", "ion", "ist",
+            "it", "iv", "ol", "or", "os", "ul", "um", "un", "ur", "ut", "y", "ov", "ab", "ep",
         ];
         const SUFFIXES: &[&str] = &["", "s", "ed", "ing", "able"];
         let mut words: Vec<String> = ONSETS
@@ -207,7 +208,10 @@ fn n4_search_on_10k_pages() {
         .collect();
 
     let mut worst = (0.0_f64, 0.0_f64);
-    for (label, scope) in [("project", Scope::Project(project)), ("mọi project", Scope::All)] {
+    for (label, scope) in [
+        ("project", Scope::Project(project)),
+        ("mọi project", Scope::All),
+    ] {
         // S1 sau mỗi phím, gồm cả lúc mới gõ một chữ cái.
         let (mut s1, mut one_letter) = (Vec::new(), Vec::new());
         let mut s2 = Vec::new();
@@ -234,13 +238,17 @@ fn n4_search_on_10k_pages() {
             let text = typed.clone();
             let start = Instant::now();
             let r = store
-                .search(g, move |c| search::ranked(&Fts5(c), &Query::parse(&text), scope))
+                .search(g, move |c| {
+                    search::ranked(&Fts5(c), &Query::parse(&text), scope)
+                })
                 .recv()
                 .unwrap();
             s2.push(start.elapsed());
             assert!(r.total_pages > 0, "{typed}");
         }
-        worst.0 = worst.0.max(report(&format!("S1 mỗi phím, {label}"), &mut s1));
+        worst.0 = worst
+            .0
+            .max(report(&format!("S1 mỗi phím, {label}"), &mut s1));
         report(&format!("S1 chữ cái đầu, {label}"), &mut one_letter);
         worst.1 = worst.1.max(report(&format!("S2 cả cụm, {label}"), &mut s2));
 
@@ -252,12 +260,17 @@ fn n4_search_on_10k_pages() {
                 let g = store.new_search();
                 let start = Instant::now();
                 store
-                    .search(g, move |c| search::ranked(&Fts5(c), &Query::parse(&text), scope))
+                    .search(g, move |c| {
+                        search::ranked(&Fts5(c), &Query::parse(&text), scope)
+                    })
                     .recv()
                     .unwrap();
                 short.push(start.elapsed());
             }
-            worst.1 = worst.1.max(report(&format!("S2 mới gõ {n} chữ cái, {label}"), &mut short));
+            worst.1 = worst.1.max(report(
+                &format!("S2 mới gõ {n} chữ cái, {label}"),
+                &mut short,
+            ));
         }
         let mut s3 = Vec::new();
         for typed in queries.iter().filter(|q| q.contains(' ')) {
@@ -265,7 +278,9 @@ fn n4_search_on_10k_pages() {
             let text = typed.clone();
             let start = Instant::now();
             store
-                .search(g, move |c| search::all_terms(&Fts5(c), &Query::parse(&text), scope))
+                .search(g, move |c| {
+                    search::all_terms(&Fts5(c), &Query::parse(&text), scope)
+                })
                 .recv()
                 .unwrap();
             s3.push(start.elapsed());
@@ -285,6 +300,18 @@ fn n4_search_on_10k_pages() {
     }
     report("20 đoạn trích", &mut snippets);
 
+    // Thanh bên hỏi lại số trang theo trạng thái liên tục trong lúc OCR.
+    let mut counting = Vec::new();
+    for _ in 0..30 {
+        let start = Instant::now();
+        store
+            .read(move |c| page::counts_in_project(c, project))
+            .recv()
+            .unwrap();
+        counting.push(start.elapsed());
+    }
+    report("đếm trạng thái theo file, cả project", &mut counting);
+
     store.close();
     let paths = zbook_store::Paths::new(dir.path());
     println!(
@@ -294,7 +321,10 @@ fn n4_search_on_10k_pages() {
     );
     let start = Instant::now();
     let (store, _) = Store::open(dir.path(), |m| println!("{m}")).unwrap();
-    println!("mở lại kho: {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "mở lại kho: {:.0} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
     store.close();
 
     assert!(worst.0 < 100.0, "N4: S1 p95 {:.1} ms", worst.0);

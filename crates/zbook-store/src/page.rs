@@ -456,7 +456,7 @@ pub struct PageCounts {
     pub need_ocr: u32,
     pub ready: u32,
     pub failed: u32,
-    /// Trang đã có chữ nhờ OCR, nằm trong `ready`.
+    /// Trang đã có chữ nhờ OCR, nằm trong `ready`. Chỉ đếm khi còn trang chờ OCR.
     pub ocr_done: u32,
 }
 
@@ -494,28 +494,10 @@ impl PageCounts {
     }
 }
 
-const COUNTS: &str = "sum(state = 'pending'), sum(state = 'need_ocr'), sum(state = 'ready'),
-     sum(state = 'failed'), sum(state = 'ready' AND source = 'ocr')";
-
-fn counts_row(r: &Row<'_>, at: usize) -> rusqlite::Result<PageCounts> {
-    let n = |i| Ok::<u32, rusqlite::Error>(r.get::<_, Option<u32>>(at + i)?.unwrap_or(0));
-    Ok(PageCounts {
-        pending: n(0)?,
-        need_ocr: n(1)?,
-        ready: n(2)?,
-        failed: n(3)?,
-        ocr_done: n(4)?,
-    })
-}
-
 pub fn counts(conn: &Connection, doc: DocId) -> Result<PageCounts> {
-    Ok(first(
-        conn,
-        &format!("SELECT {COUNTS} FROM page WHERE doc_id = ?1"),
-        [doc.0],
-        |r| counts_row(r, 0),
-    )?
-    .unwrap_or_default())
+    Ok(tally(conn, "SELECT ?1", doc.0)?
+        .pop()
+        .map_or_else(PageCounts::default, |(_, c)| c))
 }
 
 /// Đếm theo từng PDF của project. PDF chưa có dòng `page` nào thì vắng mặt. Kết nối đọc.
@@ -523,14 +505,54 @@ pub fn counts_in_project(
     conn: &Connection,
     project: ProjectId,
 ) -> Result<Vec<(DocId, PageCounts)>> {
-    all(
+    tally(
+        conn,
+        "SELECT doc_id FROM u.project_doc WHERE project_id = ?1 AND removed_at IS NULL",
+        project.0,
+    )
+}
+
+/// Đếm chỉ trên chỉ mục `page_todo`: mỗi dòng `page` chiếm gần trọn một trang đĩa, đọc bảng để đếm tốn gấp
+/// nhiều lần. Riêng `ocr_done` phải đọc bảng, nên chỉ hỏi cho file còn đang OCR.
+fn tally(conn: &Connection, docs: &str, param: i64) -> Result<Vec<(DocId, PageCounts)>> {
+    let rows = all(
         conn,
         &format!(
-            "SELECT doc_id, {COUNTS} FROM page
-             WHERE doc_id IN (SELECT doc_id FROM u.project_doc WHERE project_id = ?1 AND removed_at IS NULL)
-             GROUP BY doc_id"
+            "SELECT doc_id, state, count(*) FROM page INDEXED BY page_todo
+             WHERE state IN ('pending', 'need_ocr', 'ready', 'failed') AND doc_id IN ({docs})
+             GROUP BY doc_id, state ORDER BY doc_id"
         ),
-        [project.0],
-        |r| Ok((DocId(r.get(0)?), counts_row(r, 1)?)),
-    )
+        [param],
+        |r| {
+            Ok((
+                DocId(r.get(0)?),
+                PageState::from_db(r.get_ref(1)?.as_str()?)?,
+                r.get::<_, u32>(2)?,
+            ))
+        },
+    )?;
+    let mut out: Vec<(DocId, PageCounts)> = Vec::new();
+    for (doc, state, n) in rows {
+        if out.last().is_none_or(|(d, _)| *d != doc) {
+            out.push((doc, PageCounts::default()));
+        }
+        if let Some((_, c)) = out.last_mut() {
+            match state {
+                PageState::Pending => c.pending = n,
+                PageState::NeedOcr => c.need_ocr = n,
+                PageState::Ready => c.ready = n,
+                PageState::Failed => c.failed = n,
+            }
+        }
+    }
+    for (doc, c) in out.iter_mut().filter(|(_, c)| c.need_ocr > 0) {
+        c.ocr_done = first(
+            conn,
+            "SELECT count(*) FROM page WHERE doc_id = ?1 AND state = 'ready' AND source = 'ocr'",
+            [doc.0],
+            |r| r.get(0),
+        )?
+        .unwrap_or(0);
+    }
+    Ok(out)
 }

@@ -146,3 +146,51 @@ pub(crate) fn tmp_beside(path: &Path) -> PathBuf {
     name.push(".tmp");
     path.with_file_name(name)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_paths_compare_without_case() {
+        let k = |p| path_key_for(p, true);
+        assert_eq!(k(r"C:\Sách\ĐẠI SỐ.pdf"), k(r"c:/sách/Đại Số.PDF"));
+        assert_eq!(k(r"\\?\C:\a\b\"), k(r"C:\A\B"));
+        assert_eq!(k(r"\\?\UNC\may\o\a"), k(r"\\MAY\o\A"));
+        assert_eq!(k(r"C:\"), r"c:\");
+        assert_ne!(k(r"C:\a"), k(r"C:\á"));
+        // Hệ file của Linux phân biệt hoa thường.
+        assert_ne!(path_key_for("/a/B", false), path_key_for("/a/b", false));
+        assert_eq!(path_key_for("/a/b/", false), "/a/b");
+        assert_eq!(path_key_for("/", false), "/");
+    }
+
+    #[test]
+    fn note_keys_are_the_same_everywhere() {
+        assert_eq!(note_key(r"Con\Ghi Chú.MD"), "con/ghi chú.md");
+        assert_eq!(note_key("ĐẠO HÀM.md"), "đạo hàm.md");
+    }
+
+    #[test]
+    fn nested_savepoints_roll_back_only_their_own_work() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE t(x)").unwrap();
+        let add = |x: i64| exec(&c, "INSERT INTO t VALUES(?1)", [x]);
+        atomic(&c, || {
+            add(1)?;
+            let inner: Result<()> = atomic(&c, || {
+                add(2)?;
+                Err(Error::Closed)
+            });
+            assert!(inner.is_err());
+            atomic(&c, || add(3))?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(c.is_autocommit());
+        let sum: i64 = c
+            .query_row("SELECT sum(x) FROM t", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sum, 4);
+    }
+}

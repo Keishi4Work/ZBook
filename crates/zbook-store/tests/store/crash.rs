@@ -128,6 +128,10 @@ fn killed_process_keeps_finished_pages() {
             .iter()
             .map(|(_, p)| p.0)
             .collect();
+        assert!(
+            !todo.is_empty(),
+            "con làm xong trước khi bị giết: tăng PAGES"
+        );
         let again: Vec<_> = acked.iter().filter(|p| todo.contains(p)).collect();
         assert!(again.is_empty(), "trang đã xong phải làm lại: {again:?}");
         // "Đã xong" luôn nghĩa là đã tìm được, và "chưa xong" là chưa có gì.

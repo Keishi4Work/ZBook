@@ -10,7 +10,7 @@ use zbook_core::query::Query;
 use zbook_store::backup::{self, BackupKind, KEEP_DAILY, KEEP_PRE_MIGRATION, USERDATA_JSON};
 use zbook_store::progress::{self, ReadSource};
 use zbook_store::{
-    Fts5, Paths, Scope, TextDb, UserDb, doc, index, mark, open_connections, project, search,
+    Fts5, Paths, Scope, Store, TextDb, UserDb, doc, index, mark, open_connections, project, search,
 };
 
 const DAY: i64 = 86_400_000;
@@ -262,4 +262,31 @@ fn corrupt_text_db_is_set_aside_and_recreated() {
     let (_, _, report) = open_connections(&paths2, NOW + 5).unwrap();
     assert!(matches!(report.text, TextDb::Recreated { .. }));
     assert!(!kept.exists());
+}
+
+/// Đóng êm rồi file mới hỏng: lần mở sau không `quick_check`, nhưng đối chiếu vẫn vấp phải và thay file.
+#[test]
+fn damage_after_a_clean_close_is_still_caught() {
+    let db = Db::new();
+    let p = db.project("p");
+    let texts: Vec<String> = (0..60)
+        .map(|i| format!("trang {i} {}", "chu ".repeat(900)))
+        .collect();
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let d = db.doc(p, "a", &refs);
+    let paths = db.paths.clone();
+    let dir = db.close();
+    let (store, _) = Store::open(dir.path(), |_| {}).unwrap();
+    store.close();
+    drop(store);
+    // Chừa trang đầu (schema) để file vẫn mở được.
+    scribble(&paths.text_db, 8192);
+    let db = Db::at(dir);
+    assert!(
+        matches!(db.report.text, TextDb::Recreated { .. }),
+        "{:?}",
+        db.report.text
+    );
+    assert_eq!(db.report.user, UserDb::Opened);
+    assert_eq!(db.report.reconciled.incomplete, [d]);
 }
