@@ -14,23 +14,6 @@ pub fn check_folder(mut s: ProjectSummary) -> ProjectSummary {
     s
 }
 
-pub fn check_project(mut data: ProjectData) -> ProjectData {
-    data.summary = check_folder(data.summary);
-    data.pdfs = data.pdfs.into_iter().map(check_pdf).collect();
-    data.notes = data.notes.into_iter().map(check_note).collect();
-    data
-}
-
-pub fn check_pdf(mut item: PdfItem) -> PdfItem {
-    if !item.path.is_file() {
-        item.status = match drive_off(&item.path) {
-            Some(name) => DocStatus::DriveOff(name),
-            None => DocStatus::Missing,
-        };
-    }
-    item
-}
-
 pub fn check_note(mut item: NoteItem) -> NoteItem {
     let modified = std::fs::metadata(&item.path).and_then(|m| m.modified());
     if let Some(at) = modified
@@ -43,7 +26,7 @@ pub fn check_note(mut item: NoteItem) -> NoteItem {
 }
 
 /// Tên ổ khi cả ổ không có: `E:` trên Windows, tên ổ gắn ngoài trên Linux.
-fn drive_off(path: &Path) -> Option<SharedString> {
+pub fn drive_off(path: &Path) -> Option<SharedString> {
     let mut parts = path.components();
     match parts.next()? {
         Component::Prefix(drive) => {

@@ -236,6 +236,50 @@ fn a_newer_state_wins_whatever_order_it_comes_in(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn reloading_keeps_what_arrived_while_it_was_being_read(cx: &mut TestAppContext) {
+    use zbook_ui::model::library::Library;
+    use zbook_ui::service::{AppEvent, DocStatus};
+    let app = Zbook::home(cx);
+    let id = ProjectId(1);
+    let mut old = app.service.project(id).expect("project");
+    old.rev = 5;
+    let mut library = Library::new(app.service.clone());
+
+    // Danh sách ghi chú tới trước cả project
+    let mut notes = old.notes.clone();
+    notes.pop();
+    library.apply(AppEvent::Notes {
+        project: id,
+        items: notes.clone(),
+        rev: 6,
+    });
+    library.show(Some(old.clone()));
+    let count = |library: &Library| library.current.as_ref().map(|p| p.notes.len());
+    assert_eq!(count(&library), Some(notes.len()));
+
+    // Bản đọc lại (7) cũ hơn hai sự kiện (8, 9) tới trong lúc đọc
+    let mut done = old.pdfs[0].clone();
+    done.rev = 8;
+    done.status = DocStatus::Ready;
+    library.apply(AppEvent::Pdf {
+        project: id,
+        item: done.clone(),
+    });
+    library.apply(AppEvent::Notes {
+        project: id,
+        items: Vec::new(),
+        rev: 9,
+    });
+    let mut read = old.clone();
+    read.rev = 7;
+    read.pdfs[0].rev = 7;
+    read.pdfs[0].status = DocStatus::Checking;
+    library.refresh(read);
+    assert_eq!(library.pdf(done.id), Some(&done));
+    assert_eq!(count(&library), Some(0));
+}
+
+#[gpui::test]
 fn closing_the_window_saves_the_layout(cx: &mut TestAppContext) {
     let app = Zbook::reading(cx);
     // Đổi bố cục rồi đóng ngay, chưa tới nhịp tự lưu

@@ -2,9 +2,16 @@
 //! phụ và nháp của nhau, nên phải có [`Instance`] trước khi mở DB.
 
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// Bản đang chạy có chừng này để nhận yêu cầu, hoặc để đóng xong.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Thứ lần mở app sau nhờ bản đang chạy làm.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,10 +24,11 @@ pub struct Request {
 
 impl Request {
     /// Từ tham số dòng lệnh. Đường dẫn tương đối tính từ thư mục hiện tại của tiến trình này.
-    pub fn from_args(args: impl IntoIterator<Item = String>) -> Self {
-        let absolute = |a: String| match std::path::absolute(&a) {
-            Ok(p) if !a.starts_with("zbook:") => p.to_string_lossy().into_owned(),
-            _ => a,
+    pub fn from_args(args: impl IntoIterator<Item = OsString>) -> Self {
+        // Tên không phải UTF-8 thành đường dẫn sai, và app sẽ báo không đọc được file đó
+        let absolute = |a: OsString| match std::path::absolute(&a) {
+            Ok(p) if !a.to_string_lossy().starts_with("zbook:") => p.to_string_lossy().into_owned(),
+            _ => a.to_string_lossy().into_owned(),
         };
         Self {
             open: args.into_iter().map(absolute).collect(),
@@ -39,12 +47,19 @@ pub enum Claim {
 pub struct Instance {
     lock: File,
     requests: flume::Receiver<Request>,
+    closing: Arc<AtomicBool>,
 }
 
 impl Instance {
     /// Yêu cầu từ các lần mở sau.
     pub fn requests(&self) -> &flume::Receiver<Request> {
         &self.requests
+    }
+
+    /// Gọi khi bắt đầu đóng app: từ đây lần mở sau phải chờ khóa rồi tự chạy, thay vì gửi yêu cầu vào chỗ không còn
+    /// ai đọc.
+    pub fn stop_listening(&self) {
+        self.closing.store(true, Ordering::Release);
     }
 }
 
@@ -63,16 +78,32 @@ pub fn claim(data_dir: &Path, request: &Request) -> io::Result<Claim> {
         .truncate(false)
         .write(true)
         .open(data_dir.join("zbook.lock"))?;
-    match lock.try_lock() {
-        Ok(()) => Ok(Claim::Owner(Instance {
-            requests: channel::listen(data_dir)?,
-            lock,
-        })),
-        Err(TryLockError::WouldBlock) => {
-            channel::send(data_dir, request)?;
-            Ok(Claim::Sent)
+    let end = Instant::now() + PATIENCE;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => {
+                let closing = Arc::new(AtomicBool::new(false));
+                return Ok(Claim::Owner(Instance {
+                    // Không mở được cổng nhận thì chỉ mất việc chuyển file từ lần mở sau, app vẫn phải chạy
+                    requests: channel::listen(data_dir, closing.clone())
+                        .unwrap_or_else(|_| flume::unbounded().1),
+                    lock,
+                    closing,
+                }));
+            }
+            Err(TryLockError::WouldBlock) => {
+                // Không ai nhận: bản kia đang mở hoặc đang đóng dở, thử lại cho tới khi nó xong
+                if channel::send(data_dir, request).is_ok() {
+                    return Ok(Claim::Sent);
+                }
+            }
+            Err(TryLockError::Error(e)) => return Err(e),
         }
-        Err(TryLockError::Error(e)) => Err(e),
+        if Instant::now() >= end {
+            let why = "Zbook đang chạy nhưng không trả lời";
+            return Err(io::Error::new(io::ErrorKind::TimedOut, why));
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -80,10 +111,13 @@ pub fn claim(data_dir: &Path, request: &Request) -> io::Result<Claim> {
 mod channel {
     use super::Request;
     use std::io::{self, Read, Write};
+    use std::net::Shutdown;
     use std::os::unix::fs::DirBuilderExt;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
     const TIMEOUT: Duration = Duration::from_secs(2);
     const MAX_BYTES: u64 = 1 << 20;
@@ -104,7 +138,10 @@ mod channel {
         Ok(dir.join(format!("{}.sock", &id[..16])))
     }
 
-    pub fn listen(data_dir: &Path) -> io::Result<flume::Receiver<Request>> {
+    pub fn listen(
+        data_dir: &Path,
+        closing: Arc<AtomicBool>,
+    ) -> io::Result<flume::Receiver<Request>> {
         let path = socket(data_dir)?;
         // Đang giữ khóa nên socket còn sót là của phiên đã chết.
         match std::fs::remove_file(&path) {
@@ -116,12 +153,16 @@ mod channel {
         std::thread::Builder::new()
             .name("single".into())
             .spawn(move || {
-                for stream in listener.incoming() {
-                    let request = stream.and_then(|s| receive(&s));
-                    if let Ok(request) = request
-                        && tx.send(request).is_err()
-                    {
+                for mut stream in listener.incoming().flatten() {
+                    let request = receive(&stream);
+                    if closing.load(Ordering::Acquire) {
                         return;
+                    }
+                    if let Ok(request) = request
+                        && tx.send(request).is_ok()
+                    {
+                        // Bên kia chỉ thoát khi thấy byte này
+                        let _ = stream.write_all(b"+");
                     }
                 }
             })?;
@@ -136,18 +177,12 @@ mod channel {
     }
 
     pub fn send(data_dir: &Path, request: &Request) -> io::Result<()> {
-        let path = socket(data_dir)?;
-        // Bản kia có thể vừa lấy khóa mà chưa mở socket.
-        let end = Instant::now() + TIMEOUT;
-        let mut stream = loop {
-            match UnixStream::connect(&path) {
-                Ok(s) => break s,
-                Err(e) if Instant::now() >= end => return Err(e),
-                Err(_) => std::thread::sleep(Duration::from_millis(20)),
-            }
-        };
+        let mut stream = UnixStream::connect(socket(data_dir)?)?;
         stream.set_write_timeout(Some(TIMEOUT))?;
-        stream.write_all(&serde_json::to_vec(request)?)
+        stream.set_read_timeout(Some(TIMEOUT))?;
+        stream.write_all(&serde_json::to_vec(request)?)?;
+        stream.shutdown(Shutdown::Write)?;
+        stream.read_exact(&mut [0])
     }
 }
 
@@ -157,8 +192,10 @@ mod channel {
     use super::Request;
     use std::io;
     use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
-    pub fn listen(_: &Path) -> io::Result<flume::Receiver<Request>> {
+    pub fn listen(_: &Path, _: Arc<AtomicBool>) -> io::Result<flume::Receiver<Request>> {
         Ok(flume::unbounded().1)
     }
 
@@ -184,11 +221,29 @@ mod tests {
         };
         assert!(matches!(claim(dir.path(), &want).unwrap(), Claim::Sent));
         if cfg!(unix) {
-            let wait = std::time::Duration::from_secs(5);
+            let wait = Duration::from_secs(5);
             assert_eq!(first.requests().recv_timeout(wait).unwrap(), want);
         }
         drop(first);
         assert!(matches!(claim(dir.path(), &none).unwrap(), Claim::Owner(_)));
+    }
+
+    /// Mở lại ngay khi bản cũ đang ghi nốt: phải chờ rồi tự chạy, không được im lặng thoát.
+    #[test]
+    #[cfg(unix)]
+    fn launching_while_the_old_one_closes_waits_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let none = Request::default();
+        let Claim::Owner(old) = claim(dir.path(), &none).unwrap() else {
+            panic!("chưa ai giữ khóa");
+        };
+        old.stop_listening();
+        let closing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(old);
+        });
+        assert!(matches!(claim(dir.path(), &none).unwrap(), Claim::Owner(_)));
+        closing.join().unwrap();
     }
 
     #[test]

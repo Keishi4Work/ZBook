@@ -1,8 +1,7 @@
 //! Đưa file vào project và vào hàng đợi của worker (07 mục 5, N1, N7).
 
-use super::{Backend, items, lock};
-use crate::library::files;
-use anyhow::{Context, Result};
+use super::{Backend, lock};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{Metadata, read_dir};
@@ -20,6 +19,8 @@ use zbook_ui::strings;
 /// Chờ băm chừng này rồi trả kết quả; file xong sau đó tới qua [`AppEvent::PdfAdded`]. Đủ cho vài chục file thường
 /// mà chưa thành "app đứng".
 const WINDOW: Duration = Duration::from_millis(400);
+/// Thêm đúng một file thì không có gì để hiện dần, mà bên gọi còn chờ để mở nó.
+const WINDOW_FOR_ONE: Duration = Duration::from_secs(10);
 
 /// Một file người dùng đã thả nhưng chưa vào kho.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,7 +29,8 @@ struct Pending {
     path: PathBuf,
 }
 
-/// PDF trong những gì vừa thả, kể cả trong thư mục, và các file lẻ không phải PDF.
+/// PDF trong những gì vừa thả, kể cả trong thư mục, và các file bỏ qua: file lẻ không phải PDF, và PDF có tên không
+/// phải UTF-8 (kho không ghi lại được đường dẫn đó).
 fn collect(paths: Vec<PathBuf>) -> (Vec<Picked>, Vec<PathBuf>) {
     let (mut found, mut skipped) = (Vec::new(), Vec::new());
     for path in paths {
@@ -42,6 +44,8 @@ fn collect(paths: Vec<PathBuf>) -> (Vec<Picked>, Vec<PathBuf>) {
             found.push(path);
         }
     }
+    let (found, odd): (Vec<_>, Vec<_>) = found.into_iter().partition(|p| p.to_str().is_some());
+    skipped.extend(odd.into_iter().filter(|p| !pick([p.clone()]).is_empty()));
     (pick(found), skipped)
 }
 
@@ -183,6 +187,11 @@ impl Backend {
         paths: Vec<PathBuf>,
     ) -> Result<AddReport> {
         let (files, skipped) = collect(paths);
+        let window = if files.len() == 1 {
+            WINDOW_FOR_ONE
+        } else {
+            WINDOW
+        };
         let new: Vec<Pending> = files
             .iter()
             .map(|p| Pending {
@@ -215,11 +224,11 @@ impl Backend {
                 let _alive = alive;
                 backend.import(project, files, &open);
             })?;
-        let _ = done.recv_timeout(WINDOW);
+        let _ = done.recv_timeout(window);
         let mut report = lock(&report).take().unwrap_or_default();
         // File nhỏ có thể đã trích chữ xong trong lúc chờ
         for item in &mut report.added {
-            *item = self.pdf(project, item.id).await?;
+            *item = self.pdf(project, item.id)?;
         }
         Ok(report)
     }
@@ -322,14 +331,10 @@ impl Backend {
             }
             // Có thể vừa thả lại từ chỗ mới, sau khi chỗ cũ mất
             self.queue_now(vec![id])?;
-            self.tell_pdf(project, id)?;
+            self.tell_pdf(id)?;
             return Ok(());
         }
-        let item = self
-            .store
-            .read(move |c| items::pdf(c, project, id))
-            .recv()?;
-        let item = files::check_pdf(item.context("PDF vừa thêm đã bị gỡ")?);
+        let item = self.pdf(project, id)?;
         if let current = &mut *lock(&self.current)
             && current.project == Some(project)
         {
@@ -340,18 +345,6 @@ impl Backend {
             None => self.send(AppEvent::PdfAdded { project, item }),
         }
         self.queue_now(vec![id])
-    }
-
-    pub(super) fn tell_pdf(&self, project: ProjectId, id: DocId) -> Result<()> {
-        let item = self
-            .store
-            .read(move |c| items::pdf(c, project, id))
-            .recv()?;
-        if let Some(item) = item {
-            let item = files::check_pdf(item);
-            self.send(AppEvent::Pdf { project, item });
-        }
-        Ok(())
     }
 
     pub(super) async fn queue(self: &Arc<Self>, docs: Vec<DocId>) -> Result<()> {
@@ -378,7 +371,17 @@ impl Backend {
             })
             .recv()?;
         for (d, paths, mut job) in found {
-            if let Some(path) = self.locate(&d, &paths)? {
+            let (path, why) = match self.locate(&d, &paths)? {
+                Located::At(path) => (Some(path), None),
+                Located::Nowhere => (None, None),
+                Located::Unusable(why) => (None, Some(why)),
+            };
+            let trouble = why.is_some();
+            self.rows.set_trouble(d.id, why);
+            if trouble {
+                self.tell_pdf(d.id)?;
+            }
+            if let Some(path) = path {
                 job.path = path;
                 self.with_ingest(|i| i.add(vec![job]));
             }
@@ -390,13 +393,14 @@ impl Backend {
     }
 
     /// Nơi đang có đúng nội dung này. Giờ sửa hoặc kích thước khác thì băm lại rồi mới tin.
-    fn locate(&self, d: &doc::Doc, paths: &[DocPath]) -> Result<Option<PathBuf>> {
+    fn locate(&self, d: &doc::Doc, paths: &[DocPath]) -> Result<Located> {
+        let mut found = Located::Nowhere;
         for p in paths {
             let Ok(m) = std::fs::metadata(&p.path) else {
                 continue;
             };
             if m.len() == p.size && mtime(&m) == p.mtime {
-                return Ok(Some(p.path.clone()));
+                return Ok(Located::At(p.path.clone()));
             }
             match hash_file(&p.path, &AtomicBool::new(false)) {
                 Ok(now) if now.hash == d.hash => {
@@ -404,19 +408,30 @@ impl Backend {
                     self.store
                         .user(move |c| doc::add_path(c, id, &path, now.size, now.mtime, now_ms()))
                         .recv()?;
-                    return Ok(Some(p.path.clone()));
+                    return Ok(Located::At(p.path.clone()));
                 }
-                // Số hiệu, không ghi tên file: log có thể được gửi đi
-                Ok(_) => self
-                    .log
-                    .line(&format!("file của PDF {} đã đổi nội dung", d.id.0)),
-                Err(e) => self
-                    .log
-                    .line(&format!("không đọc được PDF {}: {e}", d.id.0)),
+                // Log ghi số hiệu chứ không ghi tên file, vì có thể được gửi đi
+                Ok(_) => {
+                    self.log
+                        .line(&format!("file của PDF {} đã đổi nội dung", d.id.0));
+                    found = Located::Unusable(strings::FILE_CHANGED.into());
+                }
+                Err(e) => {
+                    self.log
+                        .line(&format!("không đọc được PDF {}: {e}", d.id.0));
+                    found = Located::Unusable(e.to_string());
+                }
             }
         }
-        Ok(None)
+        Ok(found)
     }
+}
+
+enum Located {
+    At(PathBuf),
+    Nowhere,
+    /// Có file ở chỗ đó nhưng không lấy chữ từ nó được.
+    Unusable(String),
 }
 
 #[cfg(test)]

@@ -4,11 +4,14 @@ mod files;
 mod import;
 mod items;
 mod notes;
+mod rows;
 mod sink;
 
 use crate::log::Log;
 use anyhow::{Context, Result, anyhow, bail};
 use gpui::{App, Task};
+use rows::Rows;
+use sink::StoreSink;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -26,6 +29,7 @@ use zbook_ui::strings;
 
 pub struct Backend {
     pub store: Store,
+    rows: Rows,
     notes: NoteService,
     /// `None` sau khi đã đóng app.
     ingest: Mutex<Option<Ingest>>,
@@ -36,6 +40,8 @@ pub struct Backend {
     /// Một lượt đối chiếu hoặc đổi tên file ghi chú mỗi lúc.
     sync: Mutex<()>,
     settings: Mutex<Settings>,
+    /// Một lần ghi `config.json` mỗi lúc. Khác khóa của `settings` để luồng giao diện không phải chờ đĩa.
+    settings_file: Mutex<Option<Settings>>,
     notice: Mutex<Option<String>>,
 }
 
@@ -73,17 +79,21 @@ impl Backend {
         });
         notes.install_panic_hook();
         let (events, events_rx) = flume::unbounded();
-        let sink = sink::StoreSink::new(store.clone(), events.clone(), log.clone());
+        let rows = Rows::new(store.clone());
+        let sink = StoreSink::new(store.clone(), rows.clone(), events.clone(), log.clone());
         let ingest = Ingest::start(IngestConfig::new(worker), Box::new(sink))?;
         if std::thread::available_parallelism().is_ok_and(|n| n.get() >= 8) {
             ingest.set_parallel(2);
         }
+        let settings = files::read_settings(&dirs.config, &log);
         let backend = Arc::new(Self {
             store,
+            rows,
             notes,
             ingest: Mutex::new(Some(ingest)),
             events,
-            settings: Mutex::new(files::read_settings(&dirs.config, &log)),
+            settings_file: Mutex::new(Some(settings.clone())),
+            settings: Mutex::new(settings),
             dirs,
             log,
             current: Mutex::default(),
@@ -114,11 +124,24 @@ impl Backend {
         Ok((backend, events_rx))
     }
 
-    /// Dừng theo thứ tự: chữ của ghi chú, worker, rồi kho. Gọi một lần, ngay trước khi thoát.
+    /// Dừng theo thứ tự: chữ của ghi chú, cài đặt, worker, rồi kho. Gọi một lần, ngay trước khi thoát.
     pub fn close(&self) {
         self.notes.flush();
+        if let Err(e) = self.write_settings() {
+            self.log.line(&format!("ghi cài đặt: {e:#}"));
+        }
         drop(lock(&self.ingest).take());
         self.store.close();
+    }
+
+    fn write_settings(&self) -> Result<()> {
+        let mut written = lock(&self.settings_file);
+        let settings = lock(&self.settings).clone();
+        if written.as_ref() != Some(&settings) {
+            files::write_settings(&self.dirs.config, &settings)?;
+            *written = Some(settings);
+        }
+        Ok(())
     }
 
     fn with_ingest(&self, f: impl FnOnce(&Ingest)) {
@@ -177,9 +200,7 @@ impl Backend {
     async fn enter(self: Arc<Self>, id: ProjectId) -> Result<ProjectData> {
         let p = self.project(id).await?;
         if p.folder.is_dir() {
-            if let Err(e) = self.sync_notes(&p) {
-                self.log.line(&format!("quét ghi chú: {e:#}"));
-            }
+            // Theo dõi trước rồi mới quét, để không sót thay đổi nào ở giữa
             let watch = self.notes.watch(&p.folder);
             if let Err(e) = &watch {
                 self.log.line(&format!("theo dõi thư mục: {e}"));
@@ -189,6 +210,9 @@ impl Backend {
                 docs: Vec::new(),
                 _watch: watch.ok(),
             };
+            if let Err(e) = self.sync_notes(&p) {
+                self.log.line(&format!("quét ghi chú: {e:#}"));
+            }
             // File phụ còn sót từ lần thoát ngang. Nháp cần hỏi thì `NoteView` hỏi khi mở note.
             drop(
                 self.notes
@@ -206,7 +230,7 @@ impl Backend {
         self.store
             .user(move |c| project::mark_opened(c, id, now))
             .await?;
-        let data = self.load(id).await?;
+        let data = self.rows.project(id)?;
         let docs: Vec<DocId> = data.pdfs.iter().map(|d| d.id).collect();
         if let current = &mut *lock(&self.current)
             && current.project == Some(id)
@@ -223,11 +247,6 @@ impl Backend {
             .read(move |c| project::get(c, id))
             .await?
             .context("không thấy project này")
-    }
-
-    async fn load(&self, id: ProjectId) -> Result<ProjectData> {
-        let data = self.store.read(move |c| items::project(c, id)).await?;
-        Ok(files::check_project(data))
     }
 
     async fn create_project(self: Arc<Self>, new: NewProject) -> Result<ProjectData> {
@@ -247,8 +266,12 @@ impl Backend {
             .store
             .user(move |c| project::create(c, &name, &folder))
             .await?;
-        if !new.pdfs.is_empty() {
-            self.clone().add_pdfs(id, new.pdfs).await?;
+        // Project đã có rồi: file nào không vào được thì báo riêng, không coi như chưa tạo được project
+        if !new.pdfs.is_empty()
+            && let Err(e) = self.clone().add_pdfs(id, new.pdfs).await
+        {
+            self.log.line(&format!("nhập PDF: {e:#}"));
+            self.send(AppEvent::Failed(strings::failed(&format!("{e:#}")).into()));
         }
         self.enter(id).await
     }
@@ -283,13 +306,17 @@ impl Backend {
         Ok(())
     }
 
-    async fn pdf(&self, project: ProjectId, id: DocId) -> Result<PdfItem> {
-        let item = self
-            .store
-            .read(move |c| items::pdf(c, project, id))
-            .await?
-            .context("PDF không còn trong project")?;
-        Ok(files::check_pdf(item))
+    fn pdf(&self, project: ProjectId, id: DocId) -> Result<PdfItem> {
+        let item = self.rows.pdf(project, id)?;
+        item.context("PDF không còn trong project")
+    }
+
+    /// Báo hàng mới của một PDF tới mọi project đang có nó.
+    fn tell_pdf(&self, id: DocId) -> Result<()> {
+        for (project, item) in self.rows.everywhere(id)? {
+            self.send(AppEvent::Pdf { project, item });
+        }
+        Ok(())
     }
 
     async fn relocate_pdf(
@@ -312,7 +339,7 @@ impl Backend {
             })
             .await?;
         self.queue(vec![id]).await?;
-        self.pdf(project, id).await
+        self.pdf(project, id)
     }
 
     async fn mark_read(self: Arc<Self>, id: DocId) -> Result<PdfItem> {
@@ -328,7 +355,7 @@ impl Backend {
             })
             .await?
             .context("PDF không còn trong project nào")?;
-        self.pdf(project, id).await
+        self.pdf(project, id)
     }
 
     fn note_event(&self, event: NoteEvent) -> Result<()> {
@@ -487,6 +514,8 @@ impl LibraryService for StoreLibrary {
         let done = self.write(cx, move |c| doc::restore(c, project, id));
         self.go(cx, move |b| async move {
             done.await?;
+            // Trạng thái có thể đã đổi trong lúc hàng này bị gỡ
+            b.tell_pdf(id)?;
             b.queue(vec![id]).await
         })
     }
@@ -564,11 +593,7 @@ impl LibraryService for StoreLibrary {
 
     fn save_settings(&self, settings: Settings, cx: &App) -> Task<Result<()>> {
         *lock(&self.backend.settings) = settings;
-        self.go(cx, |b| async move {
-            // Giữ khóa khi ghi: lần ghi sau cùng luôn mang cài đặt mới nhất.
-            let settings = lock(&b.settings);
-            files::write_settings(&b.dirs.config, &settings)
-        })
+        self.go(cx, |b| async move { b.write_settings() })
     }
 }
 
@@ -583,8 +608,10 @@ impl Backend {
         self.resume_import()?;
         // Ghi chú có thể đã được sửa bằng app khác trong lúc Zbook tắt
         for p in self.store.read(project::list).recv()? {
-            if p.folder.is_dir() {
-                self.sync_notes(&p)?;
+            if p.folder.is_dir()
+                && let Err(e) = self.sync_notes(&p)
+            {
+                self.log.line(&format!("quét ghi chú: {e:#}"));
             }
         }
         Ok(())

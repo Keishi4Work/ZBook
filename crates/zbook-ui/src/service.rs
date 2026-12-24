@@ -132,6 +132,8 @@ pub struct LastSession {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectData {
+    /// Như [`PdfItem::rev`].
+    pub rev: u64,
     pub summary: ProjectSummary,
     /// Theo thứ tự `sort_key`.
     pub pdfs: Vec<PdfItem>,
@@ -272,6 +274,8 @@ pub enum AppEvent {
     Notes {
         project: ProjectId,
         items: Vec<NoteItem>,
+        /// Như [`PdfItem::rev`].
+        rev: u64,
     },
     /// Việc nền hỏng mà người dùng cần biết, viết thành câu.
     Failed(SharedString),

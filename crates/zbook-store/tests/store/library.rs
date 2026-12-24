@@ -382,7 +382,13 @@ fn project_json_edge_cases() {
 
     // File lạ: tên trống, đường dẫn mạng và đường dẫn tương đối.
     let db = Db::new();
-    let docs = [r"\\may-la\chia-se\a.pdf", "//may-la/b.pdf", "../c.pdf"];
+    let docs = [
+        r"\\may-la\chia-se\a.pdf",
+        "//may-la/b.pdf",
+        r"/\may-la\c.pdf",
+        r"\??\UNC\may-la\d.pdf",
+        "../e.pdf",
+    ];
     let f = project_file::ProjectFile {
         name: "  ".into(),
         docs: docs
@@ -403,8 +409,56 @@ fn project_json_edge_cases() {
         "thu muc la"
     );
     let got = doc::list(&db.user, id).unwrap();
-    assert_eq!(got.len(), 3);
+    assert_eq!(got.len(), 5);
     assert!(got.iter().all(|d| d.path.is_none()));
+}
+
+/// DB khôi phục từ bản cũ, thư mục đã dời: PDF mà chỉ `project.json` biết phải về lại project.
+#[test]
+fn a_moved_folder_brings_back_what_an_old_db_does_not_know() {
+    let db = Db::new();
+    let p = db.project("p");
+    db.doc(p, "cũ", &["x"]);
+    let mut file = project_file::build(&db.user, p).unwrap();
+    file.docs.push(project_file::DocRef {
+        hash: hash("mới"),
+        title: "mới".into(),
+        path: "/sach/moi.pdf".into(),
+        size: 1,
+    });
+    let to = Path::new("/noi khac/p");
+    let (q, how) = project_file::open_folder(&db.user, to, Some(&file), |_| false, NOW).unwrap();
+    assert_eq!((q, how), (p, FolderOpened::Relocated));
+    assert_eq!(project_file::build(&db.user, p).unwrap().docs, file.docs);
+}
+
+/// Đường dẫn bị bỏ qua vì không an toàn vẫn có thể là manh mối duy nhất về chỗ của file.
+#[test]
+fn a_dropped_path_is_kept_in_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = |path: &str| project_file::DocRef {
+        hash: hash("a"),
+        title: "a".into(),
+        path: path.into(),
+        size: 1,
+    };
+    let file = |path| project_file::ProjectFile {
+        format: 1,
+        id: "x".into(),
+        name: "n".into(),
+        docs: vec![doc(path)],
+    };
+    let count = || {
+        std::fs::read_dir(dir.path().join(".zbook"))
+            .unwrap()
+            .count()
+    };
+    project_file::write(dir.path(), &file(r"\\nas\a.pdf"), &[]).unwrap();
+    project_file::write(dir.path(), &file(""), &[]).unwrap();
+    assert_eq!(count(), 2);
+    project_file::write(dir.path(), &file("/sach/a.pdf"), &[]).unwrap();
+    project_file::write(dir.path(), &file("/sach/b.pdf"), &[]).unwrap();
+    assert_eq!(count(), 2, "đổi chỗ thường thì không cần giữ");
 }
 
 /// Không đọc được `project.json` thì không biết sắp đè lên cái gì.

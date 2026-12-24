@@ -32,6 +32,8 @@ pub struct Library {
     pub flagged: Option<ItemId>,
     /// Sự kiện tới trước khi hàng của nó có mặt.
     early: Vec<Early>,
+    /// Danh sách ghi chú tới trước khi project của nó hiện ra.
+    early_notes: Option<(ProjectId, Vec<NoteItem>, u64)>,
     pub service: Rc<dyn LibraryService>,
 }
 
@@ -40,13 +42,6 @@ struct Early {
     item: PdfItem,
     /// Đây là PDF mới thêm, không phải trạng thái mới của hàng đã có.
     added: bool,
-}
-
-/// Một PDF vừa gỡ, đủ để trả lại chỗ cũ.
-#[derive(Clone, Debug)]
-pub struct RemovedPdf {
-    pub item: PdfItem,
-    pub index: usize,
 }
 
 impl Library {
@@ -60,6 +55,7 @@ impl Library {
             },
             flagged: None,
             early: Vec::new(),
+            early_notes: None,
             service,
         }
     }
@@ -77,7 +73,40 @@ impl Library {
                 self.add_pdf(early.item);
             }
         }
+        if let Some((project, items, rev)) = self.early_notes.take() {
+            self.set_notes(project, items, rev);
+        }
         self.sync_summary();
+    }
+
+    /// Nạp lại project đang mở. Sự kiện tới trong lúc chờ có thể mới hơn bản vừa đọc, nên giữ những hàng đó.
+    pub fn refresh(&mut self, project: ProjectData) {
+        let same = |old: &mut ProjectData| old.summary.id == project.summary.id;
+        let Some(old) = self.current.take_if(same) else {
+            return;
+        };
+        let rev = project.rev;
+        self.current = Some(project);
+        for item in old.pdfs.into_iter().filter(|p| p.rev > rev) {
+            self.add_pdf(item);
+        }
+        self.set_notes(old.summary.id, old.notes, old.rev);
+        self.sync_summary();
+    }
+
+    /// Thay cả danh sách ghi chú. `false` khi không có gì mới.
+    fn set_notes(&mut self, project: ProjectId, items: Vec<NoteItem>, rev: u64) -> bool {
+        let Some(p) = self
+            .current
+            .as_mut()
+            .filter(|p| p.summary.id == project && p.rev < rev)
+        else {
+            return false;
+        };
+        p.rev = rev;
+        let changed = p.notes != items;
+        p.notes = items;
+        changed
     }
 
     /// Thêm hàng vào project đang mở, đúng chỗ theo `sort_key`. `false` khi đã có hàng đó.
@@ -86,7 +115,7 @@ impl Library {
             return self.replace_pdf(item);
         }
         let (id, project) = (item.id, self.project_id());
-        self.put_pdf(RemovedPdf { item, index: 0 });
+        self.put_pdf(item);
         let mine = |e: &Early| Some(e.project) == project && e.item.id == id;
         if let Some(at) = self.early.iter().position(mine) {
             let early = self.early.swap_remove(at);
@@ -249,21 +278,17 @@ impl Library {
         changed
     }
 
-    pub fn take_pdf(&mut self, id: DocId) -> Option<RemovedPdf> {
+    pub fn take_pdf(&mut self, id: DocId) -> Option<PdfItem> {
         let pdfs = &mut self.current.as_mut()?.pdfs;
         let index = pdfs.iter().position(|d| d.id == id)?;
-        Some(RemovedPdf {
-            item: pdfs.remove(index),
-            index,
-        })
+        Some(pdfs.remove(index))
     }
 
-    pub fn put_pdf(&mut self, removed: RemovedPdf) {
+    /// Xếp theo `sort_key`, nên hàng vừa gỡ được trả về đúng chỗ cũ kể cả khi vừa có file mới.
+    fn put_pdf(&mut self, item: PdfItem) {
         if let Some(p) = &mut self.current {
-            // `sort_key` giữ nguyên nên chỗ cũ là chỗ đúng thứ tự, kể cả khi vừa có file mới.
-            let key = &removed.item.sort_key;
-            let at = p.pdfs.partition_point(|d| d.sort_key < *key);
-            p.pdfs.insert(at, removed.item);
+            let at = p.pdfs.partition_point(|d| d.sort_key < item.sort_key);
+            p.pdfs.insert(at, item);
         }
     }
 
@@ -324,10 +349,17 @@ impl Library {
                     None => return false,
                 }
             }
-            AppEvent::Notes { project, items } => {
-                match self.current.as_mut().filter(|_| current == Some(project)) {
-                    Some(p) if p.notes != items => p.notes = items,
-                    _ => return false,
+            AppEvent::Notes {
+                project,
+                items,
+                rev,
+            } => {
+                if current != Some(project) {
+                    self.early_notes = Some((project, items, rev));
+                    return false;
+                }
+                if !self.set_notes(project, items, rev) {
+                    return false;
                 }
                 self.sync_summary();
             }

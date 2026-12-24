@@ -1,6 +1,6 @@
 //! Ghi kết quả của worker vào kho và báo giao diện. Chạy trên luồng `ingest`.
 
-use super::{files, items};
+use super::rows::Rows;
 use crate::log::Log;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -13,11 +13,12 @@ use zbook_ingest::{
 use zbook_pdf::{OutlineItem, PageSize};
 use zbook_store::doc::DocState;
 use zbook_store::{Connection, Error, Store, doc, page};
-use zbook_ui::service::{AppEvent, DocStatus, JobStatus};
+use zbook_ui::service::{AppEvent, JobStatus};
 use zbook_ui::strings;
 
 pub struct StoreSink {
     store: Store,
+    rows: Rows,
     events: flume::Sender<AppEvent>,
     log: Arc<Log>,
     last: Vec<DocProgress>,
@@ -25,20 +26,18 @@ pub struct StoreSink {
     blocked: Option<String>,
     /// File có thay đổi không thấy được qua số trang.
     dirty: BTreeSet<DocId>,
-    /// File đọc chưa được vì lỗi tạm thời. Không ghi vào kho để lần mở sau thử lại.
-    unreadable: Vec<(DocId, String)>,
 }
 
 impl StoreSink {
-    pub fn new(store: Store, events: flume::Sender<AppEvent>, log: Arc<Log>) -> Self {
+    pub fn new(store: Store, rows: Rows, events: flume::Sender<AppEvent>, log: Arc<Log>) -> Self {
         Self {
             store,
+            rows,
             events,
             log,
             last: Vec::new(),
             blocked: None,
             dirty: BTreeSet::new(),
-            unreadable: Vec::new(),
         }
     }
 
@@ -58,22 +57,7 @@ impl StoreSink {
 
     /// Gửi hàng mới của một PDF tới mọi project đang có nó.
     fn tell(&self, id: DocId) -> zbook_store::Result<()> {
-        let rows = self
-            .store
-            .read(move |c| {
-                let mut rows = Vec::new();
-                for project in doc::projects_of(c, id)? {
-                    rows.extend(items::pdf(c, project, id)?.map(|item| (project, item)));
-                }
-                Ok(rows)
-            })
-            .recv()?;
-        for (project, item) in rows {
-            let mut item = files::check_pdf(item);
-            let why = self.unreadable.iter().find(|(d, _)| *d == id);
-            if let (DocStatus::Checking, Some((_, why))) = (&item.status, why) {
-                item.status = DocStatus::Broken(why.clone().into());
-            }
+        for (project, item) in self.rows.everywhere(id)? {
             let _ = self.events.send(AppEvent::Pdf { project, item });
         }
         Ok(())
@@ -96,7 +80,7 @@ impl IngestSink for StoreSink {
         // `text.db` trước: đứt giữa chừng thì `doc` còn `checking`, lần sau mở lại và giữ nguyên trang đã có
         self.text(move |c| page::begin_doc(c, id, &hash, &sizes))?;
         self.user(move |c| doc::set_opened(c, id, count))?;
-        self.unreadable.retain(|(d, _)| *d != id);
+        self.rows.set_trouble(id, None);
         self.dirty.insert(id);
         Ok(())
     }
@@ -123,8 +107,7 @@ impl IngestSink for StoreSink {
             OpenProblem::Unreadable(why) => {
                 self.log
                     .line(&format!("không đọc được PDF {}: {why}", id.0));
-                self.unreadable.retain(|(d, _)| *d != id);
-                self.unreadable.push((id, why.clone()));
+                self.rows.set_trouble(id, Some(why.clone()));
                 self.dirty.insert(id);
                 return Ok(());
             }

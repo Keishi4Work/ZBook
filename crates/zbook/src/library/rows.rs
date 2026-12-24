@@ -1,0 +1,92 @@
+//! Đọc hàng từ kho rồi đối chiếu với đĩa. [`Backend`](super::Backend) và [`StoreSink`](super::sink::StoreSink) dùng
+//! chung, nên một PDF không hiện hai trạng thái khác nhau tùy đường báo.
+
+use super::{files, items, lock};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use zbook_core::{DocId, ProjectId};
+use zbook_store::{Result, Store, doc};
+use zbook_ui::service::{DocStatus, PdfItem, ProjectData};
+
+#[derive(Clone)]
+pub struct Rows {
+    store: Store,
+    /// PDF có file nhưng phiên này không lấy chữ được. Không ghi vào kho, để lần mở sau thử lại.
+    troubles: Arc<Mutex<BTreeMap<DocId, String>>>,
+}
+
+impl Rows {
+    pub fn new(store: Store) -> Self {
+        Self {
+            store,
+            troubles: Arc::default(),
+        }
+    }
+
+    pub fn set_trouble(&self, id: DocId, why: Option<String>) {
+        let mut troubles = lock(&self.troubles);
+        match why {
+            Some(why) => troubles.insert(id, why),
+            None => troubles.remove(&id),
+        };
+    }
+
+    pub fn pdf(&self, project: ProjectId, id: DocId) -> Result<Option<PdfItem>> {
+        let item = self
+            .store
+            .read(move |c| items::pdf(c, project, id))
+            .recv()?;
+        Ok(item.map(|item| self.check(item)))
+    }
+
+    /// Hàng của PDF này ở mọi project đang có nó.
+    pub fn everywhere(&self, id: DocId) -> Result<Vec<(ProjectId, PdfItem)>> {
+        let rows = self
+            .store
+            .read(move |c| {
+                let mut rows = Vec::new();
+                for project in doc::projects_of(c, id)? {
+                    rows.extend(items::pdf(c, project, id)?.map(|item| (project, item)));
+                }
+                Ok(rows)
+            })
+            .recv()?;
+        Ok(rows
+            .into_iter()
+            .map(|(project, item)| (project, self.check(item)))
+            .collect())
+    }
+
+    pub fn project(&self, id: ProjectId) -> Result<ProjectData> {
+        let mut data = self.store.read(move |c| items::project(c, id)).recv()?;
+        data.summary = files::check_folder(data.summary);
+        data.pdfs = data.pdfs.into_iter().map(|p| self.check(p)).collect();
+        data.notes = data.notes.into_iter().map(files::check_note).collect();
+        Ok(data)
+    }
+
+    fn check(&self, mut item: PdfItem) -> PdfItem {
+        if !item.path.is_file() && !self.use_other_copy(&mut item) {
+            item.status = match files::drive_off(&item.path) {
+                Some(name) => DocStatus::DriveOff(name),
+                None => DocStatus::Missing,
+            };
+        } else if item.status == DocStatus::Checking
+            && let Some(why) = lock(&self.troubles).get(&item.id)
+        {
+            item.status = DocStatus::Broken(why.clone().into());
+        }
+        item
+    }
+
+    /// Cùng nội dung có thể đã được thấy ở nhiều nơi; nơi mới nhất mất thì nơi khác vẫn đọc được.
+    fn use_other_copy(&self, item: &mut PdfItem) -> bool {
+        let id = item.id;
+        let paths = self.store.read(move |c| doc::paths(c, id)).recv();
+        let found = paths
+            .unwrap_or_default()
+            .into_iter()
+            .find(|p| p.path.is_file());
+        found.map(|p| item.path = p.path).is_some()
+    }
+}

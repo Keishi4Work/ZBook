@@ -886,7 +886,7 @@ impl Shell {
             .layout
             .update(cx, |layout, cx| layout.close_kind(item, cx));
         let after = self.models.layout.read(cx).save();
-        let text = s::removed_pdf(&removed.item.title);
+        let text = s::removed_pdf(&removed.title);
         self.undo = Some(Undo {
             removed,
             before,
@@ -902,7 +902,7 @@ impl Shell {
             |_, (), _, _| {},
             move |this, window, cx| {
                 // Chưa gỡ được: trả hàng và các tab về như cũ
-                if this.undo.as_ref().is_some_and(|u| u.removed.item.id == id)
+                if this.undo.as_ref().is_some_and(|u| u.removed.id == id)
                     && let Some(undo) = this.undo.take()
                 {
                     this.put_back(undo, window, cx);
@@ -916,7 +916,7 @@ impl Shell {
         let (Some(project), Some(undo)) = (self.project(cx), self.undo.take()) else {
             return;
         };
-        let id = undo.removed.item.id;
+        let id = undo.removed.id;
         self.toast.update(cx, |toast, cx| toast.dismiss(cx));
         self.put_back(undo, window, cx);
         let task = self.models.service.restore_pdf(project, id, cx);
@@ -934,9 +934,9 @@ impl Shell {
     }
 
     fn put_back(&mut self, undo: Undo, window: &mut Window, cx: &mut Context<Self>) {
-        let id = undo.removed.item.id;
+        let id = undo.removed.id;
         self.models.library.update(cx, |library, cx| {
-            library.put_pdf(undo.removed);
+            library.add_pdf(undo.removed);
             library.sync_summary();
             cx.notify();
         });

@@ -13,7 +13,7 @@ use zbook_store::{Connection, Error, Result, doc, note, page, progress, project 
 use zbook_ui::service::*;
 
 /// Gọi trước câu đọc đầu tiên: lệnh ghi nào xong sau đó sẽ báo lại bằng số lớn hơn.
-fn next_rev() -> u64 {
+pub fn next_rev() -> u64 {
     static REV: AtomicU64 = AtomicU64::new(1);
     REV.fetch_add(1, Ordering::Relaxed)
 }
@@ -61,6 +61,7 @@ pub fn project(c: &Connection, id: ProjectId) -> Result<ProjectData> {
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default();
     Ok(ProjectData {
+        rev,
         summary: summary(c, p)?,
         pdfs,
         notes,

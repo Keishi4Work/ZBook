@@ -27,8 +27,8 @@ use zbook_ui::{actions, assets, strings};
 const FIRST_SIZE: (f32, f32) = (1440.0, 900.0);
 
 fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1).peekable();
-    match args.peek().map(String::as_str) {
+    let mut args = std::env::args_os().skip(1).peekable();
+    match args.peek().and_then(|a| a.to_str()) {
         // Tiến trình con trích chữ và OCR (07 mục 5.1): rẽ trước khi đụng tới giao diện
         Some("--worker") => return zbook_ingest::run_worker(),
         // Dữ liệu mẫu trong bộ nhớ, để chụp giao diện. Không đụng kho thật.
@@ -62,6 +62,7 @@ fn main() -> ExitCode {
     };
     let service = Rc::new(StoreLibrary::new(backend.clone(), events));
     let code = run(service, request, Some(instance.requests().clone()));
+    instance.stop_listening();
     backend.close();
     code
 }

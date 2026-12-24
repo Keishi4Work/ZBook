@@ -6,6 +6,7 @@ use crate::util::{all, now_ms, tmp_beside, user_schema, write_atomic};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use zbook_core::DocHash;
 
@@ -207,9 +208,17 @@ pub(crate) fn restore_latest(backups_dir: &Path, target: &Path) -> Result<Option
     let mut unread: Option<(PathBuf, Error)> = None;
     for b in list(backups_dir)? {
         let tmp = tmp_beside(target);
-        let copied = copy_bytes(&b.path, &tmp)
-            .and_then(|()| usable(&tmp))
-            .and_then(|()| sync(&tmp));
+        let copied = match read_backup(&b.path) {
+            Ok(bytes) => {
+                // Chỗ đích không ghi được (đĩa đầy) thì bản cũ hơn cũng không cứu được gì
+                if let Err(e) = write_new(&tmp, &bytes) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                usable(&tmp)
+            }
+            Err(e) => Err(e),
+        };
         match copied {
             Ok(()) => {
                 fs::rename(&tmp, target).map_err(Error::io(target))?;
@@ -240,12 +249,15 @@ pub(crate) struct Restored {
     pub unread: Option<PathBuf>,
 }
 
+fn read_backup(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).map_err(Error::io(path))
+}
+
 /// Khác `fs::copy` ở chỗ không chép quyền: bản sao lưu chỉ đọc vẫn phải ra một file ghi được.
-fn copy_bytes(from: &Path, to: &Path) -> Result<()> {
-    let mut source = fs::File::open(from).map_err(Error::io(from))?;
-    let mut out = fs::File::create_new(to).map_err(Error::io(to))?;
-    std::io::copy(&mut source, &mut out).map_err(Error::io(from))?;
-    Ok(())
+fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut out = fs::File::create_new(path).map_err(Error::io(path))?;
+    out.write_all(bytes).map_err(Error::io(path))?;
+    out.sync_all().map_err(Error::io(path))
 }
 
 /// Nội dung `userdata.json`: đọc được khi không có app, khóa theo hash của PDF.

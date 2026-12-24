@@ -284,6 +284,7 @@ fn sample_project() -> Project {
     let note = |n| ItemId::Note(NoteId(n));
     Project {
         data: ProjectData {
+            rev: 0,
             summary: ProjectSummary {
                 id: ProjectId(1),
                 name: "Xác suất".into(),
@@ -353,6 +354,7 @@ fn small_project(
         .collect();
     Project {
         data: ProjectData {
+            rev: 0,
             summary: ProjectSummary {
                 id: ProjectId(id),
                 name: name.to_owned().into(),

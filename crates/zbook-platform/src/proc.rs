@@ -3,6 +3,7 @@
 use std::io;
 use std::process::{Child, Command, ExitStatus};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {
@@ -16,6 +17,11 @@ pub enum Priority {
 /// Tiến trình con tự sập (đọc nhầm bộ nhớ, `abort`…), khác với bị hệ điều hành hay app tắt.
 pub fn crashed(status: ExitStatus) -> bool {
     sys::crashed(status)
+}
+
+/// Thời gian CPU mà tiến trình con đã dùng. `None` khi hệ không cho biết.
+pub fn cpu_time(child: &Child) -> Option<Duration> {
+    sys::cpu_time(child)
 }
 
 struct Request {
@@ -62,6 +68,18 @@ mod sys {
     use std::io;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Child, Command, ExitStatus};
+    use std::time::Duration;
+
+    pub fn cpu_time(child: &Child) -> Option<Duration> {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id())).ok()?;
+        // Tên chương trình có thể chứa dấu cách nên đếm từ dấu `)` cuối; `utime`, `stime` là trường 14 và 15
+        let mut fields = stat.rsplit(')').next()?.split_whitespace().skip(11);
+        let mut ticks = || fields.next()?.parse::<u64>().ok();
+        let used = ticks()? + ticks()?;
+        // SAFETY: chỉ đọc một hằng số của hệ.
+        let per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        Some(Duration::from_secs(used) / u32::try_from(per_second).ok().filter(|n| *n > 0)?)
+    }
 
     pub fn crashed(status: ExitStatus) -> bool {
         let signals = [
@@ -121,27 +139,50 @@ mod sys {
     use std::os::windows::process::CommandExt;
     use std::process::{Child, Command, ExitStatus};
     use std::sync::{Mutex, PoisonError};
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use std::time::Duration;
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject,
     };
     use windows::Win32::System::Threading::{
-        BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, IDLE_PRIORITY_CLASS,
+        BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, GetProcessTimes,
     };
     use windows::core::PCWSTR;
 
-    /// Mã lỗi NTSTATUS bắt đầu từ `0xC0000000`; `abort` của Rust cho `0xC0000409`.
+    pub fn cpu_time(child: &Child) -> Option<Duration> {
+        let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+        // SAFETY: handle do `child` giữ, bốn con trỏ sống qua lời gọi.
+        unsafe {
+            GetProcessTimes(
+                HANDLE(child.as_raw_handle()),
+                &raw mut created,
+                &raw mut exited,
+                &raw mut kernel,
+                &raw mut user,
+            )
+            .ok()?;
+        }
+        let ticks = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+        // Đơn vị 100 ns
+        Some(Duration::from_nanos(
+            (ticks(kernel) + ticks(user)).saturating_mul(100),
+        ))
+    }
+
+    /// Mã lỗi NTSTATUS bắt đầu từ `0xC0000000`; `abort` của Rust cho `0xC0000409`. Kiểm tra nội bộ của PDFium dùng
+    /// `int3`, ra `0x80000003`.
     pub fn crashed(status: ExitStatus) -> bool {
-        status.code().is_some_and(|c| c as u32 >= 0xC000_0000)
+        status
+            .code()
+            .is_some_and(|c| c as u32 >= 0xC000_0000 || c as u32 == 0x8000_0003)
     }
 
     pub fn spawn(mut cmd: Command, priority: Priority) -> io::Result<Child> {
         let class = match priority {
             Priority::Normal => CREATE_NO_WINDOW,
-            Priority::Background => CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
-            Priority::Idle => CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS,
+            Priority::Background | Priority::Idle => CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
         };
         cmd.creation_flags(class.0);
         let mut child = cmd.spawn()?;
@@ -190,6 +231,11 @@ mod sys {
     use super::Priority;
     use std::io;
     use std::process::{Child, Command, ExitStatus};
+    use std::time::Duration;
+
+    pub fn cpu_time(_: &Child) -> Option<Duration> {
+        None
+    }
 
     pub fn crashed(status: ExitStatus) -> bool {
         status.code().is_none()
@@ -205,7 +251,7 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     fn alive(pid: u32) -> bool {
         // Tiến trình đã chết mà chưa ai nhận xác vẫn còn trong /proc với trạng thái Z.
@@ -267,6 +313,24 @@ mod tests {
         while alive(pid) {
             assert!(Instant::now() < end, "tiến trình con còn sống");
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn cpu_time_counts_work_not_waiting() {
+        let mut waiting = spawn(sleeper(), Priority::Normal).unwrap();
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "while :; do :; done"]);
+        let mut busy = spawn(cmd, Priority::Normal).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while cpu_time(&busy).unwrap() < Duration::from_millis(200) {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(cpu_time(&waiting).unwrap() < Duration::from_millis(100));
+        for child in [&mut waiting, &mut busy] {
+            child.kill().unwrap();
+            child.wait().unwrap();
         }
     }
 

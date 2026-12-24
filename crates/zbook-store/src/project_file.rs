@@ -100,13 +100,18 @@ pub fn write(folder: &Path, file: &ProjectFile, removed: &[DocHash]) -> Result<(
     write_atomic(&path, &bytes)
 }
 
-/// File đang có thuộc project khác, của bản app mới hơn, không hiểu được, hoặc có PDF mà DB không biết: chép sang
-/// tên khác trước khi đè, vì sau khi mất DB nó có thể là danh sách PDF duy nhất còn lại.
+/// File đang có thuộc project khác, của bản app mới hơn, không hiểu được, có PDF mà DB không biết, hoặc biết chỗ để
+/// của một PDF mà DB không biết: chép sang tên khác trước khi đè, vì sau khi mất DB nó có thể là danh sách PDF duy nhất còn lại.
 fn keep_foreign(path: &Path, old: &[u8], new: &ProjectFile, removed: &[DocHash]) -> Result<()> {
-    let known = |hash: &DocHash| removed.contains(hash) || new.docs.iter().any(|d| d.hash == *hash);
-    if serde_json::from_slice::<ProjectFile>(old).is_ok_and(|f| {
-        f.id == new.id && f.format <= FORMAT && f.docs.iter().all(|d| known(&d.hash))
-    }) {
+    let known = |old: &DocRef| {
+        let same = |d: &&DocRef| d.hash == old.hash;
+        removed.contains(&old.hash)
+            || (new.docs.iter().find(same))
+                .is_some_and(|d| !d.path.is_empty() || old.path.is_empty())
+    };
+    if serde_json::from_slice::<ProjectFile>(old)
+        .is_ok_and(|f| f.id == new.id && f.format <= FORMAT && f.docs.iter().all(known))
+    {
         return Ok(());
     }
     let tag = &blake3::hash(old).to_hex()[..8];
@@ -166,6 +171,8 @@ pub fn open_folder(
             Some((id, old)) if !old_exists(&old) => {
                 project::set_folder(conn, id, folder)?;
                 project::restore(conn, id)?;
+                let p = project::get(conn, id)?.ok_or(Error::NotFound("project"))?;
+                merge(conn, &p, file, now)?;
                 return Ok((id, FolderOpened::Relocated));
             }
             Some(_) => None,
@@ -229,9 +236,14 @@ pub fn refresh(
 }
 
 /// File có thể do người khác gửi tới. Đường dẫn tương đối thì không biết tính từ đâu; đường dẫn mạng thì chỉ
-/// kiểm "còn file không" cũng đã nối ra máy lạ.
+/// kiểm "còn file không" cũng đã nối ra máy lạ. Windows coi `/` và `\` như nhau, và `\??\` cũng dẫn tới đường dẫn mạng.
 fn usable_path(path: &str) -> bool {
-    !path.starts_with(r"\\") && !path.starts_with("//") && Path::new(path).has_root()
+    let mut start = path.chars().map(|c| if c == '\\' { '/' } else { c });
+    let network = match (start.next(), start.next()) {
+        (Some('/'), Some(second)) => matches!(second, '/' | '?'),
+        _ => false,
+    };
+    !network && Path::new(path).has_root()
 }
 
 /// Đường dẫn trong `project.json` chưa được kiểm trên máy này: `mtime = 0`, `seen_at = 0` để mọi lần thấy thật

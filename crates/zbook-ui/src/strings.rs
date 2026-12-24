@@ -151,6 +151,7 @@ pub const PROGRESS_LATER: &str = "Bảng tiến độ theo chương có ở bả
 pub const FILE_MISSING: &str = "Không tìm thấy file";
 pub const FILE_BROKEN: &str = "Không mở được file";
 pub const ENCRYPTION_UNSUPPORTED: &str = "Kiểu mã hóa này chưa được hỗ trợ";
+pub const FILE_CHANGED: &str = "File đã đổi nội dung từ lúc thêm vào project";
 pub const NEEDS_PASSWORD: &str = "Cần mật khẩu";
 /// Cho chỗ hẹp.
 pub const LOCKED: &str = "Có khóa";

@@ -475,6 +475,143 @@ async fn a_lost_folder_does_not_delete_the_notes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn an_unmounted_folder_does_not_delete_the_notes(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let new = home.project("Ổ gắn", Vec::new());
+    let made = ask!(cx, app, create_project(new.clone())).unwrap();
+    let project = made.summary.id;
+    let note = ask!(cx, app, create_note(project, "Một".into())).unwrap();
+    std::fs::write(&note.path, "vẫn còn").unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(titles(&now), ["Một"]);
+
+    // `project.json` được ghi sau một giây
+    let end = Instant::now() + Duration::from_secs(20);
+    while !new.folder.join(".zbook/project.json").is_file() {
+        assert!(Instant::now() < end, "project.json chưa được ghi");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Điểm gắn của ổ đã tháo: thư mục có đó nhưng rỗng
+    let away = home.path("tạm");
+    std::fs::rename(&new.folder, &away).unwrap();
+    std::fs::create_dir(&new.folder).unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(titles(&now), ["Một"]);
+
+    std::fs::remove_dir_all(&new.folder).unwrap();
+    std::fs::rename(&away, &new.folder).unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(now.notes[0].id, note.id);
+
+    // Xóa ngoài app rồi lấy lại từ Thùng rác: vẫn là note cũ
+    std::fs::rename(&note.path, home.path("Một.md")).unwrap();
+    assert!(titles(&ask!(cx, app, open_project(project)).unwrap()).is_empty());
+    std::fs::rename(home.path("Một.md"), &note.path).unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(now.notes[0].id, note.id);
+    assert_eq!(app.notes_with("vẫn còn"), 1);
+    app.backend.close();
+}
+
+/// Windows và macOS không phân biệt hoa thường nên không dựng được cảnh này ở đó.
+#[cfg(unix)]
+#[gpui::test]
+async fn names_that_differ_only_in_case_stay_with_their_note(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let new = home.project("Hoa", Vec::new());
+    let file = |name: &str| new.folder.join(name);
+    let project = ask!(cx, app, create_project(new.clone()))
+        .unwrap()
+        .summary
+        .id;
+    let note = ask!(cx, app, create_note(project, "bài".into())).unwrap();
+    std::fs::write(&note.path, "của bài").unwrap();
+
+    // File khác tên hoa thường xuất hiện cạnh note đang có và đứng trước nó theo tên
+    std::fs::write(file("Bài.md"), "của file kia").unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(titles(&now), ["bài"]);
+    assert_eq!(app.notes_with("của bài"), 1);
+
+    std::fs::remove_file(file("Bài.md")).unwrap();
+    std::fs::rename(file("bài.md"), file("BÀI.md")).unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(titles(&now), ["BÀI"]);
+    assert_eq!(now.notes[0].id, note.id);
+    assert_eq!(now.notes[0].path, file("BÀI.md"));
+    assert_eq!(std::fs::read_to_string(file("BÀI.md")).unwrap(), "của bài");
+    app.backend.close();
+}
+
+#[cfg(unix)]
+#[gpui::test]
+async fn a_pdf_whose_name_is_not_text_is_skipped(cx: &mut TestAppContext) {
+    use std::os::unix::ffi::OsStrExt;
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let good = home.pdf("chu-viet.pdf");
+    let odd = home
+        .path("pdf")
+        .join(std::ffi::OsStr::from_bytes(b"s\xe1ch.pdf"));
+    std::fs::copy(&good, &odd).unwrap();
+    let made = ask!(
+        cx,
+        app,
+        create_project(home.project("Tên lạ", vec![good, odd.clone()]))
+    )
+    .unwrap();
+    assert_eq!(made.pdfs.len(), 1);
+    let again = ask!(cx, app, add_pdfs(made.summary.id, vec![odd.clone()])).unwrap();
+    assert_eq!(again.skipped, [odd]);
+    app.backend.close();
+}
+
+#[gpui::test]
+async fn a_pdf_that_changed_before_it_was_read_says_so(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let path = home.pdf("chu-viet.pdf");
+    let made = ask!(
+        cx,
+        app,
+        create_project(home.project("Đổi", vec![path.clone()]))
+    )
+    .unwrap();
+    let id = made.pdfs[0].id;
+    app.until_pdf(id, &DocStatus::Ready);
+    app.backend
+        .store
+        .user(move |c| {
+            c.execute("UPDATE doc SET state = 'checking'", [])?;
+            Ok(())
+        })
+        .recv()
+        .unwrap();
+    app.backend.close();
+    std::fs::copy(fixture("scan.pdf"), &path).unwrap();
+
+    let app = home.open(cx);
+    let why = DocStatus::Broken(zbook_ui::strings::FILE_CHANGED.into());
+    let project = made.summary.id;
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    if now.pdfs[0].status != why {
+        app.until_pdf(id, &why);
+    }
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(now.pdfs[0].status, why, "mở lại vẫn nói đúng");
+    app.backend.close();
+}
+
+#[gpui::test]
 async fn a_companion_note_is_made_once(cx: &mut TestAppContext) {
     if !runtime_ready() {
         return;

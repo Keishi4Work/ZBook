@@ -38,8 +38,8 @@ mod service;
 mod util;
 
 pub use error::{Error, Result};
-pub use rusqlite::Connection;
 pub use index::{Fts5, PageHit, Scope, TextIndex};
 pub use open::{OpenReport, Paths, TextDb, UserDb, open_connections};
+pub use rusqlite::Connection;
 pub use service::{Generation, Reply, Store};
 pub use util::{clean_path, note_key, now_ms, path_key, write_atomic};

@@ -11,7 +11,7 @@ pub enum Found {
     Nowhere,
 }
 
-/// Thứ tự: biến môi trường, `../lib/zbook/` (bản cài trên Linux), cạnh file exe, rồi `runtime/<sub>/` cạnh file exe.
+/// Thứ tự: biến môi trường, cạnh file exe, `runtime/<sub>/` cạnh file exe, rồi `../lib/zbook/` (bản cài trên Linux).
 ///
 /// Bản debug tìm thêm `runtime/<sub>/` ở các thư mục cha của exe, để `cargo run` dùng được `runtime/` của repo.
 /// Bản phát hành không làm vậy: thư mục cha có thể do người khác ghi được.
@@ -38,7 +38,7 @@ fn search(exe_dir: &Path, sub: &str, file: &str, parents: bool) -> Option<PathBu
     let mut candidates = vec![exe_dir.join(file), nested(exe_dir)];
     if let Some(prefix) = exe_dir.parent() {
         let lib = prefix.join("lib").join("zbook");
-        candidates.splice(0..0, [lib.join(file), lib.join(sub).join(file)]);
+        candidates.extend([lib.join(file), lib.join(sub).join(file)]);
     }
     if parents {
         candidates.extend(exe_dir.ancestors().skip(1).map(nested));
@@ -82,6 +82,8 @@ mod tests {
         let installed = root.path().join("target/lib/zbook");
         fs::create_dir_all(&installed).unwrap();
         fs::write(installed.join("lib"), "").unwrap();
+        fs::remove_file(exe_dir.join("lib")).unwrap();
+        fs::remove_dir_all(exe_dir.join("runtime")).unwrap();
         assert_eq!(
             search(&exe_dir, "pdfium", "lib", false),
             Some(installed.join("lib"))

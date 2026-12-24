@@ -45,7 +45,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N23 | chờ đo | 0,7 giây mỗi trang mẫu thưa; trang sách thật sẽ chậm hơn | Cloud, release |
 | N24 | chờ đo | Một file `.VnTime` tự tạo được nhận ra | Cloud |
 
-Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
+Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), chưa thử tay.
 
 ## Đã tự chọn
 
@@ -77,13 +77,16 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | Icon app | Bản tạm: hai trang cạnh nhau, một dòng tô vàng. Keishi chưa duyệt |
 | Chỗ lưu kết quả thử gõ | Thư mục Tải về, vì AppImage không chạy trong repo |
 | Màu và cỡ chữ của `spikes/` | Ghi thẳng trong mã: app thử, bỏ sau M0 |
-| Khi nào chạy job "Gói cài Linux" | Bấm tay, hoặc PR sửa phần đóng gói (mỗi lần 11 phút). Phép thử gõ cho mỗi lần sửa editor vẫn phải có trong CI chính |
-| Mở app lần hai | Linux: bản đang chạy nhận file và lên trước. Windows: bản thứ hai chỉ thoát, chưa chuyển file (M8) |
-| Thêm nhiều PDF | Trả kết quả sau tối đa 400 ms, file băm xong sau đó hiện dần. Thứ tự giữ như lúc thả |
-| Thả thư mục | Lấy mọi PDF bên trong, bỏ qua thư mục ẩn; file khác loại trong đó không nhắc tới |
+| Khi nào chạy job "Gói cài Linux" | Chỉ bấm tay (mỗi lần 11 phút) |
+| Khi nào chạy CI | Gắn nhãn `ci` hoặc `ci-windows` vào PR ngay trước khi merge; push không chạy gì. Phép thử gõ cũng chạy ở máy của phiên mỗi khi sửa editor |
+| Hạn giờ OCR một trang | 50 giây CPU của Tesseract, không phải giờ đồng hồ: máy bận hay ngủ không làm hỏng trang |
+| Mở app lần hai | Linux: bản đang chạy nhận file và lên trước; đang đóng dở thì chờ tới 10 giây. Windows: bản thứ hai chỉ thoát, chưa chuyển file (M8) |
+| Thêm nhiều PDF | Trả kết quả sau tối đa 400 ms (một file thì chờ tới 10 giây), file băm xong sau đó hiện dần. Thứ tự giữ như lúc thả |
+| Thả thư mục | Lấy mọi PDF bên trong, bỏ qua thư mục ẩn; file khác loại trong đó không nhắc tới. PDF có tên không phải UTF-8 thì tính vào số file bỏ qua |
 | Ghi chú trong project | Chỉ file `.md` nằm ngay trong thư mục project. Hai file chỉ khác hoa thường thì chỉ hiện một |
-| Ghi chú đổi tên ngoài app | Nhận ra bằng nội dung giống hệt; vừa đổi tên vừa sửa thì thành note mới |
-| File PDF đổi nội dung mà giữ tên | Không lấy chữ từ file mới; chưa có hộp hỏi thay thế |
+| Ghi chú đổi tên ngoài app | Nhận ra bằng nội dung giống hệt; vừa đổi tên vừa sửa thì thành note mới. Lấy lại từ Thùng rác mà nội dung y nguyên thì vẫn là note cũ |
+| Thư mục project rỗng, thiếu cả `project.json` | Coi như ổ chưa gắn: giữ danh sách ghi chú |
+| File PDF đổi nội dung mà giữ tên | Không lấy chữ từ file mới; chưa đọc xong thì báo "File đã đổi nội dung". Chưa có hộp hỏi thay thế |
 | `project.json` từ nơi khác | Bỏ qua đường dẫn mạng (`\\máy\…`) và đường dẫn tương đối |
 | Kho không mở được | Hiện cửa sổ nêu lý do và chỗ log, không mở app với thư viện trống |
 | Chuỗi giao diện | `crates/zbook-ui/src/strings.rs`, chưa dùng `.ftl` |

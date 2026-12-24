@@ -14,10 +14,10 @@ use super::welcome::{Welcome, empty_project};
 use crate::actions::SHELL;
 use crate::model::drag::{Dropped, SharedGeometry};
 use crate::model::layout::Layout;
-use crate::model::library::{Library, RemovedPdf};
+use crate::model::library::Library;
 use crate::model::prefs::{Prefs, SaveFailed};
 use crate::model::{Drag, Models};
-use crate::service::{AppEvent, LibraryService, ProjectData, SavedLayout, Settings};
+use crate::service::{AppEvent, LibraryService, PdfItem, ProjectData, SavedLayout, Settings};
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
 use crate::theme::tween::Tween;
@@ -55,7 +55,7 @@ pub(super) struct Open {
 
 /// PDF vừa gỡ, giữ 8 giây để Hoàn tác.
 pub(super) struct Undo {
-    pub removed: RemovedPdf,
+    pub removed: PdfItem,
     pub before: SavedLayout,
     pub after: SavedLayout,
     pub home: bool,
@@ -321,11 +321,8 @@ impl Shell {
             if let Ok(project) = task.await {
                 this.update(cx, |this, cx| {
                     this.models.library.update(cx, |library, cx| {
-                        if library.project_id() == Some(id) {
-                            library.current = Some(project);
-                            library.sync_summary();
-                            cx.notify();
-                        }
+                        library.refresh(project);
+                        cx.notify();
                     });
                 })
                 .ok();

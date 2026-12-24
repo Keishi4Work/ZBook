@@ -40,7 +40,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Note> {
 
 /// Tạo dòng note, chưa có file. Đường dẫn đang có note sống (không phân biệt hoa thường) thì báo lỗi.
 ///
-/// Note đã xóa cùng tên không được hồi sinh: lần diễn đạt cũ thuộc về note cũ.
+/// Note đã xóa cùng tên không được hồi sinh: lần diễn đạt cũ thuộc về note cũ. Đúng là file cũ thì dùng [`revive`].
 pub fn create(
     conn: &Connection,
     project: ProjectId,
@@ -125,6 +125,24 @@ pub fn remove(conn: &Connection, id: NoteId, now: i64) -> Result<()> {
         )?;
         Ok(())
     })
+}
+
+/// Hoàn tác [`remove`] khi đúng file đó trở lại (lấy ra khỏi Thùng rác, cắm lại ổ): cùng tên và cùng nội dung.
+pub fn revive(
+    conn: &Connection,
+    project: ProjectId,
+    rel_path: &str,
+    hash: [u8; 32],
+) -> Result<Option<NoteId>> {
+    first(
+        conn,
+        "UPDATE note SET removed_at = NULL WHERE id =
+           (SELECT id FROM note WHERE project_id = ?1 AND rel_path = ?2 AND content_hash = ?3
+              AND removed_at IS NOT NULL ORDER BY removed_at DESC LIMIT 1)
+         RETURNING id",
+        (project.0, rel_path, hash),
+        |r| r.get(0).map(NoteId),
+    )
 }
 
 /// Đặt thẳng khóa thứ tự mà giao diện đã tính từ hai hàng kề bên.
