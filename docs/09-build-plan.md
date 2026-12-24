@@ -14,10 +14,10 @@ Dành cho phiên Claude Code build app. Thứ tự và nội dung mốc theo `07
 | Cổng | Khi nào | Keishi làm gì | Trong lúc chờ |
 |---|---|---|---|
 | **G1** | Cuối M0 | Gõ thử tiếng Việt trên Fedora khoảng 5 phút theo `m0-checklist.md`. Windows thử sau | Làm tiếp mọi mốc. Cổng này không chặn nữa, vì phần tự động của S1 đã đạt |
-| **G2** | Cuối M4 | Dùng app với PDF thật vài ngày; đưa vài giáo trình cũ và bản scan để kiểm N5, N24 | Làm M5 |
+| **G2** | Cuối M4 | Dùng app với PDF thật vài ngày; đưa vài giáo trình cũ và bản scan để kiểm N5, N24 | Làm M5, rồi M6 nếu vẫn chờ |
 | **G3** | Cuối M7 | Dùng Hỏi và Kiểm tra ý hiểu trên tài liệu đang học; xem các cặp bài mà bộ eval chấm sai | Làm M8 |
 
-Dừng thêm khi: S1 hỏng ở cả hai ô sau 3 vòng sửa (hỏi về Tauri); cần bỏ hay hạ một tính năng MVP; N13 không đạt với cả hai model.
+Dừng thêm khi: S1 hỏng ở cả hai ô sau 3 vòng sửa (hỏi về Tauri); cần bỏ hay hạ một tính năng MVP. Riêng N13 không đạt thì không dừng: làm đường lùi và báo Keishi ở G3.
 
 ---
 
@@ -124,7 +124,7 @@ Bắt đầu được khi hai bản vá bộ gõ đã áp và phép thử gõ xa
 
 - [ ] Kiểm hai chiều, `verdict::headline` phủ mọi tổ hợp nhãn, hiện dần, "Sửa và kiểm lại", "Tôi không đồng ý".
 - [ ] Bộ eval N13, N22 theo 6 loại bài. Báo cáo kèm từng cặp chấm sai, không chỉ tỉ lệ.
-- [ ] Quyết định `paraphrase_judge` và model mặc định bằng số.
+- [ ] Quyết định `paraphrase_judge` bằng số cho từng model. Model mặc định đã chốt là Bolt.
 
 **Xong khi:** N13, N22 có số; L4, L5 chạy từ đầu tới cuối. Không đạt N13 thì phát hành ở đường lùi và nói rõ với Keishi. **G3.**
 

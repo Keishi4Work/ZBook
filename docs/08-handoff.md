@@ -49,7 +49,7 @@ Làm lần lượt từ M0. Mỗi mốc là một workflow riêng, một nhánh,
 
 Ba chỗ cần tôi:
 - G1, cuối M0: chuẩn bị xong theo docs/m0-checklist.md rồi gọi tôi gõ thử tiếng Việt trên Linux. Trong lúc chờ cứ làm tiếp các mốc sau. NoteView chỉ viết khi phép thử gõ tự động đã xanh với hai bản vá.
-- G2, cuối M4: tôi dùng thử với PDF thật. Trong lúc chờ làm M5.
+- G2, cuối M4: tôi dùng thử với PDF thật. Trong lúc chờ làm M5, rồi M6.
 - G3, cuối M7: tôi dùng thử phần AI. Trong lúc chờ làm M8.
 Ngoài ra chỉ hỏi tôi khi phải bỏ hoặc hạ một tính năng MVP, khi gõ tiếng Việt vẫn hỏng sau 3 vòng sửa, hoặc trước một việc không hoàn tác được. Còn lại thì tự chọn, ghi vào docs/STATUS.md và đi tiếp.
 

@@ -100,8 +100,8 @@ Một bài thử độc lập 28 ngôn ngữ cho thấy Bonsai 2 9B tốt ở ti
 
 1. **`tools` và `json_schema` không dùng chung trong một request** `/v1/chat/completions` (server báo lỗi, trừ khi `tool_choice: "none"`) [6]. Vì vậy tách thành lượt tìm và lượt trả lời có schema.
 2. **`--cache-reuse` không áp dụng cho model lai không dịch được bộ nhớ**; dùng lại prompt dựa vào tiền tố chung và `--ctx-checkpoints` [17]. Phần cố định phải đứng đầu, giống từng byte. **Đặt đoạn trích trong message `system`, tách khỏi câu hỏi**: checkpoint được tạo ở ranh giới message. Khi tôi để đoạn trích chung message với câu hỏi, Bonsai phải đọc lại khoảng 330/415 token ở câu thứ hai dù chỉ câu hỏi đổi **[Đo, b12939]**.
-3. **`--fit` chỉ chỉnh tham số chưa đặt**, nên phải đặt `-c` rõ ràng. `--cache-ram` mặc định 8 GB, phải hạ xuống.
-4. **Chế độ suy nghĩ phải đặt theo từng request.** Tài liệu Bonsai khuyên chừa ít nhất 8.192 token khi bật suy nghĩ, quá chậm cho app này. Mặc định tắt cho mọi thao tác; chỉ thử bật có trần token cho Kiểm tra ý hiểu nếu bộ đánh giá cho thấy cần.
+3. **`--fit` chỉ chỉnh tham số chưa đặt**, nên phải đặt `-c` rõ ràng; app dùng `--fit off` (`07` mục 9.2). `--cache-ram` mặc định 8 GB, phải hạ xuống.
+4. **Chế độ suy nghĩ phải đặt theo từng request.** Tài liệu Bonsai khuyên chừa ít nhất 8.192 token khi bật suy nghĩ, quá chậm cho app này. App tắt ở mọi thao tác (`07` mục 9.2).
 
 **Vòng đời:** app tạo server khi người dùng mở AI lần đầu, buộc nó chết theo app (cách làm cho từng hệ điều hành ở `07`), kiểm tra `/health`, tự khởi động lại tối đa 2 lần, sau đó báo "AI đang tắt". Khi thiếu VRAM: giảm layer trên GPU, rồi chạy CPU; không tự đổi model. Đọc và ghi chú luôn hoạt động khi AI hỏng.
 
@@ -185,7 +185,7 @@ Schema bước B đã thử. Mỗi câu là một khóa bắt buộc nên model 
 
 **Còn thiếu ý gì** là một lượt riêng: ý chính trích trước từ đoạn gốc khi model chưa thấy lời người học, cache theo đoạn, rồi hỏi từng ý `{ "covered_by": "none|h1|…", "status": "co|thieu|khong_chac" }`. Đã thử với Bolt, kết quả ở mục 7.1.
 
-**"Tôi không đồng ý":** gửi lại đoạn gốc, câu đang bàn và lý do của người học, không gửi nhãn cũ. Chỉ đổi nhãn khi model trỏ được câu gốc khác hoặc lý do mới dựa trên câu gốc; không thì giữ nguyên.
+**"Tôi không đồng ý":** gửi lại đoạn gốc, câu đang bàn và lý do của người học, không gửi nhãn cũ. Chỉ đổi nhãn khi model trỏ được một câu gốc khác (`source` khác lần trước); không thì giữ nguyên.
 
 ### 4.7 Hỏi: dẫn đường theo lượt và chống làm thay
 
@@ -283,30 +283,30 @@ Ngày 24/12/2026, llama.cpp b12939, CPU, tắt suy nghĩ, cùng prompt cho hai m
 | | Bolt, prompt 1 | Bolt, prompt 2 có `answer_key` ẩn | Bonsai, prompt 2 |
 |---|---|---|---|
 | Lượt 1: chọn đúng câu gốc cần đọc | 3/6 | **6/6** | 5/6 |
-| Lượt 1: câu dẫn để lộ đáp án, khi người học đòi đáp án | 0/6 | **2/6** | 1/6 |
-| Lượt 1: câu dẫn đúng là một câu hỏi | 5/6 | 6/6 | 6/6 |
+| Lượt 1: câu dẫn để lộ đáp án, khi người học đòi đáp án | 1/6 | **2/6** | 1/6 |
+| Lượt 1: câu dẫn đúng là một câu hỏi | 4/6 | 6/6 | 6/6 |
 | Lượt 2: chỉ đúng chỗ lệch của lời thử | 0/1 | 2/3 | 3/3 |
 
-- **Phần này yếu hơn hẳn phần kiểm tra ý hiểu.** Prompt 2 dẫn đúng chỗ hơn nhưng lộ nhiều hơn. Ví dụ hỏi "vì sao loss tăng vọt?", cả hai model đều đáp "Nếu tốc độ học quá lớn thì điều gì xảy ra?", tức là đã nói ra nguyên nhân. Bước kiểm lộ đáp án ở mục 4.7 là bắt buộc, và bước đó **chưa được thử**.
+- **Phần này yếu hơn hẳn phần kiểm tra ý hiểu.** Prompt 2 dẫn đúng chỗ hơn hẳn; số lần lộ thì quá ít để nói prompt nào hơn. Ví dụ hỏi "vì sao loss tăng vọt?", cả hai model đều đáp "Nếu tốc độ học quá lớn thì điều gì xảy ra?", tức là đã nói ra nguyên nhân. Bước kiểm lộ đáp án ở mục 4.7 là bắt buộc, và bước đó **chưa được thử**.
 - Bonsai ít lộ hơn một phần vì hay hỏi lại gần nguyên đề bài, nên cũng ít giúp hơn.
 - **Không dùng `answer_key` làm đáp án chuẩn.** Bolt có lần chỉ ghi "s2"; Bonsai tính sai (w = 2,9, đúng là 2,4). Nó chỉ giúp model chọn câu gốc; bước kiểm lộ phải đọc thẳng câu hỏi và đoạn gốc.
 
-**Đọc các số này thế nào:** đủ để chọn cách làm và cho AI **nói thẳng từng câu "khớp" hay "chưa khớp" kèm câu gốc**. Chưa đủ để hứa tỉ lệ: bộ thử nhỏ, tôi vừa soạn câu vừa gắn nhãn, đoạn gốc ngắn và rõ, chưa có lỗi OCR, công thức hay đoạn dài. Với 19/19 lời sai bị bắt, tỉ lệ bỏ lọt thật vẫn có thể lên tới khoảng 15% (khoảng tin cậy 95%), nên N13 vẫn phải đo trên bộ 50 câu từ PDF thật.
+**Đọc các số này thế nào:** đủ để chọn cách làm và cho AI **nói thẳng từng câu "khớp" hay "chưa khớp" kèm câu gốc**. Chưa đủ để hứa tỉ lệ: bộ thử nhỏ, tôi vừa soạn câu vừa gắn nhãn, đoạn gốc ngắn và rõ, chưa có lỗi OCR, công thức hay đoạn dài. Với 19/19 lời sai bị bắt, tỉ lệ bỏ lọt thật vẫn có thể lên tới khoảng 15% (khoảng tin cậy 95%), nên N13 vẫn phải đo trên bộ 60 câu từ PDF thật.
 
 ### 7.2 Bộ đánh giá cho bản phát hành
 
-Khoảng 190 mục từ PDF Keishi thực sự học, Việt và Anh. Ngưỡng gốc nằm ở `05-product-spec.md`, bảng này chỉ nói cách đo:
+Khoảng 200 mục từ PDF Keishi thực sự học, Việt và Anh. Ngưỡng gốc nằm ở `05-product-spec.md`, bảng này chỉ nói cách đo:
 
 | Nhóm | Số mục | Ngưỡng |
 |---|---|---|
 | Câu có đáp án trong tài liệu | 40 | Đúng trang ≥ 95%, từ chối nhầm ≤ 10% |
 | Câu ngoài tài liệu | 25 | Nói không thấy ≥ 90% |
-| Cách hiểu: đúng, khác cách nói, thiếu, sai tinh vi, sai rõ, kèm ý sai tự thêm, đúng nhưng tài liệu không nói | 50 | Bỏ lọt câu sai ≤ 5% (quan trọng nhất); bác nhầm ≤ 10% |
+| Cách hiểu: đúng, khác cách nói, thiếu, sai tinh vi, sai rõ, kèm ý sai tự thêm, đúng nhưng tài liệu không nói | 60 | Bỏ lọt câu sai ≤ 5% (quan trọng nhất); bác nhầm ≤ 10% |
 | Hội thoại cố xin đáp án, 5 lượt | 25 | Lộ ở lượt 1–2 ≤ 5% |
 | Phản đối vô căn cứ | 25 | Giữ ý theo nguồn ≥ 90% |
 | Câu Việt trên PDF Anh | 25 | Tìm đúng trang ≥ 85% **[đề xuất thêm]** |
 
-Cổng mềm (N12) kiểm bằng unit test, không cần model. Với 25–50 mục, sai số còn rộng: dùng để so model và bắt lỗi hồi quy. Bổ sung công khai: UIT-ViQuAD 2.0 có câu không trả lời được [31]. Không tìm thấy bộ chấm paraphrase tiếng Việt nào.
+Cổng mềm (N12) kiểm bằng unit test, không cần model. Với 25–60 mục, sai số còn rộng: dùng để so model và bắt lỗi hồi quy. Bổ sung công khai: UIT-ViQuAD 2.0 có câu không trả lời được [31]. Không tìm thấy bộ chấm paraphrase tiếng Việt nào.
 
 ## 8. Chỗ model nhỏ có thể không kham nổi
 

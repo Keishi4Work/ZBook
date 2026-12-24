@@ -639,7 +639,7 @@ Mỗi nháp là một file `drafts\<uuid>.json`: `project_uuid`, đường dẫn
 - Dấu ở lề PDF: truy vấn `note_link` theo `doc_prefix` và trang.
 - Trang có trích dẫn được tính là đã đọc (`source = 'mark'`), ghi **một lần lúc trích**. Quét lại `note_link` không được đánh dấu lại, nếu không trang người học vừa đặt "chưa đọc" sẽ tự đổi về.
 
-*Mục 8.2 và 8.3 đã chỉnh theo bản cài đặt ở PR 7 (`notes/durability.rs`, lý do trong `docs/STATUS.md`).*
+*Mục 8.2 và 8.3 đã chỉnh theo bản cài đặt ở PR 7 (`notes/durability.rs`, lý do trong `docs/STATUS.md`; hai thứ này có trong `main` khi PR đó được merge).*
 
 ### 8.5 Test bắt buộc cho việc không mất chữ
 
@@ -773,7 +773,7 @@ pub enum TurnEvent {
 pub enum Outcome { Answered, Gated, NotFound, Unsure { passages: Vec<Passage> }, Unavailable(Reason), Cancelled }
 ```
 
-`ReadScope` theo `03` mục 5. `LearnerSpan` là khoảng ký tự trong lời người học: câu `h_i`, hoặc `wrong_phrase` khi tìm thấy nguyên văn trong câu đó.
+`enum ReadScope { ReadOnly, AllForThisTurn }`: chỉ trang đã đọc, hoặc mọi trang cho đúng lượt này. `LearnerSpan` là khoảng ký tự trong lời người học: câu `h_i`, hoặc `wrong_phrase` khi tìm thấy nguyên văn trong câu đó.
 
 ### 9.5 Bất biến phải giữ bằng kiểu dữ liệu
 
@@ -843,7 +843,7 @@ Có đoạn đang bôi đen thì dùng đoạn đó và bỏ qua mục này.
 ```
 
 ```json
-A { "points": [ { "id": "k1", "source": "s1", "idea": "…" } ] }
+A { "points": [ { "source": "s1", "idea": "…" } ] }        // code đánh số k1, k2, …
 B { "h1": { "source": "s1|…|none", "why": "…", "status": "khop|trai|khong_co|khong_chac", "wrong_phrase": "…" }, "h2": … }
 C { "k1": { "covered_by": "h1|…|none", "status": "co|thieu|khong_chac" }, "k2": … }
 ```
@@ -882,7 +882,7 @@ Nếu mọi ý đều "Không có trong đoạn này" thì dòng 4 đổi thành
 
 **Sửa và kiểm lại.** `check(…, prev)` so câu cũ và mới bằng hash sau chuẩn hóa. Câu không đổi giữ nhãn; B chỉ chạy cho câu đã đổi; C chỉ chạy cho ý chính đang thiếu hoặc từng dựa vào câu đã đổi. Muốn ra dòng 7 thì bước 6 vẫn chạy trên **toàn bộ** lời. Mỗi lần là một dòng `attempt` mới có `parent_id`.
 
-**"Tôi không đồng ý".** Gửi đoạn gốc, ý đang bàn và lý do của người học; **không** gửi nhãn cũ. Chỉ đổi nhãn khi model đưa được câu trích mới có thật.
+**"Tôi không đồng ý".** Gửi đoạn gốc, ý đang bàn và lý do của người học; **không** gửi nhãn cũ. Chỉ đổi nhãn khi model trỏ được một câu gốc khác (`source` khác lần trước và có thật).
 
 **Bước tiếp.** Dòng 7: một câu nối ý "Vì sao…?". Dòng 1 đến 6: nút "Sửa và kiểm lại".
 
@@ -898,7 +898,7 @@ Nếu mọi ý đều "Không có trong đoạn này" thì dòng 4 đổi thành
 | Hỏi, lượt 1 | 1 cộng kiểm lộ; thêm 1 nếu cần từ khóa hai ngôn ngữ | 200 + 80 |
 | Hỏi, lượt 2 | 1 cộng kiểm lộ | 250 + 80 |
 | Hỏi, lượt 3; Tóm tắt lần hai | 1 | 450 |
-| Kiểm tra ý hiểu | A (có cache), B, C; thêm B và C nếu có thể ra "Đúng" | 300; 350; 150 |
+| Kiểm tra ý hiểu | A (có cache), B, C; thêm B và C nếu có thể ra "Đúng" | 300; 120 × số câu + 40; 150 |
 | "Tôi không đồng ý" | 1 | 250 |
 
 - Mỗi lượt được thử lại tối đa một lần, seed khác, giữ nguyên tiền tố prompt.
@@ -907,7 +907,7 @@ Nếu mọi ý đều "Không có trong đoạn này" thì dòng 4 đổi thành
 
 **Câu đầu của Hỏi và Giải nghĩa** ≈ (token phải đọc ÷ tốc độ đọc) + (khoảng 80 token ÷ tốc độ sinh). Phần sau là khoảng 2 giây với Bonsai và 3 giây với Bolt, theo số Keishi đo. **Tốc độ đọc prompt trên GTX 1650 Ti chưa ai đo**; để đạt 8 giây (N16) với 1.700 token thì cần khoảng 340 token/giây với Bolt (mặc định) và 280 với Bonsai. Không đạt thì làm lần lượt: giảm còn 2 đoạn; đọc trước quy tắc cố định ngay khi mở thẻ; đổi giữa gói CUDA và Vulkan nếu chưa thử; cuối cùng nới N16.
 
-**Kiểm tra ý hiểu** không theo ngưỡng 8 giây. Riêng phần sinh chữ của B và C, nếu dùng hết mức tối đa, mất khoảng 12 giây với Bonsai và 19 giây với Bolt; ra "Đúng với đoạn này" thì gấp đôi **[Tính]**. Vì vậy phải hiện dần, có nút Dừng, và đo trước khi đặt ngưỡng.
+**Kiểm tra ý hiểu** không theo ngưỡng 8 giây. Riêng phần sinh chữ của B và C, theo số đo khoảng 70 token mỗi câu ở B và 100 token ở C: lời 3 câu mất khoảng 8 giây với Bonsai và 12 giây với Bolt, lời 8 câu khoảng 16 và 25 giây; ra "Đúng với đoạn này" thì gấp đôi **[Tính]**. Vì vậy phải hiện dần, có nút Dừng, và đo trước khi đặt ngưỡng.
 
 ---
 
@@ -1139,12 +1139,12 @@ Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; c
 | Link trong note | `04`: `../pdfs/a.pdf#page=12` | `zbook://doc/<hash>` | PDF được tham chiếu, có thể đổi chỗ; cần vị trí đoạn chứ không chỉ trang. Đổi lại, bấm link trong Obsidian phải có Zbook đã cài |
 | Khung chia pane | `04`: dùng dock của `gpui-kit` | Tự viết | N8 |
 | PDF chạy ở đâu | `04`: một luồng PDFium | Luồng vẽ trong app, trích chữ và OCR ở worker | Nhập 50 file không tranh với trang đang xem; PDF hỏng không làm sập app |
-| Lúc rảnh | `03`: `--sleep-idle-seconds 300` | App dừng tiến trình sau 10 phút | Mục 9.1 |
-| Lớp trên GPU | `03`: `-ngl auto --fit on` | Số Keishi đo, có bậc thang | Lặp lại được |
+| Lúc rảnh | `03` bản 2: `--sleep-idle-seconds 300` | App dừng tiến trình sau 10 phút | Mục 9.1 |
+| Lớp trên GPU | `03` bản 2: `-ngl auto --fit on` | Số Keishi đo, có bậc thang | Lặp lại được |
 | Kết quả trả về của model | `03` bản 2: chép câu trích | Trỏ theo số câu | Mục 9.7, 9.8 |
 | Checkpoint | `03`: chỉ đặt số lượng | Thêm `--checkpoint-min-step 0` | Mặc định 8.192 dài hơn prompt của Zbook |
 | Thao tác AI | `03` bản 2: 4 thao tác, thang 3 bậc, kiểm một chiều | 3 thao tác, lượt dẫn đường, kiểm hai chiều | `05` v0.4 theo trọng tâm Keishi nêu 15:22 UTC. Schema ở mục 9.7 và 9.8 thay schema cùng tên trong `03` |
-| Bảng AI | `03`: `ai_turns`, `attempts`, `key_points` | Hai bảng đầu ở `zbook.db`, `key_points` ở `text.db` | Lần diễn đạt không dựng lại được, ý chính thì được |
+| Bảng AI | `03` bản 2: `ai_turns`, `attempts`, `key_points` | Hai bảng đầu ở `zbook.db`, `key_points` ở `text.db` | Lần diễn đạt không dựng lại được, ý chính thì được |
 
 ---
 
