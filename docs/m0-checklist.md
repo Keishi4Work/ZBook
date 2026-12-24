@@ -1,9 +1,9 @@
 # Phiếu thử M0 cho Keishi
 
-Khoảng 20 phút, trên máy Legion, chạy **Linux**. Windows thử lại bằng đúng phiếu này sau, khi rảnh; không chặn việc build. Phiên build phải chuẩn bị xong mọi thứ dưới đây trước khi nhờ.
+Khoảng 20 phút, trên máy Legion, chạy **Fedora, GNOME**. Windows thử lại bằng đúng phiếu này sau, khi rảnh; không chặn việc build. Phiên build phải chuẩn bị xong mọi thứ dưới đây trước khi nhờ.
 
 **Chuẩn bị sẵn**
-- Bài gõ tự động (`prototypes/ime-linux/run.sh` với app `spikes`) đã xanh, để Keishi không phải tìm lỗi mà máy tự tìm được.
+- Bài gõ tự động (`prototypes/ime-linux/gnome-wayland.sh` với app `spikes`) đã xanh, để Keishi không phải tìm lỗi mà máy tự tìm được.
 - `spikes` là một file chạy được ngay, không cần cài, không cần `sudo`. Trên Windows là `spikes.exe`, không chạy quyền admin.
 - App tự ghi: bản phân phối, desktop, Wayland hay X11, framework bộ gõ và engine đang chọn, card đồ họa. Keishi không phải khai.
 - Mỗi câu mẫu hiện sẵn trên màn hình; Keishi gõ lại, app tự so và báo đúng hay sai. Keishi không phải tự soát.
@@ -11,7 +11,7 @@ Khoảng 20 phút, trên máy Legion, chạy **Linux**. Windows thử lại bằ
 
 ## Phần 1. Gõ tiếng Việt (S1), cần Keishi
 
-Bắt buộc: bộ gõ Keishi dùng hằng ngày trên Linux, trong phiên desktop đang dùng. Nếu tiện thì thử thêm phiên còn lại (Wayland hoặc X11). Dùng `fcitx5-lotus` thì thử cả chế độ Preedit và Uinput, vì hai chế độ gửi chữ theo hai kiểu khác nhau. Trên Windows: Unikey Telex, rồi EVKey và Telex có sẵn nếu có.
+Bắt buộc: fcitx5-unikey, kiểu gõ Keishi dùng hằng ngày, trong phiên GNOME đang dùng (Wayland). Chỉ khi hỏng mới thử lại qua XWayland; `spikes` có sẵn nút mở lại ở chế độ đó. Trên Windows, lúc khác: Unikey Telex, rồi EVKey và Telex có sẵn nếu có.
 
 | # | Việc | Ô editor | Ô đối chứng |
 |---|---|---|---|

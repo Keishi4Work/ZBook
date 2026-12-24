@@ -6,7 +6,7 @@ Cập nhật 24/12/2026. Mở đầu ở đây. Repo: `Keishi4Work/ZBook`.
 
 App desktop Rust chạy local để học quanh PDF: mở nhiều PDF theo project như VSCode, tìm một từ trong mọi file kể cả bản scan, ghi note markdown cạnh trang đang đọc. AI chạy trên máy, với hai việc chính: **hỏi thì chỉ dẫn đường, không trả lời trọn**, và **"mình hiểu thế này, đúng không?"** thì trả lời thẳng như người thầy, kèm câu gốc.
 
-Hiện có: nghiên cứu, spec, kiến trúc, thiết kế giao diện. **Chưa có dòng code nào của app**, và chưa có gì chạy trên máy của Keishi. **Linux là môi trường chính, Windows vẫn hỗ trợ** (Keishi chốt 24/12).
+Hiện có: nghiên cứu, spec, kiến trúc, thiết kế giao diện. **Chưa có dòng code nào của app**, và chưa có gì chạy trên máy của Keishi. **Linux là môi trường chính, Windows vẫn hỗ trợ** (Keishi chốt 24/12). Máy Keishi chạy Fedora, GNOME, fcitx5-unikey.
 
 | Thành phần | Ở đâu |
 |---|---|
@@ -22,7 +22,7 @@ Hiện có: nghiên cứu, spec, kiến trúc, thiết kế giao diện. **Chưa
 Gói này đã nằm trên `main`. Giao diện AI đã có; bản mới của `03-ai-harness.md` tới sau bằng PR riêng, chỉ cần từ M6.
 
 1. Chạy phiên build ngay trong Linux đang dùng hằng ngày, có desktop và bộ gõ thật.
-2. Cài sẵn: Git, [rustup](https://rustup.rs), Claude Code, driver NVIDIA có Vulkan (`vulkaninfo --summary` phải thấy GTX 1650 Ti), Tesseract kèm tiếng Việt (Ubuntu, Debian: `tesseract-ocr tesseract-ocr-vie`). Thư viện để build GPUI do phiên build liệt kê ở M0. Chừa khoảng 15 GB đĩa trống.
+2. Cài sẵn: Git, [rustup](https://rustup.rs), Claude Code, driver NVIDIA có Vulkan (gói `akmod-nvidia` từ RPM Fusion; `vulkaninfo --summary` phải thấy GTX 1650 Ti), Tesseract kèm tiếng Việt (`sudo dnf install tesseract tesseract-langpack-vie vulkan-tools`). Thư viện để build GPUI do phiên build liệt kê ở M0. Chừa khoảng 15 GB đĩa trống.
 3. Ghi lại đường dẫn hai file model đã có: Bonsai 2 9B `Q2_0` và Bolt E4B `Q4_K_M`.
 4. Trong Claude Code gõ `/effort ultracode`. Chế độ này cho Claude tự chia việc cho nhiều agent, nên tốn hạn mức nhanh hơn hẳn. Một lượt chạy không hỏi được giữa chừng, vì vậy kế hoạch chia mỗi mốc thành một lượt riêng ([tài liệu](https://code.claude.com/docs/en/workflows)).
 
@@ -36,7 +36,7 @@ Dán vào phiên mới, sửa hai đường dẫn:
 Bạn build Zbook từ repo này. Đọc CLAUDE.md, docs/08-handoff.md, docs/05-product-spec.md mục 1 đến 3, rồi docs/09-build-plan.md. Các tài liệu khác chỉ đọc đúng mục mà kế hoạch chỉ ra cho mốc đang làm.
 
 [Nếu chạy trên cloud: xóa 3 dòng dưới, thay bằng "Bạn chạy trên cloud, theo đoạn 'Chạy trên cloud' ở docs/08-handoff.md mục 2."]
-Máy này: Linux, Legion 2020, Ryzen 5 4600H, 32 GB RAM, GTX 1650 Ti.
+Máy này: Fedora, GNOME, fcitx5-unikey, Legion 2020, Ryzen 5 4600H, 32 GB RAM, GTX 1650 Ti.
 Bonsai: <đường dẫn file .gguf>
 Bolt: <đường dẫn file .gguf>
 Nếu bạn không ở trên máy Linux có GPU này thì nói ngay ở câu trả lời đầu tiên, và để các phép đo ở trạng thái "chờ đo".
@@ -101,7 +101,6 @@ Phiên build đi theo cột "Tạm chọn", đổi lúc nào cũng được.
 
 | Câu hỏi | Tạm chọn | Đổi muộn thì tốn |
 |---|---|---|
-| Bản phân phối, desktop (GNOME, KDE…) và bộ gõ Keishi dùng trên Linux? | Ubuntu 24.04, thử cả Wayland và X11, fcitx5 với Unikey | Ít: chủ yếu là phần gõ thử và gói cài đặt |
 | PDF để nguyên chỗ cũ, không chép vào project? | Để nguyên | Vừa: đổi cách nhập file, dữ liệu cũ vẫn dùng được |
 | Bài tập: AI giải thích từng bước, không giải trọn? | Từng bước | Ít |
 | Gộp Gỡ khó và Hỏi nhanh thành một nút Hỏi? | Gộp | Ít trước M6 |
@@ -109,7 +108,7 @@ Phiên build đi theo cột "Tạm chọn", đổi lúc nào cũng được.
 
 ## 7. Chưa ai kiểm chứng
 
-- Gõ tiếng Việt trong GPUI trên Linux thật, nhất là Wayland. Đây là rủi ro lớn nhất, nên M0 làm trước. Bài gõ tự động mới chạy với `xterm`. Gõ Unikey trên Windows cũng chưa thử.
+- Gõ tiếng Việt trong GPUI trên GNOME, Wayland. Đây là rủi ro lớn nhất, nên M0 làm trước. Bài gõ tự động qua GNOME Shell và fcitx5-unikey thật đã đúng với một app GTK trên Ubuntu, chưa thử với GPUI và chưa thử trên Fedora. Gõ Unikey trên Windows cũng chưa thử.
 - Trên Linux, giao diện và model chia nhau hai card đồ họa thế nào (AMD tích hợp và GTX 1650 Ti).
 - Số Keishi đo với hai model (41 và 27 token/giây) là trên hệ nào thì chưa rõ.
 - Tốc độ đọc prompt trên GTX 1650 Ti, quyết định câu đầu của AI có kịp 8 giây hay không.
