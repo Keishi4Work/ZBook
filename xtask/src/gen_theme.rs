@@ -14,8 +14,10 @@ pub fn run(check: bool) -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .context("xtask nằm trong gốc repo")?;
-    let tokens: Value =
+    let mut tokens: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("design/tokens.json"))?)?;
+    // Xếp theo tên: `zbook-ai` bật `preserve_order` cho `serde_json`, kết quả không được đổi theo.
+    tokens.sort_all_objects();
 
     let mut out: Vec<(PathBuf, String)> = Vec::new();
     let theme = root.join("crates/zbook-ui/src/theme");
