@@ -8935,7 +8935,10 @@ dependencies = [
 name = "zbook-pdf"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "flume",
  "pdfium-render",
+ "serde",
  "tempfile",
  "thiserror 2.0.24",
  "unicode-normalization",
