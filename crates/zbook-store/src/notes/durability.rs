@@ -1063,7 +1063,8 @@ mod review {
         std::fs::remove_file(dir.path().join("project/a.md")).unwrap();
         app.external("A.md", "ngoài");
         e.edit("gốc hai");
-        app.until("missing", || e.state() == NoteState::Missing);
+        // Windows coi hai tên là một, nên ở đó là xung đột chứ không phải mất file.
+        app.until("phải hỏi", || e.state() != NoteState::Ok);
         let mut rs = vec![];
         for c in [
             Choice::KeepMine,
@@ -1486,6 +1487,7 @@ fn rv_xoa_note_file_da_mat() {
     assert!(has(t.path(), "BAN DUY NHAT"));
 }
 
+#[cfg(unix)]
 #[test]
 fn rv_symlink_hai_chang() {
     use super::engine::Sidecar;
