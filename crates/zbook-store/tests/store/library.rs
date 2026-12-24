@@ -466,7 +466,7 @@ fn a_dropped_path_is_kept_in_a_copy() {
 fn an_unreadable_project_json_is_not_overwritten() {
     let dir = tempfile::tempdir().unwrap();
     let at = project_file::location(dir.path());
-    std::fs::create_dir_all(at.join("con")).unwrap();
+    std::fs::create_dir_all(at.join("bên trong")).unwrap();
     let f = project_file::ProjectFile {
         format: 1,
         id: "x".into(),
@@ -474,5 +474,5 @@ fn an_unreadable_project_json_is_not_overwritten() {
         docs: vec![],
     };
     assert!(project_file::write(dir.path(), &f, &[]).is_err());
-    assert!(at.join("con").is_dir());
+    assert!(at.join("bên trong").is_dir());
 }
