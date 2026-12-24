@@ -9177,6 +9177,7 @@ name = "zbook"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "blake3",
  "flume",
  "gpui",
@@ -9186,6 +9187,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
+ "zbook-ai",
  "zbook-core",
  "zbook-ingest",
  "zbook-pdf",
@@ -9310,6 +9313,7 @@ dependencies = [
  "nucleo-matcher",
  "serde",
  "windows 0.101.0",
+ "zbook-ai",
  "zbook-core",
  "zorite-editor",
 ]

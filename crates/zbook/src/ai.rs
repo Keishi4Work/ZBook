@@ -1,0 +1,362 @@
+//! AI trong app: tìm `llama-server` và model đã chọn, nối [`Tutor`] với kho (07 mục 9).
+
+mod around;
+mod config;
+mod source;
+
+use crate::library::Backend;
+use crate::log::Log;
+use anyhow::{Context, Result};
+use config::{Chosen, Config};
+use gpui::{App, Task};
+use source::StoreSource;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tokio::runtime::{Builder, Handle};
+use zbook_ai::model::{ModelProfile, find, identify_file};
+use zbook_ai::retrieve::PassageSource;
+use zbook_ai::server::{Limits, LlamaServer, LoadedModel, ServerConfig, ServerState, ServerStatus};
+use zbook_ai::tutor::Tutor;
+use zbook_core::anchor::TextPos;
+use zbook_core::gate::{Passage, PassageSet, SourceRef};
+use zbook_core::{DocId, PageIx, ProjectId};
+use zbook_pdf::runtime::{Found, locate};
+use zbook_store::{page, progress};
+use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Selected};
+
+/// Trỏ tới `llama-server` khác, để thử.
+const SERVER_ENV: &str = "ZBOOK_LLAMA_SERVER";
+const SERVER: &str = if cfg!(windows) {
+    "llama-server.exe"
+} else {
+    "llama-server"
+};
+
+struct State {
+    config: Config,
+    model: Option<&'static ModelProfile>,
+    /// Lần chọn file mới nhất; lần cũ kiểm xong sau thì bỏ.
+    turn: u64,
+    checking: bool,
+    tutor: Tutor,
+}
+
+struct Inner {
+    backend: Arc<Backend>,
+    log: Arc<Log>,
+    dir: PathBuf,
+    server: Arc<LlamaServer>,
+    has_runtime: bool,
+    state: Mutex<State>,
+    tell: flume::Sender<()>,
+}
+
+pub struct StoreAi {
+    inner: Arc<Inner>,
+    changes: RefCell<Option<flume::Receiver<()>>>,
+    net: Net,
+}
+
+/// Luồng `net`: mọi kết nối tới `llama-server` và việc trông tiến trình của nó.
+struct Net {
+    handle: Handle,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Net {
+    fn start() -> Result<Self> {
+        let runtime = Builder::new_current_thread().enable_all().build()?;
+        let handle = runtime.handle().clone();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let run = move || {
+            let _ = runtime.block_on(stopped);
+        };
+        let thread = std::thread::Builder::new().name("net".into()).spawn(run)?;
+        Ok(Self {
+            handle,
+            stop: Some(stop),
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Net {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn tutor(server: &Arc<LlamaServer>, model: Option<&ModelProfile>) -> Tutor {
+    Tutor::new(server.clone(), model.is_some_and(|m| m.paraphrase_judge))
+}
+
+impl StoreAi {
+    pub fn start(
+        backend: Arc<Backend>,
+        dirs: &zbook_platform::dirs::Dirs,
+        log: Arc<Log>,
+    ) -> Result<Self> {
+        let binary = match locate(SERVER_ENV, "llama", SERVER) {
+            Found::At(path) => Some(path),
+            Found::BadOverride(path) => {
+                log.line(&format!("{SERVER_ENV}: không có {}", path.display()));
+                None
+            }
+            Found::Nowhere => None,
+        };
+        let net = Net::start().context("không chạy được luồng AI")?;
+        let config = Config::read(&dirs.config, &log);
+        // File đổi từ lần trước thì phải kiểm lại, không nạp bừa vài GB vào GPU
+        let chosen = config.model.as_ref().filter(|m| m.unchanged());
+        let model = chosen.and_then(|m| find(&m.id));
+        let loaded = model.zip(chosen).map(|(profile, m)| LoadedModel {
+            profile: profile.clone(),
+            path: m.path.clone(),
+        });
+        let logs = dirs.data.join("log");
+        let server = Arc::new(LlamaServer::new(
+            ServerConfig {
+                binary: binary.clone().unwrap_or_default(),
+                model: loaded,
+                enabled: config.enabled,
+                remembered: model.map(|m| config.remembered(&m.id)).unwrap_or_default(),
+                limits: Limits::default(),
+                log_dir: std::fs::create_dir_all(&logs).is_ok().then_some(logs),
+            },
+            net.handle.clone(),
+        ));
+        let (tell, changes) = flume::bounded(1);
+        let recheck = (model.is_none()).then(|| config.model.as_ref().map(|m| m.path.clone()));
+        let inner = Arc::new(Inner {
+            backend,
+            log,
+            dir: dirs.config.clone(),
+            has_runtime: binary.is_some(),
+            state: Mutex::new(State {
+                tutor: tutor(&server, model),
+                config,
+                model,
+                turn: 0,
+                checking: false,
+            }),
+            server,
+            tell,
+        });
+        net.handle.spawn(follow(inner.clone()));
+        if let Some(path) = recheck.flatten() {
+            let inner = inner.clone();
+            std::thread::Builder::new()
+                .name("model-check".into())
+                .spawn(move || inner.choose(path))?;
+        }
+        Ok(Self {
+            inner,
+            changes: RefCell::new(Some(changes)),
+            net,
+        })
+    }
+
+    /// Dừng model và chờ nó thoát, để không còn tiến trình nào giữ VRAM sau khi app đóng.
+    pub fn close(&self) {
+        let server = self.inner.server.clone();
+        let (done, wait) = flume::bounded(1);
+        self.net.handle.spawn(async move {
+            server.shutdown().await;
+            let _ = done.send(());
+        });
+        // Server không chịu thoát thì `zbook-platform` vẫn giết nó khi app chết
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(3));
+        self.inner.save();
+    }
+}
+
+/// Nhớ bậc chạy được, và báo giao diện mỗi khi trạng thái server đổi.
+async fn follow(inner: Arc<Inner>) {
+    let mut status = inner.server.status();
+    let inner = {
+        let weak = Arc::downgrade(&inner);
+        drop(inner);
+        weak
+    };
+    while status.changed().await.is_ok() {
+        let now: ServerStatus = status.borrow_and_update().clone();
+        let Some(inner) = inner.upgrade() else { return };
+        let changed = {
+            let mut state = lock(&inner.state);
+            let id = state.model.map(|m| m.id.clone());
+            id.is_some_and(|id| state.config.remember(&id, now.remembered))
+        };
+        if changed {
+            let inner = inner.clone();
+            tokio::task::spawn_blocking(move || inner.save());
+        }
+        inner.changed();
+    }
+}
+
+impl Inner {
+    fn changed(&self) {
+        // Đầy là đã có tin chưa đọc: nơi nghe sẽ đọc trạng thái mới nhất
+        let _ = self.tell.try_send(());
+    }
+
+    fn save(&self) {
+        let config = lock(&self.state).config.clone();
+        if let Err(e) = config.write(&self.dir) {
+            self.log.line(&format!("ghi cài đặt AI: {e:#}"));
+        }
+    }
+
+    fn info(&self) -> AiInfo {
+        let state = lock(&self.state);
+        let status = self.server.status().borrow().clone();
+        let model = state.model.zip(state.config.model.as_ref());
+        AiInfo {
+            state: match status.state {
+                _ if !state.config.enabled => AiState::Off,
+                _ if !self.has_runtime => AiState::NoRuntime,
+                _ if state.checking => AiState::Checking,
+                ServerState::Off => AiState::Off,
+                ServerState::NoModel | ServerState::Downloading => AiState::NoModel,
+                ServerState::Stopped => AiState::Idle,
+                ServerState::Starting { .. } => AiState::Starting,
+                ServerState::Ready { .. } => AiState::Ready,
+                ServerState::Busy { .. } => AiState::Busy,
+                ServerState::Failed => AiState::Failed,
+            },
+            model: model.map(|(profile, chosen)| ModelFile {
+                name: profile.name.clone(),
+                path: chosen.path.clone(),
+            }),
+            slower: status.slower,
+        }
+    }
+
+    /// Kiểm rồi dùng một file model. Đọc hết file nên phải chạy ở luồng nền.
+    fn choose(&self, path: PathBuf) -> Result<()> {
+        let turn = {
+            let mut state = lock(&self.state);
+            state.turn += 1;
+            state.checking = true;
+            state.turn
+        };
+        self.changed();
+        let found = identify_file(&path).and_then(|m| Ok((m, Chosen::new(&m.id, &path)?)));
+        let mut state = lock(&self.state);
+        if state.turn != turn {
+            return Ok(());
+        }
+        state.checking = false;
+        let result = match found {
+            Ok((profile, chosen)) => {
+                state.config.model = Some(chosen);
+                state.model = Some(profile);
+                state.tutor = tutor(&self.server, Some(profile));
+                let loaded = LoadedModel {
+                    profile: profile.clone(),
+                    path,
+                };
+                let remembered = state.config.remembered(&profile.id);
+                self.server.set_model(Some(loaded), remembered);
+                Ok(())
+            }
+            Err(e) => {
+                self.log.line(&format!("model {}: {e}", path.display()));
+                Err(e.into())
+            }
+        };
+        drop(state);
+        self.save();
+        self.changed();
+        result
+    }
+}
+
+impl AiService for StoreAi {
+    fn info(&self) -> AiInfo {
+        self.inner.info()
+    }
+
+    fn changes(&self) -> Option<flume::Receiver<()>> {
+        self.changes.borrow_mut().take()
+    }
+
+    fn tutor(&self) -> Tutor {
+        lock(&self.inner.state).tutor.clone()
+    }
+
+    fn library(&self, project: ProjectId) -> Arc<dyn PassageSource> {
+        Arc::new(StoreSource {
+            store: self.inner.backend.store.clone(),
+            project,
+        })
+    }
+
+    fn selected(
+        &self,
+        doc: DocId,
+        (start, end): (TextPos, TextPos),
+        cx: &App,
+    ) -> Task<Result<Selected>> {
+        let reply = self.inner.backend.store.read(move |c| {
+            let read: Vec<_> = (progress::pages(c, doc)?.into_iter())
+                .filter(|p| p.read)
+                .map(|p| p.page)
+                .collect();
+            let (mut passages, mut term) = (Vec::new(), Vec::new());
+            for ix in (start.page.0..=end.page.0).take(around::PAGES).map(PageIx) {
+                let Some(text) = page::text(c, doc, ix)? else {
+                    continue;
+                };
+                let from = if ix == start.page { start.ch } else { 0 };
+                let to = if ix == end.page { end.ch } else { u32::MAX };
+                let chosen = around::bytes(&text.text, from, to);
+                term.extend(
+                    text.text[chosen.clone()]
+                        .split_whitespace()
+                        .map(str::to_owned),
+                );
+                let source = SourceRef {
+                    doc,
+                    page: ix,
+                    is_read: read.contains(&ix),
+                };
+                let text = text.text[around::sentences(&text.text, chosen)].to_owned();
+                passages.push(Passage { source, text });
+            }
+            Ok(Selected {
+                passages: PassageSet::from_selections(passages),
+                term: term.join(" "),
+            })
+        });
+        cx.background_executor()
+            .spawn(async move { Ok(reply.await?) })
+    }
+
+    fn choose_model(&self, path: PathBuf, cx: &App) -> Task<Result<()>> {
+        let inner = self.inner.clone();
+        cx.background_executor()
+            .spawn(async move { inner.choose(path) })
+    }
+
+    fn set_enabled(&self, on: bool) {
+        lock(&self.inner.state).config.enabled = on;
+        self.inner.server.set_enabled(on);
+        let inner = self.inner.clone();
+        self.net.handle.spawn_blocking(move || inner.save());
+        self.inner.changed();
+    }
+
+    fn retry(&self) {
+        self.inner.server.retry();
+    }
+}

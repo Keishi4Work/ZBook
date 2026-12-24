@@ -77,6 +77,11 @@ impl PassageSet {
         Self::new(vec![passage])
     }
 
+    /// Như [`Self::from_selection`], khi vùng bôi đen nằm trên nhiều trang: mỗi trang một đoạn.
+    pub fn from_selections(passages: Vec<Passage>) -> Self {
+        Self::new(passages)
+    }
+
     pub fn passages(&self) -> &[Passage] {
         &self.passages
     }
