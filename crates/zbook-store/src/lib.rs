@@ -28,6 +28,7 @@ pub mod notes;
 mod open;
 mod order;
 pub mod page;
+pub mod passage;
 pub mod progress;
 pub mod project;
 pub mod project_file;

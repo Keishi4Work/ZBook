@@ -79,3 +79,9 @@ fn open_main(cx: &mut App) {
     })
     .detach();
 }
+
+// Nối vào dịch vụ thật khi nó vào main; tới lúc đó chỉ test dùng
+#[cfg(test)]
+mod library {
+    pub mod reading;
+}

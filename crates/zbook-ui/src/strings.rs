@@ -245,7 +245,7 @@ pub const CMD_BACK: &str = "Quay lại chỗ đang đọc";
 pub const HINT_BESIDE_SHORT: &str = "Bên cạnh";
 
 pub fn search_totals(count: u32, files: usize, loose: bool) -> String {
-    let what = if loose { "trang" } else { "chỗ" };
+    let what = if loose { "trang" } else { "kết quả" };
     format!("{} {what}, {files} tài liệu", number(count))
 }
 
@@ -292,7 +292,7 @@ fn search_totals_of(count: u32, rest: &str) -> String {
     if count == 0 {
         "0 kết quả".to_owned()
     } else {
-        format!("{} chỗ{rest}", number(count))
+        format!("{} kết quả{rest}", number(count))
     }
 }
 
@@ -331,13 +331,13 @@ pub fn not_in_kind(query: &str, pdf: bool) -> String {
     format!("Không có {what} nào chứa “{query}”")
 }
 
-/// Loại kia có bao nhiêu chỗ. `pdf`: loại kia là PDF.
+/// Loại kia có bao nhiêu kết quả. `pdf`: loại kia là PDF.
 pub fn elsewhere(n: u32, pdf: bool) -> String {
-    format!("Có {} chỗ khớp trong {}.", number(n), kind(pdf))
+    format!("Có {} kết quả trong {}.", number(n), kind(pdf))
 }
 
 pub fn see_kind(n: u32, pdf: bool) -> String {
-    format!("Xem {} chỗ trong {}", number(n), kind(pdf))
+    format!("Xem {} kết quả trong {}", number(n), kind(pdf))
 }
 
 fn kind(pdf: bool) -> &'static str {
@@ -345,7 +345,7 @@ fn kind(pdf: bool) -> &'static str {
 }
 
 pub fn see_in_project(n: u32) -> String {
-    format!("Xem {} chỗ trong project", number(n))
+    format!("Xem {} kết quả trong project", number(n))
 }
 
 pub fn find_count(at: usize, total: usize) -> String {

@@ -5,6 +5,7 @@ mod bench;
 mod crash;
 mod library;
 mod pages;
+mod passage;
 mod reconcile;
 mod search;
 mod service;

@@ -8,6 +8,7 @@ use std::path::Path;
 use zbook_core::PageIx;
 use zbook_core::query::Query;
 use zbook_store::backup::{self, BackupKind, KEEP_DAILY, KEEP_PRE_MIGRATION, USERDATA_JSON};
+use zbook_store::index::Match;
 use zbook_store::progress::{self, ReadSource};
 use zbook_store::{
     Fts5, Paths, Scope, Store, TextDb, UserDb, doc, index, mark, open_connections, project, search,
@@ -252,7 +253,12 @@ fn corrupt_fts_is_rebuilt_from_text() {
         let hits = search::first_hits(&Fts5(&r), &q, Scope::All).unwrap();
         let pages: Vec<_> = hits.iter().map(|h| (h.doc, h.page.0)).collect();
         assert_eq!(pages, [(d, 0), (d, 2)]);
-        assert_eq!(search::notes(&r, &q, Scope::All, 5).unwrap().len(), 1);
+        assert_eq!(
+            search::notes(&r, &q, Match::Phrase, Scope::All, None, 5)
+                .unwrap()
+                .len(),
+            1
+        );
         drop(r);
         assert_eq!(db.reopen().report.text, TextDb::Opened);
     }

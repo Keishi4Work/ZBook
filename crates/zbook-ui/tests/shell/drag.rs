@@ -163,8 +163,6 @@ fn rows_reorder_inside_their_group(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_new_pane_reaches_its_width_in_200_ms(cx: &mut TestAppContext) {
     let app = one_pdf(cx);
-    // Máy CI Windows tắt hiệu ứng trong cài đặt hệ thống, và app theo cài đặt đó
-    cx.update(|cx| cx.set_reduce_motion(false));
     let from = app.row(EXPECTATION, cx);
     let to = at(app.pane(0, cx), 0.9, 0.5);
     app.lift(from, to, cx);

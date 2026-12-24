@@ -30,7 +30,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 
 | Mã | Trạng thái | Số đo | Máy |
 |---|---|---|---|
-| N4 | chờ đo trên máy Keishi | Phần SQL, 10.000 trang giả lập: S1 p95 16 ms, S2 p95 17 ms, S3 p95 28 ms. Chưa tính vẽ | Cloud, release |
+| N4 | chờ đo trên máy Keishi | Phần SQL, 10.000 trang giả lập: S1 p95 16 ms, S2 p95 17 ms, S3 p95 28 ms. Cắt 200 đoạn trích thêm p95 16 ms. Chưa tính vẽ | Cloud, release |
 | N5 | chờ đo | OCR đúng trên trang mẫu tự tạo, chưa thử bản quét thật | Cloud |
 | N6 | đạt phần lõi và kho | Test tự động; phần bấm kết quả mở đúng trang chưa có giao diện | Cloud |
 | N7 | đạt | Giết tiến trình thật 8 lần giữa lúc ghi trang; giết worker giữa chừng | Cloud |
@@ -82,6 +82,10 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | `Enter` khi kết quả của câu vừa gõ chưa về | Chờ kết quả rồi mở, không mở kết quả của câu cũ |
 | Đổi project khi đang xem trước | Trả bố cục về trước lượt xem trước rồi mới lưu |
 | Không ghi được thời gian đọc | Giữ lại, thử lại mỗi giây, chỉ báo một lần |
+| Số kết quả của một file | PDF: mỗi trang khớp một kết quả, nhảy tới chỗ đúng dấu nhất và tô mọi chỗ trong trang; ghi chú: mỗi chỗ khớp một kết quả. Đếm từng chỗ trong mọi trang khớp thì phải đọc chữ của tất cả các trang đó. `Ctrl+F` vẫn đếm từng chỗ |
+| Rất nhiều file cùng khớp | Cắt đoạn trích cho tối đa 200 hàng, sau đó mỗi file còn một hàng và nút "Xem thêm" |
+| Chương trong tab Tiến độ khi mục lục bọc trong một mục mang tên sách | Lấy cấp nông nhất có từ hai mục trở lên |
+| Một đoạn diễn đạt nhiều lần, hoặc vừa diễn đạt vừa còn vướng | Gộp thành một đoạn, lấy lời mới nhất |
 | Có trang mới nhận dạng xong khi đang tìm | Gom 1 giây rồi tìm lại một lần, kết quả mới gắn "Mới" |
 | Nút "Quay lại" sau khi nhảy tới trang | Tự ẩn khi đã cuộn quá 2 trang |
 | `Ctrl+F` khi đang gõ | Tính từ trang đang xem, không trôi theo từng chữ |

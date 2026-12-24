@@ -9136,10 +9136,16 @@ name = "zbook"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "gpui",
  "gpui-kit",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
  "zbook-core",
  "zbook-ingest",
+ "zbook-pdf",
+ "zbook-store",
  "zbook-ui",
 ]
 

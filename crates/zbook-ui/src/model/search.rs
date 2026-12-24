@@ -75,7 +75,7 @@ pub struct HitGroup {
     pub title: SharedString,
     /// Trang có đủ các từ nhưng không thành cụm. Các nhóm này đứng sau mọi nhóm khớp cụm.
     pub all_terms: bool,
-    /// Tổng số chỗ, hoặc số trang khi `all_terms`. Có thể nhiều hơn `hits`.
+    /// Tổng số kết quả. PDF: mỗi trang khớp một kết quả; ghi chú: mỗi chỗ khớp một kết quả. Có thể nhiều hơn `hits`.
     pub total: u32,
     pub hits: Vec<SearchHit>,
 }

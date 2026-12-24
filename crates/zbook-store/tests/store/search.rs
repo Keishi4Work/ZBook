@@ -258,7 +258,10 @@ fn fts_syntax_is_plain_text() {
             first_hits(&Fts5(&r), &q, scope).unwrap_or_else(|e| panic!("{typed:?}: {e}"));
             ranked(&Fts5(&r), &q, scope).unwrap_or_else(|e| panic!("{typed:?}: {e}"));
             all_terms(&Fts5(&r), &q, scope).unwrap_or_else(|e| panic!("{typed:?}: {e}"));
-            search::notes(&r, &q, scope, 10).unwrap_or_else(|e| panic!("{typed:?}: {e}"));
+            for how in [Match::Phrase, Match::AllTerms] {
+                search::notes(&r, &q, how, scope, None, 10)
+                    .unwrap_or_else(|e| panic!("{typed:?}: {e}"));
+            }
         }
     }
     assert_eq!(pages(&first(&db, "a AND b", Scope::All)), [(d, 0)]);
@@ -305,7 +308,7 @@ fn notes_are_searched_too() {
     let c = add(other, "c.md", "kỳ vọng ở project khác");
     let r = db.reader();
     let ids = |q: &str, s| -> Vec<_> {
-        search::notes(&r, &Query::parse(q), s, 10)
+        search::notes(&r, &Query::parse(q), Match::Phrase, s, None, 10)
             .unwrap()
             .into_iter()
             .map(|h| h.note)
@@ -315,11 +318,17 @@ fn notes_are_searched_too() {
     assert_eq!(ids("ky vong", Scope::All).len(), 3);
     assert_eq!(ids("project khac", Scope::All), [c]);
     assert!(ids("ky vong", Scope::Doc(DocId(1))).is_empty());
-    let hit = &search::notes(&r, &Query::parse("chiếu trực"), Scope::All, 10).unwrap()[0];
-    assert_eq!(
-        marked(&hit.snippet.text, &hit.snippet.marks),
-        ["chiếu trực"]
-    );
+    let find = |q: &str, how, only| {
+        search::notes(&r, &Query::parse(q), how, Scope::All, only, 10).unwrap()
+    };
+    let hit = &find("chiếu trực", Match::Phrase, None)[0];
+    let marks: Vec<_> = hit.hits.iter().map(|h| h.range.clone()).collect();
+    assert_eq!(marked(&hit.text, &marks), ["chiếu trực"]);
+    assert_eq!(find("ky vong", Match::Phrase, Some(b)).len(), 1);
+    // Đủ từ nhưng không thành cụm; note đã khớp cụm thì không lặp lại
+    let loose = find("vọng kỳ", Match::AllTerms, None);
+    assert_eq!(loose.len(), 3);
+    assert!(find("kỳ vọng", Match::AllTerms, None).is_empty());
 
     // Dấu ở lề PDF: link đếm từ 1, DB đếm từ 0.
     let back = note::backlinks(&r, hash("a").prefix(), PageIx(2)).unwrap();
