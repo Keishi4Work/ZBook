@@ -56,6 +56,8 @@ struct Origin {
     home: bool,
     /// Các tab do lượt xem trước tạo ra.
     opened: Vec<TabId>,
+    /// Mọi tab đã bị lượt xem trước làm đổi chỗ đang đọc.
+    moved: Vec<TabId>,
 }
 
 pub struct SearchPanel {
@@ -328,6 +330,7 @@ impl SearchPanel {
             tab: layout.workspace.active_tab(),
             home: layout.shows_home(),
             opened: Vec::new(),
+            moved: Vec::new(),
         });
         let pane = origin.pane;
         let opened = self.models.layout.update(cx, |layout, cx| {
@@ -336,6 +339,9 @@ impl SearchPanel {
         });
         if !opened.reused {
             origin.opened.push(opened.tab);
+        }
+        if !origin.moved.contains(&opened.tab) {
+            origin.moved.push(opened.tab);
         }
         let query = self.query(cx);
         self.models.search.update(cx, |search, cx| {
@@ -350,7 +356,7 @@ impl SearchPanel {
             return false;
         };
         cx.notify();
-        let tab = self.models.layout.update(cx, |layout, cx| {
+        self.models.layout.update(cx, |layout, cx| {
             let tab = origin.tab.map(|tab| {
                 if layout.tab(tab.id).is_some() {
                     layout.activate(tab.id, cx);
@@ -370,11 +376,11 @@ impl SearchPanel {
             if origin.home {
                 layout.go_home(cx);
             }
-            tab
         });
-        self.models.search.update(cx, |search, cx| match tab {
-            Some(tab) => search.restore(tab, cx),
-            None => search.clear(cx),
+        self.models.search.update(cx, |search, cx| {
+            for tab in origin.moved {
+                search.restore(tab, cx);
+            }
         });
         true
     }
