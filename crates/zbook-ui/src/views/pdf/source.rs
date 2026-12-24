@@ -10,6 +10,10 @@ use zbook_core::{DocId, PageIx};
 
 /// Chiều cao một dải ảnh, theo pixel thiết bị.
 pub const STRIP: u32 = 512;
+/// Một yêu cầu không đòi quá bấy nhiêu pixel (07 mục 7.2).
+pub const MAX_REQUEST_PIXELS: u32 = 12_000_000;
+/// Trang không vẽ rộng hơn mức này: cạnh texture mà GPU nào cũng nhận.
+pub const MAX_PAGE_WIDTH: u32 = 8192;
 
 /// Cỡ trang theo point, đã xoay và cắt.
 #[derive(Clone, Copy, Debug, PartialEq)]

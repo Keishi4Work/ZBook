@@ -2,20 +2,22 @@
 
 use super::source::PageText;
 use super::{
-    Highlight, PageChars, PdfView, Selection, contains, hit, line_at, line_rects, selected_text,
-    word_at,
+    PageChars, PdfView, Selection, contains, hit, line_at, line_rects, selected_text, word_at,
 };
 use crate::actions::{Cancel, ShowError, UndoLast};
 use crate::service::PaperTheme;
-use crate::theme::{Theme, metrics, tokens};
+use crate::strings as s;
+use crate::theme::{Theme, metrics, theme, tokens};
 use gpui::{
-    Bounds, ClipboardItem, Context, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    Point, SharedString, Task, Window, point, px,
+    App, Bounds, ClipboardItem, Context, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, SharedString, Window, point, px,
 };
+use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Duration;
 use zbook_core::PageIx;
 use zbook_core::anchor::TextPos;
+use zbook_core::tuning::ANCHOR_MAX_PAGES;
 
 /// Câu "đang nhận dạng chữ" hiện bao lâu.
 const NOTICE: Duration = Duration::from_millis(1800);
@@ -33,8 +35,9 @@ impl PdfView {
         page: PageIx,
         whole: Bounds<Pixels>,
         paper: PaperTheme,
-        colors: &Theme,
+        cx: &App,
     ) -> Vec<(Bounds<Pixels>, Hsla)> {
+        let colors = theme(cx);
         let Some(text) = self.chars(page) else {
             return Vec::new();
         };
@@ -54,6 +57,8 @@ impl PdfView {
         };
         let selected = colors.accent.opacity(if colors.dark { 0.32 } else { 0.25 });
         self.highlights
+            .read(cx)
+            .list()
             .iter()
             .flat_map(|h| paint(h.into(), highlight_color(h.color, paper, colors)))
             .chain(self.selection.into_iter().flat_map(|s| paint(s, selected)))
@@ -61,7 +66,7 @@ impl PdfView {
     }
 
     /// Trang dưới con trỏ, và vị trí trong trang theo tỉ lệ. Ngoài trang thì kẹp về mép.
-    fn place(&mut self, at: Point<Pixels>) -> Option<(PageIx, [f32; 2], Bounds<Pixels>)> {
+    fn place(&self, at: Point<Pixels>) -> Option<(PageIx, [f32; 2], Bounds<Pixels>)> {
         let scroll = self.pages.offset(self.center) - self.height() / 2.0;
         let y = scroll + f64::from(f32::from(at.y - self.view.origin.y));
         let page = self.pages.anchor(y).page;
@@ -75,18 +80,20 @@ impl PdfView {
     }
 
     /// Khe chữ gần con trỏ nhất.
-    fn position_at(&mut self, at: Point<Pixels>) -> Option<TextPos> {
+    fn position_at(&self, at: Point<Pixels>) -> Option<TextPos> {
         let (page, at, whole) = self.place(at)?;
         let aspect = f32::from(whole.size.width) / f32::from(whole.size.height).max(1.0);
         let ch = hit(self.chars(page)?, at, aspect)?;
         Some(TextPos { page, ch })
     }
 
-    fn highlight_at(&mut self, at: Point<Pixels>) -> Option<SharedString> {
+    fn highlight_at(&self, at: Point<Pixels>, cx: &App) -> Option<SharedString> {
         let (page, at, _) = self.place(at)?;
         let text = self.chars(page)?;
         // Đoạn tô sau nằm trên.
         self.highlights
+            .read(cx)
+            .list()
             .iter()
             .rev()
             .find(|h| {
@@ -95,15 +102,6 @@ impl PdfView {
                     .is_some_and(|range| contains(text, range, at))
             })
             .map(|h| h.id.clone())
-    }
-
-    pub fn selected_text(&self) -> Option<String> {
-        let text = selected_text(self.selection?, |page| self.chars(page));
-        (!text.is_empty()).then_some(text)
-    }
-
-    pub fn highlights(&self) -> &[Highlight] {
-        &self.highlights
     }
 
     pub(super) fn close_bars(&mut self) {
@@ -172,7 +170,7 @@ impl PdfView {
         self.bar = self.selection.is_some_and(|s| !s.is_empty());
         if !self.bar {
             self.selection = None;
-            self.editing = self.highlight_at(at);
+            self.editing = self.highlight_at(at, cx);
         }
         cx.notify();
     }
@@ -180,9 +178,16 @@ impl PdfView {
     fn explain_missing_text(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let page = self.place(at).map(|(page, ..)| page);
         let text = page.and_then(|p| self.texts.get(&p));
-        if !matches!(text, Some(PageChars::Waiting)) || self.notice.is_some() {
+        if matches!(text, Some(PageChars::Waiting)) {
+            self.show_not_ready(cx);
+        }
+    }
+
+    fn show_not_ready(&mut self, cx: &mut Context<Self>) {
+        if self.notice.is_some() {
             return;
         }
+        cx.notify();
         self.notice = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTICE).await;
             this.update(cx, |this, cx| {
@@ -217,56 +222,35 @@ impl PdfView {
         Self::again(window, cx);
     }
 
-    pub(super) fn put_highlight(&mut self, mark: Highlight) {
-        match self.highlights.iter_mut().find(|h| h.id == mark.id) {
-            Some(old) => *old = mark,
-            None => self.highlights.push(mark),
-        }
-    }
-
-    /// Chạy một lệnh ghi; hỏng thì báo và để nguyên màn hình như trước.
-    fn write<T: 'static>(
-        &mut self,
-        task: Task<anyhow::Result<T>>,
-        done: impl FnOnce(&mut Self, T) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            this.update_in(cx, |this, window, cx| {
-                match result {
-                    Ok(value) => done(this, value),
-                    Err(error) => {
-                        let models = this.models.clone();
-                        models.dispatch(ShowError(error.to_string()), window, cx);
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        // Đóng tab ngay sau khi tô thì lệnh ghi vẫn phải chạy hết.
-        .detach();
-    }
-
     pub fn highlight_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(selection) = self.selection.filter(|s| !s.is_empty()) else {
             return;
         };
         let (start, end) = selection.ordered();
-        let color = self.color.get();
-        let task = self.source.add_highlight(self.doc, start, end, color, cx);
-        let done = move |this: &mut Self, mark| {
-            this.put_highlight(mark);
-            // Đã chọn đoạn khác trong lúc chờ thì để yên.
-            if this.selection == Some(selection) {
-                this.selection = None;
-                this.bar = false;
-            }
+        if end.page.0 - start.page.0 >= ANCHOR_MAX_PAGES {
+            return self.error(s::highlight_too_long(ANCHOR_MAX_PAGES), window, cx);
+        }
+        let view = cx.weak_entity();
+        let done = move |cx: &mut App| {
+            view.update(cx, |this, cx| {
+                // Đã chọn đoạn khác trong lúc chờ thì để yên.
+                if this.selection == Some(selection) {
+                    this.selection = None;
+                    this.bar = false;
+                    cx.notify();
+                }
+            })
+            .ok();
         };
-        self.write(task, done, window, cx);
+        let color = self.color.get();
+        self.highlights.update(cx, |marks, cx| {
+            marks.add((start, end), color, done, window, cx);
+        });
         self.keep_tab(cx);
+    }
+
+    fn error(&self, message: String, window: &mut Window, cx: &mut App) {
+        self.models.dispatch(ShowError(message), window, cx);
     }
 
     pub(super) fn recolor(&mut self, color: u8, window: &mut Window, cx: &mut Context<Self>) {
@@ -274,39 +258,76 @@ impl PdfView {
             return;
         };
         self.color.set(color);
-        let task = self.source.recolor_highlight(&id, color, cx);
-        let done = move |this: &mut Self, ()| {
-            if let Some(mark) = this.highlights.iter_mut().find(|h| h.id == id) {
-                mark.color = color;
-            }
-        };
-        self.write(task, done, window, cx);
+        self.highlights
+            .update(cx, |marks, cx| marks.recolor(id, color, window, cx));
+        cx.notify();
     }
 
     pub(super) fn remove_highlight(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.editing.take() else {
             return;
         };
-        let task = self.source.remove_highlight(&id, cx);
-        let done = move |this: &mut Self, ()| {
-            if let Some(at) = this.highlights.iter().position(|h| h.id == id) {
-                this.removed.push(this.highlights.remove(at));
-            }
-        };
-        self.write(task, done, window, cx);
+        self.highlights
+            .update(cx, |marks, cx| marks.remove(id, window, cx));
+        cx.notify();
     }
 
     /// `Ctrl+Z`: trả lại highlight vừa xóa. Không có thì để khung lo.
     pub(super) fn undo(&mut self, _: &UndoLast, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mark) = self.removed.pop() else {
-            return cx.propagate();
-        };
-        let task = self.source.restore_highlight(&mark.id, cx);
-        self.write(task, |this, ()| this.put_highlight(mark), window, cx);
+        let undone = self
+            .highlights
+            .update(cx, |marks, cx| marks.undo(window, cx));
+        if !undone {
+            cx.propagate();
+        }
     }
 
-    pub(super) fn copy(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = self.selected_text() {
+    /// Chép đoạn chọn. Trang nào chưa nạp chữ thì chờ nạp; không bao giờ lặng lẽ chép thiếu.
+    pub(super) fn copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(selection) = self.selection.filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let (start, end) = selection.ordered();
+        let missing: Vec<_> = (start.page.0..=end.page.0)
+            .map(PageIx)
+            .filter(|page| self.chars(*page).is_none())
+            .map(|page| (page, self.source.text(self.doc, page, cx)))
+            .collect();
+        if missing.is_empty() {
+            self.copying = None;
+            return self.copy_text(selection, &HashMap::new(), cx);
+        }
+        self.copying = Some(cx.spawn_in(window, async move |this, cx| {
+            let mut loaded = HashMap::new();
+            let mut failed = None;
+            for (page, text) in missing {
+                match text.await {
+                    Ok(Some(text)) => {
+                        loaded.insert(page, text);
+                    }
+                    Ok(None) => {}
+                    Err(error) => failed = Some(error),
+                }
+            }
+            this.update_in(cx, |this, window, cx| {
+                let ready = |page| loaded.contains_key(&page) || this.chars(page).is_some();
+                if let Some(error) = failed {
+                    this.error(error.to_string(), window, cx);
+                } else if (start.page.0..=end.page.0).map(PageIx).all(ready) {
+                    this.copy_text(selection, &loaded, cx);
+                } else {
+                    this.show_not_ready(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn copy_text(&self, selection: Selection, more: &HashMap<PageIx, PageText>, cx: &App) {
+        let text = selected_text(selection, |page| {
+            self.chars(page).or_else(|| more.get(&page))
+        });
+        if !text.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
@@ -323,7 +344,7 @@ impl PdfView {
     }
 
     /// Dòng đầu và dòng cuối của một đoạn, tính từ góc pane.
-    pub(super) fn ends(&mut self, selection: Selection) -> Option<[Bounds<Pixels>; 2]> {
+    pub(super) fn ends(&self, selection: Selection) -> Option<[Bounds<Pixels>; 2]> {
         let (start, end) = selection.ordered();
         let origin = self.view.origin;
         let mut lines = Vec::new();

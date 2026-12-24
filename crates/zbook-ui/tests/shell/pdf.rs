@@ -1,17 +1,19 @@
 //! `PdfView` với nguồn trang giả: yêu cầu vẽ, cuộn, zoom, chọn chữ, highlight.
 
-use crate::harness::{SLIDES, Zbook};
-use gpui::{App, Bounds, Pixels, Point, RenderImage, Task, TestAppContext, point, px};
+use crate::harness::{SLIDES, TEXTBOOK, Zbook};
+use gpui::{App, Bounds, Modifiers, Pixels, Point, RenderImage, Task, TestAppContext, point, px};
 use gpui_kit::test::{ClickOptions, TestWindowExt};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use zbook_core::anchor::TextPos;
-use zbook_core::{DocId, PageIx};
+use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_ui::fake::MemoryLibrary;
+use zbook_ui::service::{AppEvent, ItemId};
 use zbook_ui::views::pdf::{
-    Highlight, OpenError, PageRequest, PageSize, PageStrip, PageText, PdfContent, PdfSource, STRIP,
+    Highlight, MAX_PAGE_WIDTH, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip,
+    PageText, PdfContent, PdfSource, STRIP,
 };
 use zbook_ui::views::shell::Options;
 
@@ -21,7 +23,29 @@ struct Pages {
     asked: RefCell<Vec<PageRequest>>,
     marks: RefCell<Vec<Highlight>>,
     removed: RefCell<Vec<Highlight>>,
+    /// Mọi lệnh ghi hỏng.
     broken: Cell<bool>,
+    /// Không tìm thấy file.
+    missing: Cell<bool>,
+    /// Vẽ không ra dải nào.
+    undrawn: Cell<bool>,
+    /// Từ trang này trở đi chưa nhận dạng chữ.
+    unread_from: Cell<Option<u32>>,
+    /// Khổ giấy, thay cho [`PAGE`].
+    paper: Cell<Option<PageSize>>,
+}
+
+impl Pages {
+    fn written<T>(&self, value: T) -> Task<anyhow::Result<T>>
+    where
+        T: 'static,
+    {
+        Task::ready(if self.broken.get() {
+            Err(anyhow::anyhow!("ổ đĩa đầy"))
+        } else {
+            Ok(value)
+        })
+    }
 }
 
 #[derive(Clone, Default)]
@@ -59,11 +83,17 @@ impl PdfSource for Fake {
         _: Option<String>,
         _: &App,
     ) -> Task<Result<Vec<PageSize>, OpenError>> {
-        Task::ready(Ok(vec![PAGE; 500]))
+        if self.0.missing.get() {
+            return Task::ready(Err(OpenError::Missing));
+        }
+        Task::ready(Ok(vec![self.0.paper.get().unwrap_or(PAGE); 500]))
     }
 
     fn render(&self, _: DocId, r: PageRequest, _: &App) -> Task<anyhow::Result<Vec<PageStrip>>> {
         self.0.asked.borrow_mut().push(r.clone());
+        if self.0.undrawn.get() {
+            return Task::ready(Ok(Vec::new()));
+        }
         let strips = r.strips.map(|index| PageStrip {
             index,
             image: blank(r.width, STRIP.min(r.height - index * STRIP)),
@@ -71,8 +101,9 @@ impl PdfSource for Fake {
         Task::ready(Ok(strips.collect()))
     }
 
-    fn text(&self, _: DocId, _: PageIx, _: &App) -> Task<anyhow::Result<Option<PageText>>> {
-        Task::ready(Ok(Some(sample_text())))
+    fn text(&self, _: DocId, page: PageIx, _: &App) -> Task<anyhow::Result<Option<PageText>>> {
+        let ready = self.0.unread_from.get().is_none_or(|from| page.0 < from);
+        Task::ready(Ok(ready.then(sample_text)))
     }
 
     fn highlights(&self, _: DocId, _: &App) -> Task<anyhow::Result<Vec<Highlight>>> {
@@ -87,9 +118,6 @@ impl PdfSource for Fake {
         color: u8,
         _: &App,
     ) -> Task<anyhow::Result<Highlight>> {
-        if self.0.broken.get() {
-            return Task::ready(Err(anyhow::anyhow!("ổ đĩa đầy")));
-        }
         let mut marks = self.0.marks.borrow_mut();
         let mark = Highlight {
             id: format!("h{}", marks.len()).into(),
@@ -97,8 +125,10 @@ impl PdfSource for Fake {
             end,
             color,
         };
-        marks.push(mark.clone());
-        Task::ready(Ok(mark))
+        if !self.0.broken.get() {
+            marks.push(mark.clone());
+        }
+        self.0.written(mark)
     }
 
     fn recolor_highlight(&self, id: &str, color: u8, _: &App) -> Task<anyhow::Result<()>> {
@@ -122,6 +152,9 @@ impl PdfSource for Fake {
     }
 
     fn restore_highlight(&self, id: &str, _: &App) -> Task<anyhow::Result<()>> {
+        if self.0.broken.get() {
+            return self.0.written(());
+        }
         let back = self
             .0
             .removed
@@ -139,7 +172,12 @@ fn blank(width: u32, height: u32) -> Arc<RenderImage> {
 }
 
 fn open(cx: &mut TestAppContext) -> (Zbook, Rc<Pages>) {
+    open_with(|_| {}, cx)
+}
+
+fn open_with(set: impl FnOnce(&Pages), cx: &mut TestAppContext) -> (Zbook, Rc<Pages>) {
     let source = Fake::default();
+    set(&source.0);
     let options = Options {
         content: Rc::new(PdfContent::new(Rc::new(source.clone()))),
         ..Options::default()
@@ -259,6 +297,12 @@ fn highlight_recolor_remove_undo(cx: &mut TestAppContext) {
     app.click(inside, ClickOptions::default(), cx);
     press_button(&app, "remove-highlight", cx);
     assert_eq!(source.marks.borrow().len(), 1);
+    // Hoàn tác hỏng thì báo, và bấm lại được.
+    source.broken.set(true);
+    app.press("ctrl-z", cx);
+    let (said, _) = app.toast(cx).expect("phải báo lỗi");
+    assert!(said.contains("ổ đĩa đầy"), "{said}");
+    source.broken.set(false);
     app.press("ctrl-z", cx);
     assert_eq!(source.marks.borrow().len(), 2);
 }
@@ -292,4 +336,132 @@ fn reading_on_keeps_a_preview_tab(cx: &mut TestAppContext) {
     );
     app.press("pagedown pagedown", cx);
     assert!(!app.panes(cx)[0].contains("*~"), "{:?}", app.panes(cx));
+}
+
+/// Mỗi dải chỉ xin một lần, và không yêu cầu nào vượt trần pixel.
+fn check_requests(source: &Pages) {
+    let mut seen = std::collections::HashSet::new();
+    for r in source.asked.borrow().iter() {
+        assert!(r.width <= MAX_PAGE_WIDTH, "{r:?}");
+        let rows = r.strips.end - r.strips.start;
+        assert!(r.width * rows * STRIP <= MAX_REQUEST_PIXELS, "{r:?}");
+        for i in r.strips.clone() {
+            assert!(seen.insert((r.page, r.width, i)), "xin lại dải {i}: {r:?}");
+        }
+    }
+}
+
+#[gpui::test]
+fn huge_pages_are_drawn_piece_by_piece(cx: &mut TestAppContext) {
+    let huge = PageSize {
+        width: 5000.0,
+        height: 7000.0,
+    };
+    let (app, source) = open_with(|s| s.paper.set(Some(huge)), cx);
+    app.press("ctrl-= ctrl-= ctrl-= ctrl-= ctrl-= ctrl-=", cx);
+    app.press("ctrl-= ctrl-= ctrl-= ctrl-= ctrl-= ctrl-=", cx);
+    app.press("pagedown pagedown pagedown down down", cx);
+    check_requests(&source);
+    let widest = source.asked.borrow().iter().map(|r| r.width).max();
+    assert_eq!(widest, Some(MAX_PAGE_WIDTH));
+}
+
+#[gpui::test]
+fn undrawable_page_is_not_asked_for_again_until_it_comes_back(cx: &mut TestAppContext) {
+    let (app, source) = open_with(|s| s.undrawn.set(true), cx);
+    source.asked.borrow_mut().clear();
+    app.settle(cx);
+    app.settle(cx);
+    assert_eq!(pages(&source), [] as [u32; 0]);
+    app.press("end home", cx);
+    assert!(pages(&source).contains(&0), "cuộn đi rồi về thì thử lại");
+}
+
+#[gpui::test]
+fn found_file_opens_in_the_same_tab(cx: &mut TestAppContext) {
+    let (app, source) = open_with(|s| s.missing.set(true), cx);
+    assert_eq!(pages(&source), [] as [u32; 0]);
+    source.missing.set(false);
+    let ItemId::Pdf(id) = TEXTBOOK else {
+        unreachable!()
+    };
+    let project = ProjectId(1);
+    let pdfs = app.service.project(project).expect("project mẫu").pdfs;
+    let mut item = pdfs.into_iter().find(|p| p.id == id).expect("giáo trình");
+    item.path = PathBuf::from("/cho-moi/giao-trinh.pdf");
+    app.service.send(AppEvent::Pdf { project, item });
+    app.settle(cx);
+    assert!(
+        !pages(&source).is_empty(),
+        "chỉ lại chỗ xong thì phải hiện trang"
+    );
+}
+
+#[gpui::test]
+fn two_tabs_of_one_pdf_share_highlights(cx: &mut TestAppContext) {
+    let (app, source) = open(cx);
+    sweep(&app, 2, 7, cx);
+    press_button(&app, "highlight", cx);
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    let row = app.row(TEXTBOOK, cx);
+    app.click(row, ClickOptions::new().with_modifiers(alt), cx);
+    let shown = app.panes(cx);
+    assert!(shown[0].contains('*') && shown.len() == 2, "{shown:?}");
+    // Xóa ở pane trái, hoàn tác ở pane phải.
+    app.act(zbook_ui::actions::FocusLeftPane, cx);
+    app.click(
+        on_first_page(&app, 0.2, 0.28, cx),
+        ClickOptions::default(),
+        cx,
+    );
+    press_button(&app, "remove-highlight", cx);
+    assert_eq!(source.marks.borrow().len(), 0);
+    app.act(zbook_ui::actions::FocusRightPane, cx);
+    app.press("ctrl-z", cx);
+    assert_eq!(source.marks.borrow().len(), 1);
+}
+
+/// Chọn từ dòng đầu trang đầu tới giữa trang cuối.
+fn select_whole_book(app: &Zbook, cx: &mut TestAppContext) {
+    let start = on_first_page(app, 0.101, 0.12, cx);
+    app.click(start, ClickOptions::default(), cx);
+    let near = on_first_page(app, 0.3, 0.12, cx);
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    app.drag(start, near, cx);
+    app.press("end", cx);
+    let middle = app.pane(0, cx).center();
+    app.click(middle, ClickOptions::new().with_modifiers(shift), cx);
+}
+
+#[gpui::test]
+fn copy_never_skips_pages_that_were_not_shown(cx: &mut TestAppContext) {
+    let (app, source) = open(cx);
+    select_whole_book(&app, cx);
+    app.press("ctrl-c", cx);
+    let copied = clipboard(cx).expect("chép được");
+    let lines = copied.matches("ky vong").count();
+    assert!(lines > 499 * LINES, "mới có {lines} dòng");
+
+    // Có trang chưa nhận dạng thì báo, không chép thiếu.
+    source.unread_from.set(Some(200));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("cũ".into()));
+    app.on(cx, |window, cx| window.press("ctrl-c", cx));
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some("cũ"));
+}
+
+#[gpui::test]
+fn overlong_highlight_is_explained(cx: &mut TestAppContext) {
+    let (app, source) = open(cx);
+    select_whole_book(&app, cx);
+    press_button(&app, "highlight", cx);
+    let (said, _) = app.toast(cx).expect("phải nói lý do");
+    assert!(said.contains("16 trang"), "{said}");
+    assert_eq!(source.marks.borrow().len(), 0);
 }

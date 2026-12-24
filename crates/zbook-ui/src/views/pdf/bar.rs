@@ -16,12 +16,12 @@ use gpui_kit::TestSupportExt;
 
 impl PdfView {
     /// Lớp nổi của trang: thanh đoạn chọn, thanh sửa highlight, hoặc câu báo chưa có chữ.
-    pub(super) fn bars(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn bars(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.notice.is_some() {
             return Some(notice(cx).into_any_element());
         }
         if let Some(id) = &self.editing {
-            let mark = self.highlights.iter().find(|h| h.id == *id)?;
+            let mark = self.highlights.read(cx).get(id)?;
             let (selection, now) = (mark.into(), mark.color);
             let ends = self.ends(selection)?;
             return Some(self.edit_bar(now, ends, cx).into_any_element());
@@ -48,7 +48,7 @@ impl PdfView {
         };
         let copy = IconButton::new("copy", IconName::Copy, s::COPY)
             .key("ctrl-c")
-            .on_click(move |_, _, cx| view.update(cx, |v, cx| v.copy(cx)));
+            .on_click(move |_, window, cx| view.update(cx, |v, cx| v.copy(window, cx)));
         let width = size::BUTTON * 2.0 + line_width();
         self.shell(s::SELECTION_BAR, width, ends, cx)
             .child(

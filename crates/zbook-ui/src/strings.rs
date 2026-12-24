@@ -151,12 +151,16 @@ pub const PDF_WRONG_PASSWORD: &str = "Mật khẩu chưa đúng";
 pub const PDF_BROKEN: &str = "Không mở được file này";
 pub const PAGE_NOT_READY: &str = "Trang này đang được nhận dạng chữ";
 pub const HIGHLIGHT: &str = "Highlight";
+pub const HIGHLIGHTS_UNREAD: &str = "Không đọc được highlight";
 pub const HIGHLIGHT_COLORS: [&str; 4] = ["vàng", "xanh lá", "xanh dương", "hồng"];
 pub const REMOVE_HIGHLIGHT: &str = "Xóa highlight";
 pub const COPY: &str = "Copy";
 pub const SELECTION_BAR: &str = "Thao tác với đoạn chọn";
 pub const HIGHLIGHT_BAR: &str = "Sửa highlight";
 
+pub fn highlight_too_long(pages: u32) -> String {
+    format!("Mỗi highlight dài tối đa {pages} trang")
+}
 pub fn recolor(name: &str) -> String {
     format!("Đổi sang {name}")
 }

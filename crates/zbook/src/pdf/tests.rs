@@ -153,7 +153,7 @@ async fn highlight_is_saved_recolored_removed_and_restored(cx: &mut TestAppConte
             .await
             .expect("đọc được")
     };
-    assert_eq!(list(cx).await, [added.clone()]);
+    assert_eq!(list(cx).await, std::slice::from_ref(&added));
 
     let id = added.id.to_string();
     cx.update(|cx| f.source.recolor_highlight(&id, 2, cx))
