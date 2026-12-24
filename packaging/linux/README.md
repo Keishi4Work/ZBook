@@ -8,7 +8,9 @@
 | `AppRun` | Lệnh chạy trong AppImage, kèm `--install-desktop` và `--remove-desktop` |
 | `*.desktop`, `icons/` | Mục trong menu và icon. Icon là bản tạm, Keishi chưa duyệt |
 
-Job **Gói cài Linux** (`.github/workflows/package-linux.yml`) làm cả hai bước. Bấm chạy ở tab Actions; gói nằm trong mục Artifacts của lần chạy, tên `zbook-linux`.
+Trên máy build Ubuntu: `package.sh`, rồi `prototypes/ime-linux/gnome-wayland.sh <file AppImage>` để mở và gõ thử trong GNOME Shell không màn hình.
+
+Job **Gói cài Linux** (`.github/workflows/package-linux.yml`) build, đóng gói, rồi thử trên Fedora. Chỉ chạy khi bấm tay ở tab Actions, dành cho bản gửi Keishi; gói nằm trong mục Artifacts của lần chạy, tên `zbook-linux`.
 
 ## Người dùng cài thế nào
 

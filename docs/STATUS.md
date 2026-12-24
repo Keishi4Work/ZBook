@@ -31,7 +31,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | 24/12/2026 | Icon app | Bản tạm: hai trang cạnh nhau, một dòng tô vàng | Chưa có thiết kế, Keishi chưa duyệt |
 | 24/12/2026 | Chỗ lưu kết quả thử gõ | Thư mục Tải về, không phải `spikes/out/` | AppImage không chạy trong repo |
 | 24/12/2026 | Màu và cỡ chữ của `spikes/` | Ghi thẳng trong mã | App thử, bỏ sau M0 |
-| 24/12/2026 | Khi nào chạy job "Gói cài Linux" | Bấm tay, hoặc PR sửa phần đóng gói | Mỗi lần 11 phút. Phép thử gõ cho mỗi lần sửa editor (M0) vẫn phải có trong CI chính |
+| 24/12/2026 | Khi nào chạy job "Gói cài Linux" | Chỉ bấm tay, khi ra bản cho Keishi | Keishi yêu cầu tiết kiệm phút GitHub Actions. Phép thử gõ khi sửa editor chạy trên máy build |
 | 24/12/2026 | Nháp ghi sau 1,5 giây thì trùng lúc với lần lưu file | Nháp ghi sau 1,6 giây nếu file chưa nhận chữ | Lưu bình thường thì không phải ghi nháp thừa, vẫn dưới 2 giây |
 | 24/12/2026 | Đóng tab khi file đang bị khóa | Giữ buffer không editor để thử lại tiếp, không cần mở lại note | Khóa nhả ra là chữ vào file, nháp tự hết |
 | 24/12/2026 | Hệ file không có `RENAME_EXCHANGE` | Dời file cũ sang tên phụ, rồi đổi tên bản mới vào mà không đè, thay cho "hash lại rồi rename" | Không có khe nào để đè mất bản app khác vừa ghi; đổi lại có một khoảnh khắc không có file, file kèm lo phục hồi |

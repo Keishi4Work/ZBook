@@ -1,12 +1,9 @@
 name: Gói cài Linux
 
-# Phút chạy tính vào hạn mức của Keishi: chỉ chạy khi bấm tay, hoặc khi PR sửa chính phần đóng gói.
+# Phút chạy tính vào hạn mức của Keishi: chỉ bấm tay, khi ra bản cho Keishi hoặc khi cần thử
+# trên Fedora. Việc thường ngày thì đóng gói và gõ thử ngay trên máy build (packaging/linux/README.md).
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - packaging/linux/**
-      - .github/workflows/package-linux.yml
 
 permissions:
   contents: read
