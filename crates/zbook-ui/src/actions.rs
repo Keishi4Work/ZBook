@@ -76,6 +76,18 @@ actions!(
         ListDown,
         ListConfirm,
         ListConfirmBeside,
+        // Trang PDF
+        PdfZoomIn,
+        PdfZoomOut,
+        /// Vừa bề rộng.
+        PdfFit,
+        PdfLineUp,
+        PdfLineDown,
+        PdfScreenUp,
+        PdfScreenDown,
+        PdfStart,
+        PdfEnd,
+        PdfCopy,
     ]
 );
 
@@ -155,6 +167,8 @@ item_actions! {
     SearchContent(String);
     /// Danh sách file không phải PDF vừa bị bỏ qua.
     ShowSkipped(Vec<PathBuf>);
+    /// Báo một việc không làm được.
+    ShowError(String);
 }
 
 pub const SHELL: &str = "Zbook";
@@ -167,6 +181,7 @@ pub const SEARCH: &str = "Search";
 pub const PROGRESS: &str = "Progress";
 /// Thanh tìm trong một file.
 pub const FIND: &str = "Find";
+pub const PDF: &str = "Pdf";
 
 /// Phím dùng ở cả bảng phím lẫn nhãn trên menu.
 pub mod keys {
@@ -251,7 +266,22 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f10", RowMenu, side),
         KeyBinding::new("menu", RowMenu, side),
     ]);
-    let (search, search_input) = (Some("Search"), Some("Search > Input"));
+    let pdf = Some(PDF);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-=", PdfZoomIn, pdf),
+        KeyBinding::new("ctrl-+", PdfZoomIn, pdf),
+        KeyBinding::new("ctrl--", PdfZoomOut, pdf),
+        KeyBinding::new("ctrl-0", PdfFit, pdf),
+        KeyBinding::new("up", PdfLineUp, pdf),
+        KeyBinding::new("down", PdfLineDown, pdf),
+        KeyBinding::new("pageup", PdfScreenUp, pdf),
+        KeyBinding::new("pagedown", PdfScreenDown, pdf),
+        KeyBinding::new("home", PdfStart, pdf),
+        KeyBinding::new("end", PdfEnd, pdf),
+        KeyBinding::new("ctrl-c", PdfCopy, pdf),
+        KeyBinding::new("ctrl-z", UndoLast, pdf),
+    ]);
+    let (search, search_input) = (Some(SEARCH), Some("Search > Input"));
     for context in [list, list_input, search_input, search] {
         cx.bind_keys([
             KeyBinding::new("up", ListUp, context),

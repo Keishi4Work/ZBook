@@ -1,6 +1,6 @@
 //! Nội dung giữ chỗ của M1. `PdfView` (M2) và `NoteView` (M3) thay vào qua [`ContentProvider`].
 
-use super::progress::{ProgressView, read_menu};
+use super::progress::{ProgressView, read_button};
 use crate::model::Models;
 use crate::model::reading::SeenPage;
 use crate::model::search::SearchEvent;
@@ -8,13 +8,12 @@ use crate::service::{DocStatus, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme, tokens};
-use crate::ui::{IconButton, icon, ring};
+use crate::ui::{IconButton, ring};
 use gpui::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Window, accesskit::Role, div,
     prelude::FluentBuilder, px, relative,
 };
-use gpui_kit::TestSupportExt;
 use zbook_core::PageIx;
 use zbook_core::workspace::{Tab, TabKind};
 
@@ -357,20 +356,10 @@ impl Render for Status {
         };
         let compact = body.width(cx) < metrics::PANE_COMPACT;
         let (page, total) = (body.page, pdf.page_count);
-        let on = |ranges: &[std::ops::Range<u32>]| ranges.iter().any(|r| r.contains(&page));
-        let (read_icon, read_label) = if on(&pdf.skipped) {
-            (IconName::CircleMinus, s::SKIPPED_PAGES)
-        } else if on(&pdf.read) {
-            (IconName::BookOpenCheck, s::READ)
-        } else {
-            (IconName::BookOpen, s::UNREAD)
-        };
         let ocr = match pdf.status {
             DocStatus::Ocr { done, total } => Some((done, total)),
             _ => None,
         };
-        let hover = t.bg_hover;
-        let view = self.body.clone();
         let turn = |id: &'static str, name, label, by: i32| {
             let view = self.body.clone();
             IconButton::new(id, name, label)
@@ -383,30 +372,7 @@ impl Render for Status {
                 group()
                     .flex_1()
                     .child(IconButton::new("outline", IconName::List, s::OUTLINE).small())
-                    .child(
-                        div()
-                            .id("read-state")
-                            .role(Role::Button)
-                            .aria_label(read_label)
-                            .h_row()
-                            .gap(px(metrics::GAP_TIGHT))
-                            .h(px(size::HIT_MIN))
-                            .px(px(space::S6))
-                            .rounded(px(radius::CONTROL))
-                            .test_support()
-                            .hover(move |d| d.bg(hover))
-                            .on_click(move |event, _, cx| {
-                                let body = view.read(cx);
-                                let Some(pdf) = body.pdf(cx) else { return };
-                                let marks = read_menu(pdf, PageIx(body.page), None);
-                                let menus = body.models.menus.clone();
-                                menus.update(cx, |menus, cx| {
-                                    menus.open(marks, event.position(), cx)
-                                });
-                            })
-                            .child(icon(read_icon, metrics::ICON_SM, t.text_secondary))
-                            .when(!compact, |d| d.child(read_label)),
-                    )
+                    .child(read_button(&body.models, pdf, PageIx(page), compact, cx))
                     .children(ocr.map(|(done, total)| {
                         div()
                             .h_row()

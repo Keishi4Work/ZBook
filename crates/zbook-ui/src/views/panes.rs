@@ -37,7 +37,8 @@ pub enum PanesEvent {
 pub struct PaneArea {
     pub(super) models: Models,
     provider: Rc<dyn ContentProvider>,
-    contents: HashMap<TabId, TabContent>,
+    /// Khóa có cả loại tab: mỗi project đánh số tab lại từ đầu, nên hai project có thể trùng `TabId`.
+    contents: HashMap<(TabId, TabKind), TabContent>,
     /// Thanh tìm trong file, mỗi tab một thanh.
     finds: HashMap<TabId, Entity<FindBar>>,
     pub(super) scroll: [ScrollHandle; 2],
@@ -73,14 +74,15 @@ impl PaneArea {
 
     fn forget_closed(&mut self, layout: Entity<Layout>, cx: &App) {
         let layout = layout.read(cx);
-        let live: HashSet<TabId> = layout
+        let live: HashSet<_> = layout
             .panes()
             .iter()
             .chain(layout.motion.iter().filter_map(|m| m.closing.as_ref()))
-            .flat_map(|p| p.tabs.iter().map(|t| t.id))
+            .flat_map(|p| p.tabs.iter().map(|t| (t.id, t.kind)))
             .collect();
         self.contents.retain(|id, _| live.contains(id));
-        self.finds.retain(|id, _| live.contains(id));
+        self.finds
+            .retain(|id, _| live.iter().any(|(tab, _)| tab == id));
     }
 
     /// Sang project khác: `TabId` đánh số lại từ đầu nên nội dung cũ không dùng lại được.
@@ -95,15 +97,15 @@ impl PaneArea {
     pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.models.layout.read(cx).workspace.active_tab() {
             self.ensure(tab, window, cx);
-            let focus = self.contents[&tab.id].focus.clone();
+            let focus = self.contents[&(tab.id, tab.kind)].focus.clone();
             window.focus(&focus, cx);
         }
     }
 
     fn ensure(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.contents.contains_key(&tab.id) {
+        if !self.contents.contains_key(&(tab.id, tab.kind)) {
             let content = self.provider.clone().open(tab, &self.models, window, cx);
-            self.contents.insert(tab.id, content);
+            self.contents.insert((tab.id, tab.kind), content);
         }
     }
 
@@ -204,7 +206,7 @@ impl PaneArea {
             _ => None,
         });
         let blocked = message.is_some();
-        let content = active.and_then(|tab| self.contents.get(&tab.id));
+        let content = active.and_then(|tab| self.contents.get(&(tab.id, tab.kind)));
         let full = StyleRefinement::default().size_full();
         let body: Option<AnyElement> =
             message.or_else(|| content.map(|c| c.body.clone().cached(full).into_any_element()));

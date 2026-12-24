@@ -12,6 +12,7 @@ use zbook_core::workspace::{TabKind, Workspace};
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 
 use crate::model::progress::{ProgressData, count, cut, join, overlap};
+use crate::model::reading::ReadPlace;
 use crate::model::search::{GroupKey, HitPos, SearchHit, SearchRequest, SearchResults};
 use crate::theme::ThemeMode;
 
@@ -101,7 +102,9 @@ pub struct PdfItem {
     pub read: Vec<Range<u32>>,
     /// Các khoảng trang bỏ qua khỏi tiến độ, cùng quy ước với `read`. Trang vừa đọc vừa bỏ qua thì không tính.
     pub skipped: Vec<Range<u32>>,
+    /// Trang đọc gần nhất, và phần của trang đó đã trôi qua mép trên vùng nhìn.
     pub last_page: Option<PageIx>,
+    pub last_top: f32,
     pub status: DocStatus,
     /// Người dùng đã xác nhận xong.
     pub finished: bool,
@@ -291,7 +294,7 @@ pub struct AddReport {
     pub skipped: Vec<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaperTheme {
     #[default]
@@ -329,6 +332,8 @@ impl Default for Settings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobStatus {
     pub label: SharedString,
+    /// Lý do và cách sửa, hiện khi rê chuột. `None` thì chỉ lặp lại `label` cho đủ chữ.
+    pub detail: Option<SharedString>,
     /// 0 đến 1, `None` khi không có việc nào.
     pub progress: Option<f32>,
 }
@@ -440,6 +445,10 @@ pub trait LibraryService: 'static {
         _: Vec<ReadEvent>,
         _: &App,
     ) -> Task<Result<Vec<PdfItem>>> {
+        Task::ready(Ok(Vec::new()))
+    }
+    /// Nhớ chỗ đang đọc để lần sau mở lại đúng đó. Trả về các hàng đã đổi.
+    fn save_place(&self, _: ProjectId, _: ReadPlace, _: &App) -> Task<Result<Vec<PdfItem>>> {
         Task::ready(Ok(Vec::new()))
     }
     fn mark_finished(

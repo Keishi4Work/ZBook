@@ -35,8 +35,8 @@ use gpui_kit::TestSupportExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use zbook_core::ProjectId;
 use zbook_core::reading::ReadEvent;
+use zbook_core::{DocId, ProjectId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
@@ -81,6 +81,9 @@ impl Default for Options {
 
 /// Lượt ghi thời gian đọc đang chờ.
 type Recording = (ProjectId, Vec<ReadEvent>, Task<Result<Vec<PdfItem>>>);
+
+/// Lượt ghi chỗ đang đọc đang chờ.
+type SavingPlace = (ProjectId, DocId, Task<Result<Vec<PdfItem>>>);
 
 pub struct Shell {
     pub models: Models,
@@ -208,7 +211,11 @@ impl Shell {
                 let mut events = std::mem::take(&mut this.unsaved_reading);
                 events.extend(this.models.reading.update(cx, |r, _| r.flush()));
                 let read = this.record(events, cx);
+                let places = this.save_places(true, cx);
                 async move {
+                    for (_, _, place) in places {
+                        place.await.ok();
+                    }
                     if let Some((_, _, read)) = read {
                         read.await.ok();
                     }
@@ -264,6 +271,9 @@ impl Shell {
                     let on = window.is_window_active();
                     let mut events = std::mem::take(&mut this.unsaved_reading);
                     events.extend(this.models.reading.update(cx, |r, cx| r.tick(on, cx)));
+                    this.save_places(false, cx).into_iter().for_each(|saving| {
+                        this.watch_place(saving, cx);
+                    });
                     this.record(events, cx)
                 });
                 let Ok(task) = task else { return };
@@ -302,6 +312,33 @@ impl Shell {
         };
         let task = (self.models.service).record_reading(project, events.clone(), cx);
         Some((project, events, task))
+    }
+
+    /// Ghi chỗ đang đọc của các PDF đang mở.
+    pub(super) fn save_places(&mut self, now: bool, cx: &mut Context<Self>) -> Vec<SavingPlace> {
+        let Some(project) = self.models.library.read(cx).project_id() else {
+            return Vec::new();
+        };
+        let places = self.models.reading.update(cx, |r, cx| r.places(now, cx));
+        (places.into_iter())
+            .map(|place| {
+                let task = self.models.service.save_place(project, place, cx);
+                (project, place.doc, task)
+            })
+            .collect()
+    }
+
+    /// Hỏng thì thử lại ở nhịp sau, không báo: mất mát nhiều nhất là chỗ đọc của lần trước.
+    pub(super) fn watch_place(&self, (project, doc, task): SavingPlace, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(items) => this.show_pdfs(project, items, cx),
+                Err(_) => (this.models.reading).update(cx, |r, _| r.place_not_saved(doc)),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Thay các hàng PDF vừa đổi. Đã sang project khác thì bỏ.

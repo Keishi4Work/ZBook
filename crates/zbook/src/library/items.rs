@@ -89,6 +89,7 @@ pub fn pdf(c: &Connection, project: ProjectId, id: DocId, rev: u64) -> Result<Op
 fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<PdfItem> {
     let id = d.doc.id;
     let pages = progress::pages(c, id)?;
+    let last = progress::view(c, id)?;
     let having =
         |of: fn(&PageRead) -> bool| ranges(pages.iter().filter(|p| of(p)).map(|p| p.page.0));
     Ok(PdfItem {
@@ -99,7 +100,8 @@ fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<Pd
         page_count: d.doc.page_count,
         read: having(|p| p.read),
         skipped: having(|p| p.skipped),
-        last_page: progress::view(c, id)?.map(|v| v.page),
+        last_page: last.as_ref().map(|v| v.page),
+        last_top: last.map_or(0.0, |v| v.y_frac as f32),
         status: match d.doc.state {
             DocState::Checking => DocStatus::Checking,
             DocState::Locked => DocStatus::Locked,

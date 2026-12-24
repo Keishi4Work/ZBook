@@ -54,6 +54,7 @@ impl Library {
             current: None,
             jobs: JobStatus {
                 label: crate::strings::JOB_IDLE.into(),
+                detail: None,
                 progress: None,
             },
             flagged: None,

@@ -128,7 +128,7 @@ impl Ingest {
         self.send(Event::Pause);
     }
 
-    /// Chạy tiếp sau khi tạm dừng, hoặc thử lại sau khi việc nhập bị chặn ([`Activity::Blocked`]).
+    /// Chạy tiếp sau khi tạm dừng, hoặc thử lại sau khi bị chặn ([`Activity::Blocked`], [`Activity::OcrBlocked`]).
     pub fn resume(&self) {
         self.send(Event::Resume);
     }
@@ -646,7 +646,7 @@ impl Supervisor {
         } else if !self.board.ocr_left() {
             Activity::Idle
         } else if let Some(why) = &self.ocr_fault {
-            Activity::Blocked(why.clone())
+            Activity::OcrBlocked(why.clone())
         } else if self.gate.paused() {
             Activity::Paused
         } else if self.gate.yielding(Instant::now()) {

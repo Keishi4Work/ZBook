@@ -18,7 +18,7 @@ pub struct SeenPage {
     pub page_frac: f32,
     /// Phần khung nhìn mà trang chiếm, 0 đến 1.
     pub viewport_frac: f32,
-    /// Phần của trang đã trôi qua mép trên vùng nhìn, 0 đến 1.
+    /// Phần của trang đã trôi qua mép trên vùng nhìn; âm khi trang bắt đầu bên dưới mép đó.
     pub top: f32,
     /// `None` khi trang còn chờ OCR.
     pub word_count: Option<u32>,
@@ -32,6 +32,15 @@ pub struct Spot {
     pub y: Option<f32>,
 }
 
+/// Chỗ đang đọc trong một PDF, để lần sau mở lại đúng đó.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadPlace {
+    pub doc: DocId,
+    pub page: PageIx,
+    /// Phần của trang đã trôi qua mép trên vùng nhìn; âm khi trang bắt đầu bên dưới mép đó.
+    pub top: f32,
+}
+
 /// Chip "Quay lại" sau một cú nhảy.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Landed {
@@ -42,6 +51,8 @@ struct Landed {
 
 /// Cuộn chừng này trang thì chip "Quay lại" ẩn; `Alt+←` vẫn dùng được.
 const BACK_PAGES: u32 = 2;
+/// Hai trang chiếm phần khung nhìn lệch nhau dưới mức này thì coi như bằng nhau.
+const SAME_SIZE: f32 = 0.002;
 /// Số chỗ nhớ ở mỗi pane.
 const HISTORY: usize = 50;
 
@@ -55,10 +66,19 @@ pub struct Reading {
     /// Theo `Layout::pane_id`: vị trí trái phải đổi khi gộp hoặc mở pane.
     back: HashMap<u64, Vec<Spot>>,
     landed: HashMap<u64, Landed>,
+    /// Chỗ đang đọc của từng PDF ở nhịp trước, và đã đưa đi ghi chưa.
+    places: HashMap<DocId, (ReadPlace, bool)>,
     layout: Entity<Layout>,
     library: Entity<Library>,
     search: Entity<Search>,
     service: Rc<dyn LibraryService>,
+}
+
+/// Tab đang hiện: tab khuất vẫn giữ báo cáo cũ.
+fn shown(layout: &Layout) -> impl Iterator<Item = Tab> + '_ {
+    (0..layout.panes().len())
+        .filter(|_| !layout.shows_home())
+        .filter_map(|i| layout.active_in(i))
 }
 
 impl Reading {
@@ -86,6 +106,7 @@ impl Reading {
             last_input: now,
             back: HashMap::new(),
             landed: HashMap::new(),
+            places: HashMap::new(),
             layout,
             library,
             search,
@@ -111,7 +132,7 @@ impl Reading {
             })
             .detach();
         }
-        if self.seen.get(&tab.id) == Some(&pages) {
+        if self.seen(tab.id) == pages {
             return;
         }
         self.seen.insert(tab.id, pages);
@@ -126,11 +147,17 @@ impl Reading {
         }
     }
 
+    /// Phần đang nhìn thấy mà nội dung của tab báo gần nhất.
+    pub fn seen(&self, tab: TabId) -> &[SeenPage] {
+        self.seen.get(&tab).map_or(&[], Vec::as_slice)
+    }
+
     fn main(&self, tab: TabId) -> Option<&SeenPage> {
-        self.seen
-            .get(&tab)?
+        // Slide thấp thì thấy trọn nhiều trang một lúc: lấy trang trên cùng, như thanh dưới của pane.
+        let wider = |a: &SeenPage, b: &SeenPage| b.viewport_frac > a.viewport_frac + SAME_SIZE;
+        self.seen(tab)
             .iter()
-            .max_by(|a, b| a.viewport_frac.total_cmp(&b.viewport_frac))
+            .reduce(|best, p| if wider(best, p) { p } else { best })
     }
 
     /// Trang đang xem ở một tab.
@@ -160,12 +187,8 @@ impl Reading {
         let library = self.library.read(cx);
         let search = self.search.read(cx);
         let ms = |at: Instant| (at - self.started).as_millis() as u64;
-        // Chỉ tab đang hiện: tab khuất vẫn giữ báo cáo cũ
-        let shown = (0..layout.panes().len())
-            .filter(|_| !layout.shows_home())
-            .filter_map(|i| layout.active_in(i));
         let mut visible = Vec::new();
-        for tab in shown {
+        for tab in shown(layout) {
             let TabKind::Pdf(doc) = tab.kind else {
                 continue;
             };
@@ -174,7 +197,7 @@ impl Reading {
                 continue;
             };
             let preview = search.previewing(tab.id);
-            for p in self.seen.get(&tab.id).into_iter().flatten() {
+            for p in self.seen(tab.id) {
                 visible.push(VisiblePage {
                     doc,
                     page: p.page,
@@ -196,6 +219,45 @@ impl Reading {
 
     pub fn flush(&mut self) -> Vec<ReadEvent> {
         self.tracker.flush()
+    }
+
+    /// Chỗ đang đọc cần ghi: đã đứng yên từ nhịp trước, hoặc mọi chỗ vừa đổi nếu `now`.
+    pub fn places(&mut self, now: bool, cx: &App) -> Vec<ReadPlace> {
+        let layout = self.layout.read(cx);
+        let search = self.search.read(cx);
+        // Hai pane cùng một PDF thì lấy pane đang focus
+        let focused = layout.workspace.active_tab();
+        let mut out: Vec<ReadPlace> = Vec::new();
+        for tab in focused.into_iter().chain(shown(layout)) {
+            let TabKind::Pdf(doc) = tab.kind else {
+                continue;
+            };
+            let Some(main) = self.main(tab.id) else {
+                continue;
+            };
+            if layout.shows_home() || search.previewing(tab.id) || out.iter().any(|p| p.doc == doc)
+            {
+                continue;
+            }
+            out.push(ReadPlace {
+                doc,
+                page: main.page,
+                top: main.top,
+            });
+        }
+        out.retain(|place| {
+            let still = self.places.get(&place.doc).filter(|(old, _)| old == place);
+            let saved = still.is_some_and(|(_, saved)| *saved);
+            let save = !saved && (now || still.is_some());
+            self.places.insert(place.doc, (*place, saved || save));
+            save
+        });
+        out
+    }
+
+    /// Ghi hỏng: đưa đi ghi lại ở nhịp sau.
+    pub fn place_not_saved(&mut self, doc: DocId) {
+        self.places.remove(&doc);
     }
 
     /// Người dùng đánh dấu "chưa đọc": chỉ một lần xem mới đủ lâu mới tính lại.

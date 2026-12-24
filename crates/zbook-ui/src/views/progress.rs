@@ -173,6 +173,61 @@ pub fn read_menu(pdf: &PdfItem, page: PageIx, chapter: Option<&Chapter>) -> Vec<
     menu
 }
 
+/// Nút "Đã đọc" ở thanh dưới của pane PDF.
+pub fn read_button(
+    models: &Models,
+    pdf: &PdfItem,
+    page: PageIx,
+    compact: bool,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let t = theme(cx);
+    let on = |ranges: &[Range<u32>]| ranges.iter().any(|r| r.contains(&page.0));
+    let (read_icon, label) = if on(&pdf.skipped) {
+        (IconName::CircleMinus, s::SKIPPED_PAGES)
+    } else if on(&pdf.read) {
+        (IconName::BookOpenCheck, s::READ)
+    } else {
+        (IconName::BookOpen, s::UNREAD)
+    };
+    let (hover, models, doc) = (t.bg_hover, models.clone(), pdf.id);
+    div()
+        .id("read-state")
+        .role(Role::Button)
+        .aria_label(label)
+        .h_row()
+        .gap(px(metrics::GAP_TIGHT))
+        .h(px(size::HIT_MIN))
+        .px(px(space::S6))
+        .rounded(px(radius::CONTROL))
+        .test_support()
+        .hover(move |d| d.bg(hover))
+        .on_click(move |event, _, cx| {
+            let Some(project) = models.library.read(cx).project_id() else {
+                return;
+            };
+            let (models, at) = (models.clone(), event.position());
+            // Mục lục nằm trong kho. Đọc hỏng thì menu chỉ thiếu dòng "cả chương"
+            let data = models.service.progress(project, cx);
+            cx.spawn(async move |cx| {
+                let data = data.await.unwrap_or_default();
+                cx.update(|cx| {
+                    let library = models.library.read(cx);
+                    let Some(pdf) = library.pdf(doc) else { return };
+                    let chapter = data
+                        .chapters(doc)
+                        .iter()
+                        .find(|c| c.pages.contains(&page.0));
+                    let marks = read_menu(pdf, page, chapter);
+                    (models.menus).update(cx, |menus, cx| menus.open(marks, at, cx));
+                });
+            })
+            .detach();
+        })
+        .child(icon(read_icon, metrics::ICON_SM, t.text_secondary))
+        .when(!compact, |d| d.child(label))
+}
+
 /// Khi khác lần nạp trước thì phải nạp lại. Mục lục được ghi trước khi PDF hết "đang kiểm tra".
 type Version = (u64, Vec<(DocId, Option<u32>, bool)>);
 

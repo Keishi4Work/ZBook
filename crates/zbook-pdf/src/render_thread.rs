@@ -163,6 +163,10 @@ impl Shared {
     }
 }
 
+/// Bỏ đối tượng này thì chờ việc đang làm xong chừng này thôi. Quá hạn thì file đánh dấu còn lại và trang đó bị coi
+/// là làm sập app, nên để dư cho trang chậm mà lành.
+const STOP_WITHIN: Duration = Duration::from_secs(2);
+
 /// Bỏ đối tượng này thì luồng dừng sau việc đang làm, phiếu còn chờ nhận [`Error::Cancelled`].
 pub struct RenderThread {
     shared: Arc<Shared>,
@@ -247,9 +251,18 @@ impl Drop for RenderThread {
     fn drop(&mut self) {
         self.shared.lock().stop = true;
         self.shared.wake.notify_one();
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
+        let Some(join) = self.join.take() else {
+            return;
+        };
+        // PDFium có thể kẹt ở một trang hỏng: thoát app không được treo theo.
+        let since = Instant::now();
+        while !join.is_finished() {
+            if since.elapsed() > STOP_WITHIN {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
         }
+        let _ = join.join();
     }
 }
 

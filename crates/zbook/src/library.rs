@@ -9,6 +9,7 @@ mod rows;
 mod sink;
 
 use crate::log::Log;
+use crate::pdf::BlockedPages;
 use anyhow::{Context, Result, anyhow, bail};
 use gpui::{App, SharedString, Task};
 use rows::Rows;
@@ -20,15 +21,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
-use zbook_ingest::{Ingest, IngestConfig, WorkerCommand};
+use zbook_ingest::{Ingest, IngestConfig, View, WorkerCommand};
 use zbook_platform::dirs::Dirs;
 use zbook_store::notes::fs::Trash;
 use zbook_store::notes::{Config, NoteEvent, NoteService, ProjectWatch, Timing, real_fs::RealFs};
 use zbook_store::{
-    Fts5, Generation, OpenReport, Store, UserDb, doc, meta, note, now_ms, passage, project,
-    project_file, search,
+    Fts5, Generation, OpenReport, Store, UserDb, doc, meta, note, now_ms, passage, progress,
+    progress::DocView, project, project_file, search,
 };
 use zbook_ui::model::progress::ProgressData;
+use zbook_ui::model::reading::ReadPlace;
 use zbook_ui::model::search::{GroupKey, HitPos, SearchHit, SearchRequest, SearchResults};
 use zbook_ui::service::*;
 use zbook_ui::strings;
@@ -40,6 +42,7 @@ const FIND_PAGES: usize = 100;
 
 pub struct Backend {
     pub store: Store,
+    pub blocked: BlockedPages,
     rows: Rows,
     notes: NoteService,
     /// `None` sau khi đã đóng app.
@@ -94,7 +97,14 @@ impl Backend {
         notes.install_panic_hook();
         let (events, events_rx) = flume::unbounded();
         let rows = Rows::new(store.clone());
-        let sink = StoreSink::new(store.clone(), rows.clone(), events.clone(), log.clone());
+        let blocked = BlockedPages::default();
+        let sink = StoreSink::new(
+            store.clone(),
+            rows.clone(),
+            events.clone(),
+            log.clone(),
+            blocked.clone(),
+        );
         let ingest = Ingest::start(IngestConfig::new(worker), Box::new(sink))?;
         if std::thread::available_parallelism().is_ok_and(|n| n.get() >= 8) {
             ingest.set_parallel(2);
@@ -102,6 +112,7 @@ impl Backend {
         let settings = files::read_settings(&dirs.config, &log);
         let backend = Arc::new(Self {
             store,
+            blocked,
             rows,
             notes,
             ingest: Mutex::new(Some(ingest)),
@@ -159,6 +170,16 @@ impl Backend {
         Ok(())
     }
 
+    /// File ghi trang đang vẽ, cho [`Pdfium::start`](crate::pdf::Pdfium::start).
+    pub fn draw_marker(&self) -> PathBuf {
+        self.dirs.data.join("pdf-render.mark")
+    }
+
+    /// Trang đang xem ở mỗi pane, pane đang focus đứng trước: trích chữ và OCR các trang này trước.
+    pub fn set_views(&self, views: Vec<View>) {
+        self.with_ingest(|i| i.set_views(views));
+    }
+
     fn with_ingest(&self, f: impl FnOnce(&Ingest)) {
         if let Some(ingest) = &*lock(&self.ingest) {
             f(ingest);
@@ -202,6 +223,7 @@ impl Backend {
             settings: lock(&self.settings).clone(),
             jobs: JobStatus {
                 label: strings::JOB_IDLE.into(),
+                detail: None,
                 progress: None,
             },
             notice: lock(&self.notice).take().map(Into::into),
@@ -603,6 +625,27 @@ impl LibraryService for StoreLibrary {
             cx,
             move |b| async move { Ok(b.changed(project, done.await?)) },
         )
+    }
+
+    fn save_place(
+        &self,
+        project: ProjectId,
+        place: ReadPlace,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
+        let view = DocView {
+            page: place.page,
+            y_frac: place.top.into(),
+            // Mức zoom chưa được nhớ: lần nào mở cũng vừa bề rộng.
+            zoom: 1.0,
+            fit: "width".into(),
+        };
+        let doc = place.doc;
+        let done = self.write(cx, move |c| progress::save_view(c, doc, &view, now_ms()));
+        self.go(cx, move |b| async move {
+            done.await?;
+            Ok(b.changed(project, vec![doc]))
+        })
     }
 
     fn mark_finished(

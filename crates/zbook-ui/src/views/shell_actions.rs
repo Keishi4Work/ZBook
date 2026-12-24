@@ -92,6 +92,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         SetSearchScope => set_search_scope,
         LocatePdf => locate_pdf,
         ShowSkipped => show_skipped,
+        ShowError => show_error,
         RowOpenBeside => row_beside,
         RowRename => row_rename,
         RowRemove => row_remove,
@@ -624,6 +625,9 @@ impl Shell {
         if let Some(panel) = self.sidebar.read(cx).search_panel().cloned() {
             panel.update(cx, |panel, cx| panel.leave_project(cx));
         }
+        for saving in self.save_places(true, cx) {
+            self.watch_place(saving, cx);
+        }
         if let Some(save) = self.save_layout_now(cx) {
             cx.spawn(async move |this, cx| {
                 if let Err(error) = save.await {
@@ -1030,6 +1034,10 @@ impl Shell {
             },
         );
         self.say(Toast::new(text).action(s::UNDO, UndoLast), cx);
+    }
+
+    fn show_error(&mut self, action: &ShowError, _: &mut Window, cx: &mut Context<Self>) {
+        self.say(Toast::error(s::failed(&action.0)), cx);
     }
 
     fn undo_last(&mut self, _: &UndoLast, window: &mut Window, cx: &mut Context<Self>) {

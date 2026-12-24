@@ -2,6 +2,7 @@
 //! khung khi `zbook-store` chưa nối vào. Không đọc ghi đĩa.
 
 use crate::model::progress::{Chapter, Passage, ProgressData};
+use crate::model::reading::ReadPlace;
 use crate::model::search::*;
 use crate::service::*;
 use anyhow::{Result, anyhow, bail};
@@ -157,7 +158,13 @@ impl MemoryLibrary {
         self.state.borrow().calls.clone()
     }
 
+    /// Giả một sự kiện nền. Hàng PDF trong sự kiện cũng là hàng trong kho, như kho thật.
     pub fn send(&self, event: AppEvent) {
+        if let AppEvent::Pdf { item, .. } = &event
+            && let Ok(stored) = self.state.borrow_mut().doc(item.id)
+        {
+            stored.clone_from(item);
+        }
         self.sender.send(event).ok();
     }
 
@@ -213,6 +220,7 @@ impl State {
             read: Vec::new(),
             skipped: Vec::new(),
             last_page: None,
+            last_top: 0.0,
             status: DocStatus::Checking,
             finished: false,
             rev: 0,
@@ -592,6 +600,7 @@ fn sample_project() -> Project {
             read: read.to_vec(),
             skipped: Vec::new(),
             last_page: last.and_then(PageIx::from_display),
+            last_top: 0.0,
             status: if i == 4 {
                 DocStatus::Ocr {
                     done: 128,
@@ -690,6 +699,7 @@ pub fn sample_pdf(pages: u32, read: &[Range<u32>]) -> PdfItem {
         read: read.to_vec(),
         skipped: Vec::new(),
         last_page: None,
+        last_top: 0.0,
         status: DocStatus::Ready,
         finished: false,
         rev: 0,
@@ -716,6 +726,7 @@ fn small_project(
             read: vec![0..read],
             skipped: Vec::new(),
             last_page: PageIx::from_display(read),
+            last_top: 0.0,
             status: DocStatus::Ready,
             finished: false,
             rev: 0,
@@ -771,6 +782,7 @@ impl LibraryService for MemoryLibrary {
                 } else {
                     crate::strings::JOB_IDLE.into()
                 },
+                detail: None,
                 progress: ocr,
             },
             notice: None,
@@ -983,6 +995,15 @@ impl LibraryService for MemoryLibrary {
                 }
             }
             Ok(out)
+        })
+    }
+
+    fn save_place(&self, _: ProjectId, place: ReadPlace, _: &App) -> Task<Result<Vec<PdfItem>>> {
+        self.write("save_place", |s| {
+            let item = s.doc(place.doc)?;
+            item.last_page = Some(place.page);
+            item.last_top = place.top;
+            Ok(vec![item.clone()])
         })
     }
 

@@ -59,6 +59,33 @@ impl Bitmap {
         }
     }
 
+    /// Bóc màu giấy: nơi đúng màu `paper` thành trong suốt, đặt lại lên nền `paper` thì ra đúng ảnh cũ.
+    ///
+    /// Nhờ vậy highlight và vùng chọn vẽ được **dưới** chữ, như phép nhân màu, mà đổi highlight không phải vẽ
+    /// lại trang.
+    pub fn lift_paper(&mut self, [r, g, b]: [u8; 3]) {
+        let paper = [b, g, r].map(i32::from);
+        for px in self.data.as_chunks_mut::<4>().0 {
+            // Phần xa giấy nhất trong ba kênh quyết định độ đục.
+            let mut alpha = 0;
+            for c in 0..3 {
+                let away = i32::from(px[c]) - paper[c];
+                let room = if away > 0 { 255 - paper[c] } else { paper[c] };
+                if away != 0 {
+                    alpha = alpha.max((away.abs() * 255 + room - 1) / room);
+                }
+            }
+            if alpha > 0 {
+                for c in 0..3 {
+                    let away = i32::from(px[c]) - paper[c];
+                    let half = away.signum() * alpha / 2;
+                    px[c] = (paper[c] + (away * 255 + half) / alpha).clamp(0, 255) as u8;
+                }
+            }
+            px[3] = alpha as u8;
+        }
+    }
+
     /// Cắt thành các dải ngang cao tối đa `height`, từ trên xuống.
     pub fn split(&self, height: u32) -> Vec<Bitmap> {
         let stride = self.width as usize * 4;
@@ -145,6 +172,45 @@ mod tests {
         // Đỏ đậm vẫn là đỏ, chỉ sáng lên.
         let [r, g, b] = one([120, 0, 0], DARK);
         assert!(r > g && r > b && r > 120, "{r} {g} {b}");
+    }
+
+    #[test]
+    fn lifted_page_looks_the_same_on_its_paper() {
+        for paper in [[255; 3], [0xF6, 0xEE, 0xDD], [0x1B, 0x1C, 0x1F]] {
+            for rgb in [
+                paper,
+                [0; 3],
+                [128; 3],
+                [255, 0, 0],
+                [10, 200, 90],
+                [0xD0, 0xD1, 0xD4],
+                paper.map(|v: u8| v.saturating_sub(3)),
+            ] {
+                let [r, g, b] = rgb;
+                let mut bmp = Bitmap {
+                    width: 1,
+                    height: 1,
+                    data: vec![b, g, r, 255],
+                };
+                bmp.lift_paper(paper);
+                let a = i32::from(bmp.data[3]);
+                for (c, want) in [(2, 0), (1, 1), (0, 2)] {
+                    let under = i32::from(paper[want]);
+                    let seen = (i32::from(bmp.data[c]) * a + under * (255 - a) + 127) / 255;
+                    let off = (seen - i32::from(rgb[want])).abs();
+                    assert!(off <= 1, "giấy {paper:?}, màu {rgb:?}: lệch {off}");
+                }
+            }
+        }
+        // Giấy thành trong suốt, chữ đen vẫn đặc.
+        let mut bmp = Bitmap {
+            width: 2,
+            height: 1,
+            data: vec![255, 255, 255, 255, 0, 0, 0, 255],
+        };
+        bmp.lift_paper([255; 3]);
+        assert_eq!(bmp.data[3], 0);
+        assert_eq!(bmp.data[4..], [0, 0, 0, 255]);
     }
 
     #[test]

@@ -15,6 +15,7 @@ use zbook_platform::dirs::Dirs;
 use zbook_store::index::Match;
 use zbook_store::notes::trash_bin::DirTrash;
 use zbook_store::{Fts5, Scope, meta, page, search};
+use zbook_ui::model::reading::ReadPlace;
 use zbook_ui::model::search::{KindFilter, SearchRequest, SearchScope, SearchStep};
 use zbook_ui::service::*;
 
@@ -787,5 +788,16 @@ async fn marks_answer_for_the_project_on_screen(cx: &mut TestAppContext) {
     let items = ask!(cx, app, mark_finished(b.summary.id, doc, true)).unwrap();
     assert!(items[0].finished && only(&items[0].read) == (0..1));
     assert_eq!(items[0].sort_key, key(&b));
+
+    let place = ReadPlace {
+        doc,
+        page: PageIx(2),
+        top: -0.25,
+    };
+    let items = ask!(cx, app, save_place(b.summary.id, place)).unwrap();
+    assert_eq!(
+        (items[0].last_page, items[0].last_top),
+        (Some(PageIx(2)), -0.25)
+    );
     app.backend.close();
 }

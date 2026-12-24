@@ -8,6 +8,7 @@ pub mod fatal;
 pub mod find;
 pub mod home;
 pub mod panes;
+pub mod pdf;
 pub mod placeholder;
 pub mod popup;
 pub mod progress;
