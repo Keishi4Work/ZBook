@@ -9,16 +9,16 @@ use gpui_kit::test::{ClickOptions, TestQueryExt, TestWindowExt};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use zbook_ai::backend::{AiError, Op, Reason};
-use zbook_ai::retrieve::PassageSource;
+use zbook_ai::retrieve::{PageText, Pages, PassageSource};
 use zbook_ai::scripted::Scripted;
 use zbook_ai::tutor::{Outcome, TurnEvent, Tutor};
 use zbook_core::anchor::TextPos;
 use zbook_core::gate::{Passage, PassageSet, SourceRef};
 use zbook_core::guide::Stop;
 use zbook_core::workspace::Tab;
-use zbook_core::{DocId, ProjectId};
+use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_ui::actions;
 use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Selected};
 use zbook_ui::model::Models;
@@ -53,6 +53,43 @@ struct Ai {
     held: RefCell<Option<flume::Receiver<()>>>,
     retried: Cell<bool>,
     chosen: RefCell<Vec<PathBuf>>,
+    shelf: Arc<Shelf>,
+}
+
+/// Các trang tìm được cho mọi câu hỏi.
+#[derive(Default)]
+struct Shelf(Mutex<Vec<PageText>>);
+
+impl Shelf {
+    /// `page` đếm từ 0.
+    fn put(&self, page: u32, is_read: bool, text: &str) {
+        let source = SourceRef {
+            doc: DocId(1),
+            page: PageIx(page),
+            is_read,
+        };
+        let text = text.to_owned();
+        let mut pages = self.0.lock().unwrap();
+        pages.retain(|p| p.source.page != source.page);
+        pages.push(PageText { source, text });
+    }
+}
+
+#[async_trait::async_trait]
+impl PassageSource for Shelf {
+    async fn search(&self, _: &[String], pages: Pages, _: usize) -> Result<Vec<PageText>, AiError> {
+        let mut found = self.0.lock().unwrap().clone();
+        found.retain(|p| pages == Pages::All || p.source.is_read);
+        Ok(found)
+    }
+
+    async fn frequency(&self, terms: &[String]) -> Result<(Vec<u32>, u32), AiError> {
+        Ok((vec![1; terms.len()], 420))
+    }
+
+    async fn has_other_language(&self, _: &str) -> Result<bool, AiError> {
+        Ok(false)
+    }
 }
 
 impl Ai {
@@ -73,6 +110,7 @@ impl Ai {
             held: RefCell::default(),
             retried: Cell::default(),
             chosen: RefCell::default(),
+            shelf: Arc::default(),
         })
     }
 
@@ -102,7 +140,7 @@ impl AiService for Shared {
     }
 
     fn library(&self, _: ProjectId) -> Arc<dyn PassageSource> {
-        unimplemented!("chưa dùng ở đây")
+        self.0.shelf.clone()
     }
 
     fn selected(
@@ -633,4 +671,178 @@ fn settings_say_why_ai_is_down(cx: &mut TestAppContext) {
     r.app().settle(cx);
     assert!(r.ai.retried.get());
     assert!(!r.has("retry-ai", cx));
+}
+
+const PAGE: &str = "Kỳ vọng có điều kiện là trung bình khi biết Y. Nó đổi theo giá trị của Y.";
+const QUESTION: &str = "Kỳ vọng có điều kiện là gì?";
+
+impl Reading {
+    /// `Ctrl+J`, gõ câu hỏi, Enter.
+    fn ask(&self, question: &str, cx: &mut TestAppContext) {
+        self.app().press("ctrl-j", cx);
+        self.app().typed(question, cx);
+        self.app().press("enter", cx);
+    }
+
+    fn sources(&self, cx: &mut TestAppContext) -> Vec<(u32, bool)> {
+        let at = |c: &Card| {
+            let sources = c.turn().sources();
+            let at = |s: &&zbook_core::verify::Cited| (s.source().page.0, s.source().is_read);
+            sources.iter().map(at).collect()
+        };
+        self.card(cx, at).expect("thẻ đang mở")
+    }
+}
+
+#[gpui::test]
+fn a_typed_question_is_answered_from_pages_already_read(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    r.ai.shelf.put(3, true, PAGE);
+    r.app().press("ctrl-j", cx);
+    let card = r.card_bounds(cx);
+    let pane = r.app().pane(0, cx);
+    assert!(card.left() - pane.left() < gpui::px(16.0), "góc dưới trái");
+    assert!(pane.bottom() - card.bottom() < gpui::px(60.0));
+    // Enter khi chưa gõ gì thì không hỏi
+    r.app().press("enter", cx);
+    assert_eq!(r.ai.calls(), 0);
+    r.app().typed(QUESTION, cx);
+    r.app().press("enter", cx);
+    assert_eq!(r.asks(cx).as_deref(), Some("Biết Y rồi thì lấy gì của X?"));
+    assert_eq!(r.sources(cx), [(3, true)]);
+    let asked = r.ai.llm.requests()[0].user().to_owned();
+    assert!(asked.contains(QUESTION), "{asked}");
+    // Bàn phím đã ở ô trả lời; Ctrl+J thu thẻ, bấm nút "Hỏi" thì trở lại đúng lượt đó
+    r.app().typed("đang nghĩ", cx);
+    r.app().press("ctrl-j", cx);
+    assert!(!r.has("ai-card", cx));
+    r.w.press_button("ask-typed", cx);
+    assert!(r.asks(cx).is_some());
+    let words = r.card(cx, |c| c.input().clone()).unwrap();
+    let words = r.app().on(cx, |_, cx| words.read(cx).value().to_string());
+    assert_eq!(words, "đang nghĩ");
+}
+
+#[gpui::test]
+fn an_unread_page_stays_closed_until_asked_for(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    r.ai.shelf.put(299, false, PAGE);
+    r.ask(QUESTION, cx);
+    // Lời nhắc do code dựng, chưa có gì tới model
+    assert_eq!(r.ai.calls(), 0);
+    let gate = ["open-unread", "write-guess", "ask-anyway", "learned"];
+    assert!(gate.iter().all(|id| r.has(id, cx)));
+    r.w.press_button("ask-anyway", cx);
+    assert!(r.asks(cx).is_some());
+    assert_eq!(r.sources(cx), [(299, false)]);
+    // Vẫn là lượt 1: nút giải thích còn trong menu
+    assert!(r.has("more-hint", cx) && !r.has("explain", cx));
+    // Câu sau phải hỏi lại từ đầu
+    let calls = r.ai.calls();
+    r.w.press_button("edit-question", cx);
+    r.app().typed("Kỳ vọng có điều kiện đổi ra sao?", cx);
+    r.app().press("enter", cx);
+    assert_eq!(r.ai.calls(), calls);
+    assert!(r.has("ask-anyway", cx));
+    r.w.press_button("open-unread", cx);
+    assert!(!r.has("ai-card", cx));
+    let view = r.seen.borrow().as_ref().unwrap().upgrade().unwrap();
+    let page = r.app().on(cx, |_, cx| view.read(cx).page());
+    assert_eq!(page, PageIx(299));
+}
+
+#[gpui::test]
+fn a_guess_counts_as_a_first_try(cx: &mut TestAppContext) {
+    let replies = vec![
+        (Op::Solve, SOLVE),
+        (Op::AskRespond, OFF),
+        (Op::LeakCheck, SAFE),
+    ];
+    let r = reading(Ai::new(replies), cx);
+    r.ai.shelf.put(299, false, PAGE);
+    r.ask(QUESTION, cx);
+    r.w.press_button("write-guess", cx);
+    r.app().typed("Lấy trung bình trong nhóm có cùng Y", cx);
+    r.app().press("enter", cx);
+    let (said, outcome) = r.turn(cx);
+    assert_eq!(said.as_deref(), Some("Lấy trung bình trong nhóm có cùng Y"));
+    assert!(outcome.is_some());
+    assert!(r.has("explain", cx));
+}
+
+#[gpui::test]
+fn saying_i_learned_this_marks_the_page(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    r.ai.shelf.put(299, false, PAGE);
+    r.ask(QUESTION, cx);
+    r.ai.shelf.put(299, true, PAGE);
+    r.w.press_button("learned", cx);
+    assert!(r.asks(cx).is_some());
+    let read = r.app().on(cx, |_, cx| {
+        let library = r.app().shell.read(cx).models.library.read(cx);
+        let read = &library.pdf(DocId(1)).unwrap().read;
+        read.iter().any(|pages| pages.contains(&299))
+    });
+    assert!(read);
+}
+
+#[gpui::test]
+fn read_pages_answer_first_and_unread_ones_are_offered(cx: &mut TestAppContext) {
+    let mut replies = first_turn();
+    replies.extend(first_turn());
+    let r = reading(Ai::new(replies), cx);
+    r.ai.shelf.put(3, true, PAGE);
+    r.ai.shelf.put(299, false, PAGE);
+    r.ask(QUESTION, cx);
+    assert_eq!(r.sources(cx), [(3, true)]);
+    assert!(r.has("more-hint", cx) && r.has("ask-anyway", cx));
+    r.w.press_button("ask-anyway", cx);
+    assert!(r.asks(cx).is_some() && !r.has("ask-anyway", cx));
+}
+
+#[gpui::test]
+fn a_question_the_project_cannot_answer(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![]), cx);
+    r.ask("Martingale là gì?", cx);
+    assert_eq!(r.ai.calls(), 0);
+    assert!(r.says("Tìm “Martingale”", cx));
+    // Esc khi đang sửa câu hỏi thì về lại câu cũ, Esc lần nữa mới thu thẻ
+    r.w.press_button("edit-question", cx);
+    assert!(!r.has("search-instead", cx));
+    r.app().press("escape", cx);
+    assert!(r.has("search-instead", cx));
+    r.w.press_button("search-instead", cx);
+    let notice = r.app().on(cx, |_, cx| {
+        let side = r.app().shell.read(cx).sidebar.read(cx);
+        side.search_panel()?.read(cx).notice_text()
+    });
+    assert!(notice.is_some(), "bảng tìm đã mở với từ khóa");
+    // Bàn phím đang ở ô tìm: Ctrl+J đưa nó về thẻ, không thu thẻ
+    r.app().press("ctrl-j", cx);
+    assert!(r.has("ai-card", cx));
+    r.app().press("escape", cx);
+    assert!(!r.has("ai-card", cx));
+}
+
+#[gpui::test]
+fn ctrl_j_works_from_the_note_and_about_a_selection(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    // Đang ở ghi chú: thẻ mở ở PDF bên cạnh
+    r.app().act(actions::FocusRightPane, cx);
+    let note = r.w.text(cx);
+    r.app().press("ctrl-j", cx);
+    assert!(r.has("ai-card", cx));
+    r.app().typed("nháp", cx);
+    assert_eq!(r.w.text(cx), note, "chữ không được rơi vào ghi chú");
+    // Đang chọn một đoạn: câu hỏi là về đoạn đó, không tìm và không qua cổng
+    sweep(r.app(), 0, 7, cx);
+    r.ask("Ý này nghĩa là gì?", cx);
+    assert!(r.asks(cx).is_some());
+    let asked = r.ai.llm.requests()[0].user().to_owned();
+    assert!(asked.contains("Ý này nghĩa là gì?"), "{asked}");
+    // Không có AI thì phím này không làm gì
+    r.ai.set(AiState::Off);
+    r.app().settle(cx);
+    r.app().press("ctrl-j", cx);
+    assert!(!r.has("ai-card", cx) && !r.has("ask-typed", cx));
 }

@@ -2,14 +2,15 @@
 
 use super::source::PageText;
 use super::{PdfView, Selection, line_rects};
+use crate::actions::OpenCompanion;
 use crate::theme::tokens::{radius, size, space};
 use crate::theme::{StyledExt, Theme, metrics, theme};
 use crate::ui::{Tip, icon};
 use crate::views::ai::{Card, CardEvent, Kind};
 use gpui::{
-    AnyElement, AppContext, Bounds, Context, Entity, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, StatefulInteractiveElement, Styled, Subscription, Window,
-    accesskit::Role, div, px,
+    AnyElement, App, AppContext, Bounds, Context, Entity, Focusable, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, StatefulInteractiveElement, Styled,
+    Subscription, Window, accesskit::Role, div, px,
 };
 use gpui_kit::TestSupportExt;
 use std::ops::Range;
@@ -24,7 +25,22 @@ use crate::strings as s;
 #[derive(Default)]
 pub(super) struct Cards {
     list: Vec<Pinned>,
-    open: Option<usize>,
+    /// Câu tự gõ: thẻ bật lên từ nút "Hỏi" ở thanh dưới.
+    typed: Option<TypedCard>,
+    open: Option<Open>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    Pinned(usize),
+    Typed,
+}
+
+struct TypedCard {
+    /// Đoạn đang chọn lúc mở.
+    about: Option<Selection>,
+    card: Entity<Card>,
+    _events: Subscription,
 }
 
 struct Pinned {
@@ -34,8 +50,18 @@ struct Pinned {
 }
 
 impl Cards {
-    fn shown(&self) -> Option<&Pinned> {
-        self.list.get(self.open?)
+    /// Thẻ đang mở, và đoạn nó nói về nếu có.
+    fn shown(&self) -> Option<(&Entity<Card>, Option<Selection>)> {
+        match self.open? {
+            Open::Pinned(at) => {
+                let pinned = self.list.get(at)?;
+                Some((&pinned.card, Some(pinned.selection)))
+            }
+            Open::Typed => {
+                let typed = self.typed.as_ref()?;
+                Some((&typed.card, typed.about))
+            }
+        }
     }
 }
 
@@ -48,6 +74,8 @@ enum Spot {
     Below { left: f32, top: f32, width: f32 },
     /// Dính đáy pane: pane hẹp, hoặc đoạn cao gần bằng pane.
     Docked,
+    /// Góc dưới trái, ngay trên nút "Hỏi".
+    Corner,
 }
 
 /// `passage` là đỉnh và đáy của đoạn, `column` là mép trái và phải của cột chữ chứa nó.
@@ -92,7 +120,7 @@ fn find_quote(chars: &[char], quote: &str, from: u32) -> Option<Range<u32>> {
 
 impl PdfView {
     pub fn card(&self) -> Option<&Entity<Card>> {
-        self.cards.shown().map(|p| &p.card)
+        self.cards.shown().map(|(card, _)| card)
     }
 
     /// Mở thẻ cho đoạn đang chọn. Đã có thẻ cùng loại ở đúng đoạn đó thì mở lại nó.
@@ -101,7 +129,7 @@ impl PdfView {
             return;
         };
         let span = selection.ordered();
-        if span.1.page.0 - span.0.page.0 >= ANCHOR_MAX_PAGES {
+        if too_long(selection) {
             return self.error(s::ask_too_long(ANCHOR_MAX_PAGES), window, cx);
         }
         self.selection = None;
@@ -113,7 +141,7 @@ impl PdfView {
             let (doc, models) = (self.doc, self.models.clone());
             let card = cx.new(|cx| Card::new(kind, doc, span, models, window, cx));
             let events = cx.subscribe_in(&card, window, move |this, _, event, window, cx| {
-                this.card_event(selection, event, window, cx)
+                this.card_event(Some(selection), event, window, cx)
             });
             self.cards.list.push(Pinned {
                 selection,
@@ -122,16 +150,68 @@ impl PdfView {
             });
             self.cards.list.len() - 1
         });
-        self.show_card(at, window, cx);
+        self.show_card(Open::Pinned(at), window, cx);
     }
 
-    fn show_card(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.cards.open = Some(at);
-        let Some(pinned) = self.cards.shown() else {
+    /// Nút "Hỏi" ở thanh dưới: mở, đang mở thì thu lại.
+    pub(super) fn toggle_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.selection.is_some_and(|s| !s.is_empty());
+        if self.asking_typed() && !selected {
+            self.fold_card(window, cx);
+        } else {
+            self.ask_typed(window, cx);
+        }
+    }
+
+    /// `Ctrl+J`: thẻ để tự gõ câu hỏi, đang gõ trong đó thì thu lại. Đang chọn một đoạn thì hỏi về đoạn đó.
+    pub fn ask_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.models.ai.read(cx).shown() {
+            return cx.propagate();
+        }
+        let about = self.selection.filter(|s| !s.is_empty());
+        let inside = |c: &Entity<Card>| c.focus_handle(cx).contains_focused(window, cx);
+        if about.is_none() && self.asking_typed() && self.card().is_some_and(inside) {
+            self.fold_card(window, cx);
+            return;
+        }
+        if about.is_some_and(too_long) {
+            return self.error(s::ask_too_long(ANCHOR_MAX_PAGES), window, cx);
+        }
+        // Thẻ chưa gõ gì mà nói về một đoạn đã bỏ chọn thì không giữ
+        let stale = |t: &TypedCard| t.about.is_some() && t.card.read(cx).is_blank(cx);
+        if about.is_some() || self.cards.typed.as_ref().is_none_or(stale) {
+            let (doc, models) = (self.doc, self.models.clone());
+            let span = about.map(|a| a.ordered());
+            let card = cx.new(|cx| Card::typed(doc, span, models, window, cx));
+            let events = cx.subscribe_in(&card, window, move |this, _, event, window, cx| {
+                this.card_event(about, event, window, cx)
+            });
+            self.cards.typed = Some(TypedCard {
+                about,
+                card,
+                _events: events,
+            });
+        }
+        self.selection = None;
+        self.close_bars();
+        self.keep_tab(cx);
+        self.show_card(Open::Typed, window, cx);
+    }
+
+    /// Thẻ tự gõ đang mở.
+    pub fn asking_typed(&self) -> bool {
+        self.cards.open == Some(Open::Typed)
+    }
+
+    fn show_card(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+        self.cards.open = Some(open);
+        let Some((card, selection)) = self.cards.shown() else {
             return;
         };
-        let (card, selection) = (pinned.card.clone(), pinned.selection);
-        self.make_room(selection, cx);
+        let card = card.clone();
+        if let (Open::Pinned(_), Some(selection)) = (open, selection) {
+            self.make_room(selection, cx);
+        }
         card.update(cx, |card, cx| card.enter(window, cx));
         cx.notify();
     }
@@ -158,7 +238,7 @@ impl PdfView {
 
     fn card_event(
         &mut self,
-        selection: Selection,
+        selection: Option<Selection>,
         event: &CardEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -168,11 +248,30 @@ impl PdfView {
                 self.fold_card(window, cx);
             }
             CardEvent::ToNote(said) => {
+                // Câu tự gõ thì đoạn trích là câu gốc đầu tiên thẻ đã dẫn
+                let span = selection.or_else(|| self.first_source(cx));
                 self.fold_card(window, cx);
-                self.to_note(selection.ordered(), said.clone(), window, cx);
+                match span {
+                    Some(span) => self.to_note(span.ordered(), said.clone(), window, cx),
+                    None => self.models.dispatch(OpenCompanion(self.doc), window, cx),
+                }
             }
             CardEvent::Show(source) => self.show_source(selection, source, cx),
+            CardEvent::Open(at) => {
+                self.fold_card(window, cx);
+                let (models, at) = (self.models.clone(), *at);
+                cx.defer(move |cx| {
+                    let pdf = TabKind::Pdf(at.doc);
+                    models.open_page(pdf, Some(at.page), Target::Focused, cx);
+                });
+            }
         }
+    }
+
+    fn first_source(&self, cx: &App) -> Option<Selection> {
+        let card = self.card()?.read(cx);
+        let sources = card.turn().sources();
+        (sources.iter().filter(|c| c.source().doc == self.doc)).find_map(|c| self.locate(None, c))
     }
 
     /// `false`: không có thẻ nào đang mở.
@@ -185,7 +284,12 @@ impl PdfView {
         true
     }
 
-    fn show_source(&mut self, selection: Selection, source: &Cited, cx: &mut Context<Self>) {
+    fn show_source(
+        &mut self,
+        selection: Option<Selection>,
+        source: &Cited,
+        cx: &mut Context<Self>,
+    ) {
         let at = *source.source();
         let quote = if at.doc == self.doc {
             self.locate(selection, source)
@@ -203,10 +307,10 @@ impl PdfView {
     }
 
     /// Chỗ của một câu gốc trên trang của file này.
-    fn locate(&self, selection: Selection, source: &Cited) -> Option<Selection> {
+    fn locate(&self, selection: Option<Selection>, source: &Cited) -> Option<Selection> {
         let page = source.source().page;
-        let start = selection.ordered().0;
-        let from = if start.page == page { start.ch } else { 0 };
+        let start = selection.map(|s| s.ordered().0).filter(|s| s.page == page);
+        let from = start.map_or(0, |s| s.ch);
         let range = find_quote(&self.chars(page)?.chars, source.text(), from)?;
         let at = |ch| TextPos { page, ch };
         Some(Selection {
@@ -221,20 +325,20 @@ impl PdfView {
         rects: impl Fn(Selection) -> Vec<Bounds<Pixels>>,
         page: PageIx,
         t: &Theme,
-        cx: &gpui::App,
+        cx: &App,
     ) -> Vec<(Bounds<Pixels>, Hsla)> {
         let ai = self.models.ai.read(cx).shown();
-        let Some(pinned) = self.cards.shown().filter(|_| ai) else {
+        let Some((card, selection)) = self.cards.shown().filter(|_| ai) else {
             return Vec::new();
         };
-        let card = pinned.card.read(cx);
+        let card = card.read(cx);
         let sources = card.turn().sources();
         let here = |c: &&&Cited| c.source().doc == self.doc && c.source().page == page;
         let quotes = (sources.iter().filter(here))
-            .filter_map(|c| self.locate(pinned.selection, c))
+            .filter_map(|c| self.locate(selection, c))
             .collect::<Vec<_>>();
         if sources.is_empty() {
-            let whole = rects(pinned.selection).into_iter();
+            let whole = selection.into_iter().flat_map(rects);
             return whole.map(|b| (b, t.accent_soft)).collect();
         }
         let mut marks = Vec::new();
@@ -268,22 +372,28 @@ impl PdfView {
         let mut out = Vec::new();
         let (accent, pane) = (theme(cx).accent, self.pane());
         let mut dots: Vec<f32> = Vec::new();
+        let bracket = |(passage, column): ((f32, f32), (f32, f32))| {
+            div()
+                .absolute()
+                .left(px((column.0 - metrics::BRACKET_GAP).max(0.0)))
+                .top(px(passage.0))
+                .h(px(passage.1 - passage.0))
+                .w(px(metrics::BRACKET_W))
+                .rounded_l(px(space::S2))
+                .border_2()
+                .border_r_0()
+                .border_color(accent)
+                .into_any_element()
+        };
+        if let Some(typed) = self.cards.typed.as_ref().filter(|_| self.asking_typed()) {
+            let outline = typed.about.and_then(|about| self.outline(about));
+            out.extend(outline.map(bracket));
+            out.push(place(Spot::Corner, pane, typed.card.clone()));
+        }
         for (at, pinned) in self.cards.list.iter().enumerate() {
             let outline = self.outline(pinned.selection);
-            if self.cards.open == Some(at) {
-                if let Some((passage, column)) = outline {
-                    let bracket = div()
-                        .absolute()
-                        .left(px((column.0 - metrics::BRACKET_GAP).max(0.0)))
-                        .top(px(passage.0))
-                        .h(px(passage.1 - passage.0))
-                        .w(px(metrics::BRACKET_W))
-                        .rounded_l(px(space::S2))
-                        .border_2()
-                        .border_r_0()
-                        .border_color(accent);
-                    out.push(bracket.into_any_element());
-                }
+            if self.cards.open == Some(Open::Pinned(at)) {
+                out.extend(outline.map(bracket));
                 // Đoạn đã ra khỏi vùng trang còn giữ chữ: thẻ vẫn phải thấy được
                 let spot = outline.map_or(Spot::Docked, |(p, c)| spot(p, c, pane));
                 out.push(place(spot, pane, pinned.card.clone()));
@@ -327,10 +437,15 @@ impl PdfView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |v, _, window, cx| {
                 cx.stop_propagation();
-                v.show_card(at, window, cx)
+                v.show_card(Open::Pinned(at), window, cx)
             }))
             .into_any_element()
     }
+}
+
+fn too_long(selection: Selection) -> bool {
+    let (start, end) = selection.ordered();
+    end.page.0 - start.page.0 >= ANCHOR_MAX_PAGES
 }
 
 /// Khung chứa thẻ. Thẻ cao tới đâu thì khung tự co, không phải đo trước.
@@ -360,6 +475,13 @@ fn place(spot: Spot, pane: (f32, f32), card: Entity<Card>) -> AnyElement {
             .justify_end()
             .items_end()
             .child(card.w_full().max_w(px(size::AI_CARD.max(pane.0 / 2.0)))),
+        Spot::Corner => frame
+            .left(px(space::S8))
+            .bottom(px(space::S8))
+            .h(px((pane.1 - 2.0 * space::S8).max(0.0)))
+            .w(px(size::AI_CARD.min(pane.0 - 2.0 * space::S8)))
+            .justify_end()
+            .child(card),
     }
     .into_any_element()
 }

@@ -60,6 +60,7 @@ actions!(
         /// Tab Tiến độ.
         OpenProgress,
         OpenSettings,
+        AskTyped,
         UndoLast,
         /// Thoát app, sau khi mọi chữ đã nằm trên đĩa.
         Quit,
@@ -233,6 +234,7 @@ pub mod keys {
     pub const CONFIRM_BESIDE: &str = "ctrl-enter";
     pub const CANCEL: &str = "escape";
     pub const QUOTE: &str = "ctrl-shift-e";
+    pub const ASK: &str = "ctrl-j";
 }
 
 /// Nhãn phím như hình: `Ctrl Shift B`, `Alt ↑`.
@@ -274,6 +276,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(keys::SEARCH_PROJECT, SearchProject, shell),
         KeyBinding::new(keys::FIND, FindInFile, shell),
         KeyBinding::new(keys::BACK, GoBack, shell),
+        KeyBinding::new(keys::ASK, AskTyped, shell),
         KeyBinding::new(keys::SPLIT, ToggleSplit, shell),
         KeyBinding::new(keys::LEFT_PANE, FocusLeftPane, shell),
         KeyBinding::new(keys::RIGHT_PANE, FocusRightPane, shell),

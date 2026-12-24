@@ -966,6 +966,43 @@ pub const AI_DOWN: &str =
     "AI đang tắt. Đã tự khởi động lại mà chưa được. Câu hỏi của bạn vẫn còn đây.";
 pub const AI_WAITING: &str = "AI vừa ngắt giữa chừng. Câu hỏi của bạn vẫn còn đây.";
 
+pub const ASK_PROJECT: &str = "Hỏi về tài liệu trong project";
+pub const ABOUT_SELECTION: &str = "Về đoạn đang chọn";
+pub const EDIT_QUESTION: &str = "Sửa câu hỏi";
+pub const AI_SEARCHING: &str = "Đang tìm trong tài liệu…";
+pub const NOT_READ_YET: &str = "Bạn chưa đọc phần này.";
+pub const WRITE_GUESS: &str = "Viết phỏng đoán";
+pub const ASK_ANYWAY: &str = "Vẫn hỏi";
+pub const SKIP_GUESS: &str = "Bỏ qua, vẫn hỏi";
+pub const YOUR_GUESS: &str = "Phỏng đoán của bạn";
+pub const I_LEARNED_THIS: &str = "Tôi đã học phần này rồi";
+pub const NOT_FOUND_TO_ASK: &str = "Không thấy trong tài liệu của project.";
+pub const CMD_ASK: &str = "Hỏi về tài liệu";
+pub const ASK_NEEDS_PDF: &str = "Mở một PDF rồi hỏi về nó.";
+
+pub fn open_page(page: u32) -> String {
+    format!("Mở trang {page}")
+}
+
+pub fn also_unread(page: u32) -> String {
+    format!("Trang {page} cũng nói về điều này, bạn chưa đọc.")
+}
+
+pub fn learned(n: u32) -> String {
+    format!("Đã đánh dấu đọc {}", pages(n))
+}
+
+pub fn not_searchable(waiting: u32) -> String {
+    format!(
+        "Còn {} đang nhận dạng chữ, chưa tìm được trong đó.",
+        pages(waiting)
+    )
+}
+
+pub fn search_for(terms: &str) -> String {
+    format!("Tìm “{terms}”")
+}
+
 /// Câu hỏi gửi cho model khi người học bôi đen rồi bấm Hỏi mà không gõ gì.
 pub fn stuck_on(term: &str) -> String {
     if term.chars().count() > 200 {

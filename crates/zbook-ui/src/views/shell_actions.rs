@@ -63,6 +63,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         OpenProgress => open_progress,
         ToggleTheme => toggle_theme,
         OpenSettings => open_settings,
+        AskTyped => ask_typed,
         UndoLast => undo_last,
         Cancel => cancel,
     );
@@ -166,6 +167,9 @@ impl Shell {
             reading: !layout.shows_home(),
             sidebar: self.models.prefs.read(cx).settings.sidebar_open,
             row: self.cursor(cx).is_some(),
+            ask: self.models.ai.read(cx).shown()
+                && !layout.shows_home()
+                && self.panes.read(cx).pdf_shown(cx).is_some(),
         };
         let models = self.models.clone();
         let view = cx.new(|cx| QuickOpenView::new(models, query, state, window, cx));
@@ -511,6 +515,21 @@ impl Shell {
 
     fn toggle_theme(&mut self, _: &ToggleTheme, _: &mut Window, cx: &mut Context<Self>) {
         self.models.prefs.update(cx, |p, cx| p.toggle_theme(cx));
+    }
+
+    /// Tới đây khi bàn phím không ở trong PDF: ở ghi chú, sidebar, hay bảng lệnh.
+    fn ask_typed(&mut self, _: &AskTyped, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.models.ai.read(cx).shown() {
+            return;
+        }
+        let home = self.models.layout.read(cx).shows_home();
+        match self.panes.read(cx).pdf_shown(cx).filter(|_| !home) {
+            Some((pane, pdf)) => {
+                self.focus_pane(pane, window, cx);
+                pdf.update(cx, |pdf, cx| pdf.ask_typed(window, cx));
+            }
+            None => self.say(Toast::new(s::ASK_NEEDS_PDF), cx),
+        }
     }
 
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {

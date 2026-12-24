@@ -24,8 +24,8 @@ pub use source::{
 
 use super::placeholder::{ContentProvider, Placeholders, TabContent};
 use crate::actions::{
-    PDF, PdfCopy, PdfEnd, PdfFit, PdfLineDown, PdfLineUp, PdfQuote, PdfScreenDown, PdfScreenUp,
-    PdfStart, PdfZoomIn, PdfZoomOut,
+    AskTyped, PDF, PdfCopy, PdfEnd, PdfFit, PdfLineDown, PdfLineUp, PdfQuote, PdfScreenDown,
+    PdfScreenUp, PdfStart, PdfZoomIn, PdfZoomOut,
 };
 use crate::model::Models;
 use crate::service::{DocStatus, PaperTheme, PdfItem};
@@ -1231,6 +1231,7 @@ impl Render for PdfView {
             }))
             .on_action(cx.listener(|v, _: &PdfCopy, window, cx| v.copy(window, cx)))
             .on_action(cx.listener(|v, _: &PdfQuote, window, cx| v.quote_selection(window, cx)))
+            .on_action(cx.listener(|v, _: &AskTyped, window, cx| v.ask_typed(window, cx)))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::cancel))
             .on_scroll(cx.listener(Self::on_scroll))

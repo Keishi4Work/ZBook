@@ -22,6 +22,8 @@ pub struct State {
     pub sidebar: bool,
     /// Có hàng đang chọn trong sidebar.
     pub row: bool,
+    /// Có một PDF đang hiện, và AI đang bật.
+    pub ask: bool,
 }
 
 pub fn commands(state: State) -> Vec<Command> {
@@ -107,6 +109,13 @@ pub fn commands(state: State) -> Vec<Command> {
         s::FIND_IN_FILE,
         Some(keys::FIND),
         Box::new(FindInFile),
+    );
+    add(
+        state.ask,
+        I::MessagesSquare,
+        s::CMD_ASK,
+        Some(keys::ASK),
+        Box::new(AskTyped),
     );
     add(
         reading,

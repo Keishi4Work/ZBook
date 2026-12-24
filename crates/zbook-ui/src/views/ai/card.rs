@@ -3,8 +3,9 @@
 
 use super::look::{self, Verdict};
 use super::turn::Turn;
+use super::typed::Typed;
 use crate::actions::{Cancel, LIST, ListConfirm, ListDown, ListUp, keys};
-use crate::ai::{AiState, Selected};
+use crate::ai::{AiService, AiState, Selected};
 use crate::model::Models;
 use crate::strings as s;
 use crate::theme::tokens::{size, space, text};
@@ -27,6 +28,7 @@ use zbook_ai::tutor::{
 };
 use zbook_core::DocId;
 use zbook_core::anchor::TextPos;
+use zbook_core::gate::{AskAnyway, SourceRef};
 use zbook_core::guide::{self, ExplainButton, Stop};
 use zbook_core::verdict::Label;
 use zbook_core::verify::Cited;
@@ -64,10 +66,16 @@ pub enum CardEvent {
     ToNote(String),
     /// Làm câu này sáng lên trên trang.
     Show(Cited),
+    /// Mở một trang chưa đọc.
+    Open(SourceRef),
 }
 
 #[derive(Clone, Debug)]
-enum Step {
+pub(super) enum Step {
+    /// Tìm đoạn cho câu tự gõ, rồi hỏi luôn.
+    Find {
+        guess: Option<String>,
+    },
     Ask(AskEvent),
     Check {
         /// Người học bấm "Vẫn kiểm tra" dù câu gần giống nguyên văn.
@@ -98,11 +106,13 @@ enum More {
 pub struct Card {
     kind: Kind,
     doc: DocId,
-    span: (TextPos, TextPos),
-    models: Models,
+    /// `None`: câu tự gõ, không về đoạn nào.
+    pub(super) span: Option<(TextPos, TextPos)>,
+    pub(super) typed: Option<Typed>,
+    pub(super) models: Models,
     focus: FocusHandle,
-    selected: Option<Selected>,
-    asking: Option<AskSession>,
+    pub(super) selected: Option<Selected>,
+    pub(super) asking: Option<AskSession>,
     checking: Option<CheckSession>,
     turn: Turn,
     /// Lượt trước lượt đang chạy: trả lại khi dừng hoặc hỏng.
@@ -137,10 +147,55 @@ impl Focusable for Card {
 }
 
 impl Card {
+    /// Hỏi về đoạn `span`.
     pub fn new(
         kind: Kind,
         doc: DocId,
         span: (TextPos, TextPos),
+        models: Models,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::blank(kind, doc, Some(span), models, window, cx);
+        match kind {
+            Kind::Ask => this.run(Step::Ask(AskEvent::Start), window, cx),
+            Kind::Define => this.run(Step::Define, window, cx),
+            Kind::Check => {}
+        }
+        this
+    }
+
+    /// Câu hỏi tự gõ. `span`: đoạn đang chọn lúc mở, câu hỏi là về đoạn đó.
+    pub fn typed(
+        doc: DocId,
+        span: Option<(TextPos, TextPos)>,
+        models: Models,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let typed = Typed::new(window, &models, cx);
+        let mut this = Self::blank(Kind::Ask, doc, span, models, window, cx);
+        this.typed = Some(typed);
+        if let Some((service, span)) = this.models.ai.read(cx).service().zip(span) {
+            let selected = service.selected(doc, span, cx);
+            cx.spawn(async move |this, cx| {
+                let selected = selected.await;
+                this.update(cx, |this, cx| {
+                    // Đọc hỏng thì lượt hỏi sẽ đọc lại và báo
+                    this.selected = this.selected.take().or(selected.ok());
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+        this
+    }
+
+    fn blank(
+        kind: Kind,
+        doc: DocId,
+        span: Option<(TextPos, TextPos)>,
         models: Models,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -185,10 +240,11 @@ impl Card {
                 cx.notify();
             }),
         ];
-        let mut this = Self {
+        Self {
             kind,
             doc,
             span,
+            typed: None,
             ready: models.ai.read(cx).info().state.can_ask(),
             models,
             focus: cx.focus_handle(),
@@ -209,13 +265,7 @@ impl Card {
             menu: None,
             menu_focus: cx.focus_handle(),
             _events: events,
-        };
-        match kind {
-            Kind::Ask => this.run(Step::Ask(AskEvent::Start), window, cx),
-            Kind::Define => this.run(Step::Define, window, cx),
-            Kind::Check => {}
         }
-        this
     }
 
     pub fn kind(&self) -> Kind {
@@ -233,7 +283,9 @@ impl Card {
 
     /// Bàn phím vào ô viết nếu đang có, không thì vào thẻ.
     pub fn enter(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.writing() {
+        if let Some(question) = self.question() {
+            question.update(cx, |question, cx| question.focus(window, cx));
+        } else if self.writing() {
             self.input.update(cx, |input, cx| input.focus(window, cx));
         } else {
             window.focus(&self.focus, cx);
@@ -244,15 +296,21 @@ impl Card {
         self.input.read(cx).value().trim().to_owned()
     }
 
-    fn turn_of_guide(&self) -> guide::Turn {
+    pub(super) fn turn_of_guide(&self) -> guide::Turn {
         (self.asking.as_ref()).map_or(guide::Turn::New, AskSession::turn)
+    }
+
+    pub(super) fn is_idle(&self) -> bool {
+        self.running.is_none() && self.waiting.is_none()
     }
 
     /// Có ô viết không.
     fn writing(&self) -> bool {
-        self.running.is_none()
-            && self.waiting.is_none()
+        self.is_idle()
             && match self.kind {
+                Kind::Ask if self.typed.as_ref().is_some_and(|t| !t.is_open()) => {
+                    self.typed.as_ref().is_some_and(Typed::is_guessing)
+                }
                 Kind::Ask => {
                     matches!(
                         self.turn_of_guide(),
@@ -269,6 +327,9 @@ impl Card {
         if words.is_empty() || !self.writing() {
             return;
         }
+        if self.typed.as_ref().is_some_and(Typed::is_guessing) {
+            return self.send_guess(words, AskAnyway::from_click(), window, cx);
+        }
         let step = match self.kind {
             Kind::Ask => Step::Ask(AskEvent::Attempt(words)),
             Kind::Check => Step::Check { anyway: false },
@@ -277,7 +338,15 @@ impl Card {
         self.run(step, window, cx);
     }
 
-    fn run(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    /// Câu hỏi mới: bỏ mọi thứ của câu trước.
+    pub(super) fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.asking, self.before, self.trouble) = (None, None, None);
+        self.turn = Turn::default();
+        self.clear_words(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn run(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         (self.menu, self.trouble, self.disputing) = (None, None, None);
         cx.notify();
         let ai = self.models.ai.read(cx);
@@ -300,22 +369,31 @@ impl Card {
         if shown.outcome.is_some() {
             self.before = Some(shown);
         }
-        let selected = match &self.selected {
-            Some(selected) => Task::ready(Ok(selected.clone())),
-            None => service.selected(self.doc, self.span, cx),
-        };
+        if let Step::Find { guess } = step {
+            return self.search(guess, &*service, window, cx);
+        }
+        let missing = self.span.filter(|_| self.selected.is_none());
+        let selected = missing.map(|span| service.selected(self.doc, span, cx));
         self.running = Some(cx.spawn_in(window, async move |this, cx| {
-            let selected = selected.await;
+            let selected = match selected {
+                Some(selected) => selected.await.map(Some),
+                None => Ok(None),
+            };
             let start = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                let selected = match selected {
-                    Ok(selected) if !selected.passages.is_empty() => selected,
-                    Ok(_) => return this.stop_with(Trouble::Other(s::NO_TEXT_HERE), window, cx),
+                match selected {
+                    Ok(Some(selected)) => this.selected = Some(selected),
+                    Ok(None) => {}
                     Err(error) => {
                         eprintln!("zbook: không đọc được đoạn đang chọn: {error:#}");
-                        return this.stop_with(Trouble::Other(s::AI_FAILED), window, cx);
+                        this.stop_with(Trouble::Other(s::AI_FAILED), window, cx);
+                        return None;
                     }
-                };
-                Some(this.start(step, selected, &service.tutor(), cx))
+                }
+                let stream = this.start(step, &service.tutor(), cx);
+                if stream.is_none() {
+                    this.stop_with(Trouble::Other(s::NO_TEXT_HERE), window, cx);
+                }
+                stream
             };
             let Ok(Some(mut stream)) = this.update_in(cx, start) else {
                 return;
@@ -335,29 +413,56 @@ impl Card {
         }
     }
 
-    fn start(&mut self, step: Step, selected: Selected, tutor: &Tutor, cx: &App) -> TurnStream {
-        let selected = &*self.selected.insert(selected);
-        match step {
+    fn search(
+        &mut self,
+        guess: Option<String>,
+        service: &dyn AiService,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.models.library.read(cx).project_id() else {
+            return;
+        };
+        let question = (self.typed.as_ref()).and_then(|t| t.asked.clone());
+        let question = question.unwrap_or_default();
+        let (tutor, library) = (service.tutor(), service.library(project));
+        let scope = self.scope();
+        self.running = Some(cx.spawn_in(window, async move |this, cx| {
+            let opened = tutor.open(&*library, &question, scope).await;
+            this.update_in(cx, |this, window, cx| this.found(opened, guess, window, cx))
+                .ok();
+        }));
+        if self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// `None`: không có chữ nào để dựa vào.
+    fn start(&mut self, step: Step, tutor: &Tutor, cx: &App) -> Option<TurnStream> {
+        let selected = (self.selected.as_ref()).filter(|s| !s.passages.is_empty());
+        let exact = selected.map(|s| s.exact.clone());
+        Some(match step {
             Step::Ask(event) => {
-                let session = self.asking.get_or_insert_with(|| {
-                    AskSession::new(s::stuck_on(&selected.term), selected.passages.clone())
-                });
-                tutor.ask(session, event)
+                if self.asking.is_none() {
+                    let typed = (self.typed.as_ref()).and_then(|t| t.asked.clone());
+                    let question = typed.unwrap_or(s::stuck_on(&selected?.term));
+                    self.asking = Some(AskSession::new(question, selected?.passages.clone()));
+                }
+                tutor.ask(self.asking.as_ref()?, event)
             }
-            Step::Define => tutor.define(selected.passages.clone(), selected.term.clone()),
+            Step::Define => tutor.define(selected?.passages.clone(), selected?.term.clone()),
             Step::Check { anyway } => {
-                let exact = || CheckSession::new(selected.exact.clone());
-                let session = self.checking.get_or_insert_with(exact);
+                let session = &*self.checking.get_or_insert(CheckSession::new(exact?));
                 let words = self.turn.said.clone().unwrap_or_default();
                 tutor.check(session, words, anyway)
             }
             Step::Dispute { at } => {
-                let exact = || CheckSession::new(selected.exact.clone());
-                let session = self.checking.get_or_insert_with(exact);
+                let session = &*self.checking.get_or_insert(CheckSession::new(exact?));
                 let reason = self.reason.read(cx).value().to_string();
                 tutor.dispute(session, at, reason)
             }
-        }
+            Step::Find { .. } => return None,
+        })
     }
 
     fn hear(&mut self, event: TurnEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -367,19 +472,7 @@ impl Card {
         };
         let last = self.last.clone();
         match outcome {
-            Outcome::Failed(error) => {
-                eprintln!("zbook: AI không trả lời được: {error}");
-                let why = match error {
-                    AiError::Unavailable(_) => {
-                        self.stop_with(Trouble::Stopped, window, cx);
-                        (self.trouble, self.waiting) = (None, last);
-                        return;
-                    }
-                    AiError::Rejected(_) => s::AI_REFUSED,
-                    AiError::Transport(_) | AiError::Source(_) => s::AI_FAILED,
-                };
-                self.stop_with(Trouble::Other(why), window, cx);
-            }
+            Outcome::Failed(error) => self.failed(error, window, cx),
             Outcome::Unsure => {
                 self.stop_with(Trouble::Other(s::AI_UNSURE), window, cx);
             }
@@ -407,19 +500,34 @@ impl Card {
         }
     }
 
+    pub(super) fn failed(&mut self, error: AiError, window: &mut Window, cx: &mut Context<Self>) {
+        eprintln!("zbook: AI không trả lời được: {error}");
+        let why = match error {
+            AiError::Unavailable(_) => {
+                self.stop_with(Trouble::Stopped, window, cx);
+                (self.trouble, self.waiting) = (None, self.last.clone());
+                return;
+            }
+            AiError::Rejected(_) => s::AI_REFUSED,
+            AiError::Transport(_) | AiError::Source(_) => s::AI_FAILED,
+        };
+        self.stop_with(Trouble::Other(why), window, cx);
+    }
+
+    /// Tìm xong mà chưa hỏi model: chờ người học chọn.
+    pub(super) fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.running = None;
+        self.keep_focus(window, cx);
+        cx.notify();
+    }
+
     /// Lượt không xong: trở lại lượt trước, chữ đang viết còn nguyên trong ô.
-    fn stop_with(
-        &mut self,
-        trouble: Trouble,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<TurnStream> {
+    fn stop_with(&mut self, trouble: Trouble, window: &mut Window, cx: &mut Context<Self>) {
         self.running = None;
         self.turn = self.before.take().unwrap_or_default();
         self.trouble = Some(trouble);
         self.keep_focus(window, cx);
         cx.notify();
-        None
     }
 
     /// Bàn phím đang ở trong thẻ thì đưa nó vào ô viết vừa hiện. Đang gõ ở nơi khác thì để yên.
@@ -453,7 +561,7 @@ impl Card {
             window.focus(&self.focus, cx);
         } else if self.disputing.take().is_some() {
             self.enter(window, cx);
-        } else {
+        } else if !self.keep_question(window, cx) {
             cx.emit(CardEvent::Fold);
         }
     }
@@ -462,6 +570,9 @@ impl Card {
 
     fn more(&self) -> Vec<More> {
         let mut more = Vec::new();
+        if self.typed.as_ref().is_some_and(|t| !t.is_open()) {
+            return more;
+        }
         let explain = |ask: &AskSession| {
             ask.turn() != guide::Turn::New && ask.explain_button() == ExplainButton::InMenu
         };
@@ -607,21 +718,31 @@ impl Card {
             .child(fold)
     }
 
-    fn chip(&self, source: &Cited, id: &mut usize, cx: &mut Context<Self>) -> impl IntoElement {
-        let at = source.source();
-        let label = if at.doc == self.doc {
-            s::page(at.page.display())
-        } else {
-            let title = self.models.library.read(cx).pdf(at.doc);
-            let title = title.map(|p| p.title.to_string()).unwrap_or_default();
-            s::file_page(&title, at.page.display())
-        };
+    /// "tr. 142", kèm tên file khi là file khác.
+    pub(super) fn place(&self, at: SourceRef, cx: &App) -> String {
+        if at.doc == self.doc {
+            return s::page(at.page.display());
+        }
+        let title = self.models.library.read(cx).pdf(at.doc);
+        let title = title.map(|p| p.title.to_string()).unwrap_or_default();
+        s::file_page(&title, at.page.display())
+    }
+
+    fn chip(&self, source: &Cited, id: &mut usize, cx: &mut Context<Self>) -> Div {
         *id += 1;
+        // Đoạn đang chọn thì người học đang đọc nó, không cần nhắc
+        let unread = self.span.is_none() && !source.source().is_read;
+        let label = self.place(*source.source(), cx);
         let (view, source) = (cx.weak_entity(), source.clone());
-        look::chip(("source", *id), label, cx, move |_, cx| {
+        let chip = look::chip(("source", *id), label, cx, move |_, cx| {
             let show = CardEvent::Show(source.clone());
             view.update(cx, |_, cx| cx.emit(show)).ok();
-        })
+        });
+        div()
+            .h_row()
+            .gap(px(space::S4))
+            .child(chip)
+            .when(unread, |d| d.child(tag(s::UNREAD, Tone::Plain, None, cx)))
     }
 
     fn cited(&self, source: &Cited, id: &mut usize, cx: &mut Context<Self>) -> Div {
@@ -844,9 +965,10 @@ impl Card {
         if self.waiting.is_some() {
             return self.not_ready(cx);
         }
-        let mut out = Vec::new();
+        let mut out = self.typed_part(window, cx);
         let words = self.writing().then(|| {
             let label = match self.kind {
+                Kind::Ask if self.typed.as_ref().is_some_and(Typed::is_guessing) => s::YOUR_GUESS,
                 Kind::Check => s::OWN_WORDS,
                 _ => s::YOUR_ANSWER,
             };
@@ -862,7 +984,10 @@ impl Card {
             out.extend(self.trouble_line(cx));
             out.extend(self.told(window, cx));
         } else {
-            out.extend(self.told(window, cx));
+            // Đang sửa câu hỏi thì lượt cũ chờ ở đó, không hiện
+            if self.typed.as_ref().is_none_or(Typed::is_open) {
+                out.extend(self.told(window, cx));
+            }
             out.extend(words);
             out.extend(self.trouble_line(cx));
         }
@@ -890,6 +1015,7 @@ impl Card {
 
     fn status(&self, cx: &App) -> impl IntoElement + use<> {
         let line: String = match self.turn.status {
+            _ if matches!(self.last, Some(Step::Find { .. })) => s::AI_SEARCHING.into(),
             Some(Status::Starting) if !self.models.ai.read(cx).info().state.is_up() => {
                 s::AI_STARTING.into()
             }
@@ -936,7 +1062,25 @@ impl Card {
         out
     }
 
-    fn buttons(&self, cx: &mut Context<Self>) -> Vec<Button> {
+    pub(super) fn send_button(&self, label: &'static str, cx: &mut Context<Self>) -> Button {
+        let filled = !self.words(cx).is_empty();
+        let send = Button::new("send", label)
+            .disabled(!filled)
+            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
+        if filled { send.primary() } else { send }
+    }
+
+    fn buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.is_idle()
+            && let Some(buttons) = self.typed_buttons(cx)
+        {
+            return buttons;
+        }
+        let buttons = self.turn_buttons(cx).into_iter();
+        buttons.map(IntoElement::into_any_element).collect()
+    }
+
+    fn turn_buttons(&self, cx: &mut Context<Self>) -> Vec<Button> {
         let view = cx.entity();
         let button = |id: &'static str,
                       label: &'static str,
@@ -988,11 +1132,7 @@ impl Card {
             })
             .icon(IconName::PenLine)
         };
-        let filled = !self.words(cx).is_empty();
-        let send = |label| {
-            let send = button("send", label, Self::send).disabled(!filled);
-            if filled { send.primary() } else { send }
-        };
+        let mut send = |label| self.send_button(label, cx);
         let again = || {
             button("ask-again", s::ASK_AGAIN, |this, window, cx| {
                 if let Some(step) = this.last.take() {
@@ -1067,6 +1207,7 @@ impl Render for Card {
         let slow = (self.models.ai.read(cx).info().speed.why_slow()).filter(|_| running);
         let (body, buttons) = (self.body(window, cx), self.buttons(cx));
         let (head, menu) = (self.head(cx), self.menu(cx));
+        let foot = self.typed_foot(cx);
         let t = theme(cx);
         float(cx)
             .id("ai-card")
@@ -1121,6 +1262,14 @@ impl Render for Card {
                         .children(buttons),
                 )
             })
+            .children(foot.map(|foot| {
+                (div()
+                    .flex_none()
+                    .v_stack()
+                    .px(px(space::S12))
+                    .pb(px(space::S12)))
+                .child(foot)
+            }))
             .children(menu)
     }
 }
