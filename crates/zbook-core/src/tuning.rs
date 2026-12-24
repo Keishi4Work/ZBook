@@ -39,3 +39,5 @@ pub const READ_UNKNOWN_MS: u64 = 30_000;
 pub const READ_VISIBLE_FRAC: f32 = 0.5;
 pub const READ_IDLE_MS: u64 = 60_000;
 pub const READ_FLUSH_MS: u64 = 5_000;
+/// Hai nhịp cách nhau quá mức này (máy ngủ, app treo) thì chỉ tính tới đây.
+pub const READ_TICK_MAX_MS: u64 = 5_000;

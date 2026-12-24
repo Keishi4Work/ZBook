@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(texts("chuyenđổi", "sự chuyển-\nđổi số"), ["chuyển-\nđổi"]);
         assert_eq!(texts("definite", "a deﬁnite one"), ["deﬁnite"]);
         assert_eq!(texts("vọng", "ky\u{300} vo\u{323}ng."), ["vo\u{323}ng"]);
-        assert_eq!(hits("vọng", "vo\u{323}ng")[0].1, true);
+        assert!(hits("vọng", "vo\u{323}ng")[0].1);
         assert_eq!(texts("ky", "\u{f0b7}Kỳ"), ["Kỳ"]);
     }
 
