@@ -21,6 +21,8 @@ pub struct StoreSink {
     events: flume::Sender<AppEvent>,
     log: Arc<Log>,
     last: Vec<DocProgress>,
+    /// Lý do việc nền đang bị chặn, để chỉ ghi log một lần.
+    blocked: Option<String>,
     /// File có thay đổi không thấy được qua số trang.
     dirty: BTreeSet<DocId>,
     /// File đọc chưa được vì lỗi tạm thời. Không ghi vào kho để lần mở sau thử lại.
@@ -34,6 +36,7 @@ impl StoreSink {
             events,
             log,
             last: Vec::new(),
+            blocked: None,
             dirty: BTreeSet::new(),
             unreadable: Vec::new(),
         }
@@ -194,6 +197,16 @@ impl IngestSink for StoreSink {
                 self.log.line(&format!("báo trạng thái PDF {}: {e}", id.0));
             }
         }
+        let blocked = match &status.activity {
+            Activity::Blocked(why) => Some(why.clone()),
+            _ => None,
+        };
+        if blocked != self.blocked {
+            if let Some(why) = &blocked {
+                self.log.line(&format!("việc nền dừng: {why}"));
+            }
+            self.blocked = blocked;
+        }
         let _ = self.events.send(AppEvent::Jobs(jobs(status)));
     }
 }
@@ -218,6 +231,6 @@ fn jobs(status: &Status) -> JobStatus {
     };
     JobStatus {
         label,
-        progress: (total > 0).then(|| done as f32 / total as f32),
+        progress: (total > 0).then_some(done as f32 / total as f32),
     }
 }

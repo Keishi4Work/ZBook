@@ -330,6 +330,11 @@ impl Backend {
             .read(move |c| items::pdf(c, project, id))
             .recv()?;
         let item = files::check_pdf(item.context("PDF vừa thêm đã bị gỡ")?);
+        if let current = &mut *lock(&self.current)
+            && current.project == Some(project)
+        {
+            current.docs.push(id);
+        }
         match &mut *lock(report) {
             Some(r) => r.added.push(item),
             None => self.send(AppEvent::PdfAdded { project, item }),
@@ -378,6 +383,9 @@ impl Backend {
                 self.with_ingest(|i| i.add(vec![job]));
             }
         }
+        // File mới vào nằm cuối hàng, nên xếp lại mỗi lần thêm
+        let order = lock(&self.current).docs.clone();
+        self.with_ingest(|i| i.set_order(order));
         Ok(())
     }
 

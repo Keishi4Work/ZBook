@@ -8,7 +8,9 @@ use crate::theme::tokens::{motion, radius, size, space, text};
 use crate::theme::tween::Tween;
 use crate::theme::{IconName, StyledExt, inset, metrics, still, theme};
 use crate::ui::field::bare_input;
-use crate::ui::{Button, IconButton, KeepFocus, icon, kind_icon, link, progress, ring, spinner};
+use crate::ui::{
+    Button, IconButton, KeepFocus, Tip, icon, kind_icon, link, progress, ring, spinner,
+};
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
@@ -781,9 +783,11 @@ impl Sidebar {
             .children(jobs.progress.map(|part| ring(part, metrics::ICON_SM, cx)))
             .child(
                 div()
+                    .id("jobs")
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .tooltip(Tip::build(jobs.label.clone(), None))
                     .child(jobs.label.clone()),
             )
             .child(

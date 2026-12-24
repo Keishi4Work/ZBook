@@ -42,6 +42,8 @@ pub struct Backend {
 #[derive(Default)]
 struct Current {
     project: Option<ProjectId>,
+    /// PDF của project đang mở, để worker làm chúng trước các project khác.
+    docs: Vec<DocId>,
     /// Theo dõi thư mục của project đang mở.
     _watch: Option<ProjectWatch>,
 }
@@ -184,6 +186,7 @@ impl Backend {
             }
             *lock(&self.current) = Current {
                 project: Some(id),
+                docs: Vec::new(),
                 _watch: watch.ok(),
             };
             // File phụ còn sót từ lần thoát ngang. Nháp cần hỏi thì `NoteView` hỏi khi mở note.
@@ -196,7 +199,7 @@ impl Backend {
         } else {
             *lock(&self.current) = Current {
                 project: Some(id),
-                _watch: None,
+                ..Current::default()
             };
         }
         let now = now_ms();
@@ -205,7 +208,11 @@ impl Backend {
             .await?;
         let data = self.load(id).await?;
         let docs: Vec<DocId> = data.pdfs.iter().map(|d| d.id).collect();
-        self.with_ingest(|i| i.set_order(docs.clone()));
+        if let current = &mut *lock(&self.current)
+            && current.project == Some(id)
+        {
+            current.docs.clone_from(&docs);
+        }
         // PDF nằm trên ổ vừa cắm lại, hoặc vừa trở về chỗ cũ.
         self.queue(docs).await?;
         Ok(data)
