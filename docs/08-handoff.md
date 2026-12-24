@@ -19,13 +19,14 @@ Hiện có: nghiên cứu, spec, kiến trúc, thiết kế giao diện. **Chưa
 
 ## 2. Việc của Keishi trước khi chạy
 
-1. Merge PR chứa gói này.
-2. Trên máy Legion, chạy phiên build trong Windows (PowerShell), **không dùng WSL**, vì app và bộ gõ phải là Windows thật.
-3. Cài sẵn: Git, [rustup](https://rustup.rs), Visual Studio Build Tools với mục "Desktop development with C++", 7-Zip, Claude Code. Chừa khoảng 15 GB đĩa trống.
-4. Ghi lại đường dẫn hai file model đã có: Bonsai 2 9B `Q2_0` và Bolt E4B `Q4_K_M`.
-5. Trong Claude Code gõ `/effort ultracode`. Chế độ này cho Claude tự chia việc cho nhiều agent, nên tốn hạn mức nhanh hơn hẳn. Một lượt chạy không hỏi được giữa chừng, vì vậy kế hoạch chia mỗi mốc thành một lượt riêng ([tài liệu](https://code.claude.com/docs/en/workflows)).
+Gói này đã nằm trên `main`. Phần giao diện AI tới sau bằng PR riêng, chỉ cần từ M6.
 
-Phiên build cũng chạy được trên cloud, nhưng khi đó Keishi phải tự tải bản build về để làm cả phần đo máy ở M0.
+1. Trên máy Legion, chạy phiên build trong Windows (PowerShell), **không dùng WSL**, vì app và bộ gõ phải là Windows thật.
+2. Cài sẵn: Git, [rustup](https://rustup.rs), Visual Studio Build Tools với mục "Desktop development with C++", 7-Zip, Claude Code. Chừa khoảng 15 GB đĩa trống.
+3. Ghi lại đường dẫn hai file model đã có: Bonsai 2 9B `Q2_0` và Bolt E4B `Q4_K_M`.
+4. Trong Claude Code gõ `/effort ultracode`. Chế độ này cho Claude tự chia việc cho nhiều agent, nên tốn hạn mức nhanh hơn hẳn. Một lượt chạy không hỏi được giữa chừng, vì vậy kế hoạch chia mỗi mốc thành một lượt riêng ([tài liệu](https://code.claude.com/docs/en/workflows)).
+
+**Chạy trên cloud cũng được**, để bắt đầu sớm. Máy cloud là Linux không có GPU, nên: build và test bản Windows bằng GitHub Actions `windows-latest`; `spikes.exe` và `xtask` được đưa ra dạng artifact để Keishi tải về; S1 đến S4 và mọi số đo hiệu năng ở trạng thái "chờ đo". Làm được M0 phần chuẩn bị, M1, và phần lõi của M2, M3. Từ `NoteView` trở đi phải có kết quả S1. Repo riêng tư nên phút chạy Actions trên Windows bị tính vào hạn mức GitHub; chỉ chạy job Windows khi mở hoặc cập nhật PR.
 
 ## 3. Prompt khởi động
 
@@ -34,6 +35,7 @@ Dán vào phiên mới, sửa hai đường dẫn:
 ```text
 Bạn build Zbook từ repo này. Đọc CLAUDE.md, docs/08-handoff.md, docs/05-product-spec.md mục 1 đến 3, rồi docs/09-build-plan.md. Các tài liệu khác chỉ đọc đúng mục mà kế hoạch chỉ ra cho mốc đang làm.
 
+[Nếu chạy trên cloud: xóa 3 dòng dưới, thay bằng "Bạn chạy trên cloud, theo đoạn 'Chạy trên cloud' ở docs/08-handoff.md mục 2."]
 Máy này: Windows, Legion 2020, Ryzen 5 4600H, 32 GB RAM, GTX 1650 Ti.
 Bonsai: <đường dẫn file .gguf>
 Bolt: <đường dẫn file .gguf>
@@ -51,7 +53,7 @@ DỪNG và chờ tôi ở ba chỗ:
 - G3, cuối M7: tôi dùng thử phần AI.
 Ngoài ra chỉ hỏi tôi khi phải bỏ hoặc hạ một tính năng MVP, khi gõ tiếng Việt vẫn hỏng sau 3 vòng sửa, hoặc trước một việc không hoàn tác được. Còn lại thì tự chọn, ghi vào docs/STATUS.md và đi tiếp.
 
-Không ghi "đạt" cho thứ chưa đo. Không merge vào main thay tôi.
+Không ghi "đạt" cho thứ chưa đo. Bạn được tự merge PR của mình khi CI xanh và đã có agent khác soát. Phần giao diện AI trong repo đang cập nhật, chỉ cần từ M6.
 
 Bắt đầu với M0.
 ```
