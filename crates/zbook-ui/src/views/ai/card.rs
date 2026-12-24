@@ -1234,7 +1234,7 @@ impl Render for Card {
                     .bg(t.warning_soft)
                     .text(text::LABEL)
                     .child(icon(IconName::Gauge, size::ICON, t.warning))
-                    .child(why)
+                    .child(div().flex_1().min_w_0().child(why))
             }))
             .child(
                 div()
