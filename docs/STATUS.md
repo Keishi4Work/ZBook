@@ -2,8 +2,15 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 16:45 UTC):** lõi và khung app đã ghép, app chạy bằng **dữ liệu mẫu trong bộ nhớ** (`MemoryLibrary`), chưa nối với kho và PDF thật.
-**Việc kế tiếp:** nối `LibraryService` với `zbook-store` và `zbook-ingest` ở `crates/zbook`, khóa một phiên bản cho mỗi `data_dir`, rồi `PdfView`.
+**Đang ở (24/12/2026, 16:55 UTC):** lõi và khung app đã ghép ở PR 9. App chạy bằng **dữ liệu mẫu trong bộ nhớ** (`MemoryLibrary`), chưa nối kho và PDF thật. Dừng việc nặng từ 17:00 UTC theo lời Keishi.
+
+**Làm tiếp theo thứ tự này:**
+
+1. Merge các PR đang mở khi CI xanh: 9 (khung, phải vào trước), PR sửa lỗi theo lượt soát, 7 (đường lưu ghi chú), 5 (app thử gõ, đóng gói Fedora), 10 (bảng tìm, tab Tiến độ), 11 (tài liệu OCR). PR 7 và 5 có bản riêng của `Cargo.toml` gốc, `Cargo.lock` và `vendor/`: lấy bản của `main`, rồi thêm lại dependency và `pub mod notes;`. Xóa `store.yml`, `ci.yml` đã chạy test đó.
+2. `crates/zbook-platform` theo `07` mục 2.3: khóa một phiên bản cho mỗi `data_dir` **trước khi mở DB**, luồng `proc-spawn`, `PDEATHSIG`, ưu tiên thấp cho worker, tìm thư viện ở `../lib/zbook`. Dời các `cfg` theo hệ điều hành về đây.
+3. Nối dữ liệu thật ở `crates/zbook`: `LibraryService` với `zbook-store`, `IngestSink` với `Ingest`, `ContentProvider` với `PdfView`. Báo người dùng khi `OpenReport.user` là `Restored` hoặc `Lost`. Gọi `install_panic_hook` của PR 7.
+4. OCR theo `docs/10-ocr.md` (PR 11, Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
+5. `xtask fetch-runtime`, `gen-corpus`, `bench`.
 
 ## Mốc
 
@@ -52,6 +59,18 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | Kéo thả nội bộ | Tự theo dõi chuột, vì `on_drag` của GPUI có ngưỡng cứng 2 px và vẽ lại cả cửa sổ |
 | `Ctrl+P` khi ô trống | File đang mở xuống dưới, theo chữ trong `ui/library.md`, khác hình `QuickOpen` |
 | Chuỗi giao diện | `crates/zbook-ui/src/strings.rs`, chưa dùng `.ftl` |
+
+## Lượt soát PR 9 tìm ra, chưa sửa
+
+| Chỗ | Lỗi | Sửa trước khi |
+|---|---|---|
+| `zbook-ingest/src/supervisor.rs`, `lost()` và `blame()` | Worker bị hệ điều hành giết, hoặc bị chính app giết vì quá 60 giây, vẫn tính là trang làm sập PDFium | nối ingest |
+| `zbook-pdf/src/render_thread.rs`, `Drop` | `join()` không hạn giờ, PDFium kẹt thì app treo lúc thoát | nối `PdfView` |
+| `zbook-ui`, `Shell::reload` | Ghi lỗi khi gỡ hoặc hoàn tác PDF thì bố cục tab không trở lại như cũ | nối kho |
+| `zbook-store/src/project_file.rs` | Sau khi khôi phục sao lưu, chưa gộp PDF mới hơn từ `project.json`; nhận cả đường dẫn UNC và tương đối từ file lạ; tên trống thì không mở được thư mục | nối kho |
+| `zbook-store/src/backup.rs` | "Sao lưu ngay" đẩy mất bản của các ngày trước, vì giữ 7 file chứ không phải 7 ngày | có nút Sao lưu |
+| `zbook-store/src/project.rs`, `create_with` | Tạo project trên thư mục của project đang mở thì đổi tên nó | nối kho |
+| `zbook-ingest/src/supervisor.rs`, `waiting_on_time()` | Có thể thức 4 lần mỗi giây sau một lần worker chết | M8 |
 
 ## Còn yếu, đã biết
 
