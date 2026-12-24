@@ -1,0 +1,1 @@
+Liệt kê các ý chính của đoạn gốc mà người đọc cần nắm, 2 đến 4 ý, không trùng nhau. source: số câu gốc. idea: một câu ngắn, đủ nghĩa khi đứng riêng.

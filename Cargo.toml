@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/zbook-core", "crates/zbook-ai", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+zbook-core = { path = "crates/zbook-core" }
+zbook-ai = { path = "crates/zbook-ai" }
+async-stream = "0.3.6"
+async-trait = "0.1.92"
+bytes = "1.12.2"
+futures = "0.3.34"
+getrandom = "0.4.4"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+libc = "0.2.192"
+proptest = "1.12.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["rt", "macros", "time", "process", "net", "io-util", "sync"] }
+toml = "1.2.3"
+unicode-normalization = "0.1.26"
+win32job = "2.1.0"

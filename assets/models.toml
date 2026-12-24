@@ -1,0 +1,29 @@
+# Các model Zbook đã kiểm thử. Đổi mặc định là chuyển dòng `default`, không đụng code.
+# Bậc 0 nhanh nhất; bậc `ngl = 0` chạy CPU (`--device none -ngl 0`). Xem `docs/07` mục 9.1, 9.3.
+
+[[model]]
+id = "bonsai2-9b-q2_0"
+name = "Bonsai 2 9B"
+file = "Ternary-Bonsai-2-9B-Q2_0.gguf"
+sha256 = "1f884aa56aacd2bbbb2e4b7abaead2b1102b74a9c75a23fc33dab916813a384d"
+page = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf"
+license = "Apache-2.0"
+min_build = 11556                   # bản cũ hơn nạp được nhưng ra chữ vô nghĩa
+ladder = [ {ngl=33, ctx=16384}, {ngl=33, ctx=8192}, {ngl=24, ctx=8192}, {ngl=0, ctx=8192} ]
+sampling = { temperature = 0.2, top_p = 0.8, top_k = 20, min_p = 0.0 }
+thinking_budget_zero = true 
+paraphrase_judge = true             # tắt nếu không đạt N13
+
+[[model]]
+id = "bolt-e4b-q4_k_m"
+default = true
+name = "Nemotron 3.5 Bolt E4B"
+file = "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf"
+sha256 = "813360d24b7a366bd376f6ad479d4064d33c00568a9ca69eee514832f31f6514"
+page = "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB"
+license = "OpenMDW-1.1"
+min_build = 11459                   # bản NVIDIA hướng dẫn
+ladder = [ {ngl=37, ctx=8192}, {ngl=30, ctx=8192}, {ngl=20, ctx=8192}, {ngl=0, ctx=8192} ]
+sampling = { temperature = 0.2, top_p = 0.8, top_k = 20, min_p = 0.0 }
+thinking_budget_zero = true         # có json_schema thì vẫn suy nghĩ dù đã tắt
+paraphrase_judge = true

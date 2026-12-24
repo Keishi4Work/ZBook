@@ -4,3 +4,4 @@
 *.gguf
 *.part
 .~zbook-*
+/eval/local/

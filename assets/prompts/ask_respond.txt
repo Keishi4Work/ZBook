@@ -1,0 +1,5 @@
+Người học hỏi: "{cau_hoi}"
+Lời thử của họ đã được đánh số:
+{loi}
+Với từng câu: source là câu gốc liên quan nhất hoặc none; why tối đa 15 từ, nói câu thử lệch hay đúng hướng ở đâu, không nói kết quả đúng của bài; status: dung_huong, lech, khong_chac. Sau đó question: MỘT câu hỏi tiếng Việt kết thúc bằng dấu hỏi, nhắm đúng chỗ lệch, không nói đáp án.
+Các câu đã hỏi, không hỏi lại: {da_hoi}
