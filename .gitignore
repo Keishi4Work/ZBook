@@ -1,0 +1,6 @@
+/target
+/runtime
+/spikes/out
+*.gguf
+*.part
+.~zbook-*

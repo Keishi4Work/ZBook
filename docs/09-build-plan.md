@@ -1,0 +1,122 @@
+# 09. Kế hoạch build theo mốc
+
+Dành cho phiên Claude Code build app. Thứ tự và nội dung mốc theo `07-architecture.md` mục 13; file này thêm việc cần làm, mục cần đọc, tiêu chí để kết thúc và chỗ phải dừng.
+
+**Trạng thái tiêu chí:** `đạt` (đã đo hoặc test xanh, ghi số), `chờ đo` (cần máy Keishi), `chưa đạt`. Ghi vào `STATUS.md`. Chỉ `chưa đạt` mới chặn mốc sau.
+
+**Ba cổng phải dừng chờ Keishi**
+
+| Cổng | Khi nào | Keishi làm gì | Trong lúc chờ |
+|---|---|---|---|
+| **G1** | Cuối M0 | Gõ thử tiếng Việt khoảng 15 phút theo `m0-checklist.md` | Làm M1, và phần lõi của M2, M3. Không viết `NoteView` |
+| **G2** | Cuối M4 | Dùng app với PDF thật vài ngày; đưa vài giáo trình cũ và bản scan để kiểm N5, N24 | Làm M5 |
+| **G3** | Cuối M7 | Dùng Hỏi và Kiểm tra ý hiểu trên tài liệu đang học; xem các cặp bài mà bộ eval chấm sai | Làm M8 |
+
+Dừng thêm khi: S1 hỏng ở cả hai ô sau 3 vòng sửa (hỏi về Tauri); cần bỏ hay hạ một tính năng MVP; N13 không đạt với cả hai model.
+
+---
+
+## M0. Thử rủi ro
+
+Đọc: `07` mục 13 (M0), 9.1 đến 9.3, 11.1; `prototypes/editor-gpui030/README.md`; `04` mục 7, 8.
+
+- [ ] `rust-toolchain.toml`, workspace, CI `windows-latest` build được một cửa sổ GPUI trống.
+- [ ] Fork `zorite-editor`, `zorite-markdown`, `gpui-bidi` vào `vendor/`, 95 test gốc và test tiếng Việt xanh.
+- [ ] `xtask fetch-runtime` theo bảng dưới, kiểm SHA-256.
+- [ ] `spikes.exe`: hai ô nhập, câu mẫu, tự so kết quả, ghi nhật ký phím.
+- [ ] Phát lại phím kiểu Unikey bằng `SendInput` trên máy Windows có sẵn (máy build hoặc CI) trước khi nhờ Keishi.
+- [ ] `xtask m0` đo S2, S3, S4 và ghi JSON.
+- [ ] **G1.** Kết quả vào `docs/spikes.md`, kèm quyết định theo bảng S1 ở `07` mục 13.
+
+**Xong khi:** S1 có kết luận; S2 đến S4 có số. Tốc độ đọc prompt dưới 280 token/giây với Bonsai thì áp các bước giảm ở `07` mục 9.9 trước M6.
+
+| Gói | Nguồn đã kiểm là tải được ngày 24/12/2026 | SHA-256 |
+|---|---|---|
+| llama.cpp b12939, Vulkan | `github.com/ggml-org/llama.cpp/releases/download/b12939/llama-b12939-bin-win-vulkan-x64.zip` (38 MB) | `c12b1deb323c3ec7158d6c16184fcd701b7da2ec5ad1c7d929c50931d3c14edf` |
+| llama.cpp b12939, CUDA 12.4 | `…/llama-b12939-bin-win-cuda-12.4-x64.zip` (375 MB) và `…/cudart-llama-bin-win-cuda-12.4-x64.zip` (391 MB) | Tính lúc tải lần đầu rồi ghim |
+| PDFium 8230 | `github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-win-x64.tgz` | `87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa` |
+| Tesseract 5.5.6 | `github.com/tesseract-ocr/tesseract/releases/download/5.5.6/tesseract-ocr-w64-setup-5.5.6.20261219.exe` | `094084a2c183be3b2d834ae5e15a942ebb85695ea164b1364e50d650c931d7e8` |
+| Dữ liệu `vie`, `eng` | `raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/{vie,eng}.traineddata` | `vie` `79df64caf7bcfb2a27df5042ecb6121e196eada34da774956995747636d5bfa1`<br>`eng` `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2` |
+
+Chưa thử trên Windows: Tesseract chỉ có bộ cài `.exe`, chưa có gói giải nén sẵn. Giải nén bằng 7-Zip hoặc cài vào thư mục tạm rồi chép `tesseract.exe` cùng các DLL sang `runtime/tesseract/`. Số đo OCR ở `04` là của bản 5.3.4, nên đo lại N5 với bản này. Kiểm `pdfium-render` 0.9.8 nhận PDFium 8230; không được thì lùi về bản mà crate đó ghi hỗ trợ.
+
+## M1. Nền và khung app
+
+Đọc: `07` mục 2, 3, 4, 10; `06` mục 4 đến 6; `ui/library.md`; `02` mục 3, 5. Hình: `design/screens/frame/`, `library/`, `kit/`.
+
+- [ ] `zbook-core`: `ids`, `text::normalize`, `workspace`, `anchor`, `tuning`. Chốt chữ ký công khai của mọi crate rồi mới tách nhánh song song.
+- [ ] `zbook-store`: hai DB, migration, `reconcile`, sao lưu, `project.json`.
+- [ ] Khung: thanh tiêu đề, sidebar 2 nhóm, dải tab, 2 pane, vạch chia, kéo thả theo `design/src/prototype.py`.
+- [ ] Trang tổng quan, tạo và gỡ project, `Ctrl+P`, bảng lệnh, cài đặt giao diện, theme sáng và tối.
+
+**Xong khi:** N8 bằng `proptest`; khung khớp `design/screens/frame/` ở 1440×900 và 1100×700; mọi thao tác kéo thả có lệnh bàn phím; CI kiểm lõi không dính `gpui`.
+
+## M2. Nhập và đọc PDF
+
+Đọc: `07` mục 5.1, 7; `05` mục 4.2; `ui/pdf.md`. Hình: `pdf/`.
+
+- [ ] Worker, băm, thêm nhiều file, trạng thái thiếu file, mật khẩu, hỏng.
+- [ ] `PdfView`: cuộn, zoom, mảnh ảnh, cache, màu trang, mục lục, lịch sử vị trí, chip "Quay lại".
+- [ ] Chọn chữ bằng chuột và bàn phím, thanh bôi đen (nút AI ẩn cho tới M6), highlight 4 màu.
+- [ ] `xtask gen-corpus` và `xtask bench` cho N1 đến N3.
+
+**Xong khi:** N1, N2, N3 đo được trên máy build và chờ đo trên Legion; N11; giết worker giữa chừng không ảnh hưởng app; trang bị OCR quá giờ vẫn đọc được.
+
+## M3. OCR và tìm kiếm
+
+Đọc: `07` mục 5.2 đến 5.4, 6; `05` mục 4.3; `ui/search.md`; `ui/system.md` mục 3. Hình: `search/`, `system/Job*`.
+
+- [ ] Phát hiện trang cần OCR và lớp chữ hỏng, hàng đợi ưu tiên, tạm dừng nhớ qua lần mở sau.
+- [ ] Chỉ mục, ba bước tìm, đoạn trích, tô sáng, `Ctrl+F`, tìm mọi project.
+- [ ] Trung tâm việc nền, dựng lại chỉ mục khi hỏng.
+
+**Xong khi:** N4, N6, N7 xanh; N5, N23, N24 có số trên bộ tự tạo và chờ đo trên tài liệu thật.
+
+## M4. Tiến độ, hoàn thiện lát 1
+
+Đọc: `05` mục 4.6; `07` mục 7.4; `ui/system.md` mục 2. Hình: `system/Progress*`, `Mark*`.
+
+- [ ] `ReadTracker`, sidebar, dải cạnh thanh cuộn, tab Tiến độ, đánh dấu tay, "Đọc tiếp".
+- [ ] Mọi trạng thái rỗng và lỗi ở bảng `05` mục 4.1, 4.2, 4.3.
+
+**Xong khi:** chạy hết L1, L2, L7 chỉ bằng bàn phím; trang xem trước từ kết quả tìm không bị tính là đã đọc. **G2.**
+
+## M5. Note
+
+Chỉ bắt đầu khi S1 đạt. Đọc: `07` mục 3.5, 8; `05` mục 4.4; `ui/note.md`. Hình: `note/`.
+
+- [ ] **Đường lưu trước, giao diện sau:** `NoteBuffer`, `io-drafts`, xung đột, và D1 đến D13 xanh trước khi viết `NoteView`.
+- [ ] `NoteView` trên editor đã fork: ẩn cú pháp, menu `/`, công thức, callout "Từ AI", chip nguồn.
+- [ ] Trích dẫn hai chiều, note kèm, dấu ở lề PDF, tìm trong note.
+- [ ] Một agent không viết phần này đọc lại toàn bộ đường lưu và cố dựng chuỗi sự kiện làm mất chữ.
+
+**Xong khi:** D1 đến D13, N9, N10; L3; 200 câu `SendInput` của N20 xanh. Phần gõ tay của N20 chờ Keishi, gộp vào G2 hoặc G3.
+
+## M6. AI nền và Hỏi
+
+Đọc: `05` mục 4.5; `07` mục 9.1 đến 9.7, 9.9; `03`; `ui/ai.md`. Hình: `ai/`, `system/Set*`, `Model*`.
+
+- [ ] Vòng đời `llama-server`, chọn file có sẵn trước rồi mới tới tải, bậc thang VRAM, mọi trạng thái model.
+- [ ] `verify`, `gate`, `guide` là hàm thuần có test, viết trước khi nối model. Luồng chạy với `Scripted`.
+- [ ] Giải nghĩa, rồi Hỏi đủ 3 lượt, cổng mềm, Tóm tắt.
+- [ ] `xtask eval`: soạn bộ câu theo `03` mục 7.2 bằng tài liệu tự viết hoặc đã hết bản quyền; để chỗ cho Keishi thêm tài liệu thật.
+- [ ] **Đo N13 sớm** (`07` mục 13): chạy ba bước kiểm trên bộ 60 cặp với cả hai model, chưa cần giao diện.
+
+**Xong khi:** N12, N17, N18 xanh; N14, N15, N16, N21 có bảng số cho cả hai model; tắt AI thì L1, L2, L3, L7 vẫn chạy.
+
+## M7. Kiểm tra ý hiểu
+
+Đọc: `05` mục AI-02; `07` mục 9.8; `01` mục 3A; `ui/ai.md`. Hình: `ai/Check*`, `K*`.
+
+- [ ] Kiểm hai chiều, `verdict::headline` phủ mọi tổ hợp nhãn, hiện dần, "Sửa và kiểm lại", "Tôi không đồng ý".
+- [ ] Bộ eval N13, N22 theo 6 loại bài. Báo cáo kèm từng cặp chấm sai, không chỉ tỉ lệ.
+- [ ] Quyết định `paraphrase_judge` và model mặc định bằng số.
+
+**Xong khi:** N13, N22 có số; L4, L5 chạy từ đầu tới cuối. Không đạt N13 thì phát hành ở đường lùi và nói rõ với Keishi. **G3.**
+
+## M8. Đóng gói
+
+- [ ] Bộ cài theo người dùng, không cần admin, đăng ký `zbook://`, danh sách giấy phép bên thứ ba (đọc lại bản gốc của Bolt, Bonsai, font, Tesseract).
+- [ ] Chạy lại N1 đến N24, ghi bảng cuối vào `STATUS.md`.
+
+**Xong khi:** cài và gỡ sạch trên một tài khoản Windows mới, dữ liệu người dùng còn nguyên sau khi gỡ.

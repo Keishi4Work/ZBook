@@ -1,0 +1,33 @@
+# Zbook
+
+App desktop native bằng Rust để học quanh PDF, chạy local hoàn toàn. Người dùng: Keishi, viết tiếng Việt. Trả lời tiếng Việt, ngắn, nói kết quả trước. Giao diện app bằng tiếng Việt.
+
+## Đọc gì, khi nào
+Đừng đọc hết `docs/`. Bắt đầu ở `docs/README.md`, nó chỉ đúng mục cho từng việc. Kế hoạch và tiêu chí nghiệm thu: `docs/09-build-plan.md`. Tiến độ hiện tại: `docs/STATUS.md` (cập nhật cuối mỗi mốc).
+
+Khi tài liệu lệch nhau: lời Keishi, rồi `docs/05-product-spec.md`, rồi `docs/08-handoff.md` mục 4, rồi `docs/07-architecture.md`, rồi phần còn lại.
+
+**Phần AI đang cập nhật** (24/12/2026): `docs/ui/ai.md`, hình `ai/` và một phần `docs/03-ai-harness.md` sẽ tới bằng PR riêng. Chúng chỉ cần từ M6; M0 đến M5 không phụ thuộc. Trước M6, kéo `main` mới nhất. Chưa có thì hỏi, đừng tự vẽ giao diện AI.
+
+## Không được phá
+- Không mất chữ người dùng đã gõ. Mọi thay đổi ở đường lưu note phải qua D1 đến D13 (`07` mục 8.5).
+- Không sửa file PDF gốc. AI không bao giờ ghi vào note.
+- Không quá 2 pane, không khung chat tự do, không streak, không điểm số.
+- Không kết nối mạng ngoài tải model và kiểm tra cập nhật do người dùng bấm.
+- Luồng UI không đọc đĩa, không gọi SQLite hay PDFium (`07` mục 4.1).
+- `zbook-core`, `store`, `pdf`, `ingest`, `ai` không phụ thuộc `gpui`.
+- Cổng đọc, lượt dẫn đường và kiểm trích dẫn nằm trong code Rust, không chỉ trong prompt.
+
+## Cạm bẫy đã biết
+- Rust 1.101 (`rust-toolchain.toml`); `gpui-macros` 0.3.0 không build với 1.97. Khóa `gpui-kit = "=1.1.0"`, không thêm crate nào kéo `gpui-pre`.
+- FTS5 không tự đổi `đ` thành `d`: dùng `core::text::normalize`.
+- Trang trong DB và code đếm từ 0; trên giao diện và trong link `zbook://` đếm từ 1.
+- Bonsai cần llama.cpp từ b11556; bản cũ hơn nạp được nhưng ra chữ vô nghĩa. Ghim b12939.
+- App và cửa sổ thử không chạy quyền admin, nếu không Unikey không gõ được.
+- Không ghi màu hay kích thước trong view: sinh từ `design/tokens.json`.
+
+## Cách làm
+- Một nhánh và một PR cho mỗi mốc, không đẩy thẳng lên `main`. Keishi cho phép tự merge PR của mình (24/12/2026) khi CI xanh và đã có một agent khác soát. Không force-push `main`, không xóa lịch sử.
+- Test chạy trước khi báo xong. Ghi rõ từng tiêu chí: đạt trên máy build, chờ đo trên máy Keishi, chưa đạt. Không ghi "đạt" cho thứ chưa đo.
+- Hành vi chưa có trong tài liệu: chọn cách đơn giản nhất, ghi một dòng vào `docs/STATUS.md`. Chỉ hỏi Keishi khi nó đổi mục tiêu hoặc không quay lại được.
+- Dừng và chờ Keishi ở các cổng G1 đến G3 trong `docs/09-build-plan.md`.
