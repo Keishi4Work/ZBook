@@ -301,6 +301,28 @@ pub fn recolor(name: &str) -> String {
 }
 
 // Cài đặt
+pub const AI: &str = "AI học tập";
+pub const USE_AI: &str = "Dùng AI học tập";
+pub const USE_AI_HINT: &str = "Khi tắt, mọi nút AI biến mất. Đọc, tìm và ghi chú vẫn đầy đủ.";
+pub const MODEL: &str = "Model";
+pub const FIRST_MODEL: &str = "Chọn một model để bắt đầu";
+pub const MODEL_HINT: &str =
+    "Tải một trong hai file dưới đây về máy, rồi chỉ cho Zbook chỗ của nó. File ở yên chỗ cũ.";
+pub const OWN_MODEL: &str = "Chọn file có sẵn trên máy (.gguf)";
+pub const DOWNLOAD_PAGE: &str = "Mở trang tải";
+pub const SUGGESTED: &str = "Nên dùng";
+pub const IN_USE: &str = "Đang dùng";
+pub const SLOW: &str = "Chạy chậm";
+pub const AI_IS_DOWN: &str = "AI đang tắt";
+pub const MODEL_IDLE: &str = "Sẵn sàng. Model chỉ vào bộ nhớ khi bạn hỏi lần đầu.";
+pub const MODEL_UP: &str = "Đang chạy trên máy này.";
+pub const MODEL_BUSY: &str = "Đang trả lời.";
+pub const MODEL_STARTING: &str = "Đang khởi động, câu hỏi của bạn vẫn được giữ.";
+pub const MODEL_SLOW: &str = "Thiếu bộ nhớ GPU nên chạy một phần bằng CPU, sẽ chậm hơn.";
+pub const MODEL_FAILED: &str = "Không chạy được sau nhiều lần thử. Bài viết của bạn vẫn còn.";
+pub const NO_RUNTIME: &str =
+    "Bản cài này thiếu chương trình chạy AI (llama-server). Cài lại Zbook bản mới để dùng AI.";
+pub const AI_PRIVATE: &str = "AI chạy hoàn toàn trên máy bạn, không cần mạng.";
 pub const LOOK: &str = "Giao diện";
 pub const THEME: &str = "Theme";
 pub const LIGHT: &str = "Sáng";
@@ -939,7 +961,7 @@ pub const AI_SLOWER: &str = "GPU đang thiếu bộ nhớ, AI sẽ chậm hơn";
 pub const NEEDS_MODEL: &str =
     "Cần một model AI trên máy này. Chọn một lần, sau đó chạy không cần mạng.";
 pub const PICK_MODEL: &str = "Chọn file có sẵn";
-pub const CHECKING_MODEL: &str = "Đang kiểm tra file model. Bạn cứ đọc tiếp.";
+pub const CHECKING_MODEL: &str = "Đang kiểm tra file model, mất khoảng nửa phút. Bạn cứ đọc tiếp.";
 pub const AI_DOWN: &str =
     "AI đang tắt. Đã tự khởi động lại mà chưa được. Câu hỏi của bạn vẫn còn đây.";
 pub const AI_WAITING: &str = "AI vừa ngắt giữa chừng. Câu hỏi của bạn vẫn còn đây.";

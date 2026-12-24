@@ -122,7 +122,7 @@ impl StoreAi {
             profile: profile.clone(),
             path: m.path.clone(),
         });
-        let logs = dirs.data.join("log");
+        let logs = dirs.data.join("logs");
         let server = Arc::new(LlamaServer::new(
             ServerConfig {
                 binary: binary.clone().unwrap_or_default(),

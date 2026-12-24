@@ -10,7 +10,7 @@ use crate::strings as s;
 use crate::theme::tokens::{size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::menu::{MenuEntry, MenuItem, float, menu_list};
-use crate::ui::{Button, IconButton, field, icon, spinner};
+use crate::ui::{Button, IconButton, Tone, field, icon, spinner, tag};
 use futures::StreamExt;
 use gpui::{
     AnyElement, App, AppContext, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -693,7 +693,9 @@ impl Card {
                     .h_row()
                     .gap(px(space::S8))
                     .child(look::verdict(Verdict::Of(claim.label), cx))
-                    .when(fresh, |d| d.child(look::tag(s::JUST_CHECKED, cx))),
+                    .when(fresh, |d| {
+                        d.child(tag(s::JUST_CHECKED, Tone::Plain, None, cx))
+                    }),
             )
             .child(look::own_words(said, &claim.span, claim.wrong.as_ref(), cx))
             .children((claim.source.as_ref()).map(|source| self.cited(source, id, cx)))
@@ -752,7 +754,7 @@ impl Card {
                 .child(text.text().to_owned())
                 .when(last_of_source, |d| d.child(self.chip(source, id, cx))),
             TurnEvent::General(general) => stack()
-                .child(look::tag(s::GENERAL_KNOWLEDGE, cx))
+                .child(tag(s::GENERAL_KNOWLEDGE, Tone::Plain, None, cx))
                 .child(general.text().to_owned()),
             TurnEvent::Claim(claim) => self.claim(claim, id, window, cx),
             TurnEvent::Rechecking(span) => stack()

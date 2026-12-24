@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
+use zbook::ai::StoreAi;
 use zbook::library::{Backend, StoreLibrary, StoreNotes};
 use zbook::log::Log;
 use zbook::pdf::Pdfium;
@@ -19,6 +20,7 @@ use zbook_platform::dirs::{self, Dirs};
 use zbook_platform::quit;
 use zbook_platform::single::{self, Claim, Instance, Request};
 use zbook_store::notes::trash_bin::OsTrash;
+use zbook_ui::ai::AiService;
 use zbook_ui::fake::MemoryLibrary;
 use zbook_ui::service::LibraryService;
 use zbook_ui::views::fatal::Fatal;
@@ -55,6 +57,7 @@ fn main() -> ExitCode {
         return run(
             Rc::new(library),
             Rc::new(Placeholders),
+            None,
             Request::default(),
             None,
             quit,
@@ -78,7 +81,7 @@ fn main() -> ExitCode {
     };
     let log = Arc::new(Log::open(&dirs.data));
     // Kho mở trước giao diện: mở hỏng thì phải nói, không được hiện thư viện trống
-    let (backend, events) = match open(dirs, log.clone()) {
+    let (backend, events) = match open(dirs.clone(), log.clone()) {
         Ok(opened) => opened,
         Err(e) => {
             log.line(&format!("không mở được kho: {e:#}"));
@@ -100,9 +103,28 @@ fn main() -> ExitCode {
         Rc::new(PdfContent::new(pdf.clone())),
     ));
     let service = Rc::new(StoreLibrary::new(backend.clone(), events));
+    // Thiếu AI thì đọc, tìm và ghi chú vẫn đủ
+    let ai = match StoreAi::start(backend.clone(), &dirs, log.clone()) {
+        Ok(ai) => Some(Rc::new(ai)),
+        Err(e) => {
+            log.line(&format!("không chạy được phần AI: {e:#}"));
+            None
+        }
+    };
     // Khóa giữ tới khi kho đóng xong
     let instance = Rc::new(instance);
-    let code = run(service, content, request, Some(instance.clone()), quit);
+    let shown = ai.clone().map(|ai| ai as Rc<dyn AiService>);
+    let code = run(
+        service,
+        content,
+        shown,
+        request,
+        Some(instance.clone()),
+        quit,
+    );
+    if let Some(ai) = ai {
+        ai.close();
+    }
     pdf.close();
     backend.close();
     code
@@ -120,6 +142,7 @@ fn open(
 fn run(
     service: Rc<dyn LibraryService>,
     content: Rc<dyn ContentProvider>,
+    ai: Option<Rc<dyn AiService>>,
     first: Request,
     instance: Option<Rc<Instance>>,
     quit: flume::Receiver<()>,
@@ -146,6 +169,7 @@ fn run(
             let options = Options {
                 window_controls,
                 content,
+                ai,
             };
             cx.new(|cx| {
                 let mut shell = Shell::new(service, options, window, cx);

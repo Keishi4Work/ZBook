@@ -115,20 +115,6 @@ pub fn verdict(verdict: Verdict, cx: &App) -> Div {
         .child(label)
 }
 
-pub fn tag(label: &'static str, cx: &App) -> Div {
-    let t = theme(cx);
-    div()
-        .h_row()
-        .h(px(metrics::TAG_H))
-        .px(px(space::S6))
-        .rounded(px(radius::ROW))
-        .bg(t.bg_hover)
-        .text(text::SMALL)
-        .medium()
-        .text_color(t.text_secondary)
-        .child(label)
-}
-
 /// Ô viết nhiều dòng; viền dày lên khi đang gõ.
 pub fn area(state: &Entity<TextareaState>, label: &'static str, window: &Window, cx: &App) -> Div {
     let t = theme(cx);

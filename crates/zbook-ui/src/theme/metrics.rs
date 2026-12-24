@@ -276,6 +276,8 @@ pub const DIALOG_TOP: f32 = 140.0;
 /// Hộp hỏi ngắn.
 pub const ASK_TOP: f32 = 250.0;
 pub const TOAST_BOTTOM: f32 = 42.0;
+pub const SWITCH_W: f32 = 32.0;
+pub const SWITCH_H: f32 = 18.0;
 pub const SETTINGS_W: f32 = 802.0;
 pub const SETTINGS_H: f32 = 602.0;
 pub const SETTINGS_NAV_W: f32 = 184.0;

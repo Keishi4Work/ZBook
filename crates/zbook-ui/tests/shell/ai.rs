@@ -20,7 +20,7 @@ use zbook_core::guide::Stop;
 use zbook_core::workspace::Tab;
 use zbook_core::{DocId, ProjectId};
 use zbook_ui::actions;
-use zbook_ui::ai::{AiInfo, AiService, AiState, Selected};
+use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Selected};
 use zbook_ui::model::Models;
 use zbook_ui::views::ai::Card;
 use zbook_ui::views::pdf::{PdfContent, PdfView};
@@ -586,4 +586,51 @@ fn the_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
     r.app().press("enter", cx);
     assert!(r.has("next-step", cx));
     assert!(!r.says("Gợi ý thêm", cx));
+}
+
+#[gpui::test]
+fn settings_turn_ai_off_and_back_on(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![]), cx);
+    let app = r.app();
+    app.act(actions::OpenSettings, cx);
+    // Mở ở Giao diện; mũi tên xuống sang AI học tập
+    assert!(r.has("theme-dark", cx) && !r.has("use-ai", cx));
+    app.press("down", cx);
+    assert!(r.has("use-ai", cx) && !r.has("theme-dark", cx));
+    assert!(r.has("pick-model", cx));
+    app.on(cx, |window, cx| window.click("use-ai", cx));
+    app.settle(cx);
+    assert_eq!(r.ai.info.borrow().state, AiState::Off);
+    assert!(!r.has("pick-model", cx));
+    app.press("escape", cx);
+    // Tắt rồi thì trang sách không còn nút AI
+    sweep(app, 0, 7, cx);
+    assert!(r.has("quote", cx) && !r.has("ask", cx) && !r.has("check", cx));
+    // Mở lại đúng mục đã xem
+    app.act(actions::OpenSettings, cx);
+    assert!(r.has("use-ai", cx));
+    app.on(cx, |window, cx| window.click("use-ai", cx));
+    app.settle(cx);
+    assert!(r.has("pick-model", cx));
+    app.press("escape", cx);
+    sweep(app, 0, 7, cx);
+    assert!(r.has("ask", cx));
+}
+
+#[gpui::test]
+fn settings_say_why_ai_is_down(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![]), cx);
+    r.app().act(actions::OpenSettings, cx);
+    r.app().press("down", cx);
+    let model = &zbook_ai::model::models()[0];
+    r.ai.info.borrow_mut().model = Some(ModelFile {
+        name: model.name.clone(),
+        path: "/tai/model.gguf".into(),
+    });
+    r.ai.set(AiState::Failed);
+    r.app().settle(cx);
+    r.app().on(cx, |window, cx| window.click("retry-ai", cx));
+    r.app().settle(cx);
+    assert!(r.ai.retried.get());
+    assert!(!r.has("retry-ai", cx));
 }

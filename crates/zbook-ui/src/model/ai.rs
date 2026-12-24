@@ -100,6 +100,21 @@ impl Ai {
         .detach();
     }
 
+    /// Tắt thì model rời bộ nhớ GPU ngay; file và lựa chọn vẫn giữ.
+    pub fn set_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(service) = &self.service {
+            service.set_enabled(on);
+            self.refresh(cx);
+        }
+    }
+
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        if let Some(service) = &self.service {
+            service.retry();
+            self.refresh(cx);
+        }
+    }
+
     fn report(&mut self, problem: Option<String>, cx: &mut Context<Self>) {
         self.problem = problem.map(Into::into);
         cx.notify();
