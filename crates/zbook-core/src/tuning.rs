@@ -17,7 +17,13 @@ pub const NO_TEXT_MAX_LETTERS: usize = 20;
 pub const NO_TEXT_IMAGE_COVERAGE: f32 = 0.5;
 pub const BROKEN_CHAR_RATIO: f32 = 0.05;
 pub const BROKEN_WORD_RATIO: f32 = 0.15;
+/// Dấu của VNI trùng hình với chữ Pháp, Bắc Âu ("où", "Noël"), nên đòi nhiều hơn hẳn. Chữ VNI thật khoảng 75%.
+pub const BROKEN_VNI_RATIO: f32 = 0.30;
 pub const SCAN_LAYER_MIN_VALID: f32 = 0.60;
+/// Ít từ hơn mức này thì không chấm và không đoán ngôn ngữ.
+pub const QUALITY_MIN_WORDS: usize = 10;
+/// Số từ hỏng tối thiểu, để một công thức trên trang ít chữ không làm cả trang bị nhận dạng lại.
+pub const BROKEN_MIN_WORDS: usize = 3;
 
 // OCR
 pub const OCR_DPI: u32 = 200;
