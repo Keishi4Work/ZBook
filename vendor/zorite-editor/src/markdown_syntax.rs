@@ -1129,7 +1129,7 @@ fn scan_inline(
         // bare unhidden `!`.
         if c == b'['
             && !is_backslash_escaped(b, i)
-            && let Some(rb) = find1(b, i + 1, end, b']')
+            && let Some(rb) = find1_unescaped(b, i + 1, end, b']')
             && rb + 1 < end
             && b[rb + 1] == b'('
             && let Some(rp) = find1(b, rb + 2, end, b')')
@@ -1140,15 +1140,22 @@ fn scan_inline(
                 i
             };
             marker(out, marker_start..i + 1, st.marker);
-            push(
-                out,
-                i + 1..rb,
-                Style {
-                    color: Some(st.link),
-                    ..Default::default()
+            let label = Style {
+                color: Some(st.link),
+                ..Default::default()
+            }
+            .over(base);
+            // The backslash of an escaped character hides here as it does outside
+            // a label.
+            let mut from = i + 1;
+            for k in i + 1..rb.saturating_sub(1) {
+                if b[k] == b'\\' && b[k + 1].is_ascii_punctuation() && !is_backslash_escaped(b, k) {
+                    push(out, from..k, label.clone());
+                    marker(out, k..k + 1, st.marker);
+                    from = k + 1;
                 }
-                .over(base),
-            );
+            }
+            push(out, from..rb, label);
             marker(out, rb..rp + 1, st.marker);
             i = rp + 1;
             continue;
@@ -3228,6 +3235,22 @@ pub(crate) mod tests {
             &st,
         );
         assert_eq!(disp, "");
+
+        // Brackets escaped in a label show without their backslashes.
+        let (disp, ..) = hidden_runs(
+            r"[Sách \[2023\], tr. 2](zbook://doc/1?p=2)",
+            &font,
+            c,
+            &[],
+            &DiagnosticStyle::default(),
+            None,
+            None,
+            0,
+            0,
+            false,
+            &st,
+        );
+        assert_eq!(disp, "Sách [2023], tr. 2");
 
         // A named alt still shows it, same as a plain link.
         let (disp, ..) = hidden_runs(

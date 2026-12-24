@@ -1,0 +1,147 @@
+//! Đoạn trích PDF trong ghi chú: chèn vào, mời viết lại, và bấm liên kết để về nguồn (NOTE-04, NOTE-05).
+
+use super::{Load, NoteView, SaveState, edits};
+use crate::actions::{OpenQuoteSource, ShowError};
+use crate::strings as s;
+use crate::theme::{TextStep, theme};
+use crate::views::placeholder::QuoteAt;
+use gpui::{
+    App, Context, Element, Entity, Focusable, Styled, TextAlign, TextRun, Window, canvas, font, px,
+};
+use zbook_core::anchor::{parse_link, scan_note};
+use zorite_editor::EditorState;
+
+impl NoteView {
+    /// `false`: ghi chú không nhận được.
+    pub(super) fn quote(
+        &mut self,
+        block: &str,
+        at: QuoteAt,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.refuses_quotes() {
+            return false;
+        }
+        let loading = matches!(self.load, Load::Loading);
+        // Đang ghép dấu thì bộ gõ còn gửi lại cả từ: chèn lúc này là nhân đôi từ đó
+        if loading || self.editor.read(cx).is_composing() {
+            self.quotes.push((block.to_owned(), at));
+            self.held = loading.then(|| cx.entity());
+        } else {
+            let typing = self.editor.focus_handle(cx).is_focused(window);
+            self.insert_quote(block, at, typing, cx);
+        }
+        true
+    }
+
+    fn refuses_quotes(&self) -> bool {
+        matches!(self.load, Load::Failed(_))
+            || self.compare.is_some()
+            || matches!(self.state, SaveState::Conflict | SaveState::Deleted)
+    }
+
+    /// `typing`: bàn phím đang ở ghi chú này.
+    fn insert_quote(&mut self, block: &str, at: QuoteAt, typing: bool, cx: &mut Context<Self>) {
+        let here = at == QuoteAt::Caret;
+        let placed = self.placed;
+        self.editor.update(cx, |editor, cx| {
+            let caret = editor.cursor();
+            let near = (here && placed).then_some(caret);
+            let new = edits::insert_block(editor.text(), near, block);
+            // Đang viết dở một dòng thì con trỏ ở yên, để chữ gõ tiếp không rơi xuống dưới đoạn trích
+            let stays = (!here || typing) && !edits::on_blank_line(editor.text(), caret);
+            let caret = if stays || !here && caret != new.at {
+                edits::follow(caret, &(new.at..new.at), new.text.len())
+            } else {
+                new.caret
+            };
+            editor.replace_range(new.at..new.at, &new.text, cx);
+            editor.set_cursor(caret, cx);
+        });
+    }
+
+    /// Chèn những đoạn trích đã chờ.
+    pub(super) fn insert_waiting(&mut self, typing: bool, cx: &mut Context<Self>) {
+        let waiting = std::mem::take(&mut self.quotes);
+        if self.refuses_quotes() && !waiting.is_empty() {
+            return self.say_refused(cx);
+        }
+        for at in [QuoteAt::Caret, QuoteAt::End] {
+            // Chèn một lần cho cả nhóm, nếu không đoạn tới sau sẽ nằm trên đoạn tới trước
+            let blocks = (waiting.iter()).filter(|w| w.1 == at).map(|w| &*w.0);
+            let blocks: Vec<_> = blocks.collect();
+            if !blocks.is_empty() {
+                self.insert_quote(&blocks.join("\n\n"), at, typing, cx);
+            }
+        }
+    }
+
+    pub(super) fn say_refused(&self, cx: &mut Context<Self>) {
+        let (models, window) = (self.models.clone(), self.window);
+        cx.defer(move |cx| {
+            let why = ShowError(s::QUOTE_REFUSED.into());
+            // Cửa sổ đã đóng thì không còn chỗ để báo
+            (window.update(cx, |_, window, cx| models.dispatch(why, window, cx))).ok();
+        });
+    }
+
+    pub(super) fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if url.starts_with("http://") || url.starts_with("https://") {
+            return cx.open_url(url);
+        }
+        if !url.starts_with("zbook:") {
+            return;
+        }
+        let Some(link) = parse_link(url) else {
+            let why = ShowError(s::BAD_LINK.into());
+            return self.models.dispatch(why, window, cx);
+        };
+        let quotes = scan_note(self.editor.read(cx).text());
+        let quote = quotes.into_iter().find(|l| l.target == link);
+        let open = OpenQuoteSource {
+            from: self.tab.id,
+            link,
+            quote: quote.map(|l| l.quote).unwrap_or_default(),
+        };
+        self.models.dispatch(open, window, cx);
+    }
+}
+
+/// Chữ mờ ở dòng trống dưới một trích dẫn. Vẽ sau trình soạn trong cùng khung hình nên biết con trỏ đang ở đâu;
+/// không nằm trong file.
+pub(super) fn invitation(
+    editor: Entity<EditorState>,
+    step: TextStep,
+    family: &'static str,
+) -> impl Element {
+    let paint = move |_, (), window: &mut Window, cx: &mut App| {
+        let state = editor.read(cx);
+        if state.is_composing() || !edits::wants_own_words(state.text(), state.cursor()) {
+            return;
+        }
+        let Some(caret) = state.caret_screen_bounds() else {
+            return;
+        };
+        let run = TextRun {
+            len: s::QUOTE_OWN_WORDS.len(),
+            font: font(family),
+            color: theme(cx).text_tertiary,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = (window.text_system()).shape_line(
+            s::QUOTE_OWN_WORDS.into(),
+            px(step.size),
+            &[run],
+            None,
+        );
+        let height = caret.size.height;
+        let painted = line.paint(caret.origin, height, TextAlign::Left, None, window, cx);
+        if let Err(error) = painted {
+            eprintln!("zbook: không vẽ được chữ mờ: {error}");
+        }
+    };
+    canvas(|_, _, _| (), paint).absolute().size_full()
+}

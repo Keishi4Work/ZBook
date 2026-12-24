@@ -2,6 +2,7 @@
 
 use super::commands::State;
 use super::dialogs::{Ask, AskDialog, Confirmed, NameDialog, RangeDialog};
+use super::placeholder::QuoteAt;
 use super::popup::Place as Spot;
 use super::project_menu::ProjectMenu;
 use super::quick_open::QuickOpen as QuickOpenView;
@@ -20,7 +21,7 @@ use gpui::{
 };
 use std::path::PathBuf;
 use zbook_core::reading::ReadEvent;
-use zbook_core::workspace::{Side, TabKind, Target};
+use zbook_core::workspace::{Side, TabId, TabKind, Target};
 use zbook_core::{DocId, NoteId, ProjectId};
 
 /// Gắn mọi action vào gốc cửa sổ.
@@ -89,6 +90,8 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         MarkRange => mark_range,
         SetStuck => set_stuck,
         OpenPage => open_page,
+        QuotePassage => quote_passage,
+        OpenQuoteSource => open_quote_source,
         SetSearchScope => set_search_scope,
         LocatePdf => locate_pdf,
         ShowSkipped => show_skipped,
@@ -1393,6 +1396,128 @@ impl Shell {
                 this.open_at(ItemId::Pdf(doc), Target::Focused, true, window, cx);
             }
             this.open_at(item, Target::Other, true, window, cx);
+        });
+    }
+
+    // Trích đoạn
+
+    fn quote_passage(
+        &mut self,
+        action: &QuotePassage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let QuotePassage { doc, span } = *action;
+        let task = self.models.service.excerpt(project, doc, span, cx);
+        self.run(task, window, cx, move |this, excerpt, window, cx| {
+            if this.project(cx) != Some(project) {
+                return;
+            }
+            this.show_pdfs(project, excerpt.changed, cx);
+            let layout = this.models.layout.read(cx);
+            // Ghi chú đang hiện, ở pane kia
+            let shown = (0..layout.panes().len())
+                .filter_map(|pane| layout.active_in(pane))
+                .find_map(|tab| match tab.kind {
+                    TabKind::Note(note) => Some((tab.id, note)),
+                    _ => None,
+                });
+            match shown {
+                Some((tab, note)) => this.quote_here(tab, note, &excerpt.block, window, cx),
+                None => this.quote_to_companion(project, doc, excerpt.block, window, cx),
+            }
+        });
+    }
+
+    fn quote_here(
+        &mut self,
+        tab: TabId,
+        note: NoteId,
+        block: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panes = self.panes.clone();
+        let at = QuoteAt::Caret;
+        if !panes.update(cx, |panes, cx| panes.quote(note, block, at, window, cx)) {
+            return self.say(Toast::error(s::failed(s::QUOTE_REFUSED)), cx);
+        }
+        (self.models.layout).update(cx, |layout, cx| layout.activate(tab, cx));
+        self.focus_main(window, cx);
+    }
+
+    /// Không có ghi chú nào đang hiện: trích vào ghi chú kèm, trang và bàn phím ở nguyên.
+    fn quote_to_companion(
+        &mut self,
+        project: ProjectId,
+        doc: DocId,
+        block: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let task = (self.models.service).quote_to_companion(project, doc, block.clone(), cx);
+        self.run(task, window, cx, move |this, quoted, window, cx| {
+            if this.project(cx) != Some(project) {
+                return;
+            }
+            let (note, title) = (quoted.note.id, quoted.note.title.clone());
+            let item = this.add_note(quoted.note, cx);
+            let panes = this.panes.clone();
+            let done = quoted.written
+                || panes.update(cx, |panes, cx| {
+                    panes.quote(note, &block, QuoteAt::End, window, cx)
+                });
+            if !done {
+                return this.say(Toast::error(s::failed(s::QUOTE_REFUSED)), cx);
+            }
+            let open = OpenItem {
+                item,
+                place: Place::Beside,
+                keep: true,
+            };
+            let said = Toast::new(s::quoted_into(&title)).action(s::HINT_OPEN, open);
+            this.say(said, cx);
+        });
+    }
+
+    fn open_quote_source(
+        &mut self,
+        action: &OpenQuoteSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (from, project) = (action.from, self.project(cx));
+        let task = (self.models.service).quote_source(action.link, action.quote.clone(), cx);
+        self.run(task, window, cx, move |this, found, window, cx| {
+            if this.project(cx) != project {
+                return;
+            }
+            let library = this.models.library.read(cx);
+            let Some(source) = found.filter(|f| library.has(ItemId::Pdf(f.doc))) else {
+                return this.say(Toast::error(s::QUOTE_NO_SOURCE), cx);
+            };
+            this.peek = false;
+            let models = this.models.clone();
+            // "Pane kia" là so với ghi chú chứa liên kết
+            models.layout.update(cx, |layout, cx| {
+                if let Some((pane, _)) = layout.workspace.find(from) {
+                    layout.focus(pane, cx);
+                }
+            });
+            match source.passage {
+                Some(passage) => {
+                    models.open_passage(source.doc, passage, Target::Other, cx);
+                }
+                None => {
+                    let (kind, page) = (TabKind::Pdf(source.doc), Some(source.page));
+                    models.open_page(kind, page, Target::Other, cx);
+                    this.say(Toast::new(s::QUOTE_MOVED), cx);
+                }
+            }
+            this.focus_main(window, cx);
         });
     }
 

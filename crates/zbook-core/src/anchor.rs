@@ -39,13 +39,23 @@ impl Anchor {
         start: TextPos,
         end: TextPos,
     ) -> Option<Self> {
+        Self::with_quote(texts, doc, start, end, ANCHOR_QUOTE_MAX)
+    }
+
+    fn with_quote(
+        texts: &dyn PageTexts,
+        doc: DocHash,
+        start: TextPos,
+        end: TextPos,
+        max: usize,
+    ) -> Option<Self> {
         let span = Span::load(texts, start.page.0..=end.page.0);
         let range = span.range(start, end)?;
         let page = span.pages.first()?;
         let last = span.pages.last()?;
         let before = range.start.saturating_sub(ANCHOR_CONTEXT).max(page.at);
         let after = (range.end + ANCHOR_CONTEXT).min(last.at + last.len);
-        let quoted = range.start..range.end.min(range.start + ANCHOR_QUOTE_MAX);
+        let quoted = range.start..range.end.min(range.start.saturating_add(max));
         Some(Self {
             doc,
             start,
@@ -130,6 +140,19 @@ pub fn parse_link(url: &str) -> Option<LinkTarget> {
         end,
         text_rev: r.unwrap_or(0),
     })
+}
+
+/// [`to_markdown`] của một vùng chọn, giữ trọn chữ dù dài hơn mức một neo lưu trong kho.
+/// `None` như [`Anchor::capture`].
+pub fn excerpt(
+    texts: &dyn PageTexts,
+    doc: DocHash,
+    doc_title: &str,
+    start: TextPos,
+    end: TextPos,
+) -> Option<String> {
+    let anchor = Anchor::with_quote(texts, doc, start, end, usize::MAX)?;
+    Some(to_markdown(&anchor, doc_title))
 }
 
 /// Khối trích dẫn markdown để chèn vào note: các dòng `>`, dòng cuối là link nguồn. Không có xuống dòng ở cuối.

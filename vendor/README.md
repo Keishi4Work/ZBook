@@ -19,6 +19,7 @@ Khác bản gốc:
   - Viền bảng dùng màu `rule`, nhạt hơn chữ.
   - `set_type_scale`: giãn dòng và cỡ tiêu đề, một lần cho cả app.
   - Hàm mới: `generation`, `is_composing`, `finish_composing`, `selection`, `painted_bounds`, `move_caret_near`. `unmark_text` báo cho nơi đang nghe.
+  - Nhãn liên kết có `\[` và `\]`: vẫn là liên kết bấm được, và không hiện dấu `\`. Phần nhận ra liên kết sửa ở `zorite-markdown`.
   - `Esc` khi không có menu nào mở thì chuyển tiếp cho app.
   - Ghi chú dài: cùng một khung hình không xếp chữ hai lần ở cùng bề rộng, dòng ngoài vùng nhìn không gọi lại bộ xếp chữ và không dò liên kết.
   - Nhảy xa trong ghi chú dài: vẽ thêm một khung hình để chỗ mới không trống; dòng có con trỏ luôn được xếp chữ để nơi dùng biết con trỏ ở đâu.

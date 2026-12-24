@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zbook::library::{Backend, StoreLibrary, StoreNotes};
 use zbook::log::Log;
+use zbook_core::anchor::{LinkTarget, TextPos, scan_note};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::{DocId, NoteId, PageIx};
@@ -662,6 +663,89 @@ async fn a_companion_note_is_made_once(cx: &mut TestAppContext) {
     assert!(first.path.is_file(), "gỡ project không đụng file nào");
     let back = ask!(cx, app, adopt_project(made.summary.folder.clone())).unwrap();
     assert_eq!((back.summary.id, back.pdfs.len()), (project, 1));
+    app.backend.close();
+}
+
+#[gpui::test]
+async fn a_quote_reaches_the_note_and_leads_back(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let made = ask!(
+        cx,
+        app,
+        create_project(home.project("Trích", vec![home.pdf("chu-viet.pdf")]))
+    )
+    .unwrap();
+    let (project, pdf) = (made.summary.id, made.pdfs[0].id);
+    app.until_pdf(pdf, &DocStatus::Ready);
+    let at = |ch| TextPos {
+        page: PageIx(0),
+        ch,
+    };
+    let span = (at(0), at(20));
+    let Excerpt { block, changed } = ask!(cx, app, excerpt(project, pdf, span)).unwrap();
+    // Trang có trích dẫn là trang đã đọc
+    assert_eq!(only(&changed[0].read), 0..1);
+    let links = scan_note(&block);
+    assert_eq!(links.len(), 1, "{block}");
+    assert!(
+        block.contains("](zbook://doc/") && links[0].quote.len() > 5,
+        "{block}"
+    );
+    assert!(ask!(cx, app, excerpt(project, pdf, (at(5), at(5)))).is_err());
+
+    // Chưa có ghi chú kèm thì tạo; lần sau nối tiếp vào cuối
+    let first = ask!(cx, app, quote_to_companion(project, pdf, block.clone())).unwrap();
+    assert!(first.written);
+    let again = ask!(cx, app, quote_to_companion(project, pdf, block.clone())).unwrap();
+    assert_eq!((again.note.id, again.written), (first.note.id, true));
+    let path = first.note.path;
+    wait_for("hai đoạn trong file", || {
+        read(&path) == format!("{block}\n\n{block}\n")
+    });
+    // Đang có trình soạn: để giao diện chèn, không ghi chen vào file
+    let notes = StoreNotes::new(app.backend.clone());
+    let open = cx
+        .update(|cx| notes.open(first.note.id, cx))
+        .await
+        .ok()
+        .unwrap();
+    let live = ask!(cx, app, quote_to_companion(project, pdf, block.clone())).unwrap();
+    assert!(!live.written);
+    assert_eq!(read(&path), &*open.text);
+    drop(open);
+
+    // Từ liên kết về đúng đoạn, kể cả khi chữ của trang đã được nhận dạng lại
+    let (link, quote) = (links[0].target, links[0].quote.clone());
+    let source = ask!(cx, app, quote_source(link, quote.clone())).unwrap();
+    let source = source.expect("còn PDF");
+    assert_eq!((source.doc, source.passage), (pdf, Some(span)));
+    let old = LinkTarget {
+        text_rev: link.text_rev + 7,
+        start: at(3),
+        end: at(23),
+        ..link
+    };
+    let moved = ask!(cx, app, quote_source(old, quote)).unwrap();
+    assert_eq!(moved.and_then(|s| s.passage), Some(span));
+    let lost = ask!(
+        cx,
+        app,
+        quote_source(old, "không có câu này ở đâu cả".into())
+    )
+    .unwrap();
+    assert_eq!(lost.map(|s| (s.page, s.passage)), Some((PageIx(0), None)));
+    let gone = LinkTarget {
+        doc_prefix: [7; 8],
+        ..link
+    };
+    assert_eq!(
+        ask!(cx, app, quote_source(gone, String::new())).unwrap(),
+        None
+    );
     app.backend.close();
 }
 

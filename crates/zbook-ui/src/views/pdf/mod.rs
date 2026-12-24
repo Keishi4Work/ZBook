@@ -2,6 +2,7 @@
 
 mod bar;
 mod cache;
+mod flash;
 mod found;
 mod geometry;
 mod highlights;
@@ -22,8 +23,8 @@ pub use source::{
 
 use super::placeholder::{ContentProvider, Placeholders, TabContent};
 use crate::actions::{
-    PDF, PdfCopy, PdfEnd, PdfFit, PdfLineDown, PdfLineUp, PdfScreenDown, PdfScreenUp, PdfStart,
-    PdfZoomIn, PdfZoomOut,
+    PDF, PdfCopy, PdfEnd, PdfFit, PdfLineDown, PdfLineUp, PdfQuote, PdfScreenDown, PdfScreenUp,
+    PdfStart, PdfZoomIn, PdfZoomOut,
 };
 use crate::model::Models;
 use crate::service::{DocStatus, PaperTheme, PdfItem};
@@ -31,6 +32,7 @@ use crate::strings as s;
 use crate::theme::tokens::{space, text};
 use crate::theme::{StyledExt, metrics, theme, tokens};
 use crate::ui::Button;
+use flash::Flash;
 use found::{Found, ticks, words};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Corners, DispatchPhase, Entity, FocusHandle,
@@ -133,15 +135,15 @@ enum Jump {
     Top(ViewAnchor),
     /// Vào giữa vùng nhìn.
     Center(ViewAnchor),
-    /// Chữ này phải nhìn thấy được.
-    Char(TextPos),
+    /// Chữ này phải nhìn thấy được. Phải cuộn thì đặt nó ở chừng này chiều cao vùng nhìn.
+    Char(TextPos, f64),
 }
 
 impl Jump {
     fn page(self) -> PageIx {
         match self {
             Self::Top(at) | Self::Center(at) => at.page,
-            Self::Char(at) => at.page,
+            Self::Char(at, _) => at.page,
         }
     }
 }
@@ -191,10 +193,12 @@ pub struct PdfView {
     center: ViewAnchor,
     jump: Option<Jump>,
     /// Chỗ khớp cần tới khi trang của nó nạp chữ xong.
-    seeking: Option<TextPos>,
+    seeking: Option<(TextPos, f64)>,
     /// Chỗ đang đọc trước khi xem trước kết quả tìm.
     before: Option<Jump>,
     found: Option<Found>,
+    /// Đoạn vừa được tới từ một trích dẫn, đang sáng viền.
+    flash: Option<Flash>,
     /// Lượt nhảy gần nhất của tìm kiếm đã làm.
     followed: u64,
     /// Vừa nhảy, chưa ghi lại chỗ tới vào `landed`.
@@ -334,6 +338,7 @@ impl PdfView {
             seeking: None,
             before: None,
             found: None,
+            flash: None,
             followed: 0,
             jumped: true,
             landed: Some(first),
@@ -616,7 +621,7 @@ impl PdfView {
                 self.center = self.pages.anchor(top + self.height() / 2.0);
             }
             Some(Jump::Center(at)) => self.center = at,
-            Some(Jump::Char(at)) => self.show_char(at),
+            Some(Jump::Char(at, share)) => self.show_char(at, share),
             _ => {}
         }
     }
@@ -747,6 +752,7 @@ impl PdfView {
             self.pan = self.clamp_pan(f64::from(width));
         }
 
+        self.advance_flash(window, cx);
         self.report_seen(visible.clone(), top, cx);
         self.report_selection(cx);
 
@@ -1020,10 +1026,10 @@ impl PdfView {
     fn put_text(&mut self, page: PageIx, text: PageChars) {
         self.stale.remove(&page);
         self.forget_found(page);
-        if let Some(at) = self.seeking.take_if(|at| at.page == page)
+        if let Some((at, share)) = self.seeking.take_if(|(at, _)| at.page == page)
             && text.ready().is_some()
         {
-            self.jump = Some(Jump::Char(at));
+            self.jump = Some(Jump::Char(at, share));
             self.jumped = true;
         }
         match text.ready() {
@@ -1218,6 +1224,7 @@ impl Render for PdfView {
                 v.scroll_by(v.pages.total, cx);
             }))
             .on_action(cx.listener(|v, _: &PdfCopy, window, cx| v.copy(window, cx)))
+            .on_action(cx.listener(|v, _: &PdfQuote, window, cx| v.quote_selection(window, cx)))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::cancel))
             .on_scroll(cx.listener(Self::on_scroll))

@@ -21,7 +21,7 @@ use zbook_ui::views::shell::Options;
 
 /// Trang trắng có 10 dòng chữ, ghi lại mọi yêu cầu.
 #[derive(Default)]
-struct Pages {
+pub struct Pages {
     asked: RefCell<Vec<PageRequest>>,
     marks: RefCell<Vec<Highlight>>,
     removed: RefCell<Vec<Highlight>>,
@@ -32,7 +32,7 @@ struct Pages {
     /// Vẽ không ra dải nào.
     undrawn: Cell<bool>,
     /// Từ trang này trở đi chưa nhận dạng chữ.
-    unread_from: Cell<Option<u32>>,
+    pub unread_from: Cell<Option<u32>>,
     /// Khổ giấy, thay cho [`PAGE`].
     paper: Cell<Option<PageSize>>,
     /// Lần báo trang đang xem gần nhất.
@@ -53,13 +53,13 @@ impl Pages {
 }
 
 #[derive(Clone, Default)]
-struct Fake(Rc<Pages>);
+pub struct Fake(pub Rc<Pages>);
 
 const PAGE: PageSize = PageSize {
     width: 600.0,
     height: 800.0,
 };
-const LINE: &str = "ky vong co dieu kien";
+pub const LINE: &str = "ky vong co dieu kien";
 const LINES: usize = 10;
 
 /// Dòng thứ `i` nằm ở 10% cộng `i` lần 8% chiều cao; mỗi chữ rộng 4% trang, bắt đầu từ 10%.
@@ -221,7 +221,7 @@ fn on_first_page(app: &Zbook, x: f32, y: f32, cx: &mut TestAppContext) -> Point<
 }
 
 /// Quét từ đầu dòng `line` qua `chars` chữ.
-fn sweep(app: &Zbook, line: usize, chars: usize, cx: &mut TestAppContext) {
+pub fn sweep(app: &Zbook, line: usize, chars: usize, cx: &mut TestAppContext) {
     let y = 0.12 + 0.08 * line as f32;
     let from = on_first_page(app, 0.101, y, cx);
     let to = on_first_page(app, 0.1 + 0.04 * chars as f32, y, cx);
@@ -546,7 +546,7 @@ fn switching_project_shows_its_own_pdf(cx: &mut TestAppContext) {
 }
 
 /// Phần đang nhìn thấy của pane trái: trang, phần đã trôi qua mép trên, phần của trang còn hiện.
-fn seen(app: &Zbook, cx: &mut TestAppContext) -> Vec<(u32, f32, f32)> {
+pub fn seen(app: &Zbook, cx: &mut TestAppContext) -> Vec<(u32, f32, f32)> {
     app.on(cx, |_, cx| {
         let models = &app.shell.read(cx).models;
         let tab = models.layout.read(cx).active_in(0).expect("có tab");
@@ -558,7 +558,7 @@ fn seen(app: &Zbook, cx: &mut TestAppContext) -> Vec<(u32, f32, f32)> {
 }
 
 /// Chữ thứ `at` của một trang có đang nằm trong vùng nhìn không.
-fn sees(app: &Zbook, page: u32, at: usize, cx: &mut TestAppContext) -> bool {
+pub fn sees(app: &Zbook, page: u32, at: usize, cx: &mut TestAppContext) -> bool {
     let y = f32::from(sample_text().boxes[at][1]) / 65535.0;
     (seen(app, cx).into_iter())
         .any(|(p, top, shown)| p == page && (top.max(0.0)..top.max(0.0) + shown).contains(&y))

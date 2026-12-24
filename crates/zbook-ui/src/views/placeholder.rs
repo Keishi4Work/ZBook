@@ -24,9 +24,23 @@ pub struct TabContent {
     pub focus: FocusHandle,
 }
 
+/// Chỗ chèn một đoạn trích trong ghi chú đang mở.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuoteAt {
+    /// Sau khối có con trỏ, rồi đưa con trỏ xuống dòng trống bên dưới.
+    Caret,
+    /// Cuối ghi chú, con trỏ ở yên.
+    End,
+}
+
 /// Dựng nội dung cho tab vừa mở. Tab đóng thì view bị thả.
 pub trait ContentProvider: 'static {
     fn open(&self, tab: Tab, models: &Models, window: &mut Window, cx: &mut App) -> TabContent;
+
+    /// Chèn khối trích vào trình soạn của ghi chú. `false`: ghi chú không mở, hoặc đang chờ người dùng chọn bản.
+    fn quote(&self, _: NoteId, _block: &str, _: QuoteAt, _: &mut Window, _: &mut App) -> bool {
+        false
+    }
 
     /// Trước khi thoát: đưa mọi chữ xuống đĩa. Trả về ghi chú còn chữ chưa nằm ở đâu, kể cả nháp.
     fn settle(&self, _: &mut App) -> Task<Vec<NoteId>> {

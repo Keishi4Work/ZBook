@@ -21,8 +21,9 @@ use crate::service::LibraryService;
 use crate::theme::metrics;
 use gpui::{Action, App, Entity, FocusHandle, Window};
 use std::rc::Rc;
-use zbook_core::PageIx;
+use zbook_core::anchor::TextPos;
 use zbook_core::workspace::{TabId, TabKind, Target};
+use zbook_core::{DocId, PageIx};
 
 /// Các entity mà view nào cũng cần. Chép rẻ.
 #[derive(Clone)]
@@ -65,6 +66,26 @@ impl Models {
         target: Target,
         cx: &mut App,
     ) -> TabId {
+        let tab = self.travel(kind, page, target, cx);
+        (self.search).update(cx, |search, cx| search.jump(tab, page, None, cx));
+        tab
+    }
+
+    /// Như [`Self::open_page`], tới đúng một đoạn và làm nó sáng lên.
+    pub fn open_passage(
+        &self,
+        doc: DocId,
+        passage: (TextPos, TextPos),
+        target: Target,
+        cx: &mut App,
+    ) -> TabId {
+        let tab = self.travel(TabKind::Pdf(doc), Some(passage.0.page), target, cx);
+        (self.search).update(cx, |search, cx| search.show_passage(tab, passage, cx));
+        tab
+    }
+
+    /// Mở tab và ghi chỗ cũ của pane, để "Quay lại" về được.
+    fn travel(&self, kind: TabKind, page: Option<PageIx>, target: Target, cx: &mut App) -> TabId {
         let before = self.layout.read(cx);
         let home = before.shows_home();
         let before = [0, 1].map(|i| before.active_in(i).filter(|_| !home));
@@ -81,7 +102,6 @@ impl Models {
                 reading.land(opened.pane, opened.tab, page, cx);
             }
         });
-        (self.search).update(cx, |search, cx| search.jump(opened.tab, page, None, cx));
         opened.tab
     }
 }

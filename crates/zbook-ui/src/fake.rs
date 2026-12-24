@@ -1,7 +1,7 @@
 //! Bản giả của [`LibraryService`] trong bộ nhớ, dữ liệu đúng như hình thiết kế. Dùng cho test, ảnh chụp và chạy thử
 //! khung khi `zbook-store` chưa nối vào. Không đọc ghi đĩa.
 
-use crate::model::progress::{Chapter, Passage, ProgressData};
+use crate::model::progress::{Chapter, Passage, ProgressData, join};
 use crate::model::reading::ReadPlace;
 use crate::model::search::*;
 use crate::service::*;
@@ -11,10 +11,11 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use zbook_core::anchor::{Anchor, LinkTarget, TextPos, to_markdown};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::workspace::{TabKind, Target, Workspace, sort_key_between};
-use zbook_core::{DocId, NoteId, PageIx, ProjectId};
+use zbook_core::{DocHash, DocId, NoteId, PageIx, ProjectId};
 
 /// 24/12/2026 09:00 UTC, để "Hôm qua" và "20 tháng 12" khớp hình.
 pub const NOW_MS: i64 = 1_798_102_800_000;
@@ -48,6 +49,12 @@ pub struct MemoryLibrary {
     slow_open: RefCell<Option<flume::Receiver<()>>>,
     /// Đổi tên không bao giờ xong, như ổ mạng đang treo.
     pub stuck_rename: Cell<bool>,
+    /// Ghi chú kèm đang có trình soạn, nên khối trích không được ghi thẳng vào file.
+    pub companion_open: Cell<bool>,
+    /// Khối trích đã ghi thẳng vào ghi chú kèm.
+    pub appended: RefCell<Vec<String>>,
+    /// Chữ của PDF đã khác: chỉ còn tìm được trang của đoạn trích.
+    pub quote_lost: Cell<bool>,
 }
 
 impl MemoryLibrary {
@@ -65,6 +72,9 @@ impl MemoryLibrary {
             search_ms: Cell::new(0),
             slow_open: RefCell::new(None),
             stuck_rename: Cell::new(false),
+            companion_open: Cell::new(false),
+            appended: RefCell::default(),
+            quote_lost: Cell::new(false),
         }
     }
 
@@ -1061,6 +1071,67 @@ impl LibraryService for MemoryLibrary {
             Some(note) => Task::ready(Ok(note)),
             None => self.create_note(project, title, cx),
         }
+    }
+
+    fn excerpt(
+        &self,
+        _: ProjectId,
+        id: DocId,
+        (start, end): (TextPos, TextPos),
+        _: &App,
+    ) -> Task<Result<Excerpt>> {
+        self.write("excerpt", |s| {
+            let item = s.doc(id)?;
+            let mut hash = [0; 32];
+            hash[..8].copy_from_slice(&id.0.to_be_bytes());
+            let anchor = Anchor {
+                doc: DocHash(hash),
+                start,
+                end,
+                text_rev: 1,
+                quote: "Đoạn vừa trích.".into(),
+                before: String::new(),
+                after: String::new(),
+            };
+            item.read = join(&item.read, &(start.page.0..end.page.0 + 1));
+            Ok(Excerpt {
+                block: to_markdown(&anchor, &item.title),
+                changed: vec![item.clone()],
+            })
+        })
+    }
+
+    fn quote_to_companion(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        block: String,
+        cx: &App,
+    ) -> Task<Result<Quoted>> {
+        let note = self.companion_note(project, doc, cx);
+        let written = !self.companion_open.get();
+        if written {
+            self.appended.borrow_mut().push(block);
+        }
+        cx.background_executor().spawn(async move {
+            let note = note.await?;
+            Ok(Quoted { note, written })
+        })
+    }
+
+    fn quote_source(
+        &self,
+        link: LinkTarget,
+        _: String,
+        _: &App,
+    ) -> Task<Result<Option<QuoteSource>>> {
+        let doc = DocId(i64::from_be_bytes(link.doc_prefix));
+        let known = self.state.borrow_mut().doc(doc).is_ok();
+        Task::ready(Ok(known.then(|| QuoteSource {
+            doc,
+            page: link.start.page,
+            passage: (!self.quote_lost.get()).then_some((link.start, link.end)),
+        })))
     }
 
     fn trash_note(&self, project: ProjectId, id: NoteId, _: &App) -> Task<Result<()>> {

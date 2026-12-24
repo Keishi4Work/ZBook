@@ -4,6 +4,8 @@
 mod compare;
 mod edits;
 mod found;
+mod quote;
+mod slash;
 mod source;
 mod status;
 mod style;
@@ -16,13 +18,14 @@ use crate::model::Models;
 use crate::service::ItemId;
 use crate::strings as s;
 use crate::theme::{Theme, metrics, theme};
-use crate::views::placeholder::{ContentProvider, TabContent};
+use crate::views::placeholder::{ContentProvider, QuoteAt, TabContent};
 use compare::{Compare, Subject};
 use found::Found;
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, FutureExt, KeyBinding, Pixels,
-    ScrollHandle, SharedString, Task, WeakEntity, Window, point, px,
+    AnyWindowHandle, App, AppContext, Context, Entity, FocusHandle, Focusable, FutureExt,
+    KeyBinding, Pixels, ScrollHandle, SharedString, Task, WeakEntity, Window, point, px,
 };
+use slash::Slash;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -34,6 +37,9 @@ use zorite_editor::{EditorEvent, EditorState};
 
 /// Ngữ cảnh phím của trình soạn. Phím ở đây đi trước phím của khung.
 const EDITOR: Option<&str> = Some("Editor");
+/// Đang mở menu `/`.
+const SLASH_OPEN: &str = "NoteMenu";
+const SLASH: Option<&str> = Some("NoteMenu > Editor");
 
 /// Gọi một lần lúc khởi động.
 pub fn init(cx: &mut App) {
@@ -42,6 +48,11 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-k", NoteLink, EDITOR),
         KeyBinding::new("ctrl-m", NoteMath, EDITOR),
+        KeyBinding::new("up", ListUp, SLASH),
+        KeyBinding::new("down", ListDown, SLASH),
+        KeyBinding::new("enter", ListConfirm, SLASH),
+        KeyBinding::new("tab", ListConfirm, SLASH),
+        KeyBinding::new("escape", Cancel, SLASH),
     ]);
 }
 
@@ -89,6 +100,18 @@ impl ContentProvider for NoteContent {
             status: status.into(),
             body: body.into(),
         }
+    }
+
+    fn quote(
+        &self,
+        note: NoteId,
+        block: &str,
+        at: QuoteAt,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let view = self.open.borrow().get(&note).and_then(WeakEntity::upgrade);
+        view.is_some_and(|view| view.update(cx, |view, cx| view.quote(block, at, window, cx)))
     }
 
     fn settle(&self, cx: &mut App) -> Task<Vec<NoteId>> {
@@ -153,6 +176,14 @@ pub struct NoteView {
     waiting: Option<Reload>,
     /// Con trỏ ở lần xem trước, để chỉ cuộn theo khi người dùng dời nó.
     caret: usize,
+    /// Người dùng đã đặt con trỏ hoặc gõ từ lúc mở.
+    placed: bool,
+    slash: Option<Slash>,
+    /// Đoạn trích tới lúc file còn đang đọc, hoặc đang ghép dấu.
+    quotes: Vec<(String, QuoteAt)>,
+    /// Giữ view tới khi đọc xong file, để đóng tab ngay thì đoạn trích đang chờ vẫn vào ghi chú.
+    held: Option<Entity<Self>>,
+    window: AnyWindowHandle,
     /// Đưa con trỏ vào vùng nhìn sau khi khung hình này vẽ xong.
     follow: bool,
     /// Đưa chỗ này (byte) vào vùng nhìn, tương tự.
@@ -190,15 +221,18 @@ impl NoteView {
         // Nghe mọi lần báo đổi chứ không chỉ sự kiện: chữ đổi bằng đường nào cũng phải tới chỗ lưu
         cx.observe(&editor, |this, _, cx| this.editor_changed(cx))
             .detach();
-        cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
-            if let EditorEvent::OpenLink(url) = event
-                && (url.starts_with("http://") || url.starts_with("https://"))
-            {
-                cx.open_url(url);
-            }
-        })
+        cx.subscribe_in(
+            &editor,
+            window,
+            |this, _, event: &EditorEvent, window, cx| {
+                if let EditorEvent::OpenLink(url) = event {
+                    this.open_link(url, window, cx);
+                }
+            },
+        )
         .detach();
         cx.on_blur(&editor.focus_handle(cx), window, |this, window, cx| {
+            this.close_slash(cx);
             if window.is_window_active() {
                 (this.editor).update(cx, |editor, cx| editor.finish_composing(cx));
             }
@@ -261,6 +295,11 @@ impl NoteView {
             busy: None,
             waiting: None,
             caret: 0,
+            placed: false,
+            slash: None,
+            quotes: Vec::new(),
+            held: None,
+            window: window.window_handle(),
             follow: false,
             seek: None,
             found: None,
@@ -291,11 +330,15 @@ impl NoteView {
         cx: &mut Context<Self>,
     ) {
         self.opening = None;
+        self.held = None;
         cx.notify();
         let open = match result {
             Ok(open) => open,
             Err(why) => {
                 self.load = Load::Failed(why);
+                if !std::mem::take(&mut self.quotes).is_empty() {
+                    self.say_refused(cx);
+                }
                 return;
             }
         };
@@ -329,6 +372,7 @@ impl NoteView {
             self.ask_soon(window, cx);
         }
         self.follow_search(cx);
+        self.insert_waiting(false, cx);
     }
 
     fn title(&self, cx: &App) -> SharedString {
@@ -344,12 +388,17 @@ impl NoteView {
     fn editor_changed(&mut self, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);
         let (generation, caret) = (editor.generation(), editor.cursor());
+        let typed = generation != self.sent && caret > self.caret;
+        if generation != self.sent || caret != self.caret {
+            self.follow_slash(typed, cx);
+        }
         if generation != self.sent {
             self.sent = generation;
             self.text_changed(cx);
         }
         if caret != self.caret {
             self.caret = caret;
+            self.placed = true;
             self.follow = true;
             self.report_selection(cx);
             cx.notify();
@@ -364,6 +413,9 @@ impl NoteView {
         {
             self.reload(&reload, cx);
             cx.notify();
+        }
+        if !self.quotes.is_empty() && !self.editor.read(cx).is_composing() {
+            self.insert_waiting(true, cx);
         }
     }
 
@@ -476,6 +528,7 @@ impl NoteView {
             }
             editor.generation()
         });
+        self.slash = None;
         self.caret = self.editor.read(cx).cursor();
         self.words = edits::count_words(&reload.text);
         self.naming = false;

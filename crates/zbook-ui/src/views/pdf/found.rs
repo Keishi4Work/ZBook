@@ -1,6 +1,7 @@
 //! Nối [`PdfView`] với tìm kiếm và tiến độ đọc: nhảy tới chỗ khớp, tô, báo trang đang nhìn thấy
 //! (docs/ui/search.md mục 5, 07 mục 7.4).
 
+use super::flash::Flash;
 use super::source::PageText;
 use super::{Jump, PageChars, PdfView, Selection, ViewAnchor, selected_text};
 use crate::model::reading::SeenPage;
@@ -65,19 +66,23 @@ impl PdfView {
             } else {
                 self.before = None;
             }
-            let jump = if reveal.query.is_empty() {
+            let jump = if let Some((start, _)) = reveal.passage {
+                Jump::Char(start, metrics::PASSAGE_AT)
+            } else if reveal.query.is_empty() {
                 Jump::Top(ViewAnchor {
                     page,
                     y_frac: reveal.y.unwrap_or(0.0).into(),
                 })
             } else {
-                Jump::Char(TextPos {
+                let at = TextPos {
                     page,
                     ch: reveal.at,
-                })
+                };
+                Jump::Char(at, metrics::FOUND_AT)
             };
             self.jump_to(jump, cx);
         }
+        self.flash = reveal.passage.map(Flash::new);
         self.look_up(reveal, cx);
         cx.notify();
     }
@@ -179,8 +184,8 @@ impl PdfView {
         under
     }
 
-    /// Đưa chữ `at` vào giữa vùng nhìn nếu chưa thấy. Chưa nạp chữ thì tới đầu trang trước.
-    pub(super) fn show_char(&mut self, at: TextPos) {
+    /// Chữ `at` chưa nhìn thấy thì đưa nó xuống `share` chiều cao vùng nhìn. Chưa nạp chữ thì tới đầu trang trước.
+    pub(super) fn show_char(&mut self, at: TextPos, share: f64) {
         let top = Jump::Top(ViewAnchor {
             page: at.page,
             y_frac: 0.0,
@@ -188,7 +193,7 @@ impl PdfView {
         let Some(text) = self.texts.get(&at.page).and_then(PageChars::ready) else {
             self.jump = Some(top);
             self.settle_jump();
-            self.seeking = Some(at);
+            self.seeking = Some((at, share));
             return;
         };
         let Some((row, height)) = self.pages.row(at.page) else {
@@ -210,12 +215,15 @@ impl PdfView {
             self.jump = Some(top);
             return self.settle_jump();
         }
-        self.center = self.pages.anchor((line[0] + line[1]) / 2.0);
+        let center = (line[0] + line[1]) / 2.0 + self.height() * (0.5 - share);
+        self.center = self.pages.anchor(center);
     }
 
     /// Người dùng tự cuộn, lật trang hoặc bấm vào trang: ở lại đây, không về chỗ trước lúc xem trước.
     pub(super) fn stay(&mut self, cx: &mut Context<Self>) {
         self.seeking = None;
+        // Chưa kịp sáng mà người dùng đã đi chỗ khác
+        self.flash.take_if(|f| f.since.is_none());
         let (search, tab) = (self.models.search.clone(), self.tab.id);
         if search.read(cx).previewing(tab) {
             // Có thể đang giữa lúc dựng khung hình.
