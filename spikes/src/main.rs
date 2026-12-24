@@ -15,7 +15,7 @@ use zorite_editor::{EditorEvent, EditorState, SyntaxStyle};
 
 const CAU: &str = "Tiếng Việt nghiêng ngả, đường xuyên Trường Sơn";
 
-/// Một bước thử. `trong` có dấu `|` ở chỗ đặt con trỏ; `|` trong `dung` là chỗ của câu mẫu.
+/// Một bước thử. `san` có dấu `|` ở chỗ đặt con trỏ; `|` trong `dung` là chỗ của câu mẫu.
 struct Buoc {
     ten: &'static str,
     lam: &'static str,
@@ -184,6 +184,10 @@ impl ThuGo {
     }
 
     fn chot_buoc(&mut self, cx: &mut Context<Self>) {
+        // Chỉ ghé lại xem thì giữ kết quả lần trước.
+        if !self.da_go && !self.ket_qua[self.buoc].is_null() {
+            return;
+        }
         let b = &BUOC[self.buoc];
         let chu = self.editor.read(cx).text().to_string();
         self.ket_qua[self.buoc] = json!({
