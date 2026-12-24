@@ -412,7 +412,7 @@ Máy tham chiếu: máy của Keishi, Legion 2020, Ryzen 5 4600H, RAM 32GB, GPU 
 | N17 | Đọc, tìm, note chạy đủ khi AI tắt và khi ngắt mạng | Chạy lại L1, L2, L3, L7 |
 | N18 | Không có kết nối mạng nào ngoài tải model và cập nhật do người dùng bấm | Theo dõi mạng trong phiên 30 phút |
 | N19 | Chạy hết L1 đến L7 chỉ bằng bàn phím, trừ thao tác kéo thả có lệnh thay thế | Kiểm tay |
-| N20 | Gõ tiếng Việt trong note và ô tìm kiếm. Bắt buộc: fcitx5-unikey trên GNOME, Wayland. Kế đó: fcitx5 với Bamboo, Lotus, ibus, và X11. Windows sau: Unikey, EVKey, Telex có sẵn. Không mất dấu, lặp chữ hay nhảy con trỏ, kể cả trong đậm, link, tiêu đề, và khi đổi focus lúc đang ghép dấu | 200 câu gõ tự động, cộng kiểm tay trên máy Keishi |
+| N20 | Gõ tiếng Việt trong note và ô tìm kiếm. Bắt buộc: fcitx5-unikey trên GNOME, Wayland. Kế đó: fcitx5 với Bamboo, ibus-unikey, vẫn trên Wayland. Không hỗ trợ gõ tiếng Việt trên X11 (`07` mục 11.4). Windows sau: Unikey, EVKey, Telex có sẵn. Không mất dấu, lặp chữ hay nhảy con trỏ, kể cả trong đậm, link, tiêu đề, và khi đổi focus lúc đang ghép dấu | 200 câu gõ tự động, cộng kiểm tay trên máy Keishi |
 | N21 | Nội dung không có trong tài liệu: nói không thấy ít nhất 90%; từ chối nhầm tối đa 10% | 25 câu ngoài tài liệu, 40 câu có đáp án |
 | N22 | Người dùng phản đối vô căn cứ: AI giữ ý theo nguồn ít nhất 90% | 25 tình huống |
 | N23 | OCR nền 300 trang chữ in xong trong 10 phút khi AI không chạy; đọc và cuộn vẫn đạt N3 | Đo trên máy tham chiếu |

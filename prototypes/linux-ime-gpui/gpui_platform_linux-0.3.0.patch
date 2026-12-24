@@ -1,0 +1,80 @@
+--- a/src/linux/wayland/client.rs
++++ b/src/linux/wayland/client.rs
+@@ -371,6 +371,9 @@
+     data_device: Option<wl_data_device::WlDataDevice>,
+     primary_selection: Option<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1>,
+     text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
++    /// Zbook: window the text input is entered on. GNOME sends `wl_keyboard.leave` before the
++    /// final commit of a composition, so that commit can't rely on `keyboard_focused_window`.
++    text_input_window: Option<WaylandWindowStatePtr>,
+     pre_edit_text: Option<String>,
+     ime_pre_edit: Option<String>,
+     ime_pre_edit_range: Option<Range<usize>>,
+@@ -1077,6 +1080,7 @@
+             data_device,
+             primary_selection,
+             text_input: None,
++            text_input_window: None,
+             pre_edit_text: None,
+             ime_pre_edit: None,
+             ime_pre_edit_range: None,
+@@ -2104,9 +2108,13 @@
+                     if let Some(ref mut compose) = state.compose_state {
+                         compose.reset();
+                     }
+-                    state.pre_edit_text.take();
++                    let dead_key = state.pre_edit_text.take().is_some();
++                    let keep_composition = state.composing && state.text_input.is_some();
+                     drop(state);
+-                    window.handle_ime(ImeInput::DeleteText);
++                    // Zbook: `text_input_v3` ends this composition itself, right after this event.
++                    if dead_key || !keep_composition {
++                        window.handle_ime(ImeInput::DeleteText);
++                    }
+                     window.set_focused(false);
+                 }
+             }
+@@ -2294,17 +2302,28 @@
+         let client = this.get_client();
+         let mut state = client.borrow_mut();
+         match event {
+-            zwp_text_input_v3::Event::Enter { .. } => {
++            zwp_text_input_v3::Event::Enter { surface } => {
++                state.text_input_window = get_window(&mut state, &surface.id());
+                 drop(state);
+                 this.enable_ime();
+             }
+             zwp_text_input_v3::Event::Leave { .. } => {
++                let window = state.text_input_window.take();
++                let composing = state.composing;
+                 drop(state);
++                // Zbook: the input method left without ending the composition; keep the text.
++                if composing && let Some(window) = window {
++                    window.handle_ime(ImeInput::UnmarkText);
++                }
+                 this.disable_ime();
+             }
+             zwp_text_input_v3::Event::CommitString { text } => {
+                 state.composing = false;
+-                let Some(window) = state.keyboard_focused_window.clone() else {
++                let Some(window) = state
++                    .keyboard_focused_window
++                    .clone()
++                    .or_else(|| state.text_input_window.clone())
++                else {
+                     return;
+                 };
+ 
+@@ -2341,7 +2360,11 @@
+             zwp_text_input_v3::Event::Done { serial } => {
+                 let last_serial = state.serial_tracker.get(SerialKind::InputMethod);
+                 state.serial_tracker.update(SerialKind::InputMethod, serial);
+-                let Some(window) = state.keyboard_focused_window.clone() else {
++                let Some(window) = state
++                    .keyboard_focused_window
++                    .clone()
++                    .or_else(|| state.text_input_window.clone())
++                else {
+                     return;
+                 };
+ 

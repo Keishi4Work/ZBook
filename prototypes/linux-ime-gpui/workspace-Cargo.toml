@@ -1,0 +1,7 @@
+[workspace]
+resolver="3"
+members=["spike","vendor/zorite-editor","vendor/gpui-bidi"]
+[profile.test]
+debug=0
+[patch.crates-io]
+gpui_platform_linux = { path="vendor/gpui_platform_linux" }

@@ -1,0 +1,31 @@
+{
+ "A": [
+  "Trí nhớ làm việc (working memory) có dung lượng rất hạn chế: ở người trưởng thành, nó chỉ giữ được khoảng bốn đơn vị thông tin cùng lúc.",
+  "Khi một bài học đưa ra quá nhiều yếu tố mới tương tác với nhau, tải nhận thức nội tại tăng lên.",
+  "Ngược lại, cách trình bày rối làm tăng tải nhận thức ngoại lai, thứ mà người thiết kế bài học có thể giảm bớt."
+ ],
+ "B": [
+  "Hiệu ứng giãn cách (spacing effect) cho thấy việc chia thời gian ôn tập thành nhiều buổi cách xa nhau giúp ghi nhớ lâu hơn so với học dồn trong một buổi, dù tổng thời gian học bằng nhau.",
+  "Tuy nhiên, học dồn thường cho kết quả tốt hơn nếu bài kiểm tra diễn ra ngay sau buổi học."
+ ],
+ "C": [
+  "Gradient descent updates parameters in the direction opposite to the gradient of the loss.",
+  "If the learning rate is too large, the updates can overshoot the minimum and the loss may diverge.",
+  "If it is too small, training converges slowly and may stall on plateaus."
+ ],
+ "D": [
+  "Giá trị p là xác suất thu được dữ liệu cực đoan ít nhất như dữ liệu quan sát được, nếu giả thuyết không là đúng.",
+  "Nó không phải là xác suất để giả thuyết không đúng.",
+  "Giá trị p nhỏ cho thấy dữ liệu khó xảy ra dưới giả thuyết không, nhưng không cho biết hiệu ứng lớn hay nhỏ."
+ ],
+ "E": [
+  "Lạm phát là sự tăng lên của mức giá chung theo thời gian, không phải của giá một mặt hàng riêng lẻ.",
+  "Khi ngân hàng trung ương tăng lãi suất, chi phí vay cao hơn khiến chi tiêu và đầu tư giảm, nhờ đó lạm phát thường hạ xuống.",
+  "Tác động này có độ trễ, thường từ 12 đến 18 tháng."
+ ],
+ "F": [
+  "Mitosis produces two daughter cells that are genetically identical to the parent cell.",
+  "Meiosis produces four cells, each with half the number of chromosomes of the parent.",
+  "Crossing over occurs during meiosis and increases genetic variation."
+ ]
+}
