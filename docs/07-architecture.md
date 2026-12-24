@@ -768,6 +768,7 @@ Có đoạn đang bôi đen thì dùng đoạn đó và bỏ qua mục này.
 |---|---|---|
 | `Start` | Lượt 1 | `{ "quotes": [{"source","quote"}], "question" }`, 1 đến 2 câu trích |
 | `Guess(text)`, `Attempt(text)` | Lượt 2, có bài thử | `{ "right": {"learner_quote"} \| null, "off": {"learner_quote","source","quote","why"} \| null, "hint", "question" }` |
+| `Attempt(text)` khi đang ở lượt 2 | Điểm dừng `khop` hoặc `chua_khop` (`ui/ai.md` mục 3), không hỏi tiếp | `{ "right", "off" }` như trên, không có `hint` và `question` |
 | `MoreHint` | Lượt 2, chưa có bài thử | `{ "source", "quote", "hint", "question" }`, tách nhỏ hơn hoặc cho ví dụ tương tự |
 | `ExplainStep` | Lượt 3 | `{ "step", "sentences": [{"source","quote","text"}] }`, dưới 120 từ |
 | `NextStep` | Lượt 3, bước kế của bài tập | Như trên, kèm tên các bước đã giải thích |
@@ -777,7 +778,8 @@ Có đoạn đang bôi đen thì dùng đoạn đó và bỏ qua mục này.
 - **Kiểm lộ đáp án ở lượt 1 và 2.** Câu trích nguyên văn hiện ngay khi qua `verify`. Câu hỏi và gợi ý được giữ lại tới khi một lượt gọi ngắn `{ "reason", "gives_final_answer" }` cho qua. Lộ thì sinh lại một lần; vẫn lộ thì chỉ hiện câu trích và nút "Gợi ý thêm". Người học vẫn thấy câu trích trong lúc chờ, nên bước kiểm không kéo dài N16.
 - `learner_quote` không có thật trong bài thử thì bỏ phần đó, không hiện nhận xét.
 - Câu trích không qua được sau một lần thử lại: `Unsure`, hiện các đoạn liên quan.
-- "Gợi ý thêm" tối đa 2 lần mỗi câu hỏi **[giả định của tài liệu này]**, vì hỏi thêm câu cùng kiểu khi đang kẹt ít tác dụng (`01` mục 3A). Sau đó còn ô viết thử và nút giải thích.
+- "Gợi ý thêm" chỉ có ở lượt 1, nên mỗi câu hỏi một lần, vì hỏi thêm câu cùng kiểu khi đang kẹt ít tác dụng (`01` mục 3A). Sau đó còn ô viết thử và nút giải thích.
+- **Điểm dừng sau lượt 2** do code chọn: có `off` hợp lệ thì `chua_khop`; không có `off` và có `right` hợp lệ thì `khop`. Không có cả hai thì hiện câu gốc với các nút của `chua_khop`, nhưng không ghi "chưa khớp" **[giả định của tài liệu này]**. "Thử lại" quay về ô viết của lượt 2.
 - Câu tra cứu không cần nhận diện riêng: câu trích ở lượt 1 chính là câu trả lời.
 - "Tóm tắt giúp tôi" nhận ra bằng mẫu chữ. Lần đầu trả dàn ý từ outline bằng code; PDF không có outline thì dùng dòng đầu mỗi trang trong phạm vi. Yêu cầu lại thì tóm tắt nếu vừa 5 đoạn.
 
