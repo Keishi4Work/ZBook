@@ -22,7 +22,7 @@ AppImage không cần cài: `chmod +x Zbook-*.AppImage` rồi chạy. Muốn có
 ## App phải theo
 
 - **app_id** của cửa sổ là `io.github.keishi4work.Zbook` (`spikes`: `io.github.keishi4work.ZbookSpikes`), trùng tên file `.desktop`. Lệch thì GNOME trên Wayland không hiện icon.
-- **File đi kèm** (PDFium, llama.cpp) nằm ở `<thư mục chứa binary>/../lib/zbook`, giống nhau trong `.rpm` và AppImage. Đưa vào gói bằng `--runtime <thư mục>`.
+- **File đi kèm** nằm ở `runtime/` cạnh binary, đúng thứ tự tìm của `zbook-pdf::runtime`. Binary thật ở `lib/zbook/zbook`, `bin/zbook` là symlink. PDFium do `package.sh` tải và kiểm SHA-256; llama.cpp chưa đóng.
 - **Tiến trình con** mở bằng `current_exe()`. Không dựa vào `argv[0]`.
 - **Link** `zbook://…` tới qua tham số đầu tiên. App đang mở thì tiến trình mới phải chuyển link sang đó rồi thoát.
 - Không ghi gì cạnh binary: `/usr` và AppImage đều chỉ đọc.

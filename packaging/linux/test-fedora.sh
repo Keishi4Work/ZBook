@@ -20,25 +20,41 @@ if (( ${#rpms[@]} )); then
     say "Cài ${rpms[0]##*/}"
     rpm -qp --requires "${rpms[0]}"
     dnf install -y -q --setopt=install_weak_deps=False "${rpms[0]}" xdg-utils desktop-file-utils
-    if ldd /usr/bin/zbook | grep 'not found'; then exit 1; fi
+    if ldd /usr/bin/zbook /usr/lib/zbook/runtime/pdfium/libpdfium.so | grep 'not found'; then exit 1; fi
     desktop-file-validate /usr/share/applications/io.github.keishi4work.Zbook.desktop
     # Fedora tự cập nhật bảng MIME khi cài file .desktop.
     [[ $(xdg-mime query default x-scheme-handler/zbook) == io.github.keishi4work.Zbook.desktop ]]
-    dnf remove -y -q zbook
-    if [[ -e /usr/bin/zbook || -e /usr/lib/zbook ]]; then echo "Còn sót file sau khi gỡ" >&2; exit 1; fi
-    echo "ĐẠT: cài, nhận zbook://, gỡ sạch"
+    # Gói gợi ý viết sai tên thì dnf im lặng bỏ qua, nên phải tự hỏi kho.
+    for goi in $(rpm -qp --recommends "${rpms[0]}"); do
+        [[ -n $(dnf repoquery -q "$goi") ]] || { echo "Fedora không có gói $goi" >&2; exit 1; }
+    done
+    echo "ĐẠT: cài và nhận zbook://"
 fi
 
-if (( ${#apps[@]} + ${#spikes[@]} )); then
-    say "Gói cần cho AppImage và bài gõ (Fedora Workstation có sẵn, trừ fcitx5)"
+if (( ${#rpms[@]} + ${#apps[@]} + ${#spikes[@]} )); then
+    say "Gói cần để mở cửa sổ và gõ thử (Fedora Workstation có sẵn, trừ fcitx5)"
     dnf install -y -q --setopt=install_weak_deps=False gnome-shell mesa-vulkan-drivers mesa-dri-drivers vulkan-loader \
         fontconfig google-noto-sans-fonts fuse3 dbus-daemon glib2 gsettings-desktop-schemas \
         python3-dbus python3-gobject fcitx5 fcitx5-unikey procps-ng
 fi
 
+window() { # tên, lệnh mở app
+    say "Mở cửa sổ $1"
+    ZBOOK_IME_OPEN_ONLY=io.github.keishi4work.Zbook ZBOOK_IME_WAIT=${ZBOOK_IME_WAIT:-8} ZBOOK_IME_LOG=/tmp/shell.log \
+        "$here/../../prototypes/ime-linux/gnome-wayland.sh" "$2" || { tail -40 /tmp/shell.log; exit 1; }
+}
+
+if (( ${#rpms[@]} )); then
+    window "từ .rpm" /usr/bin/zbook
+    dnf remove -y -q zbook
+    if [[ -e /usr/bin/zbook || -e /usr/lib/zbook ]]; then echo "Còn sót file sau khi gỡ" >&2; exit 1; fi
+    echo "ĐẠT: gỡ sạch"
+fi
+
 if (( ${#apps[@]} )); then
-    say "Đăng ký ${apps[0]##*/} cho người dùng"
     chmod +x "${apps[0]}"
+    window "từ ${apps[0]##*/}" "${apps[0]}"
+    say "Đăng ký ${apps[0]##*/} cho người dùng"
     "${apps[0]}" --install-desktop
     grep '^Exec=' ~/.local/share/applications/io.github.keishi4work.Zbook.desktop
     "${apps[0]}" --remove-desktop

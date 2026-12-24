@@ -27,7 +27,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | Ngày | Chỗ tài liệu chưa nói | Đã chọn | Lý do |
 |---|---|---|---|
 | 24/12/2026 | Tên app_id | `io.github.keishi4work.Zbook`, app thử gõ `…ZbookSpikes` | Trùng tên file `.desktop`, GNOME mới hiện icon |
-| 24/12/2026 | Chỗ đặt PDFium, llama.cpp khi cài | `<thư mục chứa binary>/../lib/zbook` | Giống nhau trong `.rpm` và AppImage |
+| 24/12/2026 | Chỗ đặt PDFium, llama.cpp khi cài | `runtime/` cạnh binary, ở `/usr/lib/zbook`; `/usr/bin/zbook` là symlink | Khớp cách `zbook-pdf` tìm file, giống nhau trong `.rpm` và AppImage |
 | 24/12/2026 | Icon app | Bản tạm: hai trang cạnh nhau, một dòng tô vàng | Chưa có thiết kế, Keishi chưa duyệt |
 | 24/12/2026 | Chỗ lưu kết quả thử gõ | Thư mục Tải về, không phải `spikes/out/` | AppImage không chạy trong repo |
 | 24/12/2026 | Màu và cỡ chữ của `spikes/` | Ghi thẳng trong mã | App thử, bỏ sau M0 |
