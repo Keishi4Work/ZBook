@@ -1,0 +1,200 @@
+Trùng nội dung chỉ biết sau khi băm
+Phần lớn nghiên cứu AI dùng lớn trên trong lớp học hoặc
+Bốn phép thử rủi ro, trước mọi tính năng
+Nếu máy có tích hợp, nên để vẽ giao diện trên đó
+điều khiển cửa sổ thật và chụp ảnh, chỉ trong bản
+Tìm cụm chính xác bằng dấu ngoặc kép
+chọn chữ bằng chuột và bàn phím, mục lục, lịch sử, màu
+Không mất dấu, lặp chữ, nhảy con trỏ ở
+phím chỉ có hiệu lực khi ở đó
+tìm theo tiền tố có xếp hạng từng mất khoảng ở trường
+chỉ tạo mới, tên đã có thì tăng số
+Nguồn bị xóa thì chip gạch xám, nội dung trích vẫn còn
+Bỏ từ hỏi và từ dừng tiếng Việt, tiếng Anh
+Mạnh cho tự giải thích, yếu hơn cho đơn thuần
+hôm sau viết lại ý chính rồi kiểm bằng
+Cả hai đều yếu ở nhiều lượt, đúng với quyết định để
+ở thì tên do người dùng gõ tại chỗ
+Không bao giờ cho giải thích gây bực và có thể học
+gạch trên đang mở, màu nhấn ở đang xám ở kia
+và một liên kết chứa định danh trang, vị trí
+một cơ chế, một trạng thái, dễ hơn
+AI chỉ dẫn đường khi được hỏi và xác nhận cách hiểu
+Bớt sắc độ nền, tách vùng nhẹ, bỏ nhãn IN HOA, nối
+thuật ngữ hoặc ký hiệu được chọn, trả lời thẳng đến câu
+đứng đầu thường là đang nối với màn hình chính, nên
+ngay từ đầu, phần nhìn thấy trượt ra trong
+Mọi ngắt được và không khóa thao tác
+Đọc, tìm và ghi phải dùng được đầy đủ khi AI tắt
+Mọi màu chữ, nhấn, loại trạng thái đạt ít nhất
+là điều đã đọc được ở nguồn cuối tài liệu
+lượt giải thích một bước mỗi lần, không giải hộ cả bài
+thì con trỏ ở tiêu đề, mang tên tạm
+co giãn ảnh trang đã có rồi vẽ nét lại khi dừng
+hủy lượt đang chạy, thu thẻ thành chấm ở lề, trả về
+mới, chép tiến độ theo số trang, nối lại bằng
+mỗi có dải riêng, dính liền với nội dung, có xem trước
+Mẫu nhỏ, bài báo in sai cỡ hiệu ứng
+Theo Nôm, sai khoảng trên bản quét kém và trên chữ viết
+nói câu gốc nói gì so với câu này
+Như trên, kèm tên các bước đã giải thích
+Đoạn gốc được làm mờ mặc định, bấm để xem lại
+Lý do để AI không tự bật lên là trải nghiệm và
+vì mũi tên dùng để nhảy từ khi soạn
+ý nào trong lời thử đi đúng hướng, một câu, để rỗng
+Cùng nghiên cứu cho thấy tách ý không tự làm chính xác
+viết một dòng, tính là một lần thử, nên AI vào lượt
+chữ thường, bỏ dấu, thành nối từ gạch cuối dòng
+Một bài thử độc lập ngôn ngữ cho thấy tốt ở tiếng
+Tham số lấy mẫu, tải và cũng nằm ở đây
+Luồng, bảng dòng đầu và quy tắc hạ nhãn nằm ở
+ý chính trích trước từ đoạn gốc khi chưa thấy lời người
+Kiểu vòng đời và bất biến nằm ở
+Tự giải thích đơn thuần không cải thiện đáng kể khả năng
+trợ giúp cao có lợi cho người ít nền
+khác nội dung thì hỏi trước khi thay
+Gạch chân đúng cụm từ lệch, câu gốc, và
+đổi từ ngoài, người dùng gõ một chữ trước khi bản mới
+chữ người dùng đã gõ luôn nằm ở ít nhất một chỗ
+So hai ô để biết lỗi nằm ở đâu
+Bản chụp nào sau giây chưa được xác nhận nằm trong
+Kiểm tra ý hiểu là thao tác trung tâm
+Tạo tiến trình ở trạng thái treo, gán vào rồi mới cho
+và chưa xếp hạng thì còn dưới trong phép thử riêng
+nói ý nào đi đúng hướng, chỗ nào lệch, rồi gợi bước
+là của cho cả ảnh trang lẫn tọa độ từng ký tự
+Ghi lần đầu bằng chế độ chỉ tạo mới
+Có thử nghiệm cho thấy đưa đáp án kèm giải thích ngay
+đã chọn hai sau khi tự thử trên máy mình
+Không có vùng mép vì không thể có thứ
+Mở hoặc mở lại một đang có nháp kể cả trong cùng
+Người học muốn biết mình hiểu có đúng không
+Nghiên cứu UI và hướng thiết kế cho
+Người xem phải thấy một không phải sáu
+Soạn thảo, cú pháp hiện theo cụm, trích dẫn và chip nguồn,
+AI không có tên riêng hay nhân vật
+Lùi và tiến theo lịch sử vị trí
+Câu hỏi và gợi ý được giữ lại tới khi một lượt
+Chỉ giữ của trang gần khung nhìn và đặt trần bộ nhớ,
+và chặn đóng cho tới khi người dùng lưu nơi khác hoặc
+AI hỏi đáp tự do dễ gây lạm dụng
+được ghi nhớ và lần sau chỉ vẽ theo mảnh
+Chưa thấy nghiên cứu nào về người tự học lâu dài với
+học sinh, tự do làm điểm thi sau đó thấp hơn
+Giải nghĩa làm trước vì đơn giản nhất và dựng được phần
+nền sáng, và khi hiển thị trên trang tối
+chỉ chứng cứ được coi là đúng hẳn
+Khôi phục vị trí đọc khi mở lại
+Cú pháp chỉ hiện ở cụm có con trỏ, chữ không nhảy
+không tìm thấy căn cứ, thiếu chưa cài
+Không giật người dùng khỏi trang đang đọc
+Hỏi, rồi trạng thái nhận dạng chữ nếu có
+Giữ nguyên màu hình ảnh ở chế độ Tối là
+Công cụ mới vẫn hỏng chỗ này, như trên chỉ hiện chữ
+Trùng nhau thì bắt đầu từ bậc của
+dùng, sửa, phân phối tự do, kể cả thương mại
+lời người học là phần từ sau trích dẫn đó tới trích
+Lời nhắc do hiện, không tốn lượt gọi
+Có ý không có trong đoạn, phần còn lại khớp
+và cách tính trang đã đọc được viết lại
+Không tự khởi động chỉ để làm việc này
+Tên và dung lượng chính xác của máy
+Nếu cho thấy cần ép UI sang tích hợp, sửa hàm chọn
+tốt cho nhưng phức tạp, và càng phức tạp khi kết hợp
+Ở nhóm kết hợp, có ghi chú trùng hơn với câu chữ
+Nhờ vậy khôi phục không thành vòng lặp sập
+Vì vậy có kiểm tra lẫn ngôn ngữ ở mục
+Khi người học trích đoạn sang và AI đang
+mọi chạy từ bản mẫu của từng phiên bản cũ
+Kiến thức chung, không có trong tài liệu
+rủi ro còn lại nằm ở lớp nhận phím của trên
+Tiến độ trang đã đọc tổng số trang, để dài không bị
+vẫn hiện nó như một khối trích dẫn
+Lệnh khởi động, vòng đời và bậc thang
+Kiểu dùng quan trọng hơn việc có dùng hay không
+Mọi hằng số không có nhãn là giá trị khởi điểm, đặt
+Mọi điều AI nói về tài liệu đều chỉ được về trang
+hội thoại cố xin đáp án, lượt mỗi hội thoại
+Người dùng gõ gì cũng được đưa vào trong ngoặc kép đã
+cắt lề, cắt ảnh vào chế độ tập trung, thư mục con,
+nhập giám sát giao thức đánh chỉ mục
+gộp ba điểm mạnh này trong một khung ít thành phần hơn
+chữ, vị trí chữ, nguồn chữ, chất lượng
+Hai lần chạy khác nhãn ở ý nào thì ý đó thành
+Khi ở tối, nên đề nghị trang Tối ở lần đầu
+đoạn gốc, kể cả khi dùng ví von
+So kích thước và giờ sửa, rồi băm
+Gia sư AI thiết kế kỹ hơn lớp khoảng nhưng chỉ đo
+Chỉ bước đang vướng, dưới từ, có nguồn, rồi mời viết lại
+Yêu cầu lại thì tóm tắt nếu vừa đoạn
+tắt máy có thể không gọi hàm đó, khi ấy dựa vào
+Chèn trích dẫn kèm vạch chèn cho thấy vị trí
+Không có cả hai thì hiện câu gốc với các nút của
+Tỷ lệ câu đúng nhưng trích dẫn thiếu
+Bậc chạy được gần nhất được nhớ cho lần sau
+Trang có lớp chữ hỏng được nhận ra và lại
+Đặt để có tác dụng, rồi xác nhận bằng
+kèm nối ý dự báo mức hiểu tốt nhất
+chưa đọc được do dịch vụ tải trang giới hạn lượt
+Đoạn còn vướng, Việc nền, Bố cục cửa sổ
+Đưa dàn ý kèm trang và mời viết ý chính
+toàn bộ cơ chế nhận biết đã học là
+Câu trả lời AI đưa vào thành khối trích dẫn
+tài liệu này quyết định phạm vi và hành vi
+cú pháp bung ra khi di con trỏ
+Trùng thì xóa bản sao lưu và kèm
+Lưu từng trang để tắt rồi mở lại vẫn chạy tiếp
+Trang có lớp chữ hỏng được coi như trang
+Theo dõi thay đổi từ bên ngoài bằng
+quy tắc cố định và đoạn trích trong
+tài liệu này giữ đúng ý đó nhưng tách vật lý làm
+Đoạn này không nói về các ý của bạn
+cạnh một rỗng, đang tiến độ, chế độ tập trung
+Các con số ở phần đề xuất là điểm khởi đầu để
+từng ý chính có trong lời người học không
+Hỏi nhanh hiện trả lời đủ câu ngay, trái với ý
+có thể đảo sau phép thử tiếng Việt
+Với phản hồi lỗi toán, đòi hỏi chính xác, đòi lý lẽ
+Đây là rủi ro lớn nhất của tính năng xác nhận với
+Thẻ AI dùng nền nổi, gạch trái màu nhấn, và nhãn chữ
+Đây là rủi ro lớn nhất còn lại của
+vẫn suy nghĩ dù đã tắt, nếu có
+AI trả lời tự do làm bài tốt hơn lúc có AI
+gửi lại đoạn gốc, câu đang bàn và lý do của người
+theo số đo, nằm trọn trên nhanh hơn và nhỏ hơn
+tự giải thích kèm phản hồi AI đạt không phản hồi chỉ
+lẫn hai kiểu thì nhớ theo từng dòng
+ôn giãn cách, dạy lại cho AI, thống kê thời gian
+Chữ trên giao diện là lời nói với người dùng
+Thêm một lần, danh sách hiện trong giây, giao diện không khựng
+chỉ dùng khi đúng một khớp, vì rỗng hay mẫu trùng nhau
+Vì vậy cứ đọc ngay trước khi gửi
+phần trăm ở hàng một dòng tổng ở đầu
+Nhiều lưu bằng cách xóa rồi tạo lại, và ổ có thể
+nên là tính năng AI trung tâm, nhưng phải có phản hồi
+neo cạnh đoạn đang đọc hoặc dưới đoạn chỉ mở khi được
+Mục này quy định cấu trúc, vòng đời và các bất biến
+Mọi nguồn AI dẫn đều tồn tại và mở được
+hết đĩa ở cả hai ổ rồi bấm đóng
+AI giúp qua bước khó nhưng không làm thay
+cỡ chữ AI, bật tắt AI, nơi lưu dữ liệu
+Người thầy giỏi làm gì, và lỗi hay gặp
+sự kiện theo khung hình rồi cập nhật
+kết quả hiện ngay ở dạng chưa xếp hạng, rồi xếp hạng
+Trích vào Giải nghĩa, Hỏi, Kiểm tra ý hiểu
+Chuyển đổi trang, kết quả tìm, gõ chữ
+từng ý của người học so với nguồn
+Hỏi thêm câu cùng kiểu sau khi đã trượt thì tỉ lệ
+có thể dùng hết chỗ cho vài đầu
+phản hồi hiện ngay bên dưới, không thành nội dung của
+gốc có khối khoảng nên cắt khi đóng gói
+chỉ có hộp từng từ nên chia đều theo số ký tự
+Khi hình ở hai khác nhau một chi tiết nhỏ, theo mục
+đang trả lời mà cuộn vẫn đạt không tràn
+chọn thao tác, tự tìm đoạn, giữ lượt dẫn đường và cổng
+Đổi tên không đè có sẵn, và các lần ghi đang chờ
+tự khởi động lại tối đa lần, sau đó báo
+so câu cũ và mới bằng sau chuẩn hóa
+Chọn chữ thì hiện thanh nhỏ phía trên
+và mọi bản không được chọn đều vào Thùng rác dưới dạng
+đã đánh số câu của đoạn gốc, nên câu gốc luôn đúng
