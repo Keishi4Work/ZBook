@@ -15,8 +15,9 @@ use crate::actions::SHELL;
 use crate::model::drag::{Dropped, SharedGeometry};
 use crate::model::layout::Layout;
 use crate::model::library::{Library, RemovedPdf};
+use crate::model::menus::{Menus, OpenMenu};
 use crate::model::prefs::{Prefs, SaveFailed};
-use crate::model::{Drag, Models, Search};
+use crate::model::{Drag, Models, Reading, Search};
 use crate::service::{JobStatus, LibraryService, ProjectData, SavedLayout, Settings};
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
@@ -27,8 +28,8 @@ use gpui::{
     AnyView, App, AppContext, Bounds, Context, CursorStyle, DismissEvent, Entity, EntityId,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    StyleRefinement, Styled, Subscription, Task, Window, anchored, canvas, deferred, div, point,
-    prelude::FluentBuilder, px, rgba,
+    ScrollEvent, StyleRefinement, Styled, Subscription, Task, Window, anchored, canvas, deferred,
+    div, point, prelude::FluentBuilder, px, rgba,
 };
 use gpui_kit::TestSupportExt;
 use std::rc::Rc;
@@ -121,16 +122,25 @@ impl Shell {
                 progress: None,
             },
             flagged: None,
+            passages_version: 0,
             service: service.clone(),
         });
         let layout = cx.new(|_| Layout::load(SavedLayout::default(), true, |_| true));
         let prefs = cx.new(|cx| Prefs::new(settings, appearance, service.clone(), cx));
+        let search = cx.new(|_| Search::default());
+        let reading = {
+            let (layout, library, search) = (layout.clone(), library.clone(), search.clone());
+            let service = service.clone();
+            cx.new(|cx| Reading::new(layout, library, search, service, cx))
+        };
         let models = Models {
             library,
             layout,
             prefs,
             drag: cx.new(|_| Drag::default()),
-            search: cx.new(|_| Search::default()),
+            search,
+            reading,
+            menus: cx.new(|_| Menus),
             geometry: SharedGeometry::default(),
             service,
             root: cx.focus_handle(),
@@ -161,6 +171,18 @@ impl Shell {
                 }
                 PanesEvent::Focus => this.focus_main(window, cx),
             }),
+            cx.subscribe_in(
+                &models.menus,
+                window,
+                |this, _, open: &OpenMenu, window, cx| {
+                    this.menu(
+                        std::mem::take(&mut *open.entries.borrow_mut()),
+                        open.at,
+                        window,
+                        cx,
+                    )
+                },
+            ),
             cx.observe_window_appearance(window, |this, window, cx| {
                 let appearance = window.appearance();
                 this.models
@@ -179,7 +201,13 @@ impl Shell {
             }),
             cx.on_app_quit(|this, cx| {
                 let save = this.save_layout_now(cx);
+                let events = this.models.reading.update(cx, |r, _| r.flush());
+                let read =
+                    (!events.is_empty()).then(|| this.models.service.record_reading(events, cx));
                 async move {
+                    if let Some(read) = read {
+                        read.await.ok();
+                    }
                     if let Some(save) = save {
                         save.await.ok();
                     }
@@ -216,7 +244,51 @@ impl Shell {
         this
     }
 
+    /// Đếm thời gian đọc các trang đang nhìn thấy.
+    fn count_reading(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(metrics::READ_TICK_MS))
+                    .await;
+                let task = this.update_in(cx, |this, window, cx| {
+                    let on = window.is_window_active();
+                    let events = this.models.reading.update(cx, |r, cx| r.tick(on, cx));
+                    (!events.is_empty()).then(|| this.models.service.record_reading(events, cx))
+                });
+                let Ok(task) = task else { return };
+                let Some(task) = task else { continue };
+                let result = task.await;
+                let alive = this.update(cx, |this, cx| match result {
+                    Ok(items) => this.show_pdfs(items, cx),
+                    Err(error) => this.say(Toast::error(s::failed(&error.to_string())), cx),
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Thay các hàng PDF vừa đổi.
+    pub(super) fn show_pdfs(
+        &mut self,
+        items: Vec<crate::service::PdfItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.models.library.update(cx, |library, cx| {
+            let changed = items
+                .into_iter()
+                .fold(false, |any, i| library.replace_pdf(i) | any);
+            if changed {
+                cx.notify();
+            }
+        });
+    }
+
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.count_reading(window, cx);
         let task = self.models.service.startup(cx);
         self.run(task, window, cx, |this, startup, window, cx| {
             this.side_width = startup
@@ -337,6 +409,8 @@ impl Shell {
         self.models
             .layout
             .update(cx, |layout, cx| layout.replace(next, cx));
+        self.models.reading.update(cx, |reading, _| reading.clear());
+        self.land_waiting(cx);
         self.focus_main(window, cx);
     }
 
@@ -762,10 +836,17 @@ impl Render for Shell {
         let has_toast = self.toast.read(cx).toast.is_some();
         let popup = self.popup_layer(cx);
         let actions = super::shell_actions::listeners(div().id("shell"), cx);
+        let reading = self.models.reading.downgrade();
+        let touch = move |cx: &mut App| {
+            reading.update(cx, |reading, cx| reading.touch(cx)).ok();
+        };
+        let key = touch.clone();
         let t = theme(cx);
         actions
             .track_focus(&self.models.root)
             .key_context(SHELL)
+            .capture_key_down(move |_, _, cx| key(cx))
+            .child(watch_mouse(touch))
             .size_full()
             .relative()
             .v_stack()
@@ -832,6 +913,28 @@ impl Render for Shell {
             .when(self.resizing_side, |d| d.child(self.resize_side(cx)))
             .child(self.drag_layer.clone())
     }
+}
+
+/// Báo mỗi khi chuột động đậy, kể cả khi phần tử khác đã nhận sự kiện.
+fn watch_mouse(touch: impl Fn(&mut App) + Clone + 'static) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let scroll = touch.clone();
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, cx| {
+                if phase.capture() {
+                    touch(cx);
+                }
+            });
+            window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+                if phase.capture() {
+                    scroll(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Cỡ nhỏ nhất của cửa sổ, từ token.

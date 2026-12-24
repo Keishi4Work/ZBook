@@ -11,7 +11,8 @@ use std::rc::Rc;
 
 /// Một dòng trong menu. Chọn là gửi action có tên, nên bàn phím và chuột đi cùng một đường.
 pub struct MenuItem {
-    pub icon: IconName,
+    /// `None`: chừa chỗ trống để chữ thẳng hàng.
+    pub icon: Option<IconName>,
     pub label: SharedString,
     /// Phím tắt hoặc cách bấm tương đương.
     pub meta: Option<SharedString>,
@@ -22,11 +23,19 @@ pub struct MenuItem {
 impl MenuItem {
     pub fn new(icon: IconName, label: impl Into<SharedString>, action: impl Action) -> Self {
         Self {
-            icon,
+            icon: Some(icon),
             label: label.into(),
             meta: None,
             danger: false,
             action: Box::new(action),
+        }
+    }
+
+    /// Mục trong nhóm chọn một: đang chọn thì có dấu tích.
+    pub fn choice(on: bool, label: impl Into<SharedString>, action: impl Action) -> Self {
+        Self {
+            icon: on.then_some(IconName::Check),
+            ..Self::new(IconName::Check, label, action)
         }
     }
 
@@ -114,7 +123,10 @@ pub fn menu_list(
                     .text_color(color)
                     .on_mouse_move(move |_, window, cx| hover(at, window, cx))
                     .on_click(move |_, window, cx| choose(at, window, cx))
-                    .child(icon(item.icon, size::ICON, ink))
+                    .child(match item.icon {
+                        Some(name) => icon(name, size::ICON, ink).into_any_element(),
+                        None => div().flex_none().size(px(size::ICON)).into_any_element(),
+                    })
                     .child(
                         div()
                             .flex_1()

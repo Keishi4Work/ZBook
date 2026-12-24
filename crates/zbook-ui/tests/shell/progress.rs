@@ -1,7 +1,10 @@
 use crate::harness::*;
 use gpui::TestAppContext;
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use std::time::Duration;
+use zbook_core::{DocId, PageIx};
 use zbook_ui::actions::*;
+use zbook_ui::fake::MemoryLibrary;
 
 #[gpui::test]
 fn a_stuck_passage_opens_beside_and_can_be_cleared(cx: &mut TestAppContext) {
@@ -30,4 +33,117 @@ fn a_fully_read_file_can_be_marked_done(cx: &mut TestAppContext) {
     app.on(cx, |window, cx| window.click(("mark-done", 2usize), cx));
     app.settle(cx);
     assert!(app.service.calls().contains(&"mark_finished".to_owned()));
+}
+
+fn totals(app: &Zbook, cx: &mut TestAppContext) -> (u32, u32) {
+    app.on(cx, |_, cx| {
+        app.shell.read(cx).models.library.read(cx).totals()
+    })
+}
+
+/// Bấm một mục trong menu đang mở theo tên.
+fn choose(app: &Zbook, label: &str, cx: &mut TestAppContext) {
+    let at = app.on(cx, |window, _| {
+        window.find_by_label(label).bounds().center()
+    });
+    app.click(at, Default::default(), cx);
+}
+
+#[gpui::test]
+fn skipping_a_chapter_leaves_both_sides_and_can_be_undone(cx: &mut TestAppContext) {
+    let app = Zbook::home(cx);
+    app.act(OpenProgress, cx);
+    assert_eq!(totals(&app, cx), (276, 1454));
+    // Bằng bàn phím: mở giáo trình, xuống Phụ lục (chương thứ 10), mở menu
+    app.press("down right", cx);
+    for _ in 0..10 {
+        app.press("down", cx);
+    }
+    app.press("menu", cx);
+    choose(&app, "Bỏ qua khỏi tiến độ", cx);
+    assert_eq!(totals(&app, cx), (276, 1432));
+    let (said, action) = app.toast(cx).expect("có thông báo");
+    assert_eq!(said, "Đã bỏ qua 22 trang của Phụ lục");
+    assert_eq!(action.as_deref(), Some("Hoàn tác"));
+    app.on(cx, |window, cx| window.click("toast-action", cx));
+    app.settle(cx);
+    assert_eq!(totals(&app, cx), (276, 1454));
+    assert_eq!(app.toast(cx), None);
+}
+
+#[gpui::test]
+fn marking_a_whole_file_can_be_undone(cx: &mut TestAppContext) {
+    let app = Zbook::home(cx);
+    app.act(MarkRead(DocId(1)), cx);
+    assert_eq!(totals(&app, cx), (276 - 168 + 420, 1454));
+    app.on(cx, |window, cx| window.click("toast-action", cx));
+    app.settle(cx);
+    assert_eq!(totals(&app, cx), (276, 1454));
+}
+
+#[gpui::test]
+fn a_page_range_is_checked_before_marking(cx: &mut TestAppContext) {
+    let app = Zbook::home(cx);
+    app.act(MarkRange(DocId(5)), cx);
+    app.typed("341", cx);
+    app.press("enter", cx);
+    assert_eq!(totals(&app, cx), (276, 1454));
+    app.press("ctrl-a", cx);
+    app.typed("317", cx);
+    app.press("enter", cx);
+    assert_eq!(totals(&app, cx), (300, 1454));
+}
+
+#[gpui::test]
+fn chapters_read_before_are_picked_at_once(cx: &mut TestAppContext) {
+    let app = Zbook::with(MemoryLibrary::unread(), (1440.0, 900.0), cx);
+    app.act(OpenProgress, cx);
+    app.on(cx, |window, cx| window.click("pick-read", cx));
+    app.settle(cx);
+    app.press("down down enter down enter down enter", cx);
+    app.on(cx, |window, cx| window.click("pick-done", cx));
+    app.settle(cx);
+    assert_eq!(totals(&app, cx), (120, 1454));
+}
+
+#[gpui::test]
+fn clearing_a_stuck_passage_can_be_undone(cx: &mut TestAppContext) {
+    let app = Zbook::home(cx);
+    app.act(OpenProgress, cx);
+    app.on(cx, |window, cx| window.click(("clear", 1usize), cx));
+    app.settle(cx);
+    app.on(cx, |window, _| {
+        assert!(window.try_find_by_label("Còn vướng 2").is_some())
+    });
+    app.on(cx, |window, cx| window.click("toast-action", cx));
+    app.settle(cx);
+    app.on(cx, |window, _| {
+        assert!(window.try_find_by_label("Còn vướng 3").is_some())
+    });
+}
+
+#[gpui::test]
+fn staying_on_a_page_marks_it_read(cx: &mut TestAppContext) {
+    let app = Zbook::with(MemoryLibrary::unread(), (1440.0, 900.0), cx);
+    app.act(FocusLeftPane, cx);
+    app.act(
+        OpenPage {
+            item: TEXTBOOK,
+            page: Some(PageIx(4)),
+            place: Place::Focused,
+        },
+        cx,
+    );
+    app.on(cx, |window, _| window.activate_window());
+    app.settle(cx);
+    // Lướt qua thì không tính
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert_eq!(totals(&app, cx), (0, 1454));
+    for _ in 0..35 {
+        app.on(cx, |window, cx| window.press("shift", cx));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    assert_eq!(totals(&app, cx), (1, 1454));
 }

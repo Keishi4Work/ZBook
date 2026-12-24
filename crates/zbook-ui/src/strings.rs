@@ -148,8 +148,30 @@ pub const DOCUMENT: &str = "Tài liệu";
 pub const PAGE_COLUMN: &str = "Trang";
 pub const SAID: &str = "Diễn đạt";
 pub const STUCK: &str = "Vướng";
-pub const STILL_STUCK: &str = "Còn vướng";
-pub const HAVE_SAID: &str = "Đã diễn đạt";
+pub const NO_STUCK: &str = "Không còn đoạn nào vướng.";
+pub const NO_SAID: &str = "Chưa diễn đạt đoạn nào.";
+pub const CLEARED: &str = "Đã gỡ khỏi Còn vướng";
+pub const SKIPPED_PAGES: &str = "Bỏ qua";
+pub const SKIP_PAGES: &str = "Bỏ qua khỏi tiến độ";
+pub const COUNT_PAGES: &str = "Tính lại vào tiến độ";
+pub const MARK_UNREAD: &str = "Đánh dấu chưa đọc";
+pub const MARK_BY_PAGE: &str = "Đánh dấu theo trang…";
+pub const MARK_TO_HERE: &str = "Đánh dấu đã đọc tới đây";
+pub const MARK_PAGE_READ: &str = "Trang này đã đọc";
+pub const MARK_PAGE_UNREAD: &str = "Trang này chưa đọc";
+pub const SKIP_PAGE: &str = "Bỏ qua trang này";
+pub const COUNT_PAGE: &str = "Tính lại trang này";
+pub const OPEN_PDF: &str = "Mở PDF";
+pub const OPEN_CHAPTER: &str = "Mở chương";
+pub const FROM_PAGE: &str = "Từ trang";
+pub const TO_PAGE: &str = "đến";
+pub const MARK_AS: &str = "Đánh dấu là";
+pub const OPEN_FIRST_PDF: &str = "Mở PDF đầu tiên";
+pub const READ_BEFORE: &str = "Đã đọc trước phần nào?";
+pub const READ_BEFORE_BODY: &str =
+    "Đánh dấu chương hoặc file đã đọc, để AI biết bạn đã học phần đó.";
+pub const PICK_READ: &str = "Chọn phần đã đọc";
+pub const PICK_HINT: &str = "Đánh dấu nhầm thì sửa lại được bất cứ lúc nào.";
 pub const NOW_CLEAR: &str = "Đã rõ";
 pub const ALL_PAGES_READ: &str = "Đã đọc hết các trang.";
 pub const MARK_FINISHED: &str = "Đánh dấu đã xong";
@@ -200,14 +222,27 @@ pub const SCOPE_ALL: &str = "Mọi project";
 pub const RECENT_SEARCHES: &str = "Tìm gần đây";
 pub const SEARCH_INTRO: &str = "Tìm chữ trong mọi PDF và ghi chú. Gõ không dấu cũng được.";
 pub const FORGET: &str = "Xóa khỏi danh sách";
-pub const NO_RESULT: &str = "Không có kết quả";
-pub const NO_RESULT_HINT: &str = "Thử ít từ hơn, hoặc tìm trong mọi project.";
+pub const FORGET_ALL: &str = "Xóa lịch sử tìm";
+pub const NO_ACCENTS: &str = "Gõ không cần dấu";
+pub const NO_RESULT_HINT: &str =
+    "Có thể tài liệu dùng cách gọi khác, hoặc từ này nằm ở trang chưa nhận dạng xong.";
+pub const NO_RESULT_HINT_READY: &str = "Có thể tài liệu dùng cách gọi khác. Thử ít từ hơn.";
 pub const SEARCH_EVERYWHERE: &str = "Tìm trong mọi project";
 pub const LOOSE: &str = "Không có đúng cụm này. Đây là các trang có đủ các từ.";
 pub const ALL_TERMS: &str = "Có đủ các từ";
 pub const REBUILDING: &str = "Đang dựng lại chỉ mục, kết quả sẽ có dần.";
 pub const OCR_BLURRY: &str = "OCR mờ";
+pub const NEW_HIT: &str = "Mới";
 pub const HINT_LOOK: &str = "Xem";
+pub const HINT_AGAIN: &str = "Tìm lại";
+pub const SEARCH_ON: &str = "để tìm tiếp";
+pub const FIND_IN_FILE: &str = "Tìm trong file";
+pub const FIND_NEXT: &str = "Chỗ sau";
+pub const FIND_PREVIOUS: &str = "Chỗ trước";
+pub const FIND_IN_WHOLE_PROJECT: &str = "Tìm trong cả project";
+pub const NOT_IN_FILE: &str = "Không có trong file này.";
+pub const NOT_IN_PROJECT: &str = "Không có trong file này, cũng không có trong project.";
+pub const CMD_BACK: &str = "Quay lại chỗ đang đọc";
 pub const HINT_BESIDE_SHORT: &str = "Bên cạnh";
 
 pub fn search_totals(count: u32, files: usize, loose: bool) -> String {
@@ -226,25 +261,96 @@ pub fn pending_pages(n: u32) -> String {
     )
 }
 
-pub fn failed_pages(n: u32) -> String {
-    format!("{} trang không nhận dạng được chữ", number(n))
+pub fn failed_pages(n: usize) -> String {
+    format!("{n} trang chưa nhận dạng được nên không tìm được.")
 }
 
-/// Không có gì ở loại đang lọc nhưng loại kia thì có. `pdf`: loại kia là PDF.
-pub fn elsewhere(n: u32, pdf: bool) -> String {
-    format!(
-        "Có {} chỗ trong {}",
-        number(n),
-        if pdf { "PDF" } else { "ghi chú" }
+pub fn see_pages(n: usize) -> String {
+    format!("Xem {n} trang")
+}
+
+pub fn more_pages(n: usize) -> String {
+    format!("và {n} trang khác")
+}
+
+/// Tên file kèm số trang, ngắn, cho menu và chip.
+pub fn at_page(title: &str, page: Option<u32>) -> String {
+    page.map_or_else(
+        || title.to_owned(),
+        |n| format!("{title}, {}", self::page(n)),
     )
 }
 
-pub fn see_kind(pdf: bool) -> &'static str {
-    if pdf {
-        "Xem trong PDF"
+pub fn back_to(title: &str, page: Option<u32>) -> String {
+    format!("Quay lại {}", at_page(title, page))
+}
+
+pub fn no_hits() -> String {
+    search_totals_of(0, "")
+}
+
+fn search_totals_of(count: u32, rest: &str) -> String {
+    if count == 0 {
+        "0 kết quả".to_owned()
     } else {
-        "Xem trong ghi chú"
+        format!("{} chỗ{rest}", number(count))
     }
+}
+
+pub fn note_totals(count: u32, notes: usize) -> String {
+    search_totals_of(count, &format!(", {notes} ghi chú"))
+}
+
+/// Phạm vi tìm: `6 PDF, 4 ghi chú`.
+pub fn files(pdfs: usize, notes: usize) -> String {
+    format!(
+        "{} PDF, {} ghi chú",
+        number(pdfs as u32),
+        number(notes as u32)
+    )
+}
+
+pub fn not_found(query: &str, place: &str) -> String {
+    format!("Không thấy “{query}” trong {place}")
+}
+
+pub fn every_project() -> &'static str {
+    "mọi project"
+}
+
+pub fn files_and(pdfs: usize, notes: usize) -> String {
+    format!(
+        "{} PDF và {} ghi chú",
+        number(pdfs as u32),
+        number(notes as u32)
+    )
+}
+
+/// Không có gì ở loại đang lọc. `pdf`: đang lọc PDF.
+pub fn not_in_kind(query: &str, pdf: bool) -> String {
+    let what = if pdf { "PDF" } else { "ghi chú" };
+    format!("Không có {what} nào chứa “{query}”")
+}
+
+/// Loại kia có bao nhiêu chỗ. `pdf`: loại kia là PDF.
+pub fn elsewhere(n: u32, pdf: bool) -> String {
+    format!("Có {} chỗ khớp trong {}.", number(n), kind(pdf))
+}
+
+pub fn see_kind(n: u32, pdf: bool) -> String {
+    format!("Xem {} chỗ trong {}", number(n), kind(pdf))
+}
+
+fn kind(pdf: bool) -> &'static str {
+    if pdf { "PDF" } else { "ghi chú" }
+}
+
+pub fn see_in_project(n: u32) -> String {
+    format!("Xem {} chỗ trong project", number(n))
+}
+
+pub fn find_count(at: usize, total: usize) -> String {
+    format!("{} / {}", number(at as u32), number(total as u32))
 }
 
 pub fn follow_system() -> &'static str {
@@ -290,10 +396,85 @@ pub fn chapters_of(title: &str) -> String {
     format!("Các chương của {title}")
 }
 
-pub fn passages(n: usize) -> String {
-    match n {
-        0 => "Chưa có đoạn nào".to_owned(),
-        n => format!("{n} đoạn"),
+pub fn more_passages(n: usize) -> String {
+    format!("Xem thêm {n} đoạn")
+}
+
+pub fn still_stuck(n: usize) -> String {
+    format!("Còn vướng {n}")
+}
+
+pub fn have_said(n: usize) -> String {
+    format!("Đã diễn đạt {n}")
+}
+
+/// `tr. 370-391`, đếm từ 1.
+pub fn page_range(pages: &std::ops::Range<u32>) -> String {
+    let (from, to) = (pages.start + 1, pages.end);
+    if from >= to {
+        page(to)
+    } else {
+        format!("tr. {from}-{to}")
+    }
+}
+
+pub fn mark_chapter(title: &str) -> String {
+    format!("Đánh dấu đã đọc “{title}”")
+}
+
+pub fn marks_for(title: &str) -> String {
+    format!("Đánh dấu {title}")
+}
+
+pub fn marked_read(n: u32, of: &str) -> String {
+    format!("Đã đánh dấu đọc {} của {of}", pages(n))
+}
+
+pub fn marked_unread(n: u32, of: &str) -> String {
+    format!("Đã đánh dấu chưa đọc {} của {of}", pages(n))
+}
+
+pub fn skipped(n: u32, of: &str) -> String {
+    format!("Đã bỏ qua {} của {of}", pages(n))
+}
+
+pub fn counted(n: u32, of: &str) -> String {
+    format!("Đã tính lại {} của {of}", pages(n))
+}
+
+pub fn mark_range_title(title: &str) -> String {
+    format!("Đánh dấu trang của “{title}”")
+}
+
+pub fn out_of(n: u32) -> String {
+    format!("trên {}", number(n))
+}
+
+pub fn mark_n_pages(n: u32) -> String {
+    format!("Đánh dấu {}", pages(n))
+}
+
+/// Thanh đang chọn phần đã đọc: `Đã chọn 3 chương, 120 trang`.
+pub fn picked(files: usize, chapters: usize, n: u32) -> String {
+    let mut parts = Vec::new();
+    if files > 0 {
+        parts.push(format!("{files} PDF"));
+    }
+    if chapters > 0 {
+        parts.push(format!("{chapters} chương"));
+    }
+    if parts.is_empty() {
+        return "Chưa chọn phần nào".to_owned();
+    }
+    parts.push(pages(n));
+    format!("Đã chọn {}", parts.join(", "))
+}
+
+pub fn picked_part(files: usize, chapters: usize) -> String {
+    match (files, chapters) {
+        (0, n) => format!("{n} chương"),
+        (n, 0) => format!("{n} PDF"),
+        (f, c) => format!("{f} PDF và {c} chương"),
     }
 }
 
@@ -355,6 +536,10 @@ pub fn row_actions(name: &str) -> String {
 
 pub fn empty_title(project: &str) -> String {
     format!("{project} chưa có tài liệu")
+}
+
+pub fn unread_summary(pdfs: usize, total: u32) -> String {
+    format!("{NOT_STARTED}. {pdfs} PDF, {}.", pages(total))
 }
 
 pub fn fresh_summary(pdfs: usize, total: u32) -> String {

@@ -1,7 +1,7 @@
 //! Việc của từng action. Phím, menu, bảng lệnh, kéo thả và test đều tới đây.
 
 use super::commands::State;
-use super::dialogs::{Ask, AskDialog, Confirmed, NameDialog};
+use super::dialogs::{Ask, AskDialog, Confirmed, NameDialog, RangeDialog};
 use super::popup::Place as Spot;
 use super::project_menu::ProjectMenu;
 use super::quick_open::QuickOpen as QuickOpenView;
@@ -11,7 +11,7 @@ use super::toast::Toast;
 use crate::actions::*;
 use crate::model::drag::{Drop, Dropped, Source};
 use crate::model::library::Group;
-use crate::service::{AddReport, ItemId, NoteItem};
+use crate::service::{AddReport, ItemId, Mark, NoteItem, PageMark};
 use crate::strings as s;
 use crate::theme::{IconName, metrics};
 use crate::ui::menu::{MenuEntry, MenuItem};
@@ -36,6 +36,8 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         CommandPalette => command_palette,
         SearchProject => search_project,
         SearchContent => search_content,
+        FindInFile => find_in_file,
+        GoBack => go_back,
         ToggleSplit => toggle_split,
         FocusLeftPane => focus_left,
         FocusRightPane => focus_right,
@@ -81,6 +83,12 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         OpenCompanion => open_companion,
         MarkRead => mark_read,
         MarkFinished => mark_finished,
+        MarkUnfinished => mark_unfinished,
+        MarkPages => mark_pages,
+        MarkRange => mark_range,
+        SetStuck => set_stuck,
+        OpenPage => open_page,
+        SetSearchScope => set_search_scope,
         LocatePdf => locate_pdf,
         ShowSkipped => show_skipped,
         RowOpenBeside => row_beside,
@@ -190,9 +198,94 @@ impl Shell {
             return;
         }
         self.close_popup(window, cx);
+        // Đang chọn chữ trong tài liệu thì tìm luôn chữ đó
+        let layout = self.models.layout.read(cx);
+        let tab = (layout.workspace.active_tab()).filter(|_| !layout.shows_home());
+        let query = query.or_else(|| self.models.selected_text(tab?.id, cx));
         self.focus_sidebar(&FocusSidebar, window, cx);
         self.sidebar
             .update(cx, |side, cx| side.open_search(query, window, cx));
+    }
+
+    fn find_in_file(&mut self, _: &FindInFile, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup.is_none() {
+            self.panes.update(cx, |panes, cx| panes.find(window, cx));
+        }
+    }
+
+    fn set_search_scope(
+        &mut self,
+        action: &SetSearchScope,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(panel) = self.sidebar.read(cx).search_panel().cloned() {
+            panel.update(cx, |panel, cx| panel.set_scope(action.0, cx));
+        }
+    }
+
+    fn open_page(&mut self, action: &OpenPage, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.models.library.read(cx).has(action.item) {
+            return;
+        }
+        self.peek = false;
+        let target = match action.place {
+            Place::Focused => Target::Focused,
+            Place::Beside => Target::Other,
+            Place::Left => Target::Side(Side::Left),
+            Place::Right => Target::Side(Side::Right),
+        };
+        let models = self.models.clone();
+        models.open_page(action.item.into(), action.page, target, cx);
+        self.focus_main(window, cx);
+    }
+
+    /// Kết quả tìm ở project khác: project đó vừa mở xong thì tới đúng chỗ.
+    pub(super) fn land_waiting(&mut self, cx: &mut Context<Self>) {
+        let Some(waiting) = (self.models.search).update(cx, |search, _| search.waiting.take())
+        else {
+            return;
+        };
+        let library = self.models.library.read(cx);
+        if library.project_id() != Some(waiting.project) || !library.has(waiting.item) {
+            return;
+        }
+        let opened = self.models.layout.update(cx, |layout, cx| {
+            layout.open(waiting.item.into(), Target::Focused, false, cx)
+        });
+        self.models.search.update(cx, |search, cx| {
+            search.reveal(opened.tab, waiting.query, &waiting.hit, false, cx);
+            search.commit(opened.tab, cx);
+        });
+    }
+
+    /// Về chỗ đang đọc trước cú nhảy gần nhất ở pane đang focus.
+    fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
+        // Đang xem trước kết quả tìm: trả pane về chỗ cũ, như Esc
+        let panel = self.sidebar.read(cx).search_panel().cloned();
+        if panel.is_some_and(|panel| panel.update(cx, |panel, cx| panel.go_back(cx))) {
+            return;
+        }
+        let layout = self.models.layout.read(cx);
+        if layout.shows_home() {
+            return;
+        }
+        let pane = layout.workspace.focused();
+        while let Some(spot) = (self.models.reading).update(cx, |r, cx| r.take_back(pane, cx)) {
+            let gone = ItemId::from_tab(spot.kind)
+                .is_some_and(|item| !self.models.library.read(cx).has(item));
+            if gone {
+                continue;
+            }
+            let opened = self.models.layout.update(cx, |layout, cx| {
+                layout.open(spot.kind, Target::Focused, false, cx)
+            });
+            self.models.search.update(cx, |search, cx| {
+                search.jump(opened.tab, spot.page, spot.y, cx)
+            });
+            self.focus_main(window, cx);
+            return;
+        }
     }
 
     // Pane và tab
@@ -972,13 +1065,58 @@ impl Shell {
     }
 
     fn mark_read(&mut self, action: &MarkRead, window: &mut Window, cx: &mut Context<Self>) {
-        let task = self.models.service.mark_read(action.0, cx);
-        self.run(task, window, cx, |this, item, _, cx| {
-            this.models.library.update(cx, |library, cx| {
-                library.replace_pdf(item);
-                cx.notify();
+        let Some(pdf) = self.models.library.read(cx).pdf(action.0) else {
+            return;
+        };
+        let Some(total) = pdf.page_count else { return };
+        let action = MarkPages {
+            marks: vec![Mark {
+                doc: pdf.id,
+                pages: 0..total,
+                mark: PageMark::Read,
+            }],
+            said: s::marked_read(total, &pdf.title).into(),
+        };
+        self.mark_pages(&action, window, cx);
+    }
+
+    /// Áp dụng ngay, có Hoàn tác.
+    fn mark_pages(&mut self, action: &MarkPages, window: &mut Window, cx: &mut Context<Self>) {
+        let library = self.models.library.read(cx);
+        let undo = (action.marks.iter())
+            .filter_map(|m| Some(library.pdf(m.doc)?.marks_now(&m.pages)))
+            .flatten()
+            .collect();
+        let said = action.said.clone();
+        let marks = action.marks.clone();
+        let task = self.models.service.mark_pages(marks.clone(), cx);
+        self.run(task, window, cx, move |this, items, _, cx| {
+            this.show_pdfs(items, cx);
+            this.models.reading.update(cx, |reading, _| {
+                for m in marks.into_iter().filter(|m| m.mark == PageMark::Unread) {
+                    reading.forget(m.doc, m.pages);
+                }
             });
+            if said.is_empty() {
+                this.toast.update(cx, |toast, cx| toast.dismiss(cx));
+            } else {
+                let undo = MarkPages {
+                    marks: undo,
+                    said: Default::default(),
+                };
+                this.say(Toast::new(said).action(s::UNDO, undo), cx);
+            }
         });
+    }
+
+    fn mark_range(&mut self, action: &MarkRange, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pdf) = self.models.library.read(cx).pdf(action.0).cloned() else {
+            return;
+        };
+        let models = self.models.clone();
+        let view = cx.new(|cx| RangeDialog::new(models, &pdf, window, cx));
+        let top = Some(metrics::ASK_TOP);
+        self.show(view, PopupKind::Dialog, Spot::Modal { top }, window, cx);
     }
 
     fn mark_finished(
@@ -987,16 +1125,51 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = action.0;
-        let task = self.models.service.mark_finished(id, true, cx);
+        self.set_finished(action.0, true, window, cx);
+    }
+
+    fn mark_unfinished(
+        &mut self,
+        action: &MarkUnfinished,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_finished(action.0, false, window, cx);
+    }
+
+    fn set_finished(
+        &mut self,
+        id: DocId,
+        finished: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let task = self.models.service.mark_finished(id, finished, cx);
+        self.run(task, window, cx, move |this, (), _, cx| {
+            if let Some(mut item) = this.models.library.read(cx).pdf(id).cloned() {
+                item.finished = finished;
+                this.show_pdfs(vec![item], cx);
+            }
+        });
+    }
+
+    fn set_stuck(&mut self, action: &SetStuck, window: &mut Window, cx: &mut Context<Self>) {
+        let SetStuck { passage, stuck } = *action;
+        let task = self.models.service.set_stuck(passage, stuck, cx);
         self.run(task, window, cx, move |this, (), _, cx| {
             this.models.library.update(cx, |library, cx| {
-                if let Some(mut item) = library.pdf(id).cloned() {
-                    item.finished = true;
-                    library.replace_pdf(item);
-                    cx.notify();
-                }
+                library.passages_version += 1;
+                cx.notify();
             });
+            if stuck {
+                this.toast.update(cx, |toast, cx| toast.dismiss(cx));
+            } else {
+                let undo = SetStuck {
+                    passage,
+                    stuck: true,
+                };
+                this.say(Toast::new(s::CLEARED).action(s::UNDO, undo), cx);
+            }
         });
     }
 

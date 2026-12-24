@@ -3,17 +3,17 @@
 use crate::actions::*;
 use crate::model::Models;
 use crate::model::search::*;
-use crate::service::ItemId;
+use crate::service::{DocStatus, ItemId, ProjectSummary};
 use crate::strings as s;
-use crate::theme::tokens::{radius, size, space, text};
-use crate::theme::{IconName, StyledExt, metrics, theme};
-use crate::ui::{Button, IconButton, KeepFocus, field, hint, icon, kind_icon, link, segmented};
+use crate::theme::tokens::{font, radius, size, space, text};
+use crate::theme::{IconName, StyledExt, inset, metrics, theme};
+use crate::ui::menu::{MenuEntry, MenuItem};
+use crate::ui::{Button, IconButton, KeepFocus, Tip, field, icon, kind_icon, link, segmented};
 use gpui::{
-    AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle, Hsla, InteractiveElement,
-    IntoElement, ListAlignment, ListState, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, Task, Window, accesskit::Role, div, list,
-    prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, HighlightStyle, Hsla, InteractiveElement, IntoElement, ListAlignment,
+    ListState, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
+    Styled, StyledText, Task, Window, accesskit::Role, div, list, prelude::FluentBuilder, px,
 };
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -41,14 +41,6 @@ enum Row {
     More(usize),
 }
 
-/// Một chỗ khớp, không phụ thuộc thứ tự trong danh sách (07 mục 6.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Picked {
-    group: GroupKey,
-    page: Option<zbook_core::PageIx>,
-    at: u32,
-}
-
 /// Chỗ người dùng đứng trước lượt xem trước đầu tiên. Chụp một lần, mũi tên tiếp theo không ghi đè.
 struct Origin {
     pane: usize,
@@ -58,6 +50,8 @@ struct Origin {
     opened: Vec<TabId>,
     /// Mọi tab đã bị lượt xem trước làm đổi chỗ đang đọc.
     moved: Vec<TabId>,
+    /// Đã ghi một chỗ vào lịch sử `Alt+←`.
+    left: bool,
 }
 
 pub struct SearchPanel {
@@ -71,7 +65,13 @@ pub struct SearchPanel {
     fresh: bool,
     error: Option<SharedString>,
     recent: Vec<SharedString>,
-    picked: Option<Picked>,
+    /// Lần tìm gần đây đang chọn bằng phím mũi tên.
+    recent_at: Option<usize>,
+    /// Chỗ đến từ trang vừa nhận dạng xong.
+    new: HashSet<HitAt>,
+    /// Số trang đã nhận dạng ở lần tìm gần nhất.
+    recognized: u32,
+    picked: Option<HitAt>,
     origin: Option<Origin>,
     folded: HashSet<GroupKey>,
     /// Nhóm đã bấm "Xem thêm".
@@ -80,6 +80,7 @@ pub struct SearchPanel {
     list: ListState,
     last_text: SharedString,
     searching: Option<Task<()>>,
+    again: Option<Task<()>>,
     loading_more: Option<Task<()>>,
 }
 
@@ -101,7 +102,11 @@ impl SearchPanel {
         })
         .detach();
         // Trạng thái OCR đổi thì dòng báo và kết quả cũng có thể đổi
-        cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.library, |this, _, cx| {
+            this.search_again_soon(cx);
+            cx.notify();
+        })
+        .detach();
         let mut this = Self {
             models,
             input,
@@ -112,6 +117,9 @@ impl SearchPanel {
             fresh: true,
             error: None,
             recent: Vec::new(),
+            recent_at: None,
+            new: HashSet::new(),
+            recognized: 0,
             picked: None,
             origin: None,
             folded: HashSet::new(),
@@ -120,8 +128,10 @@ impl SearchPanel {
             list: ListState::new(0, ListAlignment::Top, px(metrics::SEARCH_OVERDRAW)),
             last_text: SharedString::default(),
             searching: None,
+            again: None,
             loading_more: None,
         };
+        this.recognized = this.count_recognized(cx);
         this.load_recent(cx);
         this
     }
@@ -152,6 +162,51 @@ impl SearchPanel {
         .detach();
     }
 
+    fn count_recognized(&self, cx: &App) -> u32 {
+        let project = self.models.library.read(cx).current.iter();
+        project
+            .flat_map(|p| &p.pdfs)
+            .map(|pdf| match pdf.status {
+                DocStatus::Ocr { done, .. } => done,
+                DocStatus::Ready => pdf.page_count.unwrap_or(0),
+                _ => 0,
+            })
+            .sum()
+    }
+
+    /// Có trang vừa nhận dạng xong: tìm lại, chỗ mới vào cuối với nhãn "Mới". Gộp cả đợt vào một lần.
+    fn search_again_soon(&mut self, cx: &mut Context<Self>) {
+        let recognized = self.count_recognized(cx);
+        if std::mem::replace(&mut self.recognized, recognized) >= recognized
+            || self.query(cx).is_empty()
+            || self.again.is_some()
+        {
+            return;
+        }
+        self.again = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(metrics::SEARCH_AGAIN_MS))
+                .await;
+            let task = this.update(cx, |this, cx| {
+                this.again = None;
+                let request = this.request(SearchStep::Ranked, cx)?;
+                Some((request.clone(), this.models.service.search(request, cx)))
+            });
+            let Ok(Some((asked, task))) = task else {
+                return;
+            };
+            let Ok(found) = task.await else { return };
+            this.update(cx, |this, cx| {
+                // Trong lúc chờ, người dùng đã tìm thứ khác
+                if this.fresh && this.request(SearchStep::Ranked, cx) == Some(asked) {
+                    this.new.extend(this.results.extend(found));
+                    this.rebuild(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
     fn query(&self, cx: &App) -> Query {
         let mut query = Query::parse(&self.input.read(cx).value());
         query.exact |= self.exact;
@@ -180,6 +235,8 @@ impl SearchPanel {
         self.go_back(cx);
         self.folded.clear();
         self.expanded.clear();
+        self.new.clear();
+        self.recent_at = None;
         self.loading_more = None;
         self.error = None;
         self.fresh = false;
@@ -224,7 +281,9 @@ impl SearchPanel {
 
     fn show(&mut self, found: anyhow::Result<SearchResults>, last: bool, cx: &mut Context<Self>) {
         match found {
-            Ok(found) if self.picked.is_some() => self.results.extend(found),
+            Ok(found) if self.picked.is_some() => {
+                self.results.extend(found);
+            }
             Ok(found) => {
                 self.results = found;
                 self.list.reset(0);
@@ -269,36 +328,52 @@ impl SearchPanel {
                 rows.push(Row::More(g));
             }
         }
-        // Giữ chỗ cuộn: chỉ thay phần đuôi khác với danh sách cũ
-        let same = (rows.iter().zip(&self.rows))
-            .take_while(|(new, old)| new == old)
-            .count();
+        // Giữ chỗ cuộn: chỉ thay đoạn khác với danh sách cũ
         let old = self.list.item_count();
-        let same = same.min(old);
-        self.list.splice(same..old, rows.len() - same);
+        let before = if old == self.rows.len() {
+            &self.rows[..]
+        } else {
+            &[]
+        };
+        let same = |pairs: &mut dyn Iterator<Item = (&Row, &Row)>| {
+            pairs.take_while(|(new, old)| new == old).count()
+        };
+        let head = same(&mut rows.iter().zip(before));
+        let tail = same(&mut rows[head..].iter().rev().zip(before[head..].iter().rev()));
+        self.list.splice(head..old - tail, rows.len() - tail - head);
         self.rows = rows;
         cx.notify();
     }
 
-    fn picked_of(&self, row: Row) -> Option<Picked> {
+    fn picked_of(&self, row: Row) -> Option<HitAt> {
         let Row::Hit(g, h) = row else { return None };
         let group = self.results.groups.get(g)?;
         let hit = group.hits.get(h)?;
-        Some(Picked {
+        Some(HitAt {
             group: group.key(),
             page: hit.page,
             at: hit.at,
         })
     }
 
-    fn find(&self, picked: Picked) -> Option<(ProjectId, SearchHit)> {
+    fn find(&self, picked: HitAt) -> Option<(ProjectId, SearchHit)> {
         let group = (self.results.groups.iter()).find(|g| g.key() == picked.group)?;
         let hit = (group.hits.iter()).find(|h| (h.page, h.at) == (picked.page, picked.at))?;
         Some((group.project, hit.clone()))
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let hits: Vec<(usize, Picked)> = (self.rows.iter().enumerate())
+        if self.query(cx).is_empty() {
+            let last = self.recent.len().checked_sub(1);
+            self.recent_at = last.map(|last| match self.recent_at {
+                Some(at) => at.saturating_add_signed(by).min(last),
+                None if by > 0 => 0,
+                None => last,
+            });
+            cx.notify();
+            return;
+        }
+        let hits: Vec<(usize, HitAt)> = (self.rows.iter().enumerate())
             .filter_map(|(at, row)| Some((at, self.picked_of(*row)?)))
             .collect();
         let Some(last) = hits.len().checked_sub(1) else {
@@ -315,7 +390,7 @@ impl SearchPanel {
     }
 
     /// Xem trước ở pane đang focus. Ô tìm vẫn giữ bàn phím.
-    fn look(&mut self, picked: Picked, cx: &mut Context<Self>) {
+    fn look(&mut self, picked: HitAt, cx: &mut Context<Self>) {
         self.picked = Some(picked);
         cx.notify();
         let Some((project, hit)) = self.find(picked) else {
@@ -331,8 +406,21 @@ impl SearchPanel {
             home: layout.shows_home(),
             opened: Vec::new(),
             moved: Vec::new(),
+            left: false,
         });
         let pane = origin.pane;
+        if !origin.left
+            && !origin.home
+            && let Some(tab) = origin.tab
+        {
+            // Lịch sử `Alt+←` chỉ thêm một mục cho cả lượt xem trước
+            origin.left = true;
+            self.models.reading.update(cx, |reading, cx| {
+                let from = reading.spot(tab);
+                reading.leave(pane, from, cx);
+            });
+        }
+        let left = origin.left;
         let opened = self.models.layout.update(cx, |layout, cx| {
             layout.focus(pane, cx);
             layout.open(picked.group.0.into(), Target::Focused, true, cx)
@@ -343,6 +431,9 @@ impl SearchPanel {
         if !origin.moved.contains(&opened.tab) {
             origin.moved.push(opened.tab);
         }
+        if left {
+            (self.models.reading).update(cx, |r, cx| r.land(pane, opened.tab, hit.page, cx));
+        }
         let query = self.query(cx);
         self.models.search.update(cx, |search, cx| {
             search.reveal(opened.tab, query, &hit, true, cx)
@@ -350,12 +441,15 @@ impl SearchPanel {
     }
 
     /// Trả pane về đúng file và chỗ đang đọc trước khi xem trước. `false` khi chưa xem trước gì.
-    fn go_back(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn go_back(&mut self, cx: &mut Context<Self>) -> bool {
         self.picked = None;
         let Some(origin) = self.origin.take() else {
             return false;
         };
         cx.notify();
+        if origin.left {
+            (self.models.reading).update(cx, |r, cx| r.take_back(origin.pane, cx));
+        }
         self.models.layout.update(cx, |layout, cx| {
             let tab = origin.tab.map(|tab| {
                 if layout.tab(tab.id).is_some() {
@@ -388,10 +482,12 @@ impl SearchPanel {
     /// `Enter`: ở lại chỗ đang xem. Chưa chọn gì thì lấy kết quả đầu.
     fn confirm(&mut self, beside: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Bộ gõ đang ghép dấu: Enter là chốt chữ
-        let composing = (self.input).update(cx, |input, cx| input.marked_text_range(window, cx));
-        if composing.is_some() {
+        if self.input.read(cx).is_composing() {
             cx.propagate();
             return;
+        }
+        if let Some(query) = self.recent_at.and_then(|at| self.recent.get(at)) {
+            return self.enter(Some(query.to_string()), window, cx);
         }
         let first = || self.rows.iter().find_map(|row| self.picked_of(*row));
         let Some(picked) = self.picked.or_else(first) else {
@@ -409,19 +505,28 @@ impl SearchPanel {
         })
         .detach();
         if self.models.library.read(cx).project_id() != Some(project) {
+            let waiting = Waiting {
+                project,
+                item: picked.group.0,
+                hit,
+                query: self.query(cx),
+            };
+            (self.models.search).update(cx, |search, _| search.waiting = Some(waiting));
+            self.origin = None;
+            self.picked = Some(picked);
             self.models.dispatch(OpenProject(project), window, cx);
             return;
         }
         let tab = if beside {
             self.go_back(cx);
             let query = self.query(cx);
-            let opened = self.models.layout.update(cx, |layout, cx| {
-                layout.open(picked.group.0.into(), Target::Other, false, cx)
-            });
-            self.models.search.update(cx, |search, cx| {
-                search.reveal(opened.tab, query, &hit, false, cx)
-            });
-            opened.tab
+            let item = picked.group.0;
+            let models = self.models.clone();
+            let tab = models.open_page(item.into(), hit.page, Target::Other, cx);
+            self.models
+                .search
+                .update(cx, |search, cx| search.reveal(tab, query, &hit, false, cx));
+            tab
         } else {
             self.look(picked, cx);
             let Some(tab) = self.models.layout.read(cx).workspace.active_tab() else {
@@ -499,19 +604,91 @@ impl SearchPanel {
         self.run(cx);
     }
 
-    /// Vòng qua các phạm vi. "File này" chỉ có khi đang mở một file.
-    fn next_scope(&mut self, cx: &mut Context<Self>) {
-        self.go_back(cx);
-        let item = self.models.layout.read(cx).active_item();
-        self.scope = match (self.scope, item) {
-            (SearchScope::Project, _) => SearchScope::All,
-            (SearchScope::All, Some(item)) => SearchScope::File(item),
-            _ => SearchScope::Project,
-        };
+    pub fn set_scope(&mut self, scope: SearchScope, cx: &mut Context<Self>) {
+        self.scope = scope;
         self.run(cx);
     }
 
+    /// Project vừa đổi do mở một kết quả ở project khác: giữ bảng, "Project này" từ giờ là project mới.
+    pub fn spans_projects(&self) -> bool {
+        self.scope == SearchScope::All
+    }
+
+    /// Menu phạm vi. "File này" là file đang đọc, không phải file đang xem trước.
+    fn scope_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let library = self.models.library.read(cx);
+        let item = match &self.origin {
+            Some(origin) if !origin.home => origin.tab.and_then(|t| ItemId::from_tab(t.kind)),
+            Some(_) => None,
+            None => self.models.layout.read(cx).active_item(),
+        };
+        let in_file = matches!(self.scope, SearchScope::File(_));
+        let mut entries: Vec<MenuEntry> = Vec::new();
+        if let Some(item) = item {
+            let scope = SetSearchScope(SearchScope::File(item));
+            let title = library.title(item).unwrap_or_default();
+            entries.push(
+                MenuItem::choice(in_file, s::SCOPE_FILE, scope)
+                    .meta(title)
+                    .into(),
+            );
+        }
+        let (pdfs, notes) = library
+            .current
+            .as_ref()
+            .map_or((0, 0), |p| (p.pdfs.len(), p.notes.len()));
+        let here = MenuItem::choice(
+            self.scope == SearchScope::Project,
+            s::SCOPE_PROJECT,
+            SetSearchScope(SearchScope::Project),
+        );
+        entries.push(here.meta(s::files(pdfs, notes)).into());
+        let sum = |f: fn(&ProjectSummary) -> usize| library.projects.iter().map(f).sum();
+        let all = MenuItem::choice(
+            self.scope == SearchScope::All,
+            s::SCOPE_ALL,
+            SetSearchScope(SearchScope::All),
+        );
+        entries.push(
+            all.meta(s::files(sum(|p| p.pdf_count), sum(|p| p.note_count)))
+                .into(),
+        );
+        (self.models.menus).update(cx, |menus, cx| menus.open(entries, at, cx));
+    }
+
+    /// Danh sách trang không nhận dạng được, chọn một trang để mở.
+    fn failed_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let library = self.models.library.read(cx);
+        let failed = &self.results.failed;
+        let entries = (failed.iter())
+            .filter_map(|(doc, page)| {
+                let item = ItemId::Pdf(*doc);
+                let title = library.title(item)?;
+                let open = OpenPage {
+                    item,
+                    page: Some(*page),
+                    place: Place::Focused,
+                };
+                let row = MenuItem::new(IconName::FileText, title, open);
+                Some(row.meta(s::page(page.display())).into())
+            })
+            .take(metrics::FAILED_LISTED)
+            .collect();
+        (self.models.menus).update(cx, |menus, cx| menus.open(entries, at, cx));
+    }
+
     // Vẽ
+
+    fn totals(&self) -> String {
+        let (count, files) = self.results.totals();
+        if count == 0 {
+            s::no_hits()
+        } else if self.kind == KindFilter::Note && !self.results.loose() {
+            s::note_totals(count, files)
+        } else {
+            s::search_totals(count, files, self.results.loose())
+        }
+    }
 
     fn controls(&self, cx: &Context<Self>) -> Div {
         let t = theme(cx);
@@ -524,7 +701,16 @@ impl SearchPanel {
         let filter = segmented("search-kind", &kinds, self.kind, cx, move |kind, _, cx| {
             view.update(cx, |this, cx| this.set_kind(kind, cx))
         });
-        let (count, files) = self.results.totals();
+        let empty = self.query(cx).is_empty();
+        let summary = if empty {
+            s::NO_ACCENTS.to_owned()
+        } else if self.fresh {
+            self.totals()
+        } else {
+            String::new()
+        };
+        let hover = t.bg_hover;
+        let on = self.exact;
         let scope = match self.scope {
             SearchScope::File(_) => s::SCOPE_FILE,
             SearchScope::Project => s::SCOPE_PROJECT,
@@ -537,15 +723,40 @@ impl SearchPanel {
             .gap(px(space::S6))
             .px(px(space::S8))
             .pb(px(space::S6))
+            .border_b_1()
+            .border_color(t.border_subtle)
             .child(
                 div().h_row().justify_between().child(filter).child(
-                    IconButton::new("search-exact", IconName::Quote, s::EXACT_PHRASE)
-                        .small()
-                        .on(self.exact)
+                    // Dấu ngoặc của chữ, không phải icon: đúng thứ người dùng có thể tự gõ
+                    div()
+                        .id("search-exact")
+                        .test_support()
+                        .role(Role::Button)
+                        .aria_label(s::EXACT_PHRASE)
+                        .aria_selected(on)
+                        .tab_index(0)
+                        .keep_focus()
+                        .h_row()
+                        .justify_center()
+                        .flex_none()
+                        .size(px(size::HIT_MIN))
+                        .rounded(px(radius::ROW))
+                        .font_family(font::READ)
+                        .text(text::DIALOG_TITLE)
+                        .semibold()
+                        .text_color(if on { t.accent } else { t.text_secondary })
+                        .when(on, |d| d.bg(t.accent_soft))
+                        .when(!on, |d| d.hover(move |d| d.bg(hover)))
+                        .focus_visible({
+                            let ring = ring.clone();
+                            move |d| d.shadow(ring)
+                        })
+                        .tooltip(Tip::build(s::EXACT_PHRASE, None))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.exact = !this.exact;
                             this.run(cx);
-                        })),
+                        }))
+                        .child("“”"),
                 ),
             )
             .child(
@@ -556,9 +767,14 @@ impl SearchPanel {
                     .text(text::LABEL)
                     .tabular()
                     .text_color(t.text_secondary)
-                    .child(div().children(
-                        (count > 0).then(|| s::search_totals(count, files, self.results.loose())),
-                    ))
+                    .child(
+                        div()
+                            .id("search-totals")
+                            .role(Role::Status)
+                            .min_w_0()
+                            .truncate()
+                            .child(summary),
+                    )
                     .child(
                         div()
                             .id("search-scope")
@@ -570,9 +786,15 @@ impl SearchPanel {
                             .h_row()
                             .flex_none()
                             .gap(px(space::S2))
+                            .h(px(size::HIT_MIN))
+                            .px(px(space::S4))
                             .rounded(px(radius::ROW))
+                            .medium()
+                            .hover(move |d| d.bg(hover))
                             .focus_visible(move |d| d.shadow(ring))
-                            .on_click(cx.listener(|this, _, _, cx| this.next_scope(cx)))
+                            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                this.scope_menu(event.position(), cx)
+                            }))
                             .child(scope)
                             .child(icon(
                                 IconName::ChevronDown,
@@ -594,11 +816,15 @@ impl SearchPanel {
             Some((IconName::Info, s::LOOSE.to_owned()))
         } else if r.pending_pages > 0 {
             Some((IconName::ScanText, s::pending_pages(r.pending_pages)))
-        } else if r.failed_pages > 0 {
-            Some((IconName::TriangleAlert, s::failed_pages(r.failed_pages)))
+        } else if !r.failed.is_empty() {
+            Some((IconName::TriangleAlert, s::failed_pages(r.failed.len())))
         } else {
             None
         }
+    }
+
+    fn shows_failed(&self) -> bool {
+        (self.notice()).is_some_and(|(name, _)| name == IconName::TriangleAlert)
     }
 
     fn row(&self, at: usize, cx: &Context<Self>) -> AnyElement {
@@ -607,9 +833,7 @@ impl SearchPanel {
         };
         match row {
             Row::AllTerms => self.label(s::ALL_TERMS.into(), cx).into_any_element(),
-            Row::Project(g) => self
-                .label(self.results.groups[g].project_name.clone(), cx)
-                .into_any_element(),
+            Row::Project(g) => self.project_row(g, cx),
             Row::File(g) => self.file_row(g, cx),
             Row::Hit(g, h) => self.hit_row(g, h, cx),
             Row::More(g) => {
@@ -640,6 +864,42 @@ impl SearchPanel {
             .semibold()
             .text_color(theme(cx).text_secondary)
             .child(label)
+    }
+
+    fn project_row(&self, g: usize, cx: &App) -> AnyElement {
+        let t = theme(cx);
+        let group = &self.results.groups[g];
+        let same = self
+            .results
+            .groups
+            .iter()
+            .filter(|x| x.project == group.project);
+        let total = same.map(|x| x.total).sum();
+        div()
+            .h_row()
+            .gap(px(space::S6))
+            .pt(px(if g == 0 { space::S4 } else { space::S12 }))
+            .px(px(space::S12))
+            .text(text::LABEL)
+            .child(icon(IconName::Library, metrics::ICON_SM, t.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .semibold()
+                    .text_color(t.text_secondary)
+                    .child(group.project_name.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text(text::SMALL)
+                    .tabular()
+                    .text_color(t.text_tertiary)
+                    .child(s::number(total)),
+            )
+            .into_any_element()
     }
 
     fn file_row(&self, g: usize, cx: &Context<Self>) -> AnyElement {
@@ -715,23 +975,46 @@ impl SearchPanel {
             }),
             ..Default::default()
         };
+        let fresh = picked.is_some_and(|p| self.new.contains(&p));
         let words = StyledText::new(hit.text.clone())
             .with_highlights(hit.marks.iter().map(|m| (m.clone(), mark)));
+        let tag = |label: &'static str, name: Option<IconName>, ink: Hsla, bg: Hsla| {
+            div()
+                .h_row()
+                .self_start()
+                .gap(px(space::S4))
+                .px(px(space::S6))
+                .rounded(px(radius::ROW))
+                .bg(bg)
+                .text(text::SMALL)
+                .medium()
+                .text_color(ink)
+                .children(name.map(|name| icon(name, metrics::ICON_XS, ink)))
+                .child(label)
+        };
+        let group = SharedString::from(format!("hit-{g}-{h}"));
+        // Kết quả ở project khác thì chưa mở bên cạnh được
+        let here =
+            self.models.library.read(cx).project_id() == Some(self.results.groups[g].project);
         div()
             .px(px(metrics::LIST_PAD))
             .child(
                 div()
                     .id(("hit", g * metrics::SEARCH_ID_STEP + h))
                     .test_support()
+                    .group(group.clone())
                     .role(Role::TreeItem)
                     .aria_label(hit.text.clone())
                     .aria_selected(selected)
                     .keep_focus()
+                    .relative()
                     .flex()
+                    .gap(px(space::S6))
                     .py(px(space::S4 + 1.0))
-                    .pr(px(space::S6))
+                    .px(px(space::S8))
                     .rounded(px(radius::ROW))
                     .text(text::LABEL)
+                    .line_height(px(metrics::SEARCH_LINE))
                     .text_color(color)
                     .when(selected, |d| d.bg(t.bg_selected))
                     .when(!selected, |d| d.hover(move |d| d.bg(hover)))
@@ -752,10 +1035,13 @@ impl SearchPanel {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(metrics::SEARCH_TEXT_X))
-                            .pr(px(space::S6))
+                            .w(px(metrics::SEARCH_PAGE_W))
                             .text_right()
+                            .text(text::SMALL)
+                            .line_height(px(metrics::SEARCH_LINE))
+                            .medium()
                             .tabular()
+                            .text_color(t.text_secondary)
                             .children(hit.page.map(|p| p.display().to_string())),
                     )
                     .child(
@@ -764,35 +1050,62 @@ impl SearchPanel {
                             .min_w_0()
                             .v_stack()
                             .when(hit.blurry, |d| {
-                                d.child(
-                                    div()
-                                        .h_row()
-                                        .gap(px(space::S4))
-                                        .text_color(t.warning)
-                                        .child(icon(
-                                            IconName::ScanSearch,
-                                            metrics::ICON_XS,
-                                            t.warning,
-                                        ))
-                                        .child(s::OCR_BLURRY),
-                                )
+                                let name = Some(IconName::ScanSearch);
+                                d.child(tag(s::OCR_BLURRY, name, t.warning, t.warning_soft))
                             })
+                            .when(fresh, |d| {
+                                d.child(tag(s::NEW_HIT, None, t.accent, t.accent_soft))
+                            })
+                            .child(div().line_clamp(2).child(words))
                             .children(hit.heading.clone().map(|heading| {
-                                div().truncate().text_color(t.text_tertiary).child(heading)
-                            }))
-                            .child(div().line_clamp(2).child(words)),
-                    ),
+                                div()
+                                    .truncate()
+                                    .text(text::SMALL)
+                                    .text_color(t.text_tertiary)
+                                    .child(heading)
+                            })),
+                    )
+                    .when(here, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(space::S4))
+                                .top(px(space::S4))
+                                .rounded(px(radius::ROW))
+                                .bg(t.bg_raised)
+                                .shadow(inset(t.border_subtle, metrics::HAIRLINE))
+                                .invisible()
+                                .group_hover(group, |d| d.visible())
+                                .child(
+                                    IconButton::new(
+                                        ("hit-beside", g * metrics::SEARCH_ID_STEP + h),
+                                        IconName::Columns2,
+                                        s::OPEN_BESIDE,
+                                    )
+                                    .small()
+                                    .key(keys::CONFIRM_BESIDE)
+                                    .on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            this.picked = this.picked_of(Row::Hit(g, h));
+                                            this.confirm(true, window, cx);
+                                        },
+                                    )),
+                                ),
+                        )
+                    }),
             )
             .into_any_element()
     }
 
-    fn message(&self, title: &'static str, body: String, cx: &App) -> Div {
+    fn message(&self, name: IconName, title: String, body: String, cx: &App) -> Div {
         div()
             .v_stack()
             .items_start()
             .gap(px(space::S8))
-            .p(px(space::S16))
-            .child(div().medium().child(title))
+            .px(px(space::S16))
+            .py(px(space::S20))
+            .child(icon(name, metrics::ICON_EMPTY, theme(cx).text_tertiary))
+            .child(div().semibold().child(title))
             .child(
                 div()
                     .text(text::LABEL)
@@ -827,34 +1140,58 @@ impl SearchPanel {
         if !self.fresh || self.error.is_some() {
             return div().into_any_element();
         }
+        let words = self.input.read(cx).value();
+        let words = words.trim().trim_matches(['"', '“', '”']);
         let out = self.results.filtered_out;
         if out > 0 {
             let pdf = self.kind == KindFilter::Note;
-            let kind = if pdf {
-                KindFilter::Pdf
+            let (kind, name, other) = if pdf {
+                (KindFilter::Pdf, IconName::NotebookPen, IconName::FileText)
             } else {
-                KindFilter::Note
+                (KindFilter::Note, IconName::FileText, IconName::NotebookPen)
             };
             return self
-                .message(s::NO_RESULT, s::elsewhere(out, pdf), cx)
+                .message(
+                    name,
+                    s::not_in_kind(words, !pdf),
+                    s::elsewhere(out, pdf),
+                    cx,
+                )
                 .child(
-                    Button::new("other-kind", s::see_kind(pdf))
+                    Button::new("other-kind", s::see_kind(out, pdf))
+                        .icon(other)
                         .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx))),
                 )
                 .into_any_element();
         }
-        self.message(s::NO_RESULT, s::NO_RESULT_HINT.to_owned(), cx)
-            .when(self.scope != SearchScope::All, |d| {
-                d.child(
-                    Button::new("search-everywhere", s::SEARCH_EVERYWHERE).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.scope = SearchScope::All;
-                            this.run(cx);
-                        },
-                    )),
-                )
-            })
-            .into_any_element()
+        let library = self.models.library.read(cx);
+        let place = match self.scope {
+            SearchScope::File(item) => library.title(item).unwrap_or_default().to_string(),
+            SearchScope::Project => {
+                let project = library.current.as_ref();
+                project.map_or(String::new(), |p| s::files_and(p.pdfs.len(), p.notes.len()))
+            }
+            SearchScope::All => s::every_project().to_owned(),
+        };
+        let why = if self.results.pending_pages > 0 {
+            s::NO_RESULT_HINT
+        } else {
+            s::NO_RESULT_HINT_READY
+        };
+        self.message(
+            IconName::FileSearch,
+            s::not_found(words, &place),
+            why.to_owned(),
+            cx,
+        )
+        .when(self.scope != SearchScope::All, |d| {
+            d.child(
+                Button::new("search-everywhere", s::SEARCH_EVERYWHERE)
+                    .icon(IconName::Library)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_scope(SearchScope::All, cx))),
+            )
+        })
+        .into_any_element()
     }
 
     /// Chưa gõ gì: các lần tìm gần đây.
@@ -870,7 +1207,28 @@ impl SearchPanel {
         let hover = t.bg_hover;
         div()
             .v_stack()
-            .child(self.label(s::RECENT_SEARCHES.into(), cx))
+            .child(
+                div()
+                    .h_row()
+                    .justify_between()
+                    .pt(px(space::S4))
+                    .pl(px(space::S16))
+                    .pr(px(space::S8))
+                    .text(text::LABEL)
+                    .semibold()
+                    .text_color(t.text_secondary)
+                    .child(s::RECENT_SEARCHES)
+                    .child(
+                        IconButton::new("forget-all", IconName::Trash2, s::FORGET_ALL)
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.recent.clear();
+                                this.recent_at = None;
+                                this.models.service.forget_search(None, cx).detach();
+                                cx.notify();
+                            })),
+                    ),
+            )
             .children(self.recent.iter().enumerate().map(|(i, query)| {
                 let (text, gone) = (query.clone(), query.clone());
                 div().px(px(metrics::LIST_PAD)).child(
@@ -885,6 +1243,7 @@ impl SearchPanel {
                         .pl(px(space::S8))
                         .pr(px(space::S2))
                         .rounded(px(radius::ROW))
+                        .when(self.recent_at == Some(i), |d| d.bg(t.bg_selected))
                         .hover(move |d| d.bg(hover))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.enter(Some(text.to_string()), window, cx)
@@ -897,7 +1256,8 @@ impl SearchPanel {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.recent.retain(|q| *q != gone);
-                                    let query = gone.to_string();
+                                    let query = Some(gone.to_string());
+                                    this.recent_at = None;
                                     (this.models.service).forget_search(query, cx).detach();
                                     cx.notify();
                                 })),
@@ -906,13 +1266,29 @@ impl SearchPanel {
             }))
     }
 
-    pub fn hints(&self, cx: &App) -> Div {
-        div()
-            .h_row()
-            .gap(px(space::S8))
-            .child(hint("down", s::HINT_LOOK, cx))
-            .child(hint(keys::CONFIRM, s::HINT_OPEN, cx))
-            .child(hint(keys::CONFIRM_BESIDE, s::HINT_BESIDE_SHORT, cx))
+    /// Chân sidebar: phím dùng được ngay lúc này.
+    pub fn hints(&self, window: &Window, cx: &App) -> Div {
+        let row = div()
+            .flex()
+            .gap(px(space::S8 + space::S2))
+            .whitespace_nowrap();
+        let key = |key: &str, label: &str| format!("{} {label}", key_label(key));
+        if !self.input.focus_handle(cx).is_focused(window) {
+            return row.child(key(keys::SEARCH_PROJECT, s::SEARCH_ON));
+        }
+        let close = key(keys::CANCEL, s::HINT_CLOSE);
+        if self.query(cx).is_empty() && !self.recent.is_empty() {
+            return row
+                .child(format!("↑↓ {}", s::HINT_CHOOSE))
+                .child(key(keys::CONFIRM, s::HINT_AGAIN))
+                .child(close);
+        }
+        if self.rows.is_empty() {
+            return row.child(close);
+        }
+        row.child(format!("↑↓ {}", s::HINT_LOOK))
+            .child(key(keys::CONFIRM, s::HINT_OPEN))
+            .child(key(keys::CONFIRM_BESIDE, s::HINT_BESIDE_SHORT))
     }
 
     /// Các hàng đang có, dạng chữ, cho test.
@@ -957,9 +1333,23 @@ impl Render for SearchPanel {
                 .text(text::LABEL)
                 .text_color(t.text_secondary)
                 .child(icon(name, size::ICON, t.text_secondary))
-                .child(div().flex_1().min_w_0().child(words))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(words)
+                        .when(self.shows_failed(), |d| {
+                            d.child(div().flex().child(link(
+                                "failed-pages",
+                                s::see_pages(self.results.failed.len()),
+                                cx,
+                                cx.listener(|this, event: &ClickEvent, _, cx| {
+                                    this.failed_menu(event.position(), cx)
+                                }),
+                            )))
+                        }),
+                )
         });
-        let typed = !self.query(cx).is_empty();
         div()
             .id("search-panel")
             .key_context(SEARCH)
@@ -995,7 +1385,7 @@ impl Render for SearchPanel {
                     ),
                 ),
             )
-            .children(typed.then(|| self.controls(cx)))
+            .child(self.controls(cx))
             .children(notice)
             .child(div().flex_1().min_h_0().child(self.body(cx)))
     }

@@ -6,7 +6,7 @@ use std::ops::Range;
 use zbook_core::query::{Hit, Query, snippet};
 use zbook_core::tuning::SNIPPET_CHARS;
 use zbook_core::workspace::TabId;
-use zbook_core::{PageIx, ProjectId};
+use zbook_core::{DocId, PageIx, ProjectId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KindFilter {
@@ -95,7 +95,8 @@ pub struct SearchResults {
     pub filtered_out: u32,
     /// Trang trong phạm vi còn chờ nhận dạng.
     pub pending_pages: u32,
-    pub failed_pages: u32,
+    /// Trang trong phạm vi không nhận dạng được chữ.
+    pub failed: Vec<(DocId, PageIx)>,
     /// Chỉ mục đang được dựng lại.
     pub rebuilding: bool,
 }
@@ -114,7 +115,9 @@ impl SearchResults {
     }
 
     /// Nhận kết quả mới khi người dùng đã chọn một mục: chỗ cũ giữ nguyên thứ tự, chỗ mới vào cuối (07 mục 6.4).
-    pub fn extend(&mut self, next: Self) {
+    /// Trả về các chỗ mới.
+    pub fn extend(&mut self, next: Self) -> Vec<HitAt> {
+        let mut added = Vec::new();
         let mut found = next.groups;
         for old in &mut self.groups {
             let Some(at) = found.iter().position(|g| g.key() == old.key()) else {
@@ -127,18 +130,41 @@ impl SearchResults {
                     .iter()
                     .any(|h| (h.page, h.at) == (hit.page, hit.at))
                 {
+                    added.push(HitAt::new(old.key(), &hit));
                     old.hits.push(hit);
                 }
             }
             old.total = new.total.max(old.hits.len() as u32);
+        }
+        for group in &found {
+            added.extend(group.hits.iter().map(|h| HitAt::new(group.key(), h)));
         }
         self.groups.extend(found);
         // Nhóm khớp cụm vẫn đứng trước; sắp xếp ổn định nên thứ tự trong mỗi phần không đổi
         self.groups.sort_by_key(|g| g.all_terms);
         self.filtered_out = next.filtered_out;
         self.pending_pages = next.pending_pages;
-        self.failed_pages = next.failed_pages;
+        self.failed = next.failed;
         self.rebuilding = next.rebuilding;
+        added
+    }
+}
+
+/// Một chỗ khớp, không phụ thuộc thứ tự trong danh sách (07 mục 6.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HitAt {
+    pub group: GroupKey,
+    pub page: Option<PageIx>,
+    pub at: u32,
+}
+
+impl HitAt {
+    pub fn new(group: GroupKey, hit: &SearchHit) -> Self {
+        Self {
+            group,
+            page: hit.page,
+            at: hit.at,
+        }
     }
 }
 
@@ -168,9 +194,21 @@ pub struct Reveal {
     pub tab: TabId,
     pub page: Option<PageIx>,
     pub at: u32,
+    /// Rỗng: chỉ nhảy, không tô.
     pub query: Query,
+    /// Phần của trang nằm trên mép vùng nhìn, khi quay về chỗ đang đọc.
+    pub y: Option<f32>,
     /// Tăng mỗi lần, để bấm lại đúng chỗ cũ vẫn nhảy tới.
     pub seq: u64,
+}
+
+/// Kết quả ở project khác, chờ project đó mở xong.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Waiting {
+    pub project: ProjectId,
+    pub item: ItemId,
+    pub hit: SearchHit,
+    pub query: Query,
 }
 
 /// Mối nối giữa bảng tìm và nội dung pane. Nội dung đọc [`Search::reveal_in`] khi dựng và mỗi khi entity này báo đổi.
@@ -180,6 +218,9 @@ pub struct Search {
     /// Tab đang xem trước: chưa tính vào tiến độ đọc.
     preview: Option<TabId>,
     seq: u64,
+    pub waiting: Option<Waiting>,
+    /// Chữ đang chọn trong nội dung của một tab, để `Ctrl+Shift+F` điền sẵn. Nội dung tự cập nhật.
+    selection: Option<(TabId, SharedString)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,6 +242,21 @@ impl Search {
         self.preview == Some(tab)
     }
 
+    /// Nội dung báo chữ đang chọn; `None` khi bỏ chọn.
+    pub fn select(&mut self, tab: TabId, text: Option<SharedString>) {
+        match text {
+            Some(text) => self.selection = Some((tab, text)),
+            None if self.selection.as_ref().is_some_and(|s| s.0 == tab) => self.selection = None,
+            None => {}
+        }
+    }
+
+    pub fn selected_in(&self, tab: TabId) -> Option<&SharedString> {
+        let (of, text) = self.selection.as_ref()?;
+        (*of == tab && !text.trim().is_empty()).then_some(text)
+    }
+
+    /// Nhảy tới một chỗ khớp và tô.
     pub fn reveal(
         &mut self,
         tab: TabId,
@@ -209,16 +265,39 @@ impl Search {
         preview: bool,
         cx: &mut Context<Self>,
     ) {
+        self.push(tab, hit.page, hit.at, query, None);
+        self.preview = preview.then_some(tab);
+        cx.notify();
+    }
+
+    /// Nhảy tới một trang, không tô gì.
+    pub fn jump(
+        &mut self,
+        tab: TabId,
+        page: Option<PageIx>,
+        y: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        self.push(tab, page, 0, Query::parse(""), y);
+        self.commit(tab, cx);
+    }
+
+    fn push(&mut self, tab: TabId, page: Option<PageIx>, at: u32, query: Query, y: Option<f32>) {
         self.seq += 1;
         self.reveals.retain(|r| r.tab != tab);
         self.reveals.push(Reveal {
             tab,
-            page: hit.page,
-            at: hit.at,
+            page,
+            at,
             query,
+            y,
             seq: self.seq,
         });
-        self.preview = preview.then_some(tab);
+    }
+
+    /// Bỏ dấu tô của một tab, ở lại chỗ đang xem.
+    pub fn hide(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        self.reveals.retain(|r| r.tab != tab);
         cx.notify();
     }
 

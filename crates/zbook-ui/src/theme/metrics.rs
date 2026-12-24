@@ -27,15 +27,40 @@ pub const PROGRESS_W: f32 = 1080.0;
 pub const PROGRESS_WIDE: f32 = 900.0;
 pub const PROGRESS_SIDE_W: f32 = 304.0;
 pub const PROGRESS_GAP: f32 = 48.0;
-pub const PROGRESS_ROW: f32 = 32.0;
-pub const PROGRESS_NAME_X: f32 = 52.0;
+pub const PROGRESS_ROW: f32 = 36.0;
+pub const PROGRESS_CHAPTER: f32 = 30.0;
+/// Tên bắt đầu sau mũi tên và icon.
+pub const PROGRESS_NAME_X: f32 = 54.0;
+/// Cột mũi tên, cột icon.
+pub const PROGRESS_LEAD: f32 = 16.0;
 pub const PROGRESS_MAP_W: f32 = 176.0;
 pub const PROGRESS_MAP_NARROW: f32 = 88.0;
-pub const PROGRESS_PAGES_W: f32 = 72.0;
-pub const PROGRESS_COUNT_W: f32 = 62.0;
-pub const PROGRESS_COUNT_NARROW: f32 = 40.0;
+pub const PROGRESS_PAGES_W: f32 = 60.0;
+pub const PROGRESS_PAGES_NARROW: f32 = 56.0;
+pub const PROGRESS_SAID_W: f32 = 56.0;
+pub const PROGRESS_STUCK_W: f32 = 48.0;
+pub const PROGRESS_COUNT_NARROW: f32 = 32.0;
+/// Dải trang của file dày hơn của chương.
+pub const PROGRESS_FILE_BAR: f32 = 6.0;
+/// Số đoạn hiện sẵn, rồi mỗi lần "Xem thêm".
+pub const PASSAGES_SHOWN: usize = 20;
+pub const PASSAGES_SAID_SHOWN: usize = 3;
+/// Nền chip nguồn PDF: màu loại file ở mức này.
+pub const SOURCE_BG: f32 = 0.1;
+pub const CHECK: f32 = 16.0;
+pub const PICK_BAR_BOTTOM: f32 = 18.0;
 /// Cột số trang của kết quả tìm, chữ bắt đầu ngay sau.
 pub const SEARCH_TEXT_X: f32 = 40.0;
+pub const SEARCH_LINE: f32 = 18.0;
+/// Icon của màn trống trong bảng tìm.
+pub const ICON_EMPTY: f32 = 20.0;
+pub const SEARCH_PAGE_W: f32 = 26.0;
+/// Có trang vừa nhận dạng xong: chờ chừng này rồi tìm lại một lần cho cả đợt.
+pub const SEARCH_AGAIN_MS: u64 = 1000;
+/// Chữ đang chọn dài hơn mức này thì không điền vào ô tìm.
+pub const SEARCH_PREFILL: usize = 200;
+/// Số trang lỗi liệt kê trong menu.
+pub const FAILED_LISTED: usize = 12;
 pub const SEARCH_OVERDRAW: f32 = 200.0;
 /// Ngừng gõ chừng này thì xếp hạng (07 mục 6.1).
 pub const SEARCH_REST_MS: u64 = 150;
@@ -93,6 +118,17 @@ pub const PAPER_LINE_GAP: f32 = 15.0;
 pub const PAPER_GAP: f32 = 12.0;
 pub const READ_MAP_W: f32 = 3.0;
 
+// Tìm trong một file, chip quay lại
+pub const FIND_W: f32 = 400.0;
+pub const FIND_TOP: f32 = 8.0;
+pub const FIND_RIGHT: f32 = 20.0;
+pub const CHIP_BOTTOM: f32 = 16.0;
+/// Chip không rộng quá chừng này phần của pane.
+pub const CHIP_MAX: f32 = 0.8;
+pub const CHIP_RADIUS: f32 = 14.0;
+/// Nhịp đếm thời gian đọc.
+pub const READ_TICK_MS: u64 = 1000;
+
 // Kéo thả
 pub const GHOST_DX: f32 = 10.0;
 pub const GHOST_DY: f32 = 8.0;
@@ -131,10 +167,12 @@ pub const QUICK_OPEN_TOP: f32 = 40.0;
 pub const QUICK_ROW: f32 = 32.0;
 pub const QUICK_VISIBLE: usize = 8;
 pub const MENU_W: f32 = 240.0;
+pub const MENU_WIDE_W: f32 = 300.0;
 pub const PROJECT_MENU_W: f32 = 320.0;
 pub const PROJECT_ROW: f32 = 44.0;
 pub const PROJECT_SUBMENU_W: f32 = 200.0;
 pub const TAB_LIST_W: f32 = 280.0;
+pub const NUMBER_W: f32 = 96.0;
 pub const DIALOG_W: f32 = 420.0;
 pub const DIALOG_WIDE_W: f32 = 460.0;
 pub const DIALOG_TOP: f32 = 140.0;

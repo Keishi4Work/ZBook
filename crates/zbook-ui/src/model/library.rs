@@ -30,6 +30,8 @@ pub struct Library {
     pub jobs: JobStatus,
     /// Hàng vừa được báo là trùng.
     pub flagged: Option<ItemId>,
+    /// Tăng mỗi khi đoạn vướng hoặc đoạn đã diễn đạt đổi, để tab Tiến độ nạp lại.
+    pub passages_version: u64,
     pub service: Rc<dyn LibraryService>,
 }
 
@@ -86,7 +88,7 @@ impl Library {
             return (0, 0);
         };
         p.pdfs.iter().fold((0, 0), |(r, t), d| {
-            (r + d.read_pages(), t + d.page_count.unwrap_or(0))
+            (r + d.read_pages(), t + d.counted_pages().unwrap_or(0))
         })
     }
 

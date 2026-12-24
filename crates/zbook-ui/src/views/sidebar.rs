@@ -117,9 +117,16 @@ impl Sidebar {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let library = self.models.library.read(cx);
         // Sang project khác thì kết quả cũ không còn nghĩa
-        if (self.panel.as_ref()).is_some_and(|p| Some(p.0) != library.project_id()) {
-            self.panel = None;
-            self.searching = false;
+        if let (Some((of, panel, _)), now) = (&mut self.panel, library.project_id())
+            && Some(*of) != now
+        {
+            match now {
+                Some(now) if panel.read(cx).spans_projects() => *of = now,
+                _ => {
+                    self.panel = None;
+                    self.searching = false;
+                }
+            }
         }
         self.items = Group::ALL.map(|g| library.items(g));
         let all = |i: &ItemId| self.items[Group::of(*i).index()].contains(i);
@@ -821,7 +828,7 @@ impl Sidebar {
         }
     }
 
-    fn foot(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn foot(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let t = theme(cx);
         let jobs = &self.models.library.read(cx).jobs;
         div()
@@ -841,7 +848,7 @@ impl Sidebar {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .child(panel.read(cx).hints(cx)),
+                    .child(panel.read(cx).hints(window, cx)),
                 None => div()
                     .flex_1()
                     .min_w_0()
@@ -983,6 +990,6 @@ impl Render for Sidebar {
                         .children(groups),
                 ),
             })
-            .child(self.foot(cx))
+            .child(self.foot(window, cx))
     }
 }

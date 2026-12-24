@@ -1,7 +1,8 @@
 //! Nội dung giữ chỗ của M1. `PdfView` (M2) và `NoteView` (M3) thay vào qua [`ContentProvider`].
 
-use super::progress::ProgressView;
+use super::progress::{ProgressView, read_menu};
 use crate::model::Models;
+use crate::model::reading::SeenPage;
 use crate::model::search::SearchEvent;
 use crate::service::{DocStatus, PdfItem};
 use crate::strings as s;
@@ -13,6 +14,8 @@ use gpui::{
     ParentElement, Render, StatefulInteractiveElement, Styled, Window, accesskit::Role, div,
     prelude::FluentBuilder, px, relative,
 };
+use gpui_kit::TestSupportExt;
+use zbook_core::PageIx;
 use zbook_core::workspace::{Tab, TabKind};
 
 /// Nội dung của một tab: phần chính, thanh dưới, và chỗ nhận bàn phím.
@@ -95,6 +98,7 @@ impl Placeholder {
             SearchEvent::Restore(tab) if tab == this.tab.id => {
                 if let Some(page) = this.before.take() {
                     this.page = page;
+                    this.report(cx);
                     cx.notify();
                 }
             }
@@ -115,7 +119,26 @@ impl Placeholder {
             before: None,
         };
         this.follow_search(cx);
+        this.report(cx);
         this
+    }
+
+    /// Báo phần đang nhìn thấy, để tính tiến độ đọc và nhớ chỗ quay lại.
+    fn report(&self, cx: &mut Context<Self>) {
+        if !matches!(self.tab.kind, TabKind::Pdf(_)) {
+            return;
+        }
+        let seen = SeenPage {
+            page: PageIx(self.page),
+            page_frac: 1.0,
+            viewport_frac: 1.0,
+            top: 0.0,
+            word_count: None,
+        };
+        let tab = self.tab;
+        self.models
+            .reading
+            .update(cx, |reading, cx| reading.report(tab, vec![seen], cx));
     }
 
     fn follow_search(&mut self, cx: &mut Context<Self>) {
@@ -127,6 +150,7 @@ impl Placeholder {
             self.seen = seq;
             self.before.get_or_insert(self.page);
             self.page = page.0;
+            self.report(cx);
             cx.notify();
         }
     }
@@ -153,6 +177,7 @@ impl Placeholder {
             .and_then(|p| p.page_count)
             .map_or(0, |n| n.saturating_sub(1));
         self.page = self.page.saturating_add_signed(by).min(last);
+        self.report(cx);
         cx.notify();
     }
 
@@ -202,7 +227,7 @@ impl Placeholder {
                 .bottom_0()
                 .right_0()
                 .w(px(metrics::READ_MAP_W))
-                .children(pdf.read.iter().map(|r| {
+                .children(pdf.read_shown().into_iter().map(|r| {
                     div()
                         .absolute()
                         .left_0()
@@ -318,8 +343,10 @@ impl Render for Status {
         };
         let compact = body.width(cx) < metrics::PANE_COMPACT;
         let (page, total) = (body.page, pdf.page_count);
-        let is_read = pdf.read.iter().any(|r| r.contains(&page));
-        let (read_icon, read_label) = if is_read {
+        let on = |ranges: &[std::ops::Range<u32>]| ranges.iter().any(|r| r.contains(&page));
+        let (read_icon, read_label) = if on(&pdf.skipped) {
+            (IconName::CircleMinus, s::SKIPPED_PAGES)
+        } else if on(&pdf.read) {
             (IconName::BookOpenCheck, s::READ)
         } else {
             (IconName::BookOpen, s::UNREAD)
@@ -329,6 +356,7 @@ impl Render for Status {
             _ => None,
         };
         let hover = t.bg_hover;
+        let view = self.body.clone();
         let turn = |id: &'static str, name, label, by: i32| {
             let view = self.body.clone();
             IconButton::new(id, name, label)
@@ -351,7 +379,17 @@ impl Render for Status {
                             .h(px(size::HIT_MIN))
                             .px(px(space::S6))
                             .rounded(px(radius::CONTROL))
+                            .test_support()
                             .hover(move |d| d.bg(hover))
+                            .on_click(move |event, _, cx| {
+                                let body = view.read(cx);
+                                let Some(pdf) = body.pdf(cx) else { return };
+                                let marks = read_menu(pdf, PageIx(body.page), None);
+                                let menus = body.models.menus.clone();
+                                menus.update(cx, |menus, cx| {
+                                    menus.open(marks, event.position(), cx)
+                                });
+                            })
                             .child(icon(read_icon, metrics::ICON_SM, t.text_secondary))
                             .when(!compact, |d| d.child(read_label)),
                     )
