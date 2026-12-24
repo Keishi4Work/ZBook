@@ -56,6 +56,7 @@ impl NoteView {
     /// Hỏi chọn bản, sau khi người dùng ngừng gõ một nhịp: không giật bàn phím giữa câu.
     pub(super) fn ask_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.asking = Some(cx.spawn_in(window, async move |this, cx| {
+            let mut other = None;
             loop {
                 let Ok(typing) = this.update(cx, |this, cx| {
                     let pause = Duration::from_millis(metrics::CONFLICT_PAUSE_MS);
@@ -65,15 +66,20 @@ impl NoteView {
                 }) else {
                     return;
                 };
-                if !typing {
+                if typing {
+                    let look = Duration::from_millis(metrics::SAVE_LOOK_MS);
+                    cx.background_executor().timer(look).await;
+                } else if other.is_some() {
                     break;
+                } else {
+                    let read =
+                        this.update(cx, |this, cx| this.buffer.as_ref().map(|b| b.other(cx)));
+                    let Ok(Some(read)) = read else { return };
+                    // Đọc có thể lâu: người dùng gõ tiếp trong lúc đó thì lại chờ
+                    other = Some(read.await.ok());
                 }
-                let look = Duration::from_millis(metrics::SAVE_LOOK_MS);
-                cx.background_executor().timer(look).await;
             }
-            let read = this.update(cx, |this, cx| this.buffer.as_ref().map(|b| b.other(cx)));
-            let Ok(Some(read)) = read else { return };
-            let other = read.await.ok();
+            let other = other.flatten();
             this.update(cx, |this, cx| {
                 // App kia có thể đã trả lại bản cũ trong lúc chờ
                 if this.state == SaveState::Conflict {

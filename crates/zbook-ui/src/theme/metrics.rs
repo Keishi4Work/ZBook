@@ -125,6 +125,8 @@ pub const SAVE_LOOK_MS: u64 = 200;
 pub const CONFLICT_PAUSE_MS: u64 = 1500;
 /// Đổi tên file theo tiêu đề không được thì thử lại sau chừng này.
 pub const NAME_RETRY_MS: u64 = 700;
+/// Lúc thoát, việc đổi tên đó chỉ được giữ app lại chừng này.
+pub const NAME_WAIT_MS: u64 = 2000;
 pub const COMPARE_W: f32 = 896.0;
 /// Mỗi bản dài hơn mức này thì cuộn riêng, để các nút vẫn trong tầm nhìn.
 pub const COMPARE_H: f32 = 360.0;

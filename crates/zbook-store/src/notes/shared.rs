@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use arc_swap::ArcSwap;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use uuid::Uuid;
 
 use super::fs::NoteFs;
@@ -89,6 +89,8 @@ pub struct Shared {
     pub draft_io: Mutex<()>,
     /// `io-notes` đã ghi nháp cuối; `io-drafts` không được đụng vào nữa.
     pub handed_over: AtomicBool,
+    /// Vì sao nháp không ghi được. `None`: không có lỗi.
+    pub draft_error: ArcSwapOption<String>,
 }
 
 impl Shared {
@@ -104,6 +106,7 @@ impl Shared {
             closed: AtomicBool::new(false),
             draft_io: Mutex::new(()),
             handed_over: AtomicBool::new(false),
+            draft_error: ArcSwapOption::empty(),
         }
     }
 

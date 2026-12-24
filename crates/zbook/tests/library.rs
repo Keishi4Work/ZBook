@@ -829,7 +829,7 @@ fn heard<T>(note: &OpenNote, what: &str, mut take: impl FnMut(NoteChange) -> Opt
 
 fn reaches(note: &OpenNote, state: SaveState) {
     heard(note, &format!("{state:?}"), |c| {
-        matches!(c, NoteChange::State(s) if s == state).then_some(())
+        (matches!(c, NoteChange::State) && note.buffer.state() == state).then_some(())
     });
 }
 

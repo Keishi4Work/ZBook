@@ -1562,3 +1562,29 @@ fn rv_symlink_hai_chang() {
     let (_e, d) = a.open(1, "a.md");
     assert_eq!(d.len(), 1);
 }
+
+/// Lời mời nạp lại của lần mở trước tới trễ, đúng lúc lần mở sau có cùng số lần sửa.
+#[test]
+fn rv_loi_moi_cua_lan_mo_truoc_khong_duoc_nhan() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let (mut e, _) = app.open(1, "a.md");
+    e.edit("gốc");
+    app.saved("a.md", "gốc");
+    app.external("a.md", "ngoài");
+    wait(app.s.check_disk()).unwrap();
+    let old = app.reload();
+    drop(e);
+
+    let (mut e, _) = app.open(1, "a.md");
+    assert_eq!(&*e.text(), "ngoài");
+    e.edit("ngoài, và một đoạn vừa gõ");
+    let took = e.accept_reload(&old);
+    app.until("yên", || e.in_file());
+    drop(e);
+    let kept = everything(dir.path());
+    assert!(
+        !took && kept.contains("một đoạn vừa gõ"),
+        "nhận: {took}; còn trên đĩa: {kept:?}"
+    );
+}

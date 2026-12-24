@@ -20,8 +20,8 @@ use crate::views::placeholder::{ContentProvider, TabContent};
 use compare::{Compare, Subject};
 use found::Found;
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, KeyBinding, Pixels, ScrollHandle,
-    SharedString, Task, WeakEntity, Window, point, px,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, FutureExt, KeyBinding, Pixels,
+    ScrollHandle, SharedString, Task, WeakEntity, Window, point, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -99,10 +99,15 @@ impl ContentProvider for NoteContent {
             .filter_map(|view| view.update(cx, |view, cx| view.name_from_title(cx)))
             .collect();
         let settled = self.source.settle(cx);
-        cx.spawn(async move |_| {
-            for name in named {
-                name.await;
-            }
+        cx.spawn(async move |cx| {
+            // Tên file không đáng để ổ đang treo giữ app lại
+            let wait = Duration::from_millis(metrics::NAME_WAIT_MS);
+            let named = async {
+                for name in named {
+                    name.await;
+                }
+            };
+            let _ = named.with_timeout(wait, cx.background_executor()).await;
             settled.await
         })
     }
@@ -144,6 +149,8 @@ pub struct NoteView {
     asking: Option<Task<()>>,
     /// Đang làm một lựa chọn: không nhận lựa chọn thứ hai.
     busy: Option<Task<()>>,
+    /// Bản mới tới giữa lúc ghép dấu, xét lại khi ghép xong.
+    waiting: Option<Reload>,
     /// Con trỏ ở lần xem trước, để chỉ cuộn theo khi người dùng dời nó.
     caret: usize,
     /// Đưa con trỏ vào vùng nhìn sau khi khung hình này vẽ xong.
@@ -181,10 +188,8 @@ impl NoteView {
             editor
         });
         // Nghe mọi lần báo đổi chứ không chỉ sự kiện: chữ đổi bằng đường nào cũng phải tới chỗ lưu
-        cx.observe_in(&editor, window, |this, _, window, cx| {
-            this.editor_changed(window, cx)
-        })
-        .detach();
+        cx.observe(&editor, |this, _, cx| this.editor_changed(cx))
+            .detach();
         cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
             if let EditorEvent::OpenLink(url) = event
                 && (url.starts_with("http://") || url.starts_with("https://"))
@@ -194,6 +199,9 @@ impl NoteView {
         })
         .detach();
         cx.on_blur(&editor.focus_handle(cx), window, |this, window, cx| {
+            if window.is_window_active() {
+                (this.editor).update(cx, |editor, cx| editor.finish_composing(cx));
+            }
             // Sang cửa sổ khác giữa chừng thì tiêu đề chưa chắc đã viết xong
             if window.is_window_active()
                 && let Some(renamed) = this.name_from_title(cx)
@@ -251,6 +259,7 @@ impl NoteView {
             compare: None,
             asking: None,
             busy: None,
+            waiting: None,
             caret: 0,
             follow: false,
             seek: None,
@@ -302,9 +311,11 @@ impl NoteView {
         self.caret = self.editor.read(cx).cursor();
         self.words = edits::count_words(&open.text);
         self.state = open.buffer.state();
+        self.lost = open.buffer.lost();
         self.drafts = open.drafts;
         self.buffer = Some(open.buffer);
         self.load = Load::Ready;
+        self.take_focus_back(window, cx);
         let changes = open.changes;
         self._changes = Some(cx.spawn_in(window, async move |this, cx| {
             while let Ok(change) = changes.recv_async().await {
@@ -330,7 +341,7 @@ impl NoteView {
 
     // Chữ
 
-    fn editor_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn editor_changed(&mut self, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);
         let (generation, caret) = (editor.generation(), editor.cursor());
         if generation != self.sent {
@@ -348,7 +359,12 @@ impl NoteView {
                 renamed.detach();
             }
         }
-        let _ = window;
+        if !self.editor.read(cx).is_composing()
+            && let Some(reload) = self.waiting.take()
+        {
+            self.reload(&reload, cx);
+            cx.notify();
+        }
     }
 
     fn text_changed(&mut self, cx: &mut Context<Self>) {
@@ -413,9 +429,9 @@ impl NoteView {
 
     fn changed(&mut self, change: NoteChange, window: &mut Window, cx: &mut Context<Self>) {
         match change {
-            NoteChange::State(state) => {
-                self.state = state;
-                if state == SaveState::Conflict {
+            NoteChange::State => {
+                self.state = self.buffer.as_ref().map_or(self.state, |b| b.state());
+                if self.state == SaveState::Conflict {
                     self.ask_soon(window, cx);
                 } else {
                     self.asking = None;
@@ -432,7 +448,7 @@ impl NoteView {
                 self.look_at_saving(cx);
             }
             NoteChange::Reload(reload) => self.reload(&reload, cx),
-            NoteChange::OnDisk(why) => self.lost = why,
+            NoteChange::OnDisk => self.lost = self.buffer.as_ref().and_then(|b| b.lost()),
         }
         cx.notify();
     }
@@ -441,6 +457,7 @@ impl NoteView {
     fn reload(&mut self, reload: &Reload, cx: &mut Context<Self>) {
         // Đang ghép dấu: chữ sắp chốt sẽ thành "hai bên cùng sửa" và được hỏi, không thay chữ dưới tay người gõ
         if self.editor.read(cx).is_composing() {
+            self.waiting = Some(reload.clone());
             return;
         }
         let Some(buffer) = &mut self.buffer else {

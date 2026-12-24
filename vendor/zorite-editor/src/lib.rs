@@ -1034,6 +1034,8 @@ pub struct EditorState {
     /// measure pass and prepaint always shape with the SAME band and the
     /// measure→prepaint memo keeps hitting.
     shape_band: std::cell::Cell<Option<(f32, f32)>>,
+    /// Zbook: `shape_band` changed in this frame, so one more frame is due.
+    band_moved: std::cell::Cell<bool>,
     /// Latch: the scroll compensator fired since the last paint. Measure can
     /// run several times before a paint commits fresh `line_tops`; without
     /// this, one async height change compensates once per measure call.
@@ -1229,6 +1231,7 @@ impl EditorState {
             last_paint_gen: 0,
             shape_caches: ShapeCaches::default(),
             shape_band: std::cell::Cell::new(None),
+            band_moved: std::cell::Cell::new(false),
             compensated: std::cell::Cell::new(false),
             line_drag: None,
             grip_hover_row: None,
@@ -1285,6 +1288,14 @@ impl EditorState {
     /// [`Self::text`], underlined.
     pub fn is_composing(&self) -> bool {
         self.marked_range.is_some()
+    }
+
+    /// Zbook: keep the composed text as ordinary text. Without this, the next
+    /// input after a focus change would replace it.
+    pub fn finish_composing(&mut self, cx: &mut Context<Self>) {
+        if self.marked_range.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Zbook: the selected byte range; empty when there is only a caret.
@@ -5762,8 +5773,8 @@ impl EntityInputHandler for EditorState {
         self.marked_range.as_ref().map(|r| self.range_to_utf16(r))
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        self.marked_range = None;
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.finish_composing(cx);
     }
 
     fn replace_text_in_range(

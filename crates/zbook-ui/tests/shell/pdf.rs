@@ -834,3 +834,40 @@ fn each_tab_keeps_its_own_selection(cx: &mut TestAppContext) {
     });
     assert_eq!(text.as_deref(), Some("ky vong"));
 }
+
+/// Cùng một PDF ở hai pane, hai mức zoom: cuộn pane trái thì phải ghi mức zoom của pane trái.
+#[gpui::test]
+fn two_panes_keep_their_own_zoom(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    let saved = |app: &Zbook| {
+        let pdfs = app.service.project(ProjectId(1)).expect("có").pdfs;
+        let mut book = pdfs.iter().filter(|p| ItemId::Pdf(p.id) == TEXTBOOK);
+        book.next().expect("có").last_zoom
+    };
+    app.press("ctrl-= ctrl-=", cx);
+    seconds(&app, 3, cx);
+    let left = saved(&app);
+    assert!(left.is_some());
+    // Pane phải: cùng PDF, vừa bề rộng
+    app.on(cx, |_, cx| {
+        let layout = app.shell.read(cx).models.layout.clone();
+        layout.update(cx, |layout, cx| {
+            layout.open(
+                TEXTBOOK.into(),
+                zbook_core::workspace::Target::Other,
+                false,
+                cx,
+            )
+        });
+    });
+    app.settle(cx);
+    app.act(zbook_ui::actions::FocusRightPane, cx);
+    app.press("ctrl-0", cx);
+    seconds(&app, 3, cx);
+    assert_eq!(saved(&app), None);
+    // Đọc tiếp ở pane trái, vẫn đang phóng to
+    app.act(zbook_ui::actions::FocusLeftPane, cx);
+    app.press("pagedown", cx);
+    seconds(&app, 3, cx);
+    assert_eq!(saved(&app), left);
+}

@@ -46,6 +46,8 @@ pub struct MemoryLibrary {
     fail_next: RefCell<Option<String>>,
     search_ms: Cell<u64>,
     slow_open: RefCell<Option<flume::Receiver<()>>>,
+    /// Đổi tên không bao giờ xong, như ổ mạng đang treo.
+    pub stuck_rename: Cell<bool>,
 }
 
 impl MemoryLibrary {
@@ -62,6 +64,7 @@ impl MemoryLibrary {
             fail_next: RefCell::new(None),
             search_ms: Cell::new(0),
             slow_open: RefCell::new(None),
+            stuck_rename: Cell::new(false),
         }
     }
 
@@ -1072,8 +1075,11 @@ impl LibraryService for MemoryLibrary {
         project: ProjectId,
         item: ItemId,
         name: String,
-        _: &App,
+        cx: &App,
     ) -> Task<Result<()>> {
+        if self.stuck_rename.get() {
+            return cx.background_executor().spawn(std::future::pending());
+        }
         self.write("rename_item", |s| {
             match item {
                 ItemId::Pdf(id) => s.doc(id)?.title = name.into(),

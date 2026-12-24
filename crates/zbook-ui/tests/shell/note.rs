@@ -35,10 +35,14 @@ struct Disk {
     edits: Vec<String>,
     /// Chữ mới chưa vào file.
     slow: bool,
+    /// Vì sao cả nháp cũng không ghi được.
+    lost: Option<SharedString>,
     state: SaveState,
     /// Người dùng đã gõ thêm sau khi file được đọc.
     refuse: bool,
     other: String,
+    /// Đọc bản kia mất chừng này, như trên ổ mạng.
+    other_ms: u64,
     chosen: Vec<Choice>,
     settled: Vec<DraftChoice>,
     saved_as: Vec<PathBuf>,
@@ -73,7 +77,7 @@ impl Fake {
 
     fn turn(&self, state: SaveState) {
         self.disk().state = state;
-        self.tell(NoteChange::State(state));
+        self.tell(NoteChange::State);
     }
 
     fn reload(&self, text: &str) {
@@ -123,12 +127,25 @@ impl NoteBuffer for Fake {
         self.disk().state
     }
 
+    fn lost(&self) -> Option<SharedString> {
+        self.disk().lost.clone()
+    }
+
     fn in_file(&self) -> bool {
         !self.disk().slow
     }
 
-    fn other(&self, _: &App) -> Task<anyhow::Result<Arc<str>>> {
-        Task::ready(Ok(self.disk().other.as_str().into()))
+    fn other(&self, cx: &App) -> Task<anyhow::Result<Arc<str>>> {
+        let ms = self.disk().other_ms;
+        let other: Arc<str> = self.disk().other.as_str().into();
+        if ms == 0 {
+            return Task::ready(Ok(other));
+        }
+        let timer = cx.background_executor().timer(Duration::from_millis(ms));
+        cx.background_executor().spawn(async move {
+            timer.await;
+            Ok(other)
+        })
     }
 
     fn choose(&self, choice: Choice, _: &App) -> Task<anyhow::Result<()>> {
@@ -447,8 +464,9 @@ fn a_reload_never_replaces_what_is_being_typed(cx: &mut TestAppContext) {
     w.fake.reload("bản khác");
     w.app.settle(cx);
     assert_eq!(w.text(cx), "chữ đa");
-    w.commit("đang", cx);
     w.fake.disk().refuse = true;
+    w.commit("đang", cx);
+    assert_eq!(w.text(cx), "chữ đang");
     w.fake.reload("bản khác");
     w.app.settle(cx);
     assert_eq!(w.text(cx), "chữ đang");
@@ -537,8 +555,8 @@ fn a_write_error_stays_in_view_and_typing_goes_on(cx: &mut TestAppContext) {
     assert!(!w.shows("note-banner", cx));
     assert_eq!(w.status(cx), s::SAVED);
     // Cả nháp cũng không ghi được
-    w.fake
-        .tell(NoteChange::OnDisk(Some(SharedString::from("ổ đầy"))));
+    w.fake.disk().lost = Some("ổ đầy".into());
+    w.fake.tell(NoteChange::OnDisk);
     w.app.settle(cx);
     assert!(w.shows("note-banner", cx));
     assert_eq!(w.status(cx), s::SAVE_FAILED);
@@ -730,4 +748,225 @@ fn typing_in_a_long_note_is_quick(cx: &mut TestAppContext) {
         eprintln!("{} dòng: p50 {half:?}, p95 {most:?}", text.lines().count());
         assert!(most < Duration::from_millis(16), "p95 {most:?}");
     }
+}
+
+/// Bản mới tới đúng lúc đang ghép dấu, rồi phần ghép kết thúc mà chữ không đổi (bấm chuột hay rời cửa sổ trên
+/// Wayland chỉ gọi `unmark_text`): bản mới phải được nhận, không được im lặng bỏ.
+#[gpui::test]
+fn a_reload_during_a_composition_is_not_lost(cx: &mut TestAppContext) {
+    let w = Writing::on("chữ ", cx);
+    w.put_caret("chữ ".len(), cx);
+    w.compose("đang", cx);
+    w.fake.disk().file = "chữ đang\n\ntừ máy khác".into();
+    w.fake.reload("chữ đang\n\ntừ máy khác");
+    w.app.settle(cx);
+    assert_eq!(w.text(cx), "chữ đang");
+    w.editor(cx, |e, window, cx| e.unmark_text(window, cx));
+    w.wait(6000, cx);
+    assert_eq!(
+        w.status(cx),
+        "khác",
+        "phải báo đã nạp bản mới, hoặc báo lệch"
+    );
+    assert_eq!(w.text(cx), "chữ đang\n\ntừ máy khác");
+}
+
+/// Bàn phím rời trình soạn (không qua chuột hay phím) khi còn chữ đang ghép, rồi quay lại gõ tiếp.
+#[gpui::test]
+fn a_composition_left_behind_is_kept(cx: &mut TestAppContext) {
+    let w = Writing::on("ghi ", cx);
+    w.put_caret(4, cx);
+    w.app.on(cx, |window, _| window.activate_window());
+    w.compose("việc", cx);
+    w.app.on(cx, |window, cx| window.blur(cx));
+    w.app.settle(cx);
+    w.app.act(actions::FocusRightPane, cx);
+    w.commit(" mới", cx);
+    assert_eq!(w.text(cx), "ghi việc mới");
+}
+
+/// Một phím như ngoài đời: khung hình chỉ vẽ sau khi mọi hệ quả của phím đã chạy.
+fn press_as_user(w: &Writing, key: &'static str, cx: &mut TestAppContext) {
+    let key = gpui::Keystroke::parse(key).unwrap();
+    w.app
+        .on(cx, |window, cx| window.dispatch_keystroke(key, cx));
+    w.app.settle(cx);
+}
+
+/// Con trỏ ra ngoài vùng nhìn vì cuộn chuột, bấm phím mũi tên thì phải cuộn về chỗ con trỏ.
+#[gpui::test]
+fn arrow_keys_bring_the_caret_back(cx: &mut TestAppContext) {
+    let w = Writing::on(&"dòng chữ dài\n".repeat(400), cx);
+    for key in "right right right left left right".split(' ') {
+        press_as_user(&w, key, cx);
+    }
+    let at = w.app.pane(1, cx).center();
+    for _ in 0..20 {
+        w.app.on(cx, |window, cx| {
+            let by = gpui::point(gpui::px(0.), gpui::px(-300.));
+            let wheel = gpui::ScrollEvent {
+                position: at,
+                delta: gpui::ScrollDelta::Pixels(by),
+                ..Default::default()
+            };
+            window.dispatch_event(gpui::PlatformInput::Scroll(wheel), cx)
+        });
+        w.app.settle(cx);
+    }
+    let first = w.editor(cx, |e, _, _| e.offset_screen_top(0)).unwrap();
+    assert!(first < gpui::px(-3000.), "phải cuộn đi thật: {first:?}");
+    press_as_user(&w, "left", cx);
+    let first = w.editor(cx, |e, _, _| e.offset_screen_top(0)).unwrap();
+    let pane = w.app.pane(1, cx);
+    assert!(pane.top() <= first && first <= pane.bottom(), "{first:?}");
+}
+
+/// Ctrl+End, Ctrl+Home, rồi Ctrl+End lần nữa: lần nào cũng phải thấy con trỏ.
+#[gpui::test]
+fn jumping_twice_shows_the_caret(cx: &mut TestAppContext) {
+    let text = format!("{}dòng cuối", "dòng chữ dài\n".repeat(400));
+    let w = Writing::on(&text, cx);
+    let end = |w: &Writing, cx: &mut TestAppContext| {
+        press_as_user(w, "ctrl-end", cx);
+        let last = w.editor(cx, |e, _, _| e.offset_screen_top(text.len()));
+        let pane = w.app.pane(1, cx);
+        pane.top() <= last.unwrap() && last.unwrap() <= pane.bottom()
+    };
+    assert!(end(&w, cx), "lần đầu");
+    // Dòng ngay trên con trỏ đã được vẽ chữ chưa, hay còn là chỗ giữ
+    let above = text.len() - "dòng cuối".len() - "\n".len();
+    let drawn = w.editor(cx, |e, _, _| e.bounds_for_offset(above));
+    assert!(drawn.is_some(), "dòng đang thấy mà chưa xếp chữ");
+    press_as_user(&w, "ctrl-home", cx);
+    assert!(end(&w, cx), "lần hai");
+}
+
+/// Nhảy xa bằng một phím, không có khung hình nào do test ép vẽ thêm: chữ ở chỗ mới phải có mặt.
+#[gpui::test]
+fn a_far_jump_is_not_blank(cx: &mut TestAppContext) {
+    let text = format!("{}dòng cuối", "dòng chữ dài\n".repeat(400));
+    let w = Writing::on(&text, cx);
+    let above = text.len() - "dòng cuối".len() - "\n".len();
+    let key = gpui::Keystroke::parse("ctrl-end").unwrap();
+    w.app
+        .on(cx, |window, cx| window.dispatch_keystroke(key, cx));
+    cx.run_until_parked();
+    let pane = w.app.pane(1, cx);
+    let (top, drawn) = w.editor(cx, |e, _, _| {
+        (
+            e.offset_screen_top(above).unwrap(),
+            e.bounds_for_offset(above),
+        )
+    });
+    assert!(
+        pane.top() <= top && top <= pane.bottom(),
+        "chưa cuộn tới: {top:?}"
+    );
+    assert!(drawn.is_some(), "dòng đang thấy mà trống trơn");
+}
+
+/// Ổ chứa ghi chú đang treo: bấm thoát thì trong vài giây phải thoát hoặc hỏi, không được im mãi.
+#[gpui::test]
+fn quitting_never_hangs_on_a_rename(cx: &mut TestAppContext) {
+    let w = Writing::empty(Fake::default(), cx);
+    w.app.act(actions::NewNote, cx);
+    w.app.typed("Luật số lớn", cx);
+    w.app.service.stuck_rename.set(true);
+    w.fake.disk().nowhere = vec![NoteId(1)];
+    w.app.act(actions::Quit, cx);
+    w.wait(30_000, cx);
+    assert!(
+        w.shows("dialog", cx),
+        "30 giây vẫn chưa thoát, cũng không hỏi"
+    );
+}
+
+/// Tin của lần mở trước tới sau khi đã mở lại, còn kho nói là ổn.
+#[gpui::test]
+fn late_news_changes_nothing(cx: &mut TestAppContext) {
+    let w = Writing::on("chữ", cx);
+    w.fake.tell(NoteChange::State);
+    w.fake.tell(NoteChange::OnDisk);
+    w.wait(3000, cx);
+    assert!(!w.shows("note-compare", cx));
+    assert!(!w.shows("note-banner", cx));
+}
+
+/// Mở hỏng, bấm "Thử lại" bằng chuột, mở được: gõ là vào ghi chú.
+#[gpui::test]
+fn typing_works_after_a_retry(cx: &mut TestAppContext) {
+    let fake = Fake::default();
+    fake.disk().file = "chữ".into();
+    fake.disk().error = Some(OpenError::Missing);
+    let w = Writing::with(fake, cx);
+    w.press_button("retry", cx);
+    assert_eq!(w.text(cx), "chữ");
+    w.app.typed("a", cx);
+    assert_eq!(w.text(cx), "achữ");
+}
+
+/// Bấm thoát, chọn "Ở lại": gõ là vào ghi chú.
+#[gpui::test]
+fn typing_works_after_staying(cx: &mut TestAppContext) {
+    let w = Writing::on("chữ", cx);
+    w.fake.disk().nowhere = vec![NoteId(1)];
+    w.app.act(actions::Quit, cx);
+    w.press_button("stay", cx);
+    w.app.typed("a", cx);
+    assert_eq!(w.text(cx), "achữ");
+}
+
+/// Bản nháp: bấm "Bỏ" hay "Khôi phục" trên thanh báo rồi gõ.
+#[gpui::test]
+fn typing_works_after_a_draft(cx: &mut TestAppContext) {
+    for button in ["draft-discard", "draft-restore"] {
+        let fake = Fake::default();
+        fake.disk().file = "chữ".into();
+        fake.disk().drafts = vec![draft("nháp")];
+        let w = Writing::with(fake, cx);
+        w.press_button(button, cx);
+        w.app.typed("a", cx);
+        assert_eq!(w.text(cx), "achữ", "{button}");
+    }
+}
+
+/// Đổi project khi con trỏ còn ở tiêu đề của ghi chú mới.
+#[gpui::test]
+fn a_new_note_is_named_when_the_project_changes(cx: &mut TestAppContext) {
+    let w = Writing::empty(Fake::default(), cx);
+    w.app.act(actions::NewNote, cx);
+    w.app.typed("Luật số lớn", cx);
+    let other = zbook_core::ProjectId(2);
+    w.app.act(actions::OpenProject(other), cx);
+    let notes = w
+        .app
+        .service
+        .project(zbook_core::ProjectId(1))
+        .unwrap()
+        .notes;
+    let names: Vec<_> = notes.iter().map(|n| n.title.to_string()).collect();
+    assert!(names.contains(&"Luật số lớn".to_owned()), "{names:?}");
+}
+
+/// Bản kia nằm trên ổ mạng, đọc mất 3 giây. Trong lúc đó người dùng gõ tiếp: không được bật màn chọn bản giữa một
+/// từ, và chọn xong gõ tiếp thì không được mất từ đó.
+#[gpui::test]
+fn the_question_never_cuts_a_word(cx: &mut TestAppContext) {
+    let w = Writing::on("ghi ", cx);
+    w.put_caret(4, cx);
+    w.fake.disk().other = "của họ".into();
+    w.fake.disk().other_ms = 3000;
+    w.fake.disk().slow = true;
+    w.fake.turn(SaveState::Conflict);
+    // Màn hình đã đi đọc bản kia, người dùng gõ một từ, chưa chốt
+    w.wait(500, cx);
+    w.compose("việc", cx);
+    for _ in 0..40 {
+        w.wait(100, cx);
+        assert!(!w.shows("note-compare", cx));
+    }
+    w.commit("việc", cx);
+    w.wait(2000, cx);
+    assert!(w.shows("note-compare", cx));
+    assert_eq!(w.text(cx), "ghi việc");
 }

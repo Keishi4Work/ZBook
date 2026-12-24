@@ -39,6 +39,8 @@ impl NoteRef {
 /// Bản mới từ đĩa. Editor chỉ nhận khi `rev` của nó vẫn bằng `at_rev`.
 #[derive(Clone, Debug)]
 pub struct Offer {
+    /// Lần mở mà lời mời này dành cho: `rev` không so được giữa hai buffer.
+    pub buffer: Uuid,
     pub at_rev: u64,
     pub text: Arc<str>,
     pub hash: Hash,
@@ -836,6 +838,7 @@ impl Engine {
         b.offered = Some((hash, rev));
         let note = b.p.note.id;
         let offer = Arc::new(Offer {
+            buffer: self.bufs[i].shared.uuid,
             at_rev: rev,
             text: text.into(),
             hash,

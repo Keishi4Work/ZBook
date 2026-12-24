@@ -457,7 +457,11 @@ impl Element for EditorElement {
             let q = 512.0;
             let lo = (((top - vh) / q).floor() * q).max(0.);
             let hi = ((top + 2. * vh) / q).ceil() * q;
-            editor.shape_band.set(Some((lo, hi)));
+            // Zbook: this frame still shaped with the old band, so after a far
+            // jump the lines now in view are blank placeholders. Paint once more.
+            if editor.shape_band.replace(Some((lo, hi))) != Some((lo, hi)) {
+                editor.band_moved.set(true);
+            }
         }
 
         // Top offset of each logical line (running sum of variable wrap heights),
@@ -1520,6 +1524,10 @@ impl Element for EditorElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.editor.read(cx).band_moved.take() {
+            let editor = self.editor.clone();
+            window.defer(cx, move |_, cx| editor.update(cx, |_, cx| cx.notify()));
+        }
         let focus = self.editor.read(cx).focus_handle.clone();
         window.handle_input(
             &focus,
@@ -3837,7 +3845,11 @@ fn shape_document(
                         .hash(&mut h);
                     h.finish()
                 });
-            if let (Some((lo, hi)), Some(hk)) = (band, skip_key) {
+            // The caret's line is always shaped: hosts scroll to the caret by its
+            // painted position, which a placeholder doesn't have.
+            if caret_col.is_none()
+                && let (Some((lo, hi)), Some(hk)) = (band, skip_key)
+            {
                 let hit = caches.line_heights.borrow().get(&hk).copied();
                 if let Some((lh_c, wr_c)) = hit {
                     let total = lh_c * wr_c as f32;

@@ -72,8 +72,8 @@ pub struct Reading {
     /// Chỗ đang đọc chưa ghi của từng PDF, và đã đứng yên qua một nhịp chưa.
     moved: HashMap<DocId, (ReadPlace, bool)>,
     saved: HashMap<DocId, ReadPlace>,
-    /// Mức zoom của các PDF đã mở, xem [`ReadPlace::zoom`].
-    zooms: HashMap<DocId, Option<f32>>,
+    /// Mức zoom ở từng tab, xem [`ReadPlace::zoom`]. Cùng một PDF có thể mở ở cả hai bên.
+    zooms: HashMap<TabId, Option<f32>>,
     layout: Entity<Layout>,
     library: Entity<Library>,
     search: Entity<Search>,
@@ -91,6 +91,7 @@ impl Reading {
         cx.observe(&layout, |this, layout, cx| {
             let layout = layout.read(cx);
             this.seen.retain(|tab, _| layout.tab(*tab).is_some());
+            this.zooms.retain(|tab, _| layout.tab(*tab).is_some());
             let live: Vec<u64> = [0, 1].iter().filter_map(|i| layout.pane_id(*i)).collect();
             this.back.retain(|pane, _| live.contains(pane));
             this.landed.retain(|pane, _| live.contains(pane));
@@ -238,10 +239,8 @@ impl Reading {
 
     /// Nội dung PDF gọi lúc mở, và mỗi khi người dùng đổi mức zoom.
     pub fn zoomed(&mut self, tab: Tab, zoom: Option<f32>, cx: &App) {
-        if let TabKind::Pdf(doc) = tab.kind {
-            self.zooms.insert(doc, zoom);
-            self.note_place(tab, cx);
-        }
+        self.zooms.insert(tab.id, zoom);
+        self.note_place(tab, cx);
     }
 
     /// Nhớ chỗ đang đọc ở một tab. Trang xem trước từ kết quả tìm không phải là đọc.
@@ -254,7 +253,7 @@ impl Reading {
             doc,
             page: main.page,
             top: main.top,
-            zoom: self.zooms.get(&doc).copied().flatten(),
+            zoom: self.zooms.get(&tab.id).copied().flatten(),
         };
         if self.search.read(cx).previewing(tab.id) {
             return;
@@ -344,5 +343,6 @@ impl Reading {
         self.back.clear();
         self.landed.clear();
         self.seen.clear();
+        self.zooms.clear();
     }
 }

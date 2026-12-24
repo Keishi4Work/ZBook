@@ -49,14 +49,16 @@ pub struct Draft {
     pub key: Key,
 }
 
+/// Tin có thể tới trễ, kể cả từ lần mở trước của cùng ghi chú: nội dung luôn hỏi lại [`NoteBuffer`].
 #[derive(Clone)]
 pub enum NoteChange {
-    State(SaveState),
+    /// [`NoteBuffer::state`] vừa đổi.
+    State,
     /// Vừa ghi xong một bản, có thể chưa phải bản mới nhất.
     Saved,
     Reload(Reload),
-    /// Lý do chữ chưa nằm ở đâu trên đĩa, kể cả nháp. `None`: đã ổn lại.
-    OnDisk(Option<SharedString>),
+    /// [`NoteBuffer::lost`] vừa đổi.
+    OnDisk,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,11 +91,14 @@ pub struct OpenNote {
 pub trait NoteBuffer: Send {
     /// Gọi sau **mỗi** lần sửa, với toàn bộ nội dung, gồm cả phần bộ gõ đang ghép. Không chờ gì.
     fn edit(&mut self, text: Arc<str>);
-    /// `false`: người dùng đã gõ thêm từ lúc file được đọc, phải giữ chữ đang có. `true`: thay chữ
+    /// `false`: người dùng đã gõ thêm từ lúc file được đọc, hoặc lời mời là của lần mở trước; phải giữ chữ
+    /// đang có. `true`: thay chữ
     /// trong editor bằng bản này, và không gọi [`Self::edit`] cho lần thay đó.
     #[must_use]
     fn accept(&mut self, reload: &Reload) -> bool;
     fn state(&self) -> SaveState;
+    /// Lý do chữ chưa nằm ở đâu trên đĩa, kể cả nháp.
+    fn lost(&self) -> Option<SharedString>;
     /// Mọi chữ đã nằm trong file.
     fn in_file(&self) -> bool;
     /// Bản của app khác khi đang [`SaveState::Conflict`].

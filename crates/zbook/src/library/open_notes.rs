@@ -2,7 +2,7 @@
 
 use super::{Backend, lock};
 use anyhow::Result;
-use gpui::{App, Task};
+use gpui::{App, SharedString, Task};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -81,16 +81,14 @@ impl OpenNotes {
 
     pub fn tell(&self, event: &NoteEvent) {
         let (note, change) = match event {
-            NoteEvent::State { note, state } => (note, NoteChange::State(save_state(*state))),
+            NoteEvent::State { note, .. } => (note, NoteChange::State),
             NoteEvent::Saved { note, .. } => (note, NoteChange::Saved),
             NoteEvent::Reload { note, offer } => {
                 let text = offer.text.clone();
                 let key = offer.clone();
                 (note, NoteChange::Reload(Reload { text, key }))
             }
-            NoteEvent::OnDisk { note, error } => {
-                (note, NoteChange::OnDisk(error.clone().map(Into::into)))
-            }
+            NoteEvent::OnDisk { note, .. } => (note, NoteChange::OnDisk),
             NoteEvent::Renamed { .. } | NoteEvent::Folder { .. } | NoteEvent::Restarted => return,
         };
         if let Some(view) = lock(&self.views).open.get(&NoteId(note.0)) {
@@ -240,6 +238,10 @@ impl NoteBuffer for Buffer {
 
     fn state(&self) -> SaveState {
         save_state(self.editor.state())
+    }
+
+    fn lost(&self) -> Option<SharedString> {
+        (self.editor.draft_error()).map(|why| why.as_str().to_owned().into())
     }
 
     fn in_file(&self) -> bool {

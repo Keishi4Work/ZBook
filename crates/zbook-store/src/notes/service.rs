@@ -97,7 +97,7 @@ impl NoteEditor {
     #[must_use]
     pub fn accept_reload(&mut self, offer: &Offer) -> bool {
         let old = self.shared.latest.load_full();
-        if old.rev != offer.at_rev {
+        if offer.buffer != self.shared.uuid || old.rev != offer.at_rev {
             return false;
         }
         let rev = old.rev + 1;
@@ -122,6 +122,11 @@ impl NoteEditor {
 
     pub fn state(&self) -> NoteState {
         self.shared.persist.load().state
+    }
+
+    /// Lý do chữ chưa nằm ở đâu trên đĩa, kể cả nháp.
+    pub fn draft_error(&self) -> Option<Arc<String>> {
+        self.shared.draft_error.load_full()
     }
 
     /// Mọi chữ đang có trong editor đã nằm trong file.

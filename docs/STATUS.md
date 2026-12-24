@@ -139,6 +139,9 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | "Đang lưu…" | Chỉ hiện khi chữ chưa vào file quá 800 ms sau khi ngừng gõ, hoặc 1,8 giây khi gõ liền |
 | Ghi chú đang mở mà file biến mất | Giữ ở sidebar và giữ nội dung, có nút tạo lại file hoặc lưu nơi khác. Ghi chú còn bản nháp chưa vào file cũng được giữ dòng |
 | Thoát app khi có chữ chưa nằm ở đâu trên đĩa | Hỏi lại trước khi thoát. Đã có bản nháp thì thoát luôn, lần mở sau hỏi có lấy lại không |
+| Tên file lúc thoát | Chờ đổi tên tối đa 2 giây rồi thoát với tên tạm, để ổ đang treo không giữ app lại |
+| Bản mới từ app khác tới đúng lúc đang ghép dấu | Giữ lại, ghép xong mới xét. Chữ đã đổi thì thành "Dùng bản nào?" |
+| Rời ghi chú bằng phím hay nút trong lúc đang ghép dấu | Phần đang ghép thành chữ thường, không mất |
 | `Esc` trong ghi chú | Đóng menu đang mở; không có menu thì chuyển cho app |
 | Con trỏ lúc mở ghi chú | Sau dấu `#` của tiêu đề. Chưa nhớ chỗ cũ |
 | Mức zoom khi mở lại PDF | Đúng mức của lần trước, kể cả chế độ vừa bề rộng |
@@ -166,11 +169,13 @@ GNOME Shell 46 ẩn, fcitx5 5.1.7, Unikey kiểu Telex, bài gõ ở `prototypes
 - Sách tiếng Việt từng bị quét bằng OCR tiếng Anh, mất hết dấu, có thể được coi là dùng được.
 - GPUI chỉ chờ 200 ms khi thoát: đường lưu ghi chú không được dựa vào đó (`07` mục 8.2).
 - Giết worker đang treo có thể để sót một tiến trình Tesseract tới khi nó chạy xong.
+- Phím gõ trong vài mili giây lúc ghi chú đang mở thì bị bỏ. `Ctrl+N` rồi gõ trước khi file được tạo xong thì chữ vào ghi chú cũ; thấy được khi ổ đĩa chậm.
 - Hỏi khi bị ép xin đáp án: lời dẫn an toàn nhưng nhiều lượt chỉ còn câu gốc (23/36 lượt ở mẫu Bolt, phần lớn là lượt chỉ xin đáp án). Sau mẫu đó đã cho lần viết lại biết câu nào bị loại; chưa đo lại tỉ lệ.
 
 ## Cách dùng đường lưu note khi viết `NoteView`
 
 - Mỗi lần sửa gọi `NoteEditor::edit` với toàn bộ nội dung, **gồm cả phần bộ gõ đang ghép**. Hàm này không chờ gì.
+- Tin `NoteEvent` có thể tới sau khi ghi chú đã đóng rồi mở lại: đừng tin nội dung, hỏi lại `NoteEditor` (`state`, `draft_error`, `in_file`). `accept_reload` tự từ chối lời mời của lần mở trước.
 - Nhận `NoteEvent::Reload` thì gọi `accept_reload` trước; chỉ thay chữ trong editor khi nó trả `true`, và không gọi `edit` cho lần thay đó.
 - Đóng tab: bỏ `NoteEditor`. Thoát app: gọi `flush`; còn note nào `Nowhere` thì không được thoát.
 - `Restarted` hoặc `Interrupted`: gọi lại lệnh vừa rồi, không phải dựng lại gì.

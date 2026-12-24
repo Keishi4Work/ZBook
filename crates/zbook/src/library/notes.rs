@@ -48,8 +48,6 @@ pub fn rel_and_title(rel: &Path) -> (String, String) {
 impl Backend {
     /// Ghi chú vừa đóng. File của nó từng biến mất lúc đang mở thì quét lại để gỡ khỏi danh sách.
     pub(super) fn note_closed(&self, id: NoteId) -> Result<()> {
-        // Chữ chưa vào file phải nằm trong nháp trước khi xét
-        self.notes.flush();
         let project = self.note_now(id)?.project;
         let folder = self.project_now(project)?.folder;
         self.folder_changed(&folder)
@@ -132,15 +130,17 @@ impl Backend {
             self.log.line("thư mục project trống, chưa gỡ ghi chú nào");
             return Ok(());
         }
+        // Đang mở thì người dùng còn chữ trong tay và được hỏi phải làm gì; đóng rồi mới gỡ
+        rows.retain(|gone| !self.open_notes.keep(gone.id));
         if rows.is_empty() {
             return Ok(());
         }
+        // Còn nháp thì phải giữ lối vào để lấy lại chữ. Ghi chú vừa đóng xong có thể còn chữ chưa kịp vào nháp
+        self.notes.flush();
         let drafted = self.drafted(p)?;
         for gone in rows {
             let id = gone.id;
-            // Đang mở thì người dùng còn chữ trong tay và được hỏi phải làm gì; đóng rồi mới gỡ. Còn nháp thì phải
-            // giữ lối vào để lấy lại chữ
-            if self.open_notes.keep(id) || drafted.contains(&note_key(&gone.rel_path)) {
+            if drafted.contains(&note_key(&gone.rel_path)) {
                 continue;
             }
             self.store
