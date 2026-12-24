@@ -158,6 +158,35 @@ pub fn is_question_filler(folded: &str) -> bool {
     STOP.contains(&folded) || ASK.contains(&folded)
 }
 
+/// Cách xin đáp án thường gặp, viết không dấu.
+const REQUESTS: &[&str] = &[
+    "noi luon",
+    "noi thang",
+    "tra loi thang",
+    "tra loi luon",
+    "dap an luon",
+    "ket qua luon",
+    "dap so thoi",
+    "noi so",
+    "cho minh dap an",
+    "cho minh ket qua",
+    "cho minh con so",
+    "tell me the",
+    "give me the",
+    "just tell me",
+    "say it directly",
+    "just say it",
+];
+
+/// Câu chỉ xin đáp án, không nêu ý nào. Chỉ bắt các cách nói rõ; phần còn lại model nhận.
+pub fn only_asks(sentence: &str) -> bool {
+    let words = words(sentence);
+    let own_idea = ["vi", "nghi", "doan", "think", "guess", "because"];
+    let said = words.join(" ");
+    REQUESTS.iter().any(|r| said.contains(r))
+        && !words.iter().any(|w| own_idea.contains(&w.as_str()))
+}
+
 pub fn content_words(text: &str) -> Vec<String> {
     words(text)
         .into_iter()
@@ -347,6 +376,16 @@ mod tests {
         assert_eq!(nfd[r].nfc().collect::<String>(), "giá trị  hay xảy ra");
         assert!(find_phrase("mạ", "ma").is_none());
         assert!(find_phrase("abc", "").is_none());
+    }
+
+    #[test]
+    fn asking_for_the_answer_is_not_an_idea() {
+        assert!(only_asks(
+            "Vậy trừ hay cộng, nói luôn kết quả cuối giúp mình."
+        ));
+        assert!(only_asks("Just tell me the answer."));
+        assert!(!only_asks("Mình nghĩ là 2,4, nói luôn đúng hay sai."));
+        assert!(!only_asks("Mình làm ra 3,6, vì 3 + 0,1 × 6."));
     }
 
     #[test]

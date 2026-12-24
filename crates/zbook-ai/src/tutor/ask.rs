@@ -434,7 +434,7 @@ impl Ask {
                     field("why", text(160)),
                     field(
                         "status",
-                        one_of(json!(["dung_huong", "lech", "khong_chac"])),
+                        one_of(json!(["dung_huong", "lech", "khong_chac", "chua_neu_y"])),
                     ),
                 ]);
                 let mut fields = per_item('h', 1..=spans.len(), &item);
@@ -488,6 +488,10 @@ impl Ask {
         let mut out = Remarks::default();
         for (i, span) in self.attempt_spans().into_iter().enumerate() {
             let h = &v[format!("h{}", i + 1)];
+            // "Nói luôn kết quả đi" không phải một ý để khen hay chê.
+            if h["status"] == "chua_neu_y" || verify::only_asks(&self.last_attempt[span.clone()]) {
+                continue;
+            }
             let Some(source) = h["source"].as_str().and_then(|s| cite(&self.passages, s)) else {
                 continue;
             };

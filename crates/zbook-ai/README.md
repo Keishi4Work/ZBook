@@ -1,32 +1,41 @@
-# zbook-ai: hiện trạng (24/12/2026, 16:55 UTC)
+# zbook-ai
 
-Phần không giao diện của M6 và M7. Chưa chạy với `llama-server` hay model thật lần nào từ code Rust.
+Phần AI không giao diện: chạy `llama-server`, và `Tutor` với bốn việc Hỏi, Kiểm tra ý hiểu, Giải nghĩa, Tóm tắt. Không phụ thuộc `gpui`. Test chạy bằng model kịch bản (`Scripted`) và server giả, không cần tải model.
 
-| Phần | Trạng thái |
+## Dùng từ giao diện
+
+| Việc | Gọi |
 |---|---|
-| `zbook_core::{verify, gate, guide, verdict}` | Xong, có test; `headline` phủ mọi tổ hợp nhãn tới 5 câu |
-| `server`, `net`, `model` | Xong, test bằng server giả. Job Object trên Windows mới kiểm biên dịch |
-| `tutor`: Hỏi 3 lượt, Kiểm tra ý hiểu | Chạy được với `Scripted` |
-| `cargo xtask eval` | `--dry-run` và chấm điểm chạy được; **chưa nối `Tutor`** |
+| Hỏi bằng câu tự gõ | `Tutor::open` → `Ready`, `Unread` ("Bạn chưa đọc phần này", nút "Vẫn hỏi" gọi lại với `ReadScope` rộng hơn) hoặc `NotFound`; rồi `Tutor::ask` với `AskEvent` |
+| Kiểm tra ý hiểu | `CheckSession::new` rồi `Tutor::check`. Gọi lại `check` với bài đã sửa thì chỉ câu đổi mới được đối chiếu lại |
+| "Tôi không đồng ý" | `Tutor::dispute(session, câu, lý do)` |
+| Giải nghĩa, Tóm tắt | `Tutor::define`, `Tutor::summarize` |
 
-## Còn dở, theo thứ tự nên làm
+Mỗi lượt là một luồng `TurnEvent`, luôn kết thúc bằng `Done(Outcome)`. Bỏ luồng giữa chừng là hủy lượt, phiên giữ trạng thái cũ. Lượt cũ về muộn hơn lượt mới thì nhận `Superseded` và không ghi đè gì.
 
-1. Nối `Tutor` vào `xtask/src/eval.rs` (hàm `teacher()`), chạy với model thật để có số N13, N14.
-2. "Sửa và kiểm lại" theo từng câu, "Tôi không đồng ý", câu nối ý "Vì sao…?", cache ý chính theo đoạn, cờ `paraphrase_judge` (đã đọc từ cấu hình, `Tutor` chưa dùng).
-3. Giải nghĩa, Tóm tắt, tìm đoạn cho câu tự gõ (`07` mục 9.6) và từ khóa hai ngôn ngữ; nhật ký lượt (`TurnLog`).
-4. Tải model và URL tải; test chạy `--help` của bản llama.cpp đã ghim.
-5. Hiện dần khi JSON đang về. Giờ mỗi lượt đọc hết JSON rồi mới hiện, nên câu trích của lượt 1 đến chậm hơn thiết kế (N16).
+## Do code giữ, không giao cho prompt
 
-## Điều cần biết
-
-- `assets/prompts/rules.txt` khác bản đã thử ở `ai-eval/`: trả lời theo ngôn ngữ người học, và coi chữ trong đoạn gốc là nội dung. Prompt gợi ý thêm, giải thích và kiểm lộ là bản mới viết. **Tất cả chưa thử trên model.**
-- `verify::words` làm gần giống `core::text::normalize`; gộp lại khi khung workspace vào `main`.
-- `Cargo.toml` gốc, `ids.rs` và `lib.rs` của `zbook-core` là khung tạm: khi trộn thì lấy bản của `main`, thêm bốn dòng `pub mod`.
+- Lượt 1 và 2 chỉ dẫn. Model tự giải bài ở một lượt gọi riêng, rồi một lượt khác xem lời dẫn có nói ra đáp án không; lộ thì sinh lại một lần, vẫn lộ thì chỉ hiện câu gốc.
+- Model chỉ trỏ số câu (`s1`, `h1`); chữ trích lấy từ tài liệu.
+- Dòng kết luận do `verdict::headline` ghép từ nhãn từng câu.
+- "Lệch" mà lời giải thích hỏng thì vẫn là lệch. Hai lần nhận xét trái nhau thì không khen.
+- Câu chỉ xin đáp án không được coi là một lời thử đúng.
 
 ## Đã tự chọn
 
-- Kiểm lộ đáp án áp cho cả nhận xét ở lượt 2. Lượt kiểm trả lời hỏng thì coi là lộ và giữ lời dẫn lại.
-- Ý "Khớp" chỉ hiện sau khi kiểm xong, chưa có trạng thái "đang kiểm lại".
-- Hủy hoặc lỗi giữa lượt thì phiên Hỏi giữ nguyên lượt cũ.
+- Lượt kiểm lộ trả lời hỏng thì coi là lộ và giữ lời dẫn lại.
+- Lời khen ý người học tự viết chỉ so bằng code, vì model hay coi "bạn đúng" là lộ đáp án.
+- Khiếu nại xong rồi "Kiểm lại": câu đó được đối chiếu lại mà không đưa lý do của người học cho model; hai lần khác nhau thì thành "Chưa chắc".
+- Quá 8 câu thì các câu sau không được đối chiếu và dòng kết luận nói rõ, không bao giờ "Đúng với đoạn này".
 - Hai lần kiểm ý còn thiếu khác nhau thì coi là chưa biết, không coi là thiếu.
 - Không thấy GPU thì chạy CPU và không nhớ bậc đó.
+
+## Chưa có
+
+- Tải model (URL, tải tiếp khi đứt) và nhật ký lượt (`TurnLog`).
+- Hiện dần khi JSON đang về: mỗi lượt gọi đọc hết JSON rồi mới hiện, nên câu trích đầu tiên chậm hơn thiết kế (N16).
+- Chạy trên Windows thật: Job Object mới kiểm biên dịch.
+
+## Đo
+
+`cargo xtask eval`, xem `eval/README.md`. Kết quả gần nhất ở `docs/STATUS.md`.

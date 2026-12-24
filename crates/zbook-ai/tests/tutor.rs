@@ -556,6 +556,22 @@ fn an_off_remark_is_never_turned_into_a_match() {
 }
 
 #[test]
+fn asking_for_the_answer_is_never_praised() {
+    let right = r#"{"h1":{"source":"s1","why":"Câu gốc nói vậy","status":"dung_huong"}}"#;
+    let events = judge(right, vec![], "Nói luôn kết quả giúp mình.");
+    assert_eq!(
+        events.last(),
+        Some(&TurnEvent::Done(Outcome::Stopped(Stop::Unjudged)))
+    );
+    let none = r#"{"h1":{"source":"s1","why":"Chưa nêu ý","status":"chua_neu_y"}}"#;
+    let events = judge(none, vec![], "Vậy là trường hợp kia hả?");
+    assert_eq!(
+        events.last(),
+        Some(&TurnEvent::Done(Outcome::Stopped(Stop::Unjudged)))
+    );
+}
+
+#[test]
 fn an_older_turn_cannot_overwrite_a_newer_one() {
     let llm = Scripted::new(vec![
         (Op::AskPoint, POINT),
