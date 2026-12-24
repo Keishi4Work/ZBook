@@ -17,7 +17,7 @@ use crate::model::layout::Layout;
 use crate::model::library::{Library, RemovedPdf};
 use crate::model::prefs::{Prefs, SaveFailed};
 use crate::model::{Drag, Models};
-use crate::service::{JobStatus, LibraryService, ProjectData, SavedLayout, Settings};
+use crate::service::{LibraryService, ProjectData, SavedLayout, Settings};
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
 use crate::theme::tween::Tween;
@@ -115,16 +115,7 @@ impl Shell {
         let settings = Settings::default();
         let side_width = settings.sidebar_width;
         let appearance = window.appearance();
-        let library = cx.new(|_| Library {
-            projects: Vec::new(),
-            current: None,
-            jobs: JobStatus {
-                label: s::JOB_IDLE.into(),
-                progress: None,
-            },
-            flagged: None,
-            service: service.clone(),
-        });
+        let library = cx.new(|_| Library::new(service.clone()));
         let layout = cx.new(|_| Layout::load(SavedLayout::default(), true, |_| true));
         let prefs = cx.new(|cx| Prefs::new(settings, appearance, service.clone(), cx));
         let models = Models {
@@ -238,6 +229,9 @@ impl Shell {
             this.loaded = true;
             // Mở app: vào trang tổng quan, bố cục lần trước chờ sẵn bên dưới
             this.show_project(startup.current, true, window, cx);
+            if let Some(notice) = startup.notice {
+                this.say(Toast::error(notice), cx);
+            }
             let now = cx.background_executor().now();
             let width = this.docked(window, cx);
             this.side = Tween::new(width, width, motion::LAYOUT, now);
@@ -344,9 +338,7 @@ impl Shell {
             .map(|p| p.layout.clone())
             .unwrap_or_default();
         self.models.library.update(cx, |library, cx| {
-            library.current = project;
-            library.flagged = None;
-            library.sync_summary();
+            library.show(project);
             cx.notify();
         });
         let library = self.models.library.read(cx);

@@ -80,7 +80,6 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 
 | Chỗ | Lỗi | Sửa trước khi |
 |---|---|---|
-| `zbook-ingest/src/supervisor.rs`, `lost()` và `blame()` | Worker bị hệ điều hành giết, hoặc bị chính app giết vì quá 60 giây, vẫn tính là trang làm sập PDFium | nối ingest |
 | `zbook-pdf/src/render_thread.rs`, `Drop` | `join()` không hạn giờ, PDFium kẹt thì app treo lúc thoát | nối `PdfView` |
 | `zbook-ui`, `Shell::reload` | Ghi lỗi khi gỡ hoặc hoàn tác PDF thì bố cục tab không trở lại như cũ | nối kho |
 | `zbook-store/src/project_file.rs` | Sau khi khôi phục sao lưu, chưa gộp PDF mới hơn từ `project.json`; nhận cả đường dẫn UNC và tương đối từ file lạ; tên trống thì không mở được thư mục | nối kho |

@@ -399,6 +399,7 @@ impl LibraryService for MemoryLibrary {
                 },
                 progress: ocr,
             },
+            notice: None,
         }))
     }
 

@@ -623,6 +623,10 @@ impl Sidebar {
                 .child(spinner("checking", metrics::ICON_SM, quiet, cx))
                 .into_any_element(),
             DocStatus::Queued => line(quiet).child(s::QUEUED).into_any_element(),
+            DocStatus::Locked => line(quiet).child(s::LOCKED).into_any_element(),
+            DocStatus::Broken(_) => line(t.warning)
+                .child(icon(IconName::TriangleAlert, metrics::ICON_SM, t.warning))
+                .into_any_element(),
             DocStatus::Ready => {
                 let percent = pdf.percent()?;
                 line(quiet).child(format!("{percent}%")).into_any_element()

@@ -30,6 +30,8 @@ pub struct Library {
     pub jobs: JobStatus,
     /// Hàng vừa được báo là trùng.
     pub flagged: Option<ItemId>,
+    /// PDF tới trước khi project của nó hiện ra.
+    early: Vec<(ProjectId, PdfItem)>,
     pub service: Rc<dyn LibraryService>,
 }
 
@@ -41,6 +43,39 @@ pub struct RemovedPdf {
 }
 
 impl Library {
+    pub fn new(service: Rc<dyn LibraryService>) -> Self {
+        Self {
+            projects: Vec::new(),
+            current: None,
+            jobs: JobStatus {
+                label: crate::strings::JOB_IDLE.into(),
+                progress: None,
+            },
+            flagged: None,
+            early: Vec::new(),
+            service,
+        }
+    }
+
+    /// Đổi project đang mở.
+    pub fn show(&mut self, project: Option<ProjectData>) {
+        self.current = project;
+        self.flagged = None;
+        for (project, item) in std::mem::take(&mut self.early) {
+            self.add_pdf(project, item);
+        }
+        self.sync_summary();
+    }
+
+    /// `false` khi project này không mở, hoặc đã có hàng đó.
+    fn add_pdf(&mut self, project: ProjectId, item: PdfItem) -> bool {
+        let new = self.project_id() == Some(project) && self.pdf(item.id).is_none();
+        if new {
+            self.put_pdf(RemovedPdf { item, index: 0 });
+        }
+        new
+    }
+
     pub fn project_id(&self) -> Option<ProjectId> {
         self.current.as_ref().map(|p| p.summary.id)
     }
@@ -223,6 +258,15 @@ impl Library {
             AppEvent::Pdf { project, item } => {
                 // Hàng vừa bị gỡ: sự kiện tới muộn không được làm nó sống lại
                 return current == Some(project) && self.replace_pdf(item);
+            }
+            AppEvent::PdfAdded { project, item } => {
+                if current != Some(project) {
+                    self.early.push((project, item));
+                    return false;
+                }
+                let added = self.add_pdf(project, item);
+                self.sync_summary();
+                return added;
             }
             AppEvent::Note { project, item } => {
                 let Some(p) = self.current.as_mut().filter(|_| current == Some(project)) else {

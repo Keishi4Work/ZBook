@@ -21,9 +21,10 @@ pub struct Note {
     /// Hash byte thô trên đĩa; `None` khi chưa từng ghi file.
     pub content_hash: Option<[u8; 32]>,
     pub removed_at: Option<i64>,
+    pub sort_key: String,
 }
 
-const COLS: &str = "id, project_id, rel_path, title, content_hash, removed_at";
+const COLS: &str = "id, project_id, rel_path, title, content_hash, removed_at, sort_key";
 
 fn row(r: &Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
@@ -33,6 +34,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Note> {
         title: r.get(3)?,
         content_hash: r.get(4)?,
         removed_at: r.get(5)?,
+        sort_key: r.get(6)?,
     })
 }
 
@@ -123,6 +125,15 @@ pub fn remove(conn: &Connection, id: NoteId, now: i64) -> Result<()> {
         )?;
         Ok(())
     })
+}
+
+/// Đặt thẳng khóa thứ tự mà giao diện đã tính từ hai hàng kề bên.
+pub fn set_sort_key(conn: &Connection, id: NoteId, key: &str) -> Result<()> {
+    changed(exec(
+        conn,
+        "UPDATE note SET sort_key = ?2 WHERE id = ?1",
+        (id.0, key),
+    )?)
 }
 
 /// Đặt ngay sau `after` trong nhóm Ghi chú (`None`: lên đầu).
@@ -256,7 +267,7 @@ pub fn unindex(conn: &Connection, id: NoteId) -> Result<()> {
 pub fn to_index(conn: &Connection) -> Result<Vec<Note>> {
     all(
         conn,
-        "SELECT n.id, n.project_id, n.rel_path, n.title, n.content_hash, n.removed_at
+        "SELECT n.id, n.project_id, n.rel_path, n.title, n.content_hash, n.removed_at, n.sort_key
          FROM u.note n JOIN u.project p ON p.id = n.project_id AND p.removed_at IS NULL
          LEFT JOIN note_text t ON t.note_id = n.id
          WHERE n.removed_at IS NULL AND n.content_hash IS NOT NULL

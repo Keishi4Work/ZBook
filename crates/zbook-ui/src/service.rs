@@ -70,6 +70,10 @@ pub enum DocStatus {
         done: u32,
         total: u32,
     },
+    /// Cần mật khẩu.
+    Locked,
+    /// File hỏng hoặc kiểu mã hóa chưa hỗ trợ. Lý do để hiện khi mở.
+    Broken(SharedString),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -193,7 +197,8 @@ pub struct NewProject {
     pub pdfs: Vec<PathBuf>,
 }
 
-/// Kết quả thêm PDF. Hàng trả về ngay, trước khi kiểm tra xong.
+/// Kết quả thêm PDF. Hàng trả về ngay, trước khi trích chữ; thêm nhiều file thì phần còn lại tới qua
+/// [`AppEvent::PdfAdded`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AddReport {
     pub added: Vec<PdfItem>,
@@ -246,8 +251,21 @@ pub struct JobStatus {
 /// Thay đổi tới từ nền. UI gộp theo khung hình rồi mới cập nhật.
 #[derive(Clone, Debug)]
 pub enum AppEvent {
-    Pdf { project: ProjectId, item: PdfItem },
-    Note { project: ProjectId, item: NoteItem },
+    /// Hàng đã có đổi trạng thái. Hàng không còn trong danh sách thì bỏ qua.
+    Pdf {
+        project: ProjectId,
+        item: PdfItem,
+    },
+    /// PDF thêm xong sau khi [`LibraryService::add_pdfs`] hoặc `create_project` đã trả kết quả. Có thể tới trước
+    /// khi giao diện mở project đó.
+    PdfAdded {
+        project: ProjectId,
+        item: PdfItem,
+    },
+    Note {
+        project: ProjectId,
+        item: NoteItem,
+    },
     Projects(Vec<ProjectSummary>),
     Jobs(JobStatus),
 }
@@ -260,6 +278,8 @@ pub struct Startup {
     pub current: Option<ProjectData>,
     pub settings: Settings,
     pub jobs: JobStatus,
+    /// Chuyện phải báo ngay, ví dụ vừa mở kho từ bản sao lưu.
+    pub notice: Option<SharedString>,
 }
 
 /// UI gọi các hàm này trên luồng chính. Bản thật chạy việc ở luồng `db-user`, `db-read`, `io-notes` và không chặn.

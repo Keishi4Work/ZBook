@@ -1,7 +1,7 @@
 //! Tạo tiến trình con: chết theo app, không hiện cửa sổ console, ưu tiên theo loại việc (07 mục 2).
 
 use std::io;
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +11,11 @@ pub enum Priority {
     Background,
     /// Chỉ chạy khi máy rảnh. Dùng cho OCR, chiếm trọn một nhân trong nhiều giây.
     Idle,
+}
+
+/// Tiến trình con tự sập (đọc nhầm bộ nhớ, `abort`…), khác với bị hệ điều hành hay app tắt.
+pub fn crashed(status: ExitStatus) -> bool {
+    sys::crashed(status)
 }
 
 struct Request {
@@ -55,8 +60,20 @@ pub fn spawn(cmd: Command, priority: Priority) -> io::Result<Child> {
 mod sys {
     use super::Priority;
     use std::io;
-    use std::os::unix::process::CommandExt;
-    use std::process::{Child, Command};
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::process::{Child, Command, ExitStatus};
+
+    pub fn crashed(status: ExitStatus) -> bool {
+        let signals = [
+            libc::SIGSEGV,
+            libc::SIGABRT,
+            libc::SIGBUS,
+            libc::SIGILL,
+            libc::SIGFPE,
+            libc::SIGTRAP,
+        ];
+        status.signal().is_some_and(|s| signals.contains(&s))
+    }
 
     const NICE: libc::c_int = 10;
     /// `linux/ioprio.h`: `IOPRIO_WHO_PROCESS`, và lớp idle đã dịch vào 3 bit cao.
@@ -102,7 +119,7 @@ mod sys {
     use std::io;
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
-    use std::process::{Child, Command};
+    use std::process::{Child, Command, ExitStatus};
     use std::sync::{Mutex, PoisonError};
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::JobObjects::{
@@ -114,6 +131,11 @@ mod sys {
         BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, IDLE_PRIORITY_CLASS,
     };
     use windows::core::PCWSTR;
+
+    /// Mã lỗi NTSTATUS bắt đầu từ `0xC0000000`; `abort` của Rust cho `0xC0000409`.
+    pub fn crashed(status: ExitStatus) -> bool {
+        status.code().is_some_and(|c| c as u32 >= 0xC000_0000)
+    }
 
     pub fn spawn(mut cmd: Command, priority: Priority) -> io::Result<Child> {
         let class = match priority {
@@ -167,7 +189,11 @@ mod sys {
 mod sys {
     use super::Priority;
     use std::io;
-    use std::process::{Child, Command};
+    use std::process::{Child, Command, ExitStatus};
+
+    pub fn crashed(status: ExitStatus) -> bool {
+        status.code().is_none()
+    }
 
     pub fn spawn(mut cmd: Command, _: Priority) -> io::Result<Child> {
         cmd.spawn()
@@ -242,6 +268,18 @@ mod tests {
             assert!(Instant::now() < end, "tiến trình con còn sống");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn only_a_crash_counts_as_a_crash() {
+        let run = |script: &str| {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", script]);
+            spawn(cmd, Priority::Normal).unwrap().wait().unwrap()
+        };
+        assert!(crashed(run("kill -SEGV $$")));
+        assert!(!crashed(run("kill -KILL $$")));
+        assert!(!crashed(run("exit 3")));
     }
 
     #[test]
