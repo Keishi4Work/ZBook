@@ -26,7 +26,7 @@ Gói này đã nằm trên `main`. Giao diện AI đã có; bản mới của `0
 3. Ghi lại đường dẫn hai file model đã có: Bonsai 2 9B `Q2_0` và Bolt E4B `Q4_K_M`.
 4. Trong Claude Code gõ `/effort ultracode`. Chế độ này cho Claude tự chia việc cho nhiều agent, nên tốn hạn mức nhanh hơn hẳn. Một lượt chạy không hỏi được giữa chừng, vì vậy kế hoạch chia mỗi mốc thành một lượt riêng ([tài liệu](https://code.claude.com/docs/en/workflows)).
 
-**Chạy trên cloud cũng được**, để bắt đầu sớm. Máy cloud là Ubuntu không có GPU và không có desktop. Build, test và gõ tự động qua fcitx5 làm được ngay trên đó (`prototypes/ime-linux/`). `spikes` và `xtask` bản Linux đưa ra dạng artifact để Keishi tải về; phần gõ tay của S1, S2 đến S4 và mọi số đo hiệu năng ở trạng thái "chờ đo". Làm được M0 phần chuẩn bị, M1, và phần lõi của M2, M3. Từ `NoteView` trở đi phải có kết quả S1 trên Linux. Bản Windows build bằng GitHub Actions; repo riêng tư nên phút chạy bị tính vào hạn mức, chỉ chạy job đó khi mở hoặc cập nhật PR.
+**Chạy trên cloud cũng được**, để bắt đầu sớm. Máy cloud là Ubuntu không có GPU và không có desktop. Build, test và gõ tự động qua fcitx5 làm được ngay trên đó (`prototypes/ime-linux/`). `spikes` và `xtask` bản Linux đưa ra dạng artifact để Keishi tải về; phần gõ tay của S1, S2 đến S4 và mọi số đo hiệu năng ở trạng thái "chờ đo". Làm được M0 phần chuẩn bị, M1, và phần lõi của M2, M3. `NoteView` được làm sau khi áp hai bản vá bộ gõ và phép thử gõ chạy xanh. Bản Windows build bằng GitHub Actions; repo riêng tư nên phút chạy bị tính vào hạn mức, chỉ chạy job đó khi mở hoặc cập nhật PR.
 
 ## 3. Prompt khởi động
 
@@ -48,7 +48,7 @@ Làm lần lượt từ M0. Mỗi mốc là một workflow riêng, một nhánh,
 4. Chạy test, cập nhật docs/STATUS.md với số đo thật, mở PR kèm ảnh chụp app, báo tôi trong vài dòng.
 
 DỪNG và chờ tôi ở ba chỗ:
-- G1, cuối M0: chuẩn bị xong theo docs/m0-checklist.md rồi gọi tôi gõ thử tiếng Việt trên Linux. Trong lúc chờ, làm M1 và phần lõi của M2, M3. Không viết NoteView trước khi S1 đạt.
+- G1, cuối M0: chuẩn bị xong theo docs/m0-checklist.md rồi gọi tôi gõ thử tiếng Việt trên Linux. Trong lúc chờ cứ làm tiếp các mốc sau. NoteView chỉ viết khi phép thử gõ tự động đã xanh với hai bản vá.
 - G2, cuối M4: tôi dùng thử với PDF thật.
 - G3, cuối M7: tôi dùng thử phần AI.
 Ngoài ra chỉ hỏi tôi khi phải bỏ hoặc hạ một tính năng MVP, khi gõ tiếng Việt vẫn hỏng sau 3 vòng sửa, hoặc trước một việc không hoàn tác được. Còn lại thì tự chọn, ghi vào docs/STATUS.md và đi tiếp.
@@ -108,7 +108,7 @@ Phiên build đi theo cột "Tạm chọn", đổi lúc nào cũng được.
 
 ## 7. Chưa ai kiểm chứng
 
-- Gõ tiếng Việt trong GPUI trên GNOME, Wayland. Đây là rủi ro lớn nhất, nên M0 làm trước. Bài gõ tự động qua GNOME Shell và fcitx5-unikey thật đã đúng với một app GTK trên Ubuntu, chưa thử với GPUI và chưa thử trên Fedora. Gõ Unikey trên Windows cũng chưa thử.
+- Gõ tiếng Việt trong GPUI: phần tự động đã đạt trên GNOME 46, Wayland, fcitx5-unikey (200/200 câu, sau hai bản vá, `prototypes/linux-ime-gpui/`). Chưa thử trên máy Fedora của Keishi, và chưa thử Unikey trên Windows.
 - Trên Linux, giao diện và model chia nhau hai card đồ họa thế nào (AMD tích hợp và GTX 1650 Ti).
 - Số Keishi đo với hai model (41 và 27 token/giây) là trên hệ nào thì chưa rõ.
 - Tốc độ đọc prompt trên GTX 1650 Ti, quyết định câu đầu của AI có kịp 8 giây hay không.

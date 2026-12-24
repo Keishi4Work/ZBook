@@ -1,0 +1,10 @@
+[package]
+name="spike"
+version="0.1.0"
+edition="2024"
+[dependencies]
+gpui = { version="=0.3.0", features=["wayland","x11"] }
+gpui_platform = "=0.3.0"
+gpui-kit = { version="=1.1.0" }
+zorite-editor = { path="../vendor/zorite-editor" }
+env_logger = "0.11"
