@@ -241,8 +241,17 @@ pub fn drive_off(name: &str) -> String {
     format!("Ổ đĩa {name} chưa được kết nối")
 }
 
-pub fn drive_off_body(name: &str) -> String {
-    format!("File này nằm trên ổ {name}. Cắm ổ vào thì file tự mở lại.")
+/// `count`: số PDF của project cùng nằm trên ổ này. `page` đếm từ 1.
+pub fn drive_off_body(count: usize, page: Option<u32>) -> String {
+    let (what, these) = match count {
+        0 | 1 => ("File này".to_owned(), "file này"),
+        n => (format!("{n} PDF trong project"), "các file này"),
+    };
+    let at = page.map(|p| format!(" ở trang {p}")).unwrap_or_default();
+    format!(
+        "{what} nằm trên ổ này. Cắm ổ vào thì file tự mở lại{at}. \
+         Trong lúc đó bạn vẫn tìm được chữ trong {these}."
+    )
 }
 
 pub fn last_seen(path: &str) -> String {

@@ -400,6 +400,10 @@ impl Home {
                 .into_any_element(),
             (DocStatus::Ocr { done, total }, _, None) => plain(s::ocr(*done, *total)),
             (_, Some(total), Some(page)) => plain(s::page_of(page.display(), total)),
+            // Cả project chưa bắt đầu thì đầu trang đã nói rồi, hàng chỉ còn số trang
+            (_, Some(total), None) if self.models.library.read(cx).totals().0 == 0 => {
+                plain(s::pages(total))
+            }
             _ => plain(s::not_started(total)),
         };
         self.row(ItemId::Pdf(id), pdf.title.clone(), map, trailing, cx)

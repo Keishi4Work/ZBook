@@ -90,6 +90,12 @@ impl Library {
         })
     }
 
+    /// Số PDF đang ở cùng trạng thái, ví dụ cùng nằm trên ổ `E:` chưa cắm.
+    pub fn same_status(&self, status: &DocStatus) -> usize {
+        let pdfs = self.current.iter().flat_map(|p| &p.pdfs);
+        pdfs.filter(|p| p.status == *status).count()
+    }
+
     pub fn is_empty_project(&self) -> bool {
         self.current
             .as_ref()

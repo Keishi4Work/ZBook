@@ -100,3 +100,19 @@ fn a_greater_than_sign_runs_commands(cx: &mut TestAppContext) {
     app.act(CommandPalette, cx);
     assert!(titles(&app, cx).len() > 5);
 }
+
+#[gpui::test]
+fn clicking_the_title_bar_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
+    let app = Zbook::home(cx);
+    for button in ["project", "omni"] {
+        app.on(cx, |window, cx| window.click(button, cx));
+        app.settle(cx);
+        assert!(popup(&app, cx).is_some(), "{button}");
+        app.press("escape", cx);
+        assert_eq!(popup(&app, cx), None);
+    }
+    // Đọc tiếp vẫn giữ focus
+    app.press("enter", cx);
+    assert!(!app.shows_home(cx));
+}

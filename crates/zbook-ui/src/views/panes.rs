@@ -192,7 +192,10 @@ impl PaneArea {
                 IconName::HardDrive,
                 t.text_secondary,
                 s::drive_off(drive),
-                s::drive_off_body(drive),
+                s::drive_off_body(
+                    self.models.library.read(cx).same_status(&pdf.status),
+                    pdf.last_page.map(|p| p.display()),
+                ),
             ),
             _ => return None,
         };

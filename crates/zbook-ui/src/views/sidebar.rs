@@ -8,7 +8,7 @@ use crate::theme::tokens::{motion, radius, size, space, text};
 use crate::theme::tween::Tween;
 use crate::theme::{IconName, StyledExt, inset, metrics, still, theme};
 use crate::ui::field::bare_input;
-use crate::ui::{Button, IconButton, icon, kind_icon, link, progress, ring, spinner};
+use crate::ui::{Button, IconButton, KeepFocus, icon, kind_icon, link, progress, ring, spinner};
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
@@ -301,6 +301,7 @@ impl Sidebar {
                 .role(Role::Button)
                 .aria_label(s::FIND_IN_PROJECT)
                 .tab_index(0)
+                .keep_focus()
                 .h_row()
                 .gap(px(space::S8))
                 .h(px(size::BUTTON))
@@ -355,6 +356,7 @@ impl Sidebar {
                 .role(Role::Button)
                 .aria_label(s::SEE_PROGRESS)
                 .tab_index(0)
+                .keep_focus()
                 .v_stack()
                 .gap(px(space::S6))
                 .h(px(metrics::SIDE_PROGRESS_H))
@@ -402,6 +404,7 @@ impl Sidebar {
                     .aria_label(label)
                     .aria_expanded(!folded)
                     .tab_index(0)
+                    .keep_focus()
                     .h_row()
                     .flex_1()
                     .h_full()
