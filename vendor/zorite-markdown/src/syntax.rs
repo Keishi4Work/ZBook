@@ -620,7 +620,8 @@ pub fn links(line: &str) -> Vec<(std::ops::Range<usize>, LinkHit)> {
         // Inline link [text](url) — or an image ![alt](src), which is NOT a
         // link click (images render as widgets / have their own machinery).
         if c == b'['
-            && let Some(rb) = find1(b, i + 1, end, b']')
+            && !is_backslash_escaped(b, i)
+            && let Some(rb) = (i + 1..end).find(|&k| b[k] == b']' && !is_backslash_escaped(b, k))
             && rb + 1 < end
             && b[rb + 1] == b'('
             && let Some(rp) = find1(b, rb + 2, end, b')')
@@ -925,6 +926,11 @@ pub fn property_value_segments(value: &str) -> Vec<PropSeg> {
 
 fn find1(b: &[u8], from: usize, end: usize, c: u8) -> Option<usize> {
     (from..end).find(|&i| b[i] == c)
+}
+
+/// Whether the byte at `i` is escaped: preceded by an ODD number of `\`s.
+fn is_backslash_escaped(b: &[u8], i: usize) -> bool {
+    b[..i].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1
 }
 
 fn find2(b: &[u8], from: usize, end: usize, c1: u8, c2: u8) -> Option<usize> {
@@ -1614,6 +1620,12 @@ mod tests {
                 &LinkHit::Url("https://b.io/p".into()), // trailing comma trimmed
             ]
         );
+        // An escaped bracket is part of the label, or no link at all.
+        let line = r"> [Sách \[2023\], tr. 2](zbook://doc/1?p=2) và \[x](https://a.io)";
+        let hits = links(line);
+        assert_eq!(hits[0].1, LinkHit::Url("zbook://doc/1?p=2".into()));
+        assert_eq!(&line[hits[0].0.clone()], r"[Sách \[2023\], tr. 2](zbook://doc/1?p=2)");
+        assert_eq!(links(r"\[x](y)"), vec![]);
         // Opaque: code spans, images, footnotes, glued #.
         assert!(links("`https://x.io` ![a](i.png) [^1] word#no").is_empty());
         // HTML tags too: a CSS `#hex` isn't a tag — but the body and an

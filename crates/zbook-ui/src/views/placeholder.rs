@@ -38,7 +38,7 @@ pub trait ContentProvider: 'static {
     fn open(&self, tab: Tab, models: &Models, window: &mut Window, cx: &mut App) -> TabContent;
 
     /// Chèn khối trích vào trình soạn của ghi chú. `false`: ghi chú không mở, hoặc đang chờ người dùng chọn bản.
-    fn quote(&self, _: NoteId, _block: &str, _: QuoteAt, _: &mut App) -> bool {
+    fn quote(&self, _: NoteId, _block: &str, _: QuoteAt, _: &mut Window, _: &mut App) -> bool {
         false
     }
 

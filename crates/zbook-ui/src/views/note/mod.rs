@@ -22,8 +22,8 @@ use crate::views::placeholder::{ContentProvider, QuoteAt, TabContent};
 use compare::{Compare, Subject};
 use found::Found;
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, FutureExt, KeyBinding, Pixels,
-    ScrollHandle, SharedString, Task, WeakEntity, Window, point, px,
+    AnyWindowHandle, App, AppContext, Context, Entity, FocusHandle, Focusable, FutureExt,
+    KeyBinding, Pixels, ScrollHandle, SharedString, Task, WeakEntity, Window, point, px,
 };
 use slash::Slash;
 use std::cell::RefCell;
@@ -102,9 +102,16 @@ impl ContentProvider for NoteContent {
         }
     }
 
-    fn quote(&self, note: NoteId, block: &str, at: QuoteAt, cx: &mut App) -> bool {
+    fn quote(
+        &self,
+        note: NoteId,
+        block: &str,
+        at: QuoteAt,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         let view = self.open.borrow().get(&note).and_then(WeakEntity::upgrade);
-        view.is_some_and(|view| view.update(cx, |view, cx| view.quote(block, at, cx)))
+        view.is_some_and(|view| view.update(cx, |view, cx| view.quote(block, at, window, cx)))
     }
 
     fn settle(&self, cx: &mut App) -> Task<Vec<NoteId>> {
@@ -172,8 +179,11 @@ pub struct NoteView {
     /// Người dùng đã đặt con trỏ hoặc gõ từ lúc mở.
     placed: bool,
     slash: Option<Slash>,
-    /// Đoạn trích tới khi file còn đang đọc.
+    /// Đoạn trích tới lúc file còn đang đọc, hoặc đang ghép dấu.
     quotes: Vec<(String, QuoteAt)>,
+    /// Giữ view tới khi đọc xong file, để đóng tab ngay thì đoạn trích đang chờ vẫn vào ghi chú.
+    held: Option<Entity<Self>>,
+    window: AnyWindowHandle,
     /// Đưa con trỏ vào vùng nhìn sau khi khung hình này vẽ xong.
     follow: bool,
     /// Đưa chỗ này (byte) vào vùng nhìn, tương tự.
@@ -288,6 +298,8 @@ impl NoteView {
             placed: false,
             slash: None,
             quotes: Vec::new(),
+            held: None,
+            window: window.window_handle(),
             follow: false,
             seek: None,
             found: None,
@@ -318,14 +330,14 @@ impl NoteView {
         cx: &mut Context<Self>,
     ) {
         self.opening = None;
+        self.held = None;
         cx.notify();
         let open = match result {
             Ok(open) => open,
             Err(why) => {
                 self.load = Load::Failed(why);
                 if !std::mem::take(&mut self.quotes).is_empty() {
-                    let why = s::QUOTE_REFUSED.to_owned();
-                    self.models.dispatch(ShowError(why), window, cx);
+                    self.say_refused(cx);
                 }
                 return;
             }
@@ -360,9 +372,7 @@ impl NoteView {
             self.ask_soon(window, cx);
         }
         self.follow_search(cx);
-        for (block, at) in std::mem::take(&mut self.quotes) {
-            self.quote(&block, at, cx);
-        }
+        self.insert_waiting(false, cx);
     }
 
     fn title(&self, cx: &App) -> SharedString {
@@ -404,6 +414,9 @@ impl NoteView {
             self.reload(&reload, cx);
             cx.notify();
         }
+        if !self.quotes.is_empty() && !self.editor.read(cx).is_composing() {
+            self.insert_waiting(true, cx);
+        }
     }
 
     fn text_changed(&mut self, cx: &mut Context<Self>) {
@@ -414,7 +427,6 @@ impl NoteView {
         self.words = edits::count_words(&text);
         buffer.edit(text);
         self.reloaded = None;
-        self.placed = true;
         self.follow = true;
         let now = cx.background_executor().now();
         self.dirty = Some((self.dirty.map_or(now, |d| d.0), now));

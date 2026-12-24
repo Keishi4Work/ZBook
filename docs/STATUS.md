@@ -135,13 +135,15 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Dấu `**`, `*`, `` ` `` quanh con trỏ | Chưa hiện ra khi đứng cạnh, như bản fork đang làm; muốn sửa dấu thì bôi đen đoạn đó |
 | Thứ không có trong Zbook | `[[trang]]`, `#thẻ`, `((id))`, bảng `khóa:: giá trị` và màu chữ của bản fork đều tắt; gõ vào thì chỉ là chữ thường |
 | Liên kết bấm được trong ghi chú | `http` và `https` mở trình duyệt, `zbook://` về đoạn nguồn; muốn sửa chữ của liên kết thì bấm bên cạnh rồi dùng mũi tên |
-| Trích vào ghi chú đang mở | Chèn sau cả đoạn, danh sách hay khối code có con trỏ, cách nhau một dòng trống. Ghi chú đang chờ chọn bản thì không nhận, và báo |
+| Trích vào ghi chú đang mở | Chèn sau cả đoạn, danh sách hay khối code có con trỏ, không vượt qua tiêu đề kế tiếp, cách nhau một dòng trống. Ghi chú đang có hai bản khác nhau thì không nhận, và báo |
+| Đoạn trích tới khi đã sang ghi chú viết tiếp | Con trỏ ở yên trong dòng đang viết. Đang ghép dấu thì đợi ghép xong mới chèn |
+| Đóng tab khi ghi chú còn đang mở dở | Đoạn trích vừa gửi vẫn vào ghi chú khi đọc xong file |
 | Trích khi ghi chú kèm đang mở ở tab khuất | Vào cuối ghi chú đó, con trỏ của nó ở yên |
 | Trích đoạn dài | Giữ trọn chữ, tối đa 16 trang như highlight |
 | Bấm trích dẫn mà chữ của PDF đã khác hẳn | Mở đúng trang và nói "Không còn thấy đúng đoạn này". PDF không còn trong project thì báo, chưa có nút "Tìm lại" |
 | Bấm trích dẫn xong | Bàn phím sang PDF, `Alt+←` để quay lại chỗ đang đọc |
 | Chữ mờ "Viết lại bằng lời của bạn" | Hiện mỗi khi con trỏ ở dòng trống ngay dưới một trích dẫn PDF, không chỉ lúc vừa trích |
-| Menu `/` | `Tab` cũng là chọn. Chọn tiêu đề hay danh sách giữa dòng thì đổi cả dòng. Không mở trong khối code, công thức |
+| Menu `/` | `Tab` cũng là chọn. Chọn tiêu đề hay danh sách giữa dòng thì đổi cả dòng, bỏ một dấu khối cũ; số thứ tự chỉ bỏ khi đổi sang danh sách, việc đã xong vẫn là đã xong. Con trỏ đi qua chữ có sẵn thì menu đóng. Không mở trong khối code, công thức |
 | Tên file của ghi chú mới | Lấy theo tiêu đề một lần, khi con trỏ rời dòng đầu, khi rời ghi chú, đóng tab hoặc thoát. Trùng tên thì thêm "(2)". Người dùng đã tự đổi tên thì không đổi nữa |
 | Hai bên cùng sửa khi đang gõ dở | Chờ ngừng tay 1,5 giây mới hiện "Dùng bản nào?", để không giật màn hình lúc đang gõ |
 | "Đang lưu…" | Chỉ hiện khi chữ chưa vào file quá 800 ms sau khi ngừng gõ, hoặc 1,8 giây khi gõ liền |

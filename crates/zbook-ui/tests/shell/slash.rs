@@ -159,3 +159,24 @@ fn filters_while_unikey_retypes(cx: &mut TestAppContext) {
     w.app.press("down enter", cx);
     assert_eq!(w.text(cx), "## ");
 }
+
+/// Chữ có sẵn sau dấu `/` không phải chữ lọc: đi qua nó rồi Enter không được xóa nó.
+#[gpui::test]
+fn words_already_there_are_never_taken_as_the_filter(cx: &mut TestAppContext) {
+    let w = Writing::on("list mua sắm", cx);
+    w.put_caret(0, cx);
+    w.app.typed("/", cx);
+    assert_eq!(items(&w, cx), 8);
+    w.app.press("right right right right", cx);
+    assert_eq!(items(&w, cx), 0);
+    w.app.press("enter", cx);
+    assert_eq!(w.text(cx), "/list\n mua sắm");
+    // Lọc ngay trước chữ có sẵn vẫn được, và chữ đó còn nguyên
+    let w = Writing::on("list mua sắm", cx);
+    w.put_caret(0, cx);
+    for ch in ["/", "h", "1"] {
+        w.app.typed(ch, cx);
+    }
+    w.app.press("enter", cx);
+    assert_eq!(w.text(cx), "# list mua sắm");
+}

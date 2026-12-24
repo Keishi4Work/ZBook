@@ -4,10 +4,11 @@ use crate::harness::{DISTRIBUTIONS, EXPECTATION, SLIDES, TEXTBOOK};
 use crate::note::{self, Writing};
 use crate::pdf::{self, LINE, Pages, seen, sees, sweep};
 use gpui::{Focusable, TestAppContext};
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{ClickOptions, TestWindowExt};
 use std::rc::Rc;
-use zbook_core::DocId;
+use zbook_core::anchor::{Anchor, TextPos, to_markdown};
 use zbook_core::workspace::TabKind;
+use zbook_core::{DocHash, DocId, PageIx};
 use zbook_ui::actions;
 use zbook_ui::strings as s;
 use zbook_ui::views::note::SaveState;
@@ -257,4 +258,157 @@ fn the_shown_note_wins_over_the_companion(cx: &mut TestAppContext) {
     assert!(w.text(cx).contains(BLOCK), "{}", w.text(cx));
     w.app.act(open(EXPECTATION), cx);
     assert!(w.app.service.appended.borrow().is_empty());
+}
+
+/// Như bấm Trích, nhưng không đụng tới bàn phím: câu trả lời tới lúc người dùng đã sang ghi chú.
+fn quote_late(w: &Writing, page: u32, cx: &mut TestAppContext) {
+    let at = |ch| TextPos {
+        page: PageIx(page - 1),
+        ch,
+    };
+    let quote = actions::QuotePassage {
+        doc: DocId(1),
+        span: (at(0), at(7)),
+    };
+    w.app.act(quote, cx);
+}
+
+#[gpui::test]
+fn a_quote_waits_for_the_word_being_composed(cx: &mut TestAppContext) {
+    let (w, _) = reading(NOTE, cx);
+    w.app.act(actions::FocusRightPane, cx);
+    w.put_caret(NOTE.find("một").unwrap() + "một".len(), cx);
+    w.commit(" ", cx);
+    w.compose("việ", cx);
+    quote_late(&w, 1, cx);
+    quote_late(&w, 2, cx);
+    assert!(!w.text(cx).contains(BLOCK));
+    // Bộ gõ không biết gì về đoạn trích: nó gửi lại cả từ, rồi gõ tiếp
+    w.compose("việt", cx);
+    w.commit("việt ", cx);
+    w.compose("na", cx);
+    w.commit("nam", cx);
+    let second = BLOCK.replace("tr. 1", "tr. 2").replace("p=1", "p=2");
+    let want = format!("# Kỳ vọng\n\nmột việt nam\n\n{BLOCK}\n\n{second}\n\n\n\nhai");
+    assert_eq!(w.text(cx), want);
+    assert_eq!(w.last_edit(), Some(want));
+}
+
+#[gpui::test]
+fn a_quote_refused_after_waiting_is_reported(cx: &mut TestAppContext) {
+    let (w, _) = reading(NOTE, cx);
+    w.app.act(actions::FocusRightPane, cx);
+    w.put_caret(NOTE.len(), cx);
+    w.compose("a", cx);
+    quote_late(&w, 1, cx);
+    w.fake.turn(SaveState::Conflict);
+    w.app.settle(cx);
+    w.commit("a", cx);
+    let (said, _) = w.app.toast(cx).expect("không được im lặng bỏ đoạn trích");
+    assert_eq!(said, s::failed(s::QUOTE_REFUSED));
+    assert_eq!(w.text(cx), format!("{NOTE}a"));
+}
+
+/// Unikey trên Windows gửi Backspace giữa từ: con trỏ không được chạy sang dòng khác.
+#[gpui::test]
+fn a_late_quote_leaves_the_line_being_written_alone(cx: &mut TestAppContext) {
+    let (w, _) = reading(NOTE, cx);
+    w.app.act(actions::FocusRightPane, cx);
+    w.put_caret(NOTE.find("một").unwrap() + "một".len(), cx);
+    for ch in [" ", "v", "i", "ê", "t"] {
+        w.app.typed(ch, cx);
+    }
+    quote_late(&w, 1, cx);
+    for _ in 0..2 {
+        w.app.on(cx, |window, cx| window.press("backspace", cx));
+    }
+    w.app.typed("ệt", cx);
+    let want = format!("# Kỳ vọng\n\nmột việt\n\n{BLOCK}\n\n\n\nhai");
+    assert_eq!(w.text(cx), want);
+}
+
+/// Chưa từng đặt con trỏ thì chèn cuối ghi chú, kể cả lần thứ hai.
+#[gpui::test]
+fn a_quote_behind_does_not_count_as_placing_the_caret(cx: &mut TestAppContext) {
+    let (w, _) = reading(NOTE, cx);
+    let doc = DocId(1);
+    w.app.act(actions::OpenCompanion(doc), cx);
+    let slides = actions::OpenItem {
+        item: SLIDES,
+        place: actions::Place::Focused,
+        keep: true,
+    };
+    w.app.act(slides, cx);
+    w.app.act(actions::FocusLeftPane, cx);
+    w.app.service.companion_open.set(true);
+    sweep(&w.app, 0, 7, cx);
+    w.app.press("ctrl-shift-e", cx);
+    w.app.act(actions::OpenCompanion(doc), cx);
+    w.app.act(actions::FocusLeftPane, cx);
+    w.app.press("home", cx);
+    sweep(&w.app, 0, 7, cx);
+    w.app.press("ctrl-shift-e", cx);
+    assert_eq!(w.text(cx), format!("{NOTE}\n\n{BLOCK}\n\n{BLOCK}\n\n"));
+}
+
+#[gpui::test]
+fn a_conflict_not_asked_yet_refuses_too(cx: &mut TestAppContext) {
+    let (w, _) = reading(NOTE, cx);
+    w.app.act(actions::FocusRightPane, cx);
+    w.put_caret(NOTE.len(), cx);
+    w.app.typed("a", cx);
+    w.fake.turn(SaveState::Conflict);
+    quote_late(&w, 1, cx);
+    assert_eq!(w.text(cx), format!("{NOTE}a"));
+    let (said, _) = w.app.toast(cx).expect("phải nói rõ");
+    assert_eq!(said, s::failed(s::QUOTE_REFUSED));
+}
+
+#[gpui::test]
+fn closing_a_note_still_loading_keeps_its_quote(cx: &mut TestAppContext) {
+    let (w, _) = reading(NOTE, cx);
+    w.fake.disk().open_ms = 5_000;
+    w.app.act(actions::FocusRightPane, cx);
+    let other = actions::OpenItem {
+        item: DISTRIBUTIONS,
+        place: actions::Place::Focused,
+        keep: true,
+    };
+    w.app.act(other, cx);
+    quote_late(&w, 1, cx);
+    assert_eq!(w.last_edit(), None, "file chưa đọc xong");
+    w.app.act(actions::FocusRightPane, cx);
+    w.app.act(actions::CloseTab, cx);
+    w.wait(6_000, cx);
+    assert_eq!(w.last_edit(), Some(format!("{NOTE}\n\n{BLOCK}\n\n")));
+}
+
+/// Bấm chuột thật vào nhãn, kể cả khi tên PDF có ngoặc vuông.
+#[gpui::test]
+fn clicking_the_source_line_opens_its_page(cx: &mut TestAppContext) {
+    for title in ["Giáo trình", "Giáo trình [2023]"] {
+        let at = |ch| TextPos {
+            page: PageIx(199),
+            ch,
+        };
+        let mut hash = [0; 32];
+        hash[7] = 1;
+        let anchor = Anchor {
+            doc: DocHash(hash),
+            start: at(0),
+            end: at(7),
+            text_rev: 1,
+            quote: "Đoạn vừa trích.".into(),
+            before: String::new(),
+            after: String::new(),
+        };
+        let text = format!("mở đầu\n\n{}\n\ncuối", to_markdown(&anchor, title));
+        let (w, _) = reading(&text, cx);
+        w.app.act(actions::FocusRightPane, cx);
+        w.put_caret(0, cx);
+        let label = text.find("trình").unwrap();
+        let bounds = w.editor(cx, |e, _, _| e.bounds_for_offset(label)).unwrap();
+        w.app.click(bounds.center(), ClickOptions::default(), cx);
+        assert_eq!(seen(&w.app, cx)[0].0, 199, "{title}");
+    }
 }

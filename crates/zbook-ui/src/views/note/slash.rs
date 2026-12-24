@@ -13,6 +13,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, accesskit::Role, px,
 };
 use zbook_core::text::normalize::{Form, normalize_str};
+use zorite_editor::EditorState;
 
 struct Kind {
     block: Block,
@@ -98,10 +99,23 @@ fn matching(typed: &str) -> Vec<&'static Kind> {
 pub(super) struct Slash {
     /// Vị trí của dấu `/`, theo byte.
     start: usize,
+    /// Số byte sau con trỏ lúc mở. Khác đi là con trỏ đã đi qua chữ có sẵn, mà chữ đó không phải chữ lọc.
+    after: usize,
     /// Mục đang chọn, trong các mục khớp.
     on: usize,
     /// Dấu `/` ở đâu trên màn hình. Có sau khi khung hình có dấu đó đã vẽ xong.
     at: Option<Bounds<Pixels>>,
+}
+
+impl Slash {
+    /// Chữ đã gõ để lọc. `None`: con trỏ đã ra khỏi đó.
+    fn typed<'a>(&self, editor: &'a EditorState) -> Option<&'a str> {
+        let (text, caret) = (editor.text(), editor.cursor());
+        let typed = edits::menu_filter(text, self.start, caret)?;
+        // Đang ghép dấu thì con trỏ có thể đứng giữa phần đang ghép
+        let there = editor.is_composing() || text.len() - caret == self.after;
+        (there && editor.selection().is_empty()).then_some(typed)
+    }
 }
 
 impl NoteView {
@@ -115,6 +129,7 @@ impl NoteView {
                 if edits::opens_menu(text, caret) {
                     self.slash = Some(Slash {
                         start: caret - 1,
+                        after: text.len() - caret,
                         on: 0,
                         at: None,
                     });
@@ -123,8 +138,7 @@ impl NoteView {
             }
             None => {}
             Some(slash) => {
-                let filter = edits::menu_filter(text, slash.start, caret);
-                let left = filter.filter(|_| editor.selection().is_empty());
+                let left = slash.typed(editor);
                 let found = left.map_or(0, |typed| matching(typed).len());
                 // Đang ghép dấu thì chữ còn đổi: chưa đóng vội
                 if found == 0 && !(composing && left.is_some()) {
@@ -138,11 +152,7 @@ impl NoteView {
     }
 
     fn slash_found(&self, cx: &Context<Self>) -> Vec<&'static Kind> {
-        let Some(slash) = &self.slash else {
-            return Vec::new();
-        };
-        let editor = self.editor.read(cx);
-        let typed = edits::menu_filter(editor.text(), slash.start, editor.cursor());
+        let typed = (self.slash.as_ref()).and_then(|slash| slash.typed(self.editor.read(cx)));
         typed.map(matching).unwrap_or_default()
     }
 

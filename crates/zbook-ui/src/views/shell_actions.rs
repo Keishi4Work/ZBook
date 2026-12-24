@@ -1441,7 +1441,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let panes = self.panes.clone();
-        if !panes.update(cx, |panes, cx| panes.quote(note, block, QuoteAt::Caret, cx)) {
+        let at = QuoteAt::Caret;
+        if !panes.update(cx, |panes, cx| panes.quote(note, block, at, window, cx)) {
             return self.say(Toast::error(s::failed(s::QUOTE_REFUSED)), cx);
         }
         (self.models.layout).update(cx, |layout, cx| layout.activate(tab, cx));
@@ -1458,7 +1459,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let task = (self.models.service).quote_to_companion(project, doc, block.clone(), cx);
-        self.run(task, window, cx, move |this, quoted, _, cx| {
+        self.run(task, window, cx, move |this, quoted, window, cx| {
             if this.project(cx) != Some(project) {
                 return;
             }
@@ -1466,7 +1467,9 @@ impl Shell {
             let item = this.add_note(quoted.note, cx);
             let panes = this.panes.clone();
             let done = quoted.written
-                || panes.update(cx, |panes, cx| panes.quote(note, &block, QuoteAt::End, cx));
+                || panes.update(cx, |panes, cx| {
+                    panes.quote(note, &block, QuoteAt::End, window, cx)
+                });
             if !done {
                 return this.say(Toast::error(s::failed(s::QUOTE_REFUSED)), cx);
             }

@@ -100,8 +100,15 @@ impl PaneArea {
     }
 
     /// Xem [`ContentProvider::quote`].
-    pub fn quote(&self, note: NoteId, block: &str, at: QuoteAt, cx: &mut App) -> bool {
-        self.provider.quote(note, block, at, cx)
+    pub fn quote(
+        &self,
+        note: NoteId,
+        block: &str,
+        at: QuoteAt,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        self.provider.quote(note, block, at, window, cx)
     }
 
     /// Đưa bàn phím vào nội dung đang mở.

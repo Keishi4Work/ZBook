@@ -41,6 +41,8 @@ pub struct Disk {
     /// Người dùng đã gõ thêm sau khi file được đọc.
     refuse: bool,
     other: String,
+    /// Mở file mất chừng này.
+    pub open_ms: u64,
     /// Đọc bản kia mất chừng này, như trên ổ mạng.
     other_ms: u64,
     chosen: Vec<Choice>,
@@ -89,7 +91,7 @@ impl Fake {
 }
 
 impl NoteSource for Fake {
-    fn open(&self, _: NoteId, _: &App) -> Task<Result<OpenNote, OpenError>> {
+    fn open(&self, _: NoteId, cx: &App) -> Task<Result<OpenNote, OpenError>> {
         let mut disk = self.disk();
         disk.opened += 1;
         if let Some(error) = disk.error.take() {
@@ -97,12 +99,20 @@ impl NoteSource for Fake {
         }
         let (tell, changes) = flume::unbounded();
         disk.tell = Some(tell);
-        Task::ready(Ok(OpenNote {
+        let open = OpenNote {
             text: disk.file.as_str().into(),
             drafts: disk.drafts.clone(),
             buffer: Box::new(self.clone()),
             changes,
-        }))
+        };
+        if disk.open_ms == 0 {
+            return Task::ready(Ok(open));
+        }
+        let read = (cx.background_executor()).timer(Duration::from_millis(disk.open_ms));
+        cx.foreground_executor().spawn(async move {
+            read.await;
+            Ok(open)
+        })
     }
 
     fn retry(&self) {
@@ -179,8 +189,15 @@ impl ContentProvider for Watched {
         content
     }
 
-    fn quote(&self, note: NoteId, block: &str, at: QuoteAt, cx: &mut App) -> bool {
-        self.content.quote(note, block, at, cx)
+    fn quote(
+        &self,
+        note: NoteId,
+        block: &str,
+        at: QuoteAt,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        self.content.quote(note, block, at, window, cx)
     }
 
     fn settle(&self, cx: &mut App) -> Task<Vec<NoteId>> {
