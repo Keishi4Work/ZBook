@@ -1,0 +1,5 @@
+[workspace]
+members = ["spikes"]
+resolver = "3"
+[profile.release]
+opt-level=1
