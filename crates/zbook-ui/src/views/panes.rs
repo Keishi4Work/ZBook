@@ -1,4 +1,5 @@
 use super::find::{FindBar, FindClosed};
+use super::pdf::PdfView;
 use super::placeholder::{ContentProvider, QuoteAt, TabContent};
 use crate::actions::{GoBack, LocatePdf, RemoveItem, key_label, keys};
 use crate::model::drag::{PaneArea as PaneGeometry, SharedGeometry};
@@ -125,6 +126,17 @@ impl PaneArea {
             let content = self.provider.clone().open(tab, &self.models, window, cx);
             self.contents.insert((tab.id, tab.kind), content);
         }
+    }
+
+    /// PDF đang hiện để hỏi về nó: pane đang focus trước, rồi tới pane kia.
+    pub fn pdf_shown(&self, cx: &App) -> Option<(usize, Entity<PdfView>)> {
+        let layout = self.models.layout.read(cx);
+        let focused = layout.workspace.focused();
+        [focused, 1 - focused].into_iter().find_map(|pane| {
+            let tab = layout.active_in(pane)?;
+            let body = &self.contents.get(&(tab.id, tab.kind))?.body;
+            Some((pane, body.clone().downcast::<PdfView>().ok()?))
+        })
     }
 
     /// Mở thanh tìm cho file đang đọc ở pane đang focus.

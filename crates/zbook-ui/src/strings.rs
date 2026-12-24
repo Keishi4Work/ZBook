@@ -272,6 +272,8 @@ pub const HIGHLIGHTS_UNREAD: &str = "Không đọc được highlight";
 pub const HIGHLIGHT_COLORS: [&str; 4] = ["vàng", "xanh lá", "xanh dương", "hồng"];
 pub const REMOVE_HIGHLIGHT: &str = "Xóa highlight";
 pub const COPY: &str = "Copy";
+/// Nhãn ngắn trên thanh đoạn chọn.
+pub const QUOTE_SHORT: &str = "Trích";
 pub const QUOTE_TO_NOTE: &str = "Trích vào ghi chú";
 pub const SELECTION_BAR: &str = "Thao tác với đoạn chọn";
 pub const HIGHLIGHT_BAR: &str = "Sửa highlight";
@@ -299,6 +301,27 @@ pub fn recolor(name: &str) -> String {
 }
 
 // Cài đặt
+pub const AI: &str = "AI học tập";
+pub const USE_AI: &str = "Dùng AI học tập";
+pub const USE_AI_HINT: &str = "Khi tắt, mọi nút AI biến mất. Đọc, tìm và ghi chú vẫn đầy đủ.";
+pub const MODEL: &str = "Model";
+pub const FIRST_MODEL: &str = "Chọn một model để bắt đầu";
+pub const MODEL_HINT: &str =
+    "Tải một trong hai file dưới đây về máy, rồi chỉ cho Zbook chỗ của nó. File ở yên chỗ cũ.";
+pub const OWN_MODEL: &str = "Chọn file có sẵn trên máy (.gguf)";
+pub const DOWNLOAD_PAGE: &str = "Mở trang tải";
+pub const SUGGESTED: &str = "Nên dùng";
+pub const IN_USE: &str = "Đang dùng";
+pub const SLOW: &str = "Chạy chậm";
+pub const AI_IS_DOWN: &str = "AI đang tắt";
+pub const MODEL_IDLE: &str = "Sẵn sàng. Model chỉ vào bộ nhớ khi bạn hỏi lần đầu.";
+pub const MODEL_UP: &str = "Đang chạy trên máy này.";
+pub const MODEL_BUSY: &str = "Đang trả lời.";
+pub const MODEL_STARTING: &str = "Đang khởi động, câu hỏi của bạn vẫn được giữ.";
+pub const MODEL_FAILED: &str = "Không chạy được sau nhiều lần thử. Bài viết của bạn vẫn còn.";
+pub const NO_RUNTIME: &str =
+    "Bản cài này thiếu chương trình chạy AI (llama-server). Cài lại Zbook bản mới để dùng AI.";
+pub const AI_PRIVATE: &str = "AI chạy hoàn toàn trên máy bạn, không cần mạng.";
 pub const LOOK: &str = "Giao diện";
 pub const THEME: &str = "Theme";
 pub const LIGHT: &str = "Sáng";
@@ -875,6 +898,153 @@ pub fn project_sub(p: &ProjectSummary, current: bool, now: &Zoned) -> String {
         n @ 2..=6 => format!("Mở {n} ngày trước"),
         _ => format!("Mở {}", day(ms, now)),
     }
+}
+
+// AI học tập (docs/ui/ai.md)
+pub const ASK: &str = "Hỏi";
+pub const CHECK: &str = "Kiểm tra ý hiểu";
+pub const DEFINE: &str = "Giải nghĩa";
+pub const FOLD_CARD: &str = "Thu thành chấm ở lề";
+pub const MORE_ACTIONS: &str = "Thêm thao tác";
+pub const YOUR_ANSWER: &str = "Câu trả lời của bạn";
+pub const TRY_ANSWER: &str = "Thử trả lời một câu";
+pub const SEND: &str = "Gửi";
+pub const MORE_HINT: &str = "Gợi ý thêm";
+pub const EXPLAIN_STEP: &str = "Giải thích bước này";
+pub const NEXT_STEP: &str = "Giải thích bước sau";
+pub const REWRITE: &str = "Viết lại một câu";
+pub const COPY_QUOTE: &str = "Copy câu trích";
+pub const YOU_WROTE: &str = "Bạn đã viết";
+pub const NOT_MATCHED: &str = "Ý này chưa khớp với câu gốc.";
+pub const NOT_JUDGED: &str =
+    "Mình chưa đủ căn cứ để nói câu này khớp hay chưa. Đây là câu gốc để bạn so.";
+pub const STOP: &str = "Dừng";
+pub const ASK_AGAIN: &str = "Hỏi lại";
+pub const STOPPED: &str = "Đã dừng.";
+pub const AI_UNSURE: &str = "Mình chưa có câu trả lời khớp với tài liệu. Bạn đọc lại đoạn này nhé.";
+pub const AI_FAILED: &str = "AI chưa trả lời được lần này.";
+pub const AI_REFUSED: &str = "Đoạn này có thể dài quá sức của model. Thử chọn đoạn ngắn hơn.";
+pub const NO_TEXT_HERE: &str = "Đoạn này chưa có chữ để hỏi. Đợi nhận dạng chữ xong rồi thử lại.";
+pub const GENERAL_KNOWLEDGE: &str = "Kiến thức chung, không có trong tài liệu";
+pub const HOW_DO_YOU_SEE_IT: &str = "Bạn hiểu đoạn này thế nào?";
+pub const OWN_WORDS: &str = "Viết bằng lời của bạn";
+pub const RUN_CHECK: &str = "Kiểm tra";
+pub const CHECK_AGAIN: &str = "Kiểm lại";
+pub const FIX_AND_CHECK: &str = "Sửa và kiểm lại";
+pub const CHECK_ANYWAY: &str = "Vẫn kiểm tra";
+pub const NO_LEAD: &str = "Mình chưa có câu dẫn đủ chắc. Bạn đọc thẳng câu gốc này:";
+pub const NO_REMARK: &str = "Mình chưa đủ chắc để nhận xét câu này. Bạn so thẳng với câu gốc:";
+pub const TOO_LONG_TO_CHECK: &str =
+    "Đoạn này dài quá để đối chiếu cho chắc. Bôi đen đoạn ngắn hơn, khoảng một trang sách.";
+pub const READS_ONLY_THE_START: &str = "Đoạn này dài, AI chỉ đọc phần đầu.";
+pub const QUESTION_UNFINISHED: &str = "Câu hỏi trước còn dở, mở lại cho bạn.";
+pub const TOO_CLOSE: &str = "Câu này gần giống nguyên văn. Thử nói bằng lời của bạn.";
+pub const DISAGREE: &str = "Tôi không đồng ý";
+pub const WHY_DISAGREE: &str = "Vì sao? Bỏ trống cũng được";
+pub const READ_AGAIN: &str = "Đọc lại nguồn";
+pub const NEVER_MIND: &str = "Thôi";
+pub const STILL_NOT_MATCHED: &str = "Đã đọc lại tài liệu. Ý này vẫn chưa khớp.";
+pub const SAVE_MY_WORDS: &str = "Lưu lời của bạn vào ghi chú";
+pub const COMPARE_YOURSELF: &str = "Đặt câu gốc cạnh lời của bạn để tự so.";
+pub const V_MATCH: &str = "Khớp";
+pub const V_CONFLICT: &str = "Chưa khớp";
+pub const V_ELSEWHERE: &str = "Không có trong đoạn này";
+pub const V_UNSURE: &str = "Chưa chắc";
+pub const V_MISSING: &str = "Còn thiếu";
+pub const V_CHECKING: &str = "Đang kiểm lại";
+pub const MAY_STILL_HOLD: &str = "Có thể vẫn đúng, chỉ là đoạn này không nói.";
+pub const CANNOT_TELL: &str = "Mình chưa phân định được ý này. Bạn so hai câu trên nhé.";
+pub const JUST_CHECKED: &str = "Vừa kiểm lại";
+pub const LINK_IDEAS: &str = "Nối ý";
+pub const AI_STARTING: &str = "Đang khởi động AI…";
+pub const AI_READING: &str = "Đang đọc đoạn này…";
+pub const AI_CHECKING_HINT: &str = "Đang soạn câu dẫn…";
+pub const AI_KEY_POINTS: &str = "Đang tìm ý chính của đoạn…";
+pub const AI_COVERAGE: &str = "Đang xem còn thiếu ý nào…";
+pub const AI_SECOND_CHECK: &str = "Đang kiểm lần thứ hai…";
+pub const AI_SLOWER: &str = "GPU đang thiếu bộ nhớ, AI sẽ chậm hơn";
+pub const AI_ON_CPU: &str = "Không dùng được GPU, AI chạy bằng CPU nên chậm hơn";
+pub const NEEDS_MODEL: &str =
+    "Cần một model AI trên máy này. Chọn một lần, sau đó chạy không cần mạng.";
+pub const PICK_MODEL: &str = "Chọn file có sẵn";
+pub const CHECKING_MODEL: &str = "Đang kiểm tra file model, mất khoảng nửa phút. Bạn cứ đọc tiếp.";
+pub const AI_DOWN: &str =
+    "AI đang tắt. Đã tự khởi động lại mà chưa được. Câu hỏi của bạn vẫn còn đây.";
+pub const AI_WAITING: &str = "AI vừa ngắt giữa chừng. Câu hỏi của bạn vẫn còn đây.";
+
+pub const ASK_PROJECT: &str = "Hỏi về tài liệu trong project";
+pub const ABOUT_SELECTION: &str = "Về đoạn đang chọn";
+pub const EDIT_QUESTION: &str = "Sửa câu hỏi";
+pub const AI_SEARCHING: &str = "Đang tìm trong tài liệu…";
+pub const NOT_READ_YET: &str = "Bạn chưa đọc phần này.";
+pub const WRITE_GUESS: &str = "Viết phỏng đoán";
+pub const ASK_ANYWAY: &str = "Vẫn hỏi";
+pub const SKIP_GUESS: &str = "Bỏ qua, vẫn hỏi";
+pub const YOUR_GUESS: &str = "Phỏng đoán của bạn";
+pub const I_LEARNED_THIS: &str = "Tôi đã học phần này rồi";
+pub const NOT_FOUND_TO_ASK: &str = "Không thấy trong tài liệu của project.";
+pub const CMD_ASK: &str = "Hỏi về tài liệu";
+pub const ASK_NEEDS_PDF: &str = "Mở một PDF rồi hỏi về nó.";
+
+pub fn open_page(page: u32) -> String {
+    format!("Mở trang {page}")
+}
+
+pub fn also_unread(page: u32) -> String {
+    format!("Trang {page} cũng nói về điều này, bạn chưa đọc.")
+}
+
+pub fn learned(n: u32) -> String {
+    format!("Đã đánh dấu đọc {}", pages(n))
+}
+
+pub fn not_searchable(waiting: u32) -> String {
+    format!(
+        "Còn {} đang nhận dạng chữ, chưa tìm được trong đó.",
+        pages(waiting)
+    )
+}
+
+pub fn search_for(terms: &str) -> String {
+    format!("Tìm “{terms}”")
+}
+
+/// Câu hỏi gửi cho model khi người học bôi đen rồi bấm Hỏi mà không gõ gì.
+pub fn stuck_on(term: &str) -> String {
+    if term.chars().count() > 200 {
+        "Tôi chưa hiểu đoạn này.".into()
+    } else {
+        format!("Tôi chưa hiểu chỗ này: “{term}”")
+    }
+}
+
+pub fn quoted(text: &str) -> String {
+    format!("“{text}”")
+}
+
+pub fn supported_models(names: &str) -> String {
+    format!("Dùng được: {names} (file .gguf).")
+}
+
+pub fn this_step(step: &str) -> String {
+    format!("Bước này: {step}")
+}
+
+pub fn comparing(at: usize, total: usize) -> String {
+    format!("Đang so câu {at}/{total}…")
+}
+
+/// Chỉ nói vị trí của ý còn thiếu, không viết hộ.
+pub fn missing_at(opening: &str) -> String {
+    format!("Ý ở câu gốc bắt đầu bằng “{opening}…”")
+}
+
+pub fn file_page(title: &str, page: u32) -> String {
+    format!("{title} · {page}")
+}
+
+pub fn ask_too_long(pages: u32) -> String {
+    format!("Chỉ hỏi được đoạn dài tối đa {pages} trang")
 }
 
 #[cfg(test)]

@@ -306,7 +306,7 @@ pub enum Kind {
 }
 
 pub fn guided(raw: &str, kind: Kind, passages: &PassageSet) -> Option<Guided> {
-    let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = without_ids(raw, passages);
     let limit = match kind {
         Kind::Question => 300,
         Kind::Remark => 240,
@@ -318,6 +318,47 @@ pub fn guided(raw: &str, kind: Kind, passages: &PassageSet) -> Option<Guided> {
         && asks_one
         && !has_foreign_script(&text, passages);
     ok.then_some(Guided(text))
+}
+
+/// Model hay nhắc lại mã mà prompt đặt cho câu gốc (`s1`), câu của người học (`h1`) và ý chính (`k1`).
+/// Người học không thấy các mã đó, nên gọi bằng tên. Cũng gộp khoảng trắng.
+fn without_ids(raw: &str, passages: &PassageSet) -> String {
+    let is_id = |w: &str| {
+        let number = w.strip_prefix(['s', 'h', 'k']);
+        number.is_some_and(|n| (1..=2).contains(&n.len()) && n.chars().all(|c| c.is_ascii_digit()))
+            && !(passages.sentences())
+                .any(|s| s.text.split(|c: char| !c.is_alphanumeric()).any(|x| x == w))
+    };
+    let mut out: Vec<String> = Vec::new();
+    for word in raw.split_whitespace() {
+        let core = word.trim_matches(|c: char| !c.is_alphanumeric());
+        if !is_id(core) {
+            out.push(word.to_owned());
+            continue;
+        }
+        let before = out.last().map(|w| w.to_lowercase());
+        let name = match (&core[..1], before.as_deref()) {
+            ("s", Some("câu")) => "gốc",
+            ("s", _) => "câu gốc",
+            ("h", Some("câu" | "ý")) => "của bạn",
+            ("h", _) => "câu của bạn",
+            (_, Some("ý")) => "chính",
+            _ => "ý chính",
+        };
+        let mut said = word.replacen(core, name, 1);
+        if out.is_empty() {
+            said = said.replacen(name, &capitalized(name), 1);
+        }
+        out.push(said);
+    }
+    out.join(" ")
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 /// Chữ ngoài hệ Latin và Hy Lạp (kí hiệu toán) mà đoạn gốc không có: model nhỏ đôi khi lẫn chữ Trung, Nga.
@@ -407,6 +448,22 @@ mod tests {
                 && leans_back("Điều này đúng")
                 && !leans_back("Entropy tăng")
         );
+    }
+
+    #[test]
+    fn prompt_ids_never_reach_the_learner() {
+        let p = set("Entropy đo độ bất định. Gọi h2 là chiều cao.");
+        let said = |raw: &str| guided(raw, Kind::Remark, &p).unwrap().text().to_owned();
+        assert_eq!(
+            said("s1 nói là biến ngẫu nhiên, h1 nói là con số."),
+            "Câu gốc nói là biến ngẫu nhiên, câu của bạn nói là con số."
+        );
+        assert_eq!(
+            said("Theo câu s1, ý k2 còn thiếu (s2)"),
+            "Theo câu gốc, ý chính còn thiếu (câu gốc)"
+        );
+        // Tài liệu có dùng chính ký hiệu đó thì giữ nguyên
+        assert_eq!(said("Bạn nhầm h2 với bán kính"), "Bạn nhầm h2 với bán kính");
     }
 
     #[test]

@@ -1,16 +1,18 @@
 //! Thanh dưới của pane PDF: đã đọc, nhận dạng chữ, số trang, zoom (06 mục 5).
 
 use super::PdfView;
+use crate::actions::keys;
 use crate::service::DocStatus;
 use crate::strings as s;
-use crate::theme::tokens::{space, text};
+use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
-use crate::ui::{IconButton, ring};
+use crate::ui::{IconButton, Tip, icon, ring};
 use crate::views::progress::read_button;
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, accesskit::Role, div, prelude::FluentBuilder, px,
 };
+use gpui_kit::TestSupportExt;
 
 pub struct Status {
     body: Entity<PdfView>,
@@ -42,6 +44,26 @@ impl Render for Status {
                     .small()
                     .on_click(move |_, _, cx| view.update(cx, act))
             };
+        let ask = (body.models.ai.read(cx).shown()).then(|| {
+            let (on, hover, view) = (body.asking_typed(), t.bg_hover, self.body.clone());
+            let ink = if on { t.accent } else { t.text_tertiary };
+            div()
+                .id("ask-typed")
+                .test_support()
+                .role(Role::Button)
+                .aria_label(s::ASK)
+                .h_row()
+                .gap(px(metrics::GAP_TIGHT))
+                .h(px(size::HIT_MIN))
+                .px(px(space::S6))
+                .rounded(px(radius::CONTROL))
+                .when(on, |d| d.bg(t.accent_soft).text_color(ink))
+                .hover(move |d| d.bg(hover))
+                .tooltip(Tip::build(s::CMD_ASK, Some(keys::ASK)))
+                .on_click(move |_, window, cx| view.update(cx, |v, cx| v.toggle_typed(window, cx)))
+                .child(icon(IconName::MessagesSquare, size::ICON, ink))
+                .when(!compact, |d| d.child(s::ASK))
+        });
         let group = || div().h_row().gap(px(space::S2));
         div()
             .id("pdf-status")
@@ -56,6 +78,7 @@ impl Render for Status {
                     group()
                         .flex_1()
                         .children(read)
+                        .children(ask)
                         .children(ocr.map(|(done, total)| {
                             div()
                                 .h_row()

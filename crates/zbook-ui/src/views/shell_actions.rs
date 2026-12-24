@@ -63,6 +63,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         OpenProgress => open_progress,
         ToggleTheme => toggle_theme,
         OpenSettings => open_settings,
+        AskTyped => ask_typed,
         UndoLast => undo_last,
         Cancel => cancel,
     );
@@ -166,6 +167,9 @@ impl Shell {
             reading: !layout.shows_home(),
             sidebar: self.models.prefs.read(cx).settings.sidebar_open,
             row: self.cursor(cx).is_some(),
+            ask: self.models.ai.read(cx).shown()
+                && !layout.shows_home()
+                && self.panes.read(cx).pdf_shown(cx).is_some(),
         };
         let models = self.models.clone();
         let view = cx.new(|cx| QuickOpenView::new(models, query, state, window, cx));
@@ -511,6 +515,21 @@ impl Shell {
 
     fn toggle_theme(&mut self, _: &ToggleTheme, _: &mut Window, cx: &mut Context<Self>) {
         self.models.prefs.update(cx, |p, cx| p.toggle_theme(cx));
+    }
+
+    /// Tới đây khi bàn phím không ở trong PDF: ở ghi chú, sidebar, hay bảng lệnh.
+    fn ask_typed(&mut self, _: &AskTyped, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.models.ai.read(cx).shown() {
+            return;
+        }
+        let home = self.models.layout.read(cx).shows_home();
+        match self.panes.read(cx).pdf_shown(cx).filter(|_| !home) {
+            Some((pane, pdf)) => {
+                self.focus_pane(pane, window, cx);
+                pdf.update(cx, |pdf, cx| pdf.ask_typed(window, cx));
+            }
+            None => self.say(Toast::new(s::ASK_NEEDS_PDF), cx),
+        }
     }
 
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
@@ -1410,13 +1429,22 @@ impl Shell {
         let Some(project) = self.project(cx) else {
             return;
         };
-        let QuotePassage { doc, span } = *action;
+        let QuotePassage {
+            doc,
+            span,
+            ref said,
+        } = *action;
+        let said = said.trim().to_owned();
         let task = self.models.service.excerpt(project, doc, span, cx);
         self.run(task, window, cx, move |this, excerpt, window, cx| {
             if this.project(cx) != Some(project) {
                 return;
             }
             this.show_pdfs(project, excerpt.changed, cx);
+            let mut block = excerpt.block;
+            if !said.is_empty() {
+                block = format!("{block}\n\n{said}");
+            }
             let layout = this.models.layout.read(cx);
             // Ghi chú đang hiện, ở pane kia
             let shown = (0..layout.panes().len())
@@ -1426,8 +1454,8 @@ impl Shell {
                     _ => None,
                 });
             match shown {
-                Some((tab, note)) => this.quote_here(tab, note, &excerpt.block, window, cx),
-                None => this.quote_to_companion(project, doc, excerpt.block, window, cx),
+                Some((tab, note)) => this.quote_here(tab, note, &block, window, cx),
+                None => this.quote_to_companion(project, doc, block, window, cx),
             }
         });
     }

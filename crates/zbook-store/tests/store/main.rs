@@ -3,6 +3,7 @@
 mod backup;
 mod bench;
 mod crash;
+mod evidence;
 mod library;
 mod pages;
 mod passage;

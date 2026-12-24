@@ -1,74 +1,26 @@
-use crate::actions::{Cancel, LIST};
-use crate::model::Models;
+use super::{SettingsView, part};
 use crate::service::PaperTheme;
 use crate::strings as s;
 use crate::theme::tokens::{self, radius, size, space, text};
 use crate::theme::{Colors, IconName, StyledExt, ThemeMode, inset, metrics, theme};
-use crate::ui::menu::float;
-use crate::ui::{IconButton, group_title, icon, segmented};
+use crate::ui::{IconButton, group_title, segmented};
 use gpui::{
-    App, Context, DismissEvent, Div, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement, Styled, StyledText,
-    Window, accesskit::Role, div, prelude::FluentBuilder, px, relative,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, StyledText, accesskit::Role, div, prelude::FluentBuilder,
+    px, relative,
 };
 use gpui_kit::TestSupportExt;
 
-/// Cài đặt. M1 chỉ có mục Giao diện; AI học tập và Dữ liệu tới cùng tính năng của chúng.
-pub struct SettingsView {
-    models: Models,
-    focus: FocusHandle,
-}
-
-impl EventEmitter<DismissEvent> for SettingsView {}
-
-impl Focusable for SettingsView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
 impl SettingsView {
-    pub fn new(models: Models, cx: &mut Context<Self>) -> Self {
-        cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
-        Self {
-            models,
-            focus: cx.focus_handle(),
-        }
-    }
-
-    fn nav(&self, cx: &App) -> Div {
-        let t = theme(cx);
-        div()
-            .v_stack()
-            .flex_none()
-            .gap(px(space::S2))
-            .w(px(metrics::SETTINGS_NAV_W))
-            .h_full()
-            .py(px(space::S16))
-            .px(px(space::S8))
-            .bg(t.bg_chrome)
-            .border_r_1()
-            .border_color(t.border_subtle)
-            .child(
-                div()
-                    .px(px(space::S8 + space::S2))
-                    .pb(px(space::S8 + space::S2))
-                    .text(text::DIALOG_TITLE)
-                    .child(s::SETTINGS),
-            )
-            .child(
-                div()
-                    .h_row()
-                    .h(px(size::ROW))
-                    .gap(px(space::S8))
-                    .pl(px(space::S8 + space::S2))
-                    .pr(px(space::S8))
-                    .rounded(px(radius::ROW))
-                    .bg(t.bg_selected)
-                    .medium()
-                    .child(icon(IconName::Palette, size::ICON, t.text_secondary))
-                    .child(s::LOOK),
-            )
+    pub(super) fn look(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        vec![
+            part(s::THEME).child(self.themes(cx)).into_any_element(),
+            part(s::PAPER_COLOR)
+                .child(super::hint(s::PAPER_HINT, cx))
+                .child(self.papers(cx))
+                .into_any_element(),
+            self.note(cx).into_any_element(),
+        ]
     }
 
     fn themes(&self, cx: &Context<Self>) -> Div {
@@ -242,7 +194,7 @@ impl SettingsView {
                 })
             },
         );
-        let step = super::placeholder::note_step(prefs.note_size);
+        let step = crate::views::placeholder::note_step(prefs.note_size);
         let family = if prefs.note_serif {
             tokens::font::READ
         } else {
@@ -357,76 +309,4 @@ fn sketch(c: &Colors, half: bool) -> Div {
                 .child(bar(1.0, metrics::SKETCH_LINE, ink))
                 .child(bar(0.8, metrics::SKETCH_LINE, ink)),
         )
-}
-
-fn part(title: &'static str) -> Div {
-    div().v_stack().gap(px(space::S8)).child(group_title(title))
-}
-
-impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
-        let body: Stateful<Div> = div()
-            .id("settings-body")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .v_stack()
-            .gap(px(space::S24))
-            .pt(px(space::S12))
-            .px(px(metrics::NOTE_PAD_Y))
-            .pb(px(space::S24))
-            .child(part(s::THEME).child(self.themes(cx)))
-            .child(
-                part(s::PAPER_COLOR)
-                    .child(
-                        div()
-                            .text(text::LABEL)
-                            .text_color(t.text_secondary)
-                            .child(s::PAPER_HINT),
-                    )
-                    .child(self.papers(cx)),
-            )
-            .child(self.note(cx));
-        float(cx)
-            .track_focus(&self.focus)
-            .key_context(LIST)
-            .id("settings")
-            .test_support()
-            .role(Role::Dialog)
-            .aria_label(s::SETTINGS)
-            .occlude()
-            .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DismissEvent)))
-            .flex()
-            .w(px(metrics::SETTINGS_W))
-            .h(px(metrics::SETTINGS_H))
-            .max_h(relative(metrics::DIALOG_MAX_FRAC))
-            .rounded(px(radius::DIALOG))
-            .overflow_hidden()
-            .text(text::UI)
-            .child(self.nav(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .v_stack()
-                    .child(
-                        div()
-                            .h_row()
-                            .flex_none()
-                            .justify_between()
-                            .pt(px(space::S12))
-                            .pl(px(metrics::NOTE_PAD_Y))
-                            .pr(px(space::S12))
-                            .child(div().text(text::DIALOG_TITLE).child(s::LOOK))
-                            .child(
-                                IconButton::new("close-settings", IconName::X, s::CLOSE)
-                                    .no_tip()
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                            ),
-                    )
-                    .child(body),
-            )
-    }
 }

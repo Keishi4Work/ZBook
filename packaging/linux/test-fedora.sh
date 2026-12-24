@@ -21,7 +21,9 @@ if (( ${#rpms[@]} )); then
     rpm -qp --requires "${rpms[0]}"
     dnf install -y -q --setopt=install_weak_deps=False "${rpms[0]}" xdg-utils desktop-file-utils
     [[ -f /usr/lib/zbook/runtime/pdfium/libpdfium.so ]]
-    if ldd /usr/bin/zbook /usr/lib/zbook/runtime/pdfium/libpdfium.so | grep 'not found'; then exit 1; fi
+    llama=/usr/lib/zbook/runtime/llama
+    if ldd /usr/bin/zbook /usr/lib/zbook/runtime/pdfium/libpdfium.so $llama/llama-server $llama/*.so* | grep 'not found'; then exit 1; fi
+    $llama/llama-server --version
     desktop-file-validate /usr/share/applications/io.github.keishi4work.Zbook.desktop
     # Fedora tự cập nhật bảng MIME khi cài file .desktop.
     [[ $(xdg-mime query default x-scheme-handler/zbook) == io.github.keishi4work.Zbook.desktop ]]

@@ -19,6 +19,7 @@
 pub mod backup;
 pub mod doc;
 mod error;
+pub mod evidence;
 pub mod geom;
 pub mod index;
 pub mod mark;

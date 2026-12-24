@@ -651,6 +651,19 @@ fn a_failed_comparison_is_not_praise() {
     assert!(!events.iter().any(|e| matches!(e, TurnEvent::OnTrack(_))) && has_question(&events));
 }
 
+/// Trả lời đúng ngay lần đầu thì được xác nhận, không bị hỏi tiếp.
+#[test]
+fn a_right_first_attempt_ends_with_a_match() {
+    let right = r#"{"h1":{"source":"s1","why":"Câu gốc nói vậy","status":"dung_huong"},"question":"Cộng gì với gì?"}"#;
+    let (events, turn) = first_attempt(vec![(Op::AskRespond, right), (Op::AttemptCheck, SAME)]);
+    assert_eq!(
+        events.last(),
+        Some(&TurnEvent::Done(Outcome::Stopped(Stop::Match)))
+    );
+    assert!(events.iter().any(|e| matches!(e, TurnEvent::OnTrack(_))) && !has_question(&events));
+    assert_eq!(turn, Turn::Stop(Stop::Match));
+}
+
 #[test]
 fn a_broken_turn_does_not_use_up_an_attempt() {
     let (events, turn) = first_attempt(vec![(Op::AskRespond, ""), (Op::AskRespond, "")]);

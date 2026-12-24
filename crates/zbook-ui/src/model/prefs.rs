@@ -1,5 +1,6 @@
 use crate::service::{LibraryService, PaperTheme, Settings};
 use crate::theme::{self, ThemeMode, metrics};
+use crate::views::settings::Section;
 use gpui::{Context, EventEmitter, WindowAppearance};
 use std::rc::Rc;
 
@@ -7,6 +8,8 @@ use std::rc::Rc;
 pub struct Prefs {
     pub settings: Settings,
     pub appearance: WindowAppearance,
+    /// Mục Cài đặt mở lần trước.
+    pub section: Section,
     service: Rc<dyn LibraryService>,
 }
 
@@ -26,6 +29,7 @@ impl Prefs {
         Self {
             settings,
             appearance,
+            section: Section::default(),
             service,
         }
     }

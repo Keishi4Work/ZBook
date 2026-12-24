@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Đóng gói binary đã build thành .rpm và AppImage.
 #
-#   package.sh zbook  target/release/zbook     ->  .rpm và AppImage, kèm PDFium
+#   package.sh zbook  target/release/zbook     ->  .rpm và AppImage, kèm PDFium và llama.cpp
 #   package.sh spikes target/release/spikes    ->  chỉ AppImage
 #
 # Biến:      VERSION (0.1.0), RELEASE (1), OUT (dist/).
@@ -59,6 +59,18 @@ if [[ $app == zbook ]]; then
     install -m755 "$work/pdfium/lib/libpdfium.so" "$root/lib/zbook/runtime/pdfium/"
     cp -r "$work/pdfium/LICENSE" "$root/lib/zbook/runtime/pdfium/"
     if [[ -d $work/pdfium/licenses ]]; then cp -r "$work/pdfium/licenses" "$root/lib/zbook/runtime/pdfium/"; fi
+
+    # Bản Vulkan: chạy được trên GPU của mọi hãng, máy không có GPU dùng được thì tự chuyển sang CPU.
+    llama=$(fetch llama-b12939.tgz https://github.com/ggml-org/llama.cpp/releases/download/b12939/llama-b12939-bin-ubuntu-vulkan-x64.tar.gz \
+        059d59e6debfc0888d2784d99413688fc5d7f2cbf1f51077b2523f9264d8a447)
+    mkdir -p "$work/llama" "$root/lib/zbook/runtime/llama"
+    tar xzf "$llama" -C "$work/llama" --strip-components=1
+    # Chỉ lấy máy chủ và thư viện nó nạp. libggml-*.so là các bản cho từng đời CPU và cho Vulkan,
+    # ggml tự chọn lúc chạy; bản RPC nói chuyện qua mạng nên bỏ.
+    rm "$work"/llama/libggml-rpc.so
+    cp -a "$work"/llama/{LICENSE,llama-server,libllama-server-impl.so} \
+        "$work"/llama/lib{ggml,llama,llama-common,mtmd}.so.* "$work"/llama/libggml-*.so* \
+        "$root/lib/zbook/runtime/llama/"
 fi
 
 if [[ $app == zbook ]]; then

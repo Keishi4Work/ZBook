@@ -12,13 +12,14 @@ use super::titlebar::TitleBar;
 use super::toast::{Toast, ToastView};
 use super::welcome::{Welcome, empty_project};
 use crate::actions::{Quit, SHELL};
+use crate::ai::AiService;
 use crate::model::drag::{Dropped, SharedGeometry};
 use crate::model::layout::Layout;
 use crate::model::library::Library;
 use crate::model::menus::{Menus, OpenMenu};
 use crate::model::prefs::{Prefs, SaveFailed};
 use crate::model::reading::ReadPlace;
-use crate::model::{Drag, Models, Reading, Search};
+use crate::model::{Ai, Drag, Models, Reading, Search};
 use crate::service::{AppEvent, LibraryService, PdfItem, ProjectData, SavedLayout, Settings};
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
@@ -69,6 +70,8 @@ pub struct Options {
     /// App tự vẽ nút cửa sổ.
     pub window_controls: bool,
     pub content: Rc<dyn ContentProvider>,
+    /// `None`: không có phần AI.
+    pub ai: Option<Rc<dyn AiService>>,
 }
 
 impl Default for Options {
@@ -76,6 +79,7 @@ impl Default for Options {
         Self {
             window_controls: true,
             content: Rc::new(Placeholders),
+            ai: None,
         }
     }
 }
@@ -151,6 +155,7 @@ impl Shell {
             search,
             reading,
             menus: cx.new(|_| Menus),
+            ai: cx.new(|cx| Ai::new(options.ai, cx)),
             geometry: SharedGeometry::default(),
             service,
             root: cx.focus_handle(),
@@ -205,8 +210,9 @@ impl Shell {
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| {
+                // Thứ đang giữ bàn phím vừa biến mất, như thẻ AI khi tắt AI
                 if this.popup.is_none() {
-                    window.focus(&this.models.root, cx);
+                    this.focus_main(window, cx);
                 }
             }),
             cx.on_app_quit(|this, cx| {

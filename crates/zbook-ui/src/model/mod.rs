@@ -1,5 +1,6 @@
 //! Trạng thái dùng chung giữa các view (07 mục 10.1).
 
+pub mod ai;
 pub mod drag;
 pub mod layout;
 pub mod library;
@@ -9,6 +10,7 @@ pub mod progress;
 pub mod reading;
 pub mod search;
 
+pub use ai::Ai;
 pub use drag::Drag;
 pub use layout::Layout;
 pub use library::Library;
@@ -35,6 +37,7 @@ pub struct Models {
     pub search: Entity<Search>,
     pub reading: Entity<Reading>,
     pub menus: Entity<Menus>,
+    pub ai: Entity<Ai>,
     pub geometry: drag::SharedGeometry,
     pub service: Rc<dyn LibraryService>,
     /// Gốc của cửa sổ: mọi action đi qua đây.

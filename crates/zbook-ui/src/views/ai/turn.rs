@@ -1,0 +1,152 @@
+//! Những gì một lượt đã nói, dựng từ luồng sự kiện của `Tutor`.
+
+use zbook_ai::tutor::{ClaimResult, Outcome, Status, TurnEvent};
+use zbook_core::verdict::{Headline, Label};
+use zbook_core::verify::Cited;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Turn {
+    /// Lời người học gửi ở lượt này.
+    pub said: Option<String>,
+    pub lines: Vec<TurnEvent>,
+    pub status: Option<Status>,
+    /// `None`: chưa xong.
+    pub outcome: Option<Outcome>,
+}
+
+/// Kiểm tra ý hiểu: kết luận, từng ý theo thứ tự người học viết, phần còn thiếu, câu nối ý. Hỏi: theo thứ tự tới.
+fn rank(event: &TurnEvent) -> (u8, usize) {
+    match event {
+        TurnEvent::Headline(_) => (0, 0),
+        TurnEvent::Claim(ClaimResult { span, .. })
+        | TurnEvent::Rechecking(span)
+        | TurnEvent::Beside { span, .. } => (1, span.start),
+        TurnEvent::Missing(_) => (2, 0),
+        TurnEvent::LinkQuestion(_) => (3, 0),
+        TurnEvent::AlsoUnread(_) => (4, 0),
+        _ => (1, 0),
+    }
+}
+
+/// Một ý, hoặc kết luận: tới sau thì thay bản trước.
+fn replaces(new: &TurnEvent, old: &TurnEvent) -> bool {
+    use TurnEvent::{Claim, Headline, Rechecking};
+    match (new, old) {
+        (Headline(_), Headline(_)) => true,
+        (Claim(_) | Rechecking(_), Claim(_) | Rechecking(_)) => rank(new) == rank(old),
+        _ => false,
+    }
+}
+
+impl Turn {
+    pub fn new(said: Option<String>) -> Self {
+        Self {
+            said,
+            ..Self::default()
+        }
+    }
+
+    /// Lượt nối tiếp trên cùng nội dung: đọc lại một ý, hay về lại ô viết.
+    pub fn again(&self) -> Self {
+        Self {
+            status: None,
+            outcome: None,
+            ..self.clone()
+        }
+    }
+
+    pub fn push(&mut self, event: TurnEvent) {
+        match event {
+            TurnEvent::Status(status) => self.status = Some(status),
+            TurnEvent::Done(outcome) => (self.status, self.outcome) = (None, Some(outcome)),
+            event => {
+                self.lines.retain(|old| !replaces(&event, old));
+                let at = self.lines.partition_point(|l| rank(l) <= rank(&event));
+                self.lines.insert(at, event);
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// Mọi câu gốc đang hiện trong thẻ.
+    pub fn sources(&self) -> Vec<&Cited> {
+        let mut out: Vec<&Cited> = Vec::new();
+        for line in &self.lines {
+            let cited: Vec<&Cited> = match line {
+                TurnEvent::Quote(source)
+                | TurnEvent::Sentence { source, .. }
+                | TurnEvent::Beside { source, .. } => vec![source],
+                TurnEvent::OnTrack(r) | TurnEvent::OffTrack(r) => vec![&r.source],
+                TurnEvent::Claim(claim) => claim.source.iter().collect(),
+                TurnEvent::Missing(sources) => sources.iter().collect(),
+                _ => Vec::new(),
+            };
+            for source in cited {
+                if !out.contains(&source) {
+                    out.push(source);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn claims(&self) -> impl Iterator<Item = &ClaimResult> {
+        self.lines.iter().filter_map(|l| match l {
+            TurnEvent::Claim(claim) => Some(claim),
+            _ => None,
+        })
+    }
+
+    pub fn headline(&self) -> Option<Headline> {
+        self.lines.iter().find_map(|l| match l {
+            TurnEvent::Headline(line) => Some(*line),
+            _ => None,
+        })
+    }
+
+    /// Phần cần chọn sẵn khi bấm "Sửa và kiểm lại": cụm lệch đầu tiên.
+    pub fn first_wrong(&self) -> Option<std::ops::Range<usize>> {
+        let mut off = self.claims().filter(|c| c.label == Label::Conflict);
+        off.find_map(|c| c.wrong.clone().or(Some(c.span.clone())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn claim(at: usize, label: Label) -> TurnEvent {
+        TurnEvent::Claim(ClaimResult {
+            span: at..at + 5,
+            label,
+            source: None,
+            why: None,
+            wrong: (label == Label::Conflict).then_some(at + 1..at + 3),
+        })
+    }
+
+    #[test]
+    fn claims_follow_the_learner_and_settle_once() {
+        let mut turn = Turn::new(Some("aaaaa bbbbb ccccc".into()));
+        turn.push(claim(6, Label::Conflict));
+        turn.push(TurnEvent::Rechecking(0..5));
+        turn.push(TurnEvent::Missing(vec![]));
+        turn.push(TurnEvent::Status(Status::Coverage));
+        turn.push(claim(12, Label::Unsure));
+        turn.push(claim(0, Label::Match));
+        let spans: Vec<_> = turn.claims().map(|c| c.span.start).collect();
+        assert_eq!(spans, [0, 6, 12]);
+        assert_eq!(turn.lines.len(), 4, "ý đang kiểm lại đã được thay");
+        assert_eq!(turn.first_wrong(), Some(7..9));
+        assert_eq!(turn.status, Some(Status::Coverage));
+        turn.push(TurnEvent::Done(Outcome::Answered));
+        assert_eq!((turn.status, turn.outcome.is_some()), (None, true));
+        let mut again = turn.again();
+        again.push(claim(6, Label::Match));
+        assert_eq!((again.claims().count(), again.first_wrong()), (3, None));
+        assert_eq!(again.outcome, None);
+    }
+}

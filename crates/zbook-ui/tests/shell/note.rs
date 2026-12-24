@@ -12,6 +12,7 @@ use zbook_core::NoteId;
 use zbook_core::query::Query;
 use zbook_core::workspace::{Tab, TabKind};
 use zbook_ui::actions;
+use zbook_ui::ai::AiService;
 use zbook_ui::fake::MemoryLibrary;
 use zbook_ui::model::Models;
 use zbook_ui::model::library::Group;
@@ -232,6 +233,15 @@ impl Writing {
 
     /// `next` dựng các tab không phải ghi chú.
     pub fn beside(next: Rc<dyn ContentProvider>, fake: Fake, cx: &mut TestAppContext) -> Self {
+        Self::with_ai(next, fake, None, cx)
+    }
+
+    pub fn with_ai(
+        next: Rc<dyn ContentProvider>,
+        fake: Fake,
+        ai: Option<Rc<dyn AiService>>,
+        cx: &mut TestAppContext,
+    ) -> Self {
         let seen = Rc::default();
         let content = NoteContent::new(Rc::new(fake.clone()), next);
         let options = Options {
@@ -239,6 +249,7 @@ impl Writing {
                 content,
                 seen: Rc::clone(&seen),
             }),
+            ai,
             ..Options::default()
         };
         let app = Zbook::with_options(MemoryLibrary::sample(), options, (1440.0, 900.0), cx);
