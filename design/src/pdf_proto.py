@@ -51,7 +51,7 @@ PJS = r'''class Component extends DCLogic {
   els = {}; well = null; seq = 2; timers = {};
   componentDidMount() {
     this.ro = new ResizeObserver(() => { if (this.state.fit) this.applyFit(); }); if (this.well) this.ro.observe(this.well); this.applyFit();
-    this.keys = e => { const s = this.state; if (e.key === 'Escape') { if (s.ai || s.ask || s.rm) { e.stopPropagation(); this.setState({ ai: null, ask: false, rm: false }); } else { this.setState({ bar: null, hbar: null }); this.clear(); } } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); this.setState({ ask: !s.ask, ai: null, bar: null }); } }; window.addEventListener('keydown', this.keys);
+    this.keys = e => { const s = this.state; if (e.key === 'Escape') { if (s.ai || s.ask || s.rm) { e.stopPropagation(); this.setState({ ai: null, ask: false, rm: false }); } else { this.setState({ bar: null, hbar: null }); this.clear(); } } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); if (s.bar) this.openAi('U'); else this.setState({ ask: !s.ask, ai: null, bar: null }); } }; window.addEventListener('keydown', this.keys);
   }
   componentWillUnmount() { this.ro.disconnect(); window.removeEventListener('keydown', this.keys); Object.values(this.timers).forEach(clearTimeout); }
   later(k, f, ms) { clearTimeout(this.timers[k]); this.timers[k] = setTimeout(f, ms); }

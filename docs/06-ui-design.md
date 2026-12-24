@@ -93,7 +93,7 @@ Spec v0.4 là gốc cho hành vi. Khi hình ở hai tab khác nhau một chi ti�
 
 **Ba thao tác AI.** Hỏi (`messages-square`), Kiểm tra ý hiểu (`message-square-check`), Giải nghĩa (`book-a`). Trên canvas không còn tên "Gỡ khó" và "Hỏi nhanh". Nhãn: Khớp, Chưa khớp, Không có trong đoạn này, Chưa chắc, và mục Còn thiếu. Màu và icon: `VERDICT` trong `zb.py`, `kit/AiCards`.
 
-**Vị trí thẻ AI cạnh PDF.** Lề phải của trang, nếu đủ chỗ. Không đủ thì ngay dưới đoạn nguồn. Vẫn tràn thì dính đáy pane. Trang hai cột: neo theo cột chứa đoạn chọn, thẻ rộng bằng cột. `pdf/Prototype` chạy được ba vị trí đầu; trang hai cột chưa thử với PDF thật.
+**Vị trí thẻ AI cạnh PDF.** Lề phải của trang, nếu đủ chỗ. Không đủ thì ngay dưới đoạn nguồn. Vẫn tràn thì dính đáy pane. Trang hai cột: neo theo cột chứa đoạn chọn, thẻ rộng bằng cột. `pdf/Prototype` có cả ba vị trí đầu; đã bấm thử lề phải và dưới đoạn. Trang hai cột chưa thử với PDF thật.
 
 **Lề trang.** Dấu trích ở dòng đầu của đoạn, chấm AI đã thu gọn ở dòng thứ hai. Cả hai giữ 24×24 dù trang phóng to hay nhỏ.
 

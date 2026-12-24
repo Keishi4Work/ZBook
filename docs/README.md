@@ -6,7 +6,8 @@
 | Một mốc cụ thể | Hàng của mốc đó trong `09-build-plan.md`; nó ghi sẵn mục cần đọc |
 | Một tính năng có mã (`PDF-06`, `NOTE-04`…) | Hành vi: `05` mục 4. Hiện thực: tra mã ở `07` mục 16. Hình: `../design/screens/README.md` |
 | Một màn hình | `ui/<tab>.md`, hình ở `../design/screens/<tab>/`, token ở `../design/tokens.json` |
-| Kích thước, phím tắt, chuyển động | `02-ux-research.md` mục 3, 5, 6 |
+| Phím tắt, quy tắc chung của giao diện | `06-ui-design.md` mục 5, 6. Bảng phím ở đó là bảng duy nhất |
+| Kích thước, màu, chuyển động | `../design/tokens.json`, `02-ux-research.md` mục 3, 5 |
 | Lưu note, xung đột file | `07` mục 8.2, 8.3, 8.5 |
 | Prompt, schema, model | `03-ai-harness.md`, `07` mục 9 |
 | Vì sao chọn thư viện này | `04-tech-stack.md` |

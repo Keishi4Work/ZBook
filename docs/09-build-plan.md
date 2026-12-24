@@ -42,7 +42,7 @@ Chưa thử trên Windows: Tesseract chỉ có bộ cài `.exe`, chưa có gói 
 
 ## M1. Nền và khung app
 
-Đọc: `07` mục 2, 3, 4, 10; `06` mục 5; `ui/library.md`; `02` mục 3, 5, 6. Hình: `design/screens/frame/`, `library/`, `kit/`.
+Đọc: `07` mục 2, 3, 4, 10; `06` mục 4 đến 6; `ui/library.md`; `02` mục 3, 5. Hình: `design/screens/frame/`, `library/`, `kit/`.
 
 - [ ] `zbook-core`: `ids`, `text::normalize`, `workspace`, `anchor`, `tuning`. Chốt chữ ký công khai của mọi crate rồi mới tách nhánh song song.
 - [ ] `zbook-store`: hai DB, migration, `reconcile`, sao lưu, `project.json`.

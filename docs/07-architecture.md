@@ -59,7 +59,7 @@ ZBook/
     zbook-store/    SQLite, migration, thư mục project, file note, sao lưu
     zbook-pdf/      bọc PDFium: mở, vẽ, trích chữ và tọa độ, outline
     zbook-ingest/   nhập file, giám sát worker, giao thức worker, OCR, đánh chỉ mục
-    zbook-ai/       vòng đời llama-server, HTTP client, 4 thao tác, kiểm trích dẫn, tải model
+    zbook-ai/       vòng đời llama-server, HTTP client, 3 thao tác, kiểm trích dẫn, tải model
     zbook-ui/       view GPUI, theme, phím tắt, kéo thả
     zbook/          bin: ghép mọi thứ; tham số --worker vào chế độ worker
   vendor/
@@ -593,7 +593,7 @@ Mỗi nháp là một file `drafts\<uuid>.json`: `project_uuid`, đường dẫn
 | không còn | đang sửa dở | Tìm xem có bị đổi tên không; không thấy thì chữ vào nháp và hỏi, không âm thầm tạo lại file |
 
 - `Missing` và `Blocked` tự hết khi file hoặc ổ đĩa trở lại và hash vẫn bằng `base_hash`; khi đó ghi luôn chữ đang chờ. Nhiều app lưu bằng cách xóa rồi tạo lại, và ổ USB có thể rút ra cắm vào.
-- **Giải quyết xung đột:** "Giữ cả hai" là nút chính, bản trong app thành file `<tên> (bản của tôi).md`. Chọn một bản thì ghi bản được chọn xong, đưa bản kia vào Thùng rác, rồi mới xóa nháp. Trước khi ghi vẫn kiểm hash, vì file có thể lại đổi trong lúc người dùng đang cân nhắc. Đóng tab khi chưa chọn thì nháp còn đó và lần mở sau hỏi lại.
+- **Giải quyết xung đột:** "Giữ cả hai" là nút chính: chép bản từ app khác ra `<tên> (2).md` (chỉ-tạo-mới, tên đã có thì tăng số), xong mới ghi bản trong Zbook vào file gốc. Chọn một bản thì ghi bản được chọn xong, đưa bản kia vào Thùng rác, rồi mới xóa nháp. Trước khi ghi vẫn kiểm hash, vì file có thể lại đổi trong lúc người dùng đang cân nhắc. Đóng tab khi chưa chọn thì nháp còn đó và lần mở sau hỏi lại.
 - Kiểm tra trong bảng chạy **ngay trước mỗi lần ghi**, không chỉ khi watcher báo. Note bị đổi tên từ ngoài được nhận lại theo cặp sự kiện đổi tên của watcher hoặc file ID của NTFS; `content_hash` chỉ dùng khi đúng một file khớp, vì note rỗng hay note mẫu trùng nhau.
 
 ### 8.4 Trích dẫn hai chiều

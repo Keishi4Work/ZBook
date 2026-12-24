@@ -43,7 +43,7 @@ Làm lần lượt từ M0. Mỗi mốc là một workflow riêng, một nhánh,
 1. Chốt chữ ký giữa các crate, rồi mới chia việc cho nhiều agent, mỗi agent một crate.
 2. Viết test cho tiêu chí của mốc trước hoặc cùng lúc với code.
 3. Cho một agent không viết code đó soát lại, đối chiếu với spec và hình trong design/screens.
-4. Chạy test, cập nhật docs/STATUS.md với số đo thật, mở PR, báo tôi trong vài dòng.
+4. Chạy test, cập nhật docs/STATUS.md với số đo thật, mở PR kèm ảnh chụp app, báo tôi trong vài dòng.
 
 DỪNG và chờ tôi ở ba chỗ:
 - G1, cuối M0: chuẩn bị xong theo docs/m0-checklist.md rồi gọi tôi gõ thử Unikey. Trong lúc chờ, làm M1 và phần lõi của M2, M3. Không viết NoteView trước khi S1 đạt.
@@ -75,6 +75,7 @@ Các chỗ `05` mục 11 và `07` mục 15 đã nêu thì không lặp lại ở
 | Mở app | `02`: vào thẳng tài liệu. Spec L7: thấy tiến độ và "Đọc tiếp" | Trang tổng quan, con trỏ sẵn ở "Đọc tiếp" |
 | Xem mã nguồn note bằng `Ctrl+Shift+M` | `02` có, spec chỉ một chế độ | Không làm ở MVP |
 | Bảng trong menu `/` | `02` có | Không, bảng là P1 |
+| Phím tắt | `02` mục 6 và từng file `ui/` | Bảng ở `06` mục 5 |
 
 ## 5. Phần kiến trúc đã sửa khi bàn giao
 
@@ -91,6 +92,8 @@ Các chỗ `05` mục 11 và `07` mục 15 đã nêu thì không lặp lại ở
 Một agent độc lập đã phản biện và tìm ra 10 chuỗi sự kiện; cả 10 đã được xử lý trong bản hiện tại. Bản sau cùng chưa được phản biện lần nữa, nên M5 có bước đó trước khi viết giao diện note.
 
 ## 6. Còn chờ Keishi
+
+**Keishi chưa duyệt giao diện.** Cứ build theo hình, giữ cho dễ đổi, và đưa ảnh chụp app thật vào PR của mỗi mốc để Keishi sửa sớm. Các lựa chọn vượt ngoài spec nằm ở cuối `06` mục 5.
 
 Phiên build đi theo cột "Tạm chọn", đổi lúc nào cũng được.
 
