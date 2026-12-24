@@ -52,9 +52,14 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | Kéo thả nội bộ | Tự theo dõi chuột, vì `on_drag` của GPUI có ngưỡng cứng 2 px và vẽ lại cả cửa sổ |
 | `Ctrl+P` khi ô trống | File đang mở xuống dưới, theo chữ trong `ui/library.md`, khác hình `QuickOpen` |
 | Chuỗi giao diện | `crates/zbook-ui/src/strings.rs`, chưa dùng `.ftl` |
-| Phạm vi tìm | Bấm để vòng qua Project này, Mọi project, File này; chưa phải menu như hình |
-| Kết quả ở project khác | Mũi tên chỉ chọn; `Enter` mở project đó, chưa nhảy tới trang |
-| "Đã rõ" ở tab Tiến độ | Gỡ ngay, chưa có "Hoàn tác" |
+| Kết quả ở project khác | Mũi tên chỉ chọn, không xem trước; `Enter` mở project đó và nhảy tới trang; không có "Bên cạnh" |
+| `Alt+←` khi đang xem trước kết quả | Như `Esc`: về chỗ cũ |
+| Có trang mới nhận dạng xong khi đang tìm | Gom 1 giây rồi tìm lại một lần, kết quả mới gắn "Mới" |
+| Nút "Quay lại" sau khi nhảy tới trang | Tự ẩn khi đã cuộn quá 2 trang |
+| `Ctrl+F` khi đang gõ | Tính từ trang đang xem, không trôi theo từng chữ |
+| Tính thời gian đọc | Mỗi giây một lần, chỉ pane đang focus, cửa sổ đang mở và có chuột hoặc phím gần đây |
+| "Đã rõ" ở tab Tiến độ | Gỡ ngay, có "Hoàn tác" |
+| PDF bỏ qua hết mọi trang | Ghi "Bỏ qua", không tính vào tổng |
 
 ## Còn yếu, đã biết
 

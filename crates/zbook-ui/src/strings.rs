@@ -176,7 +176,6 @@ pub const NOW_CLEAR: &str = "Đã rõ";
 pub const ALL_PAGES_READ: &str = "Đã đọc hết các trang.";
 pub const MARK_FINISHED: &str = "Đánh dấu đã xong";
 pub const PROGRESS_FOOT: &str = "Tự ghi khi bạn đọc, sửa tay được";
-pub const PROGRESS_OCR: &str = "Trang chưa nhận dạng chữ vẫn được tính tiến độ.";
 pub const FILE_MISSING: &str = "Không tìm thấy file";
 
 // Cài đặt

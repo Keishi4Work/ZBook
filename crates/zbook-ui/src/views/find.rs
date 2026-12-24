@@ -244,11 +244,17 @@ impl Render for FindBar {
             .gap(px(space::S4))
             .p(px(space::S6))
             .child(
-                field(&self.input, s::FIND_IN_FILE, None, window, cx)
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(size::BUTTON))
-                    .children(count),
+                field(
+                    &self.input,
+                    s::FIND_IN_FILE,
+                    Some(IconName::Search),
+                    window,
+                    cx,
+                )
+                .flex_1()
+                .min_w_0()
+                .h(px(size::BUTTON))
+                .children(count),
             )
             .child(
                 button("find-previous", IconName::ArrowUp, s::FIND_PREVIOUS)

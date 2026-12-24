@@ -29,9 +29,13 @@ fn main() {
 }
 
 fn open_main(cx: &mut App) {
-    // M1: dữ liệu mẫu trong bộ nhớ, tới khi nối `zbook-store`. `--empty` để xem màn lần đầu mở app.
-    let library = if std::env::args().any(|a| a == "--empty") {
+    // M1: dữ liệu mẫu trong bộ nhớ, tới khi nối `zbook-store`. `--empty` để xem màn lần đầu mở app,
+    // `--unread` để xem project chưa đọc trang nào.
+    let has = |flag| std::env::args().any(|a| a == flag);
+    let library = if has("--empty") {
         MemoryLibrary::empty()
+    } else if has("--unread") {
+        MemoryLibrary::unread()
     } else {
         MemoryLibrary::sample()
     };

@@ -1,5 +1,7 @@
 //! Kích thước lấy từ `design/zbook.css` và `design/src/*.py` mà `tokens.json` không có. Chỉ ở đây, không ở view.
 
+use super::TextStep;
+
 /// Cỡ chữ gốc của ô nhập trong `gpui-component` (dòng 1,25 rem = 20 px).
 pub const REM: f32 = 16.0;
 
@@ -211,3 +213,17 @@ pub const SKETCH_SIDE: f32 = 0.26;
 pub const DISABLED: f32 = 0.45;
 pub const LIFTED: f32 = 0.5;
 pub const KEY_DIM: f32 = 0.75;
+
+/// Đoạn đã đánh dấu trong tab Tiến độ: chữ trong sách và lời của người học.
+pub const PASSAGE: TextStep = TextStep {
+    size: 15.0,
+    line: 23.0,
+    weight: 400.0,
+};
+pub const PASSAGE_SAID: TextStep = TextStep {
+    size: 14.0,
+    line: 22.0,
+    weight: 400.0,
+};
+/// Khoảng giữa phần đầu và bảng khi tab Tiến độ đủ rộng.
+pub const PROGRESS_WIDE_GAP: f32 = 28.0;

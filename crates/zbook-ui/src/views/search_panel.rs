@@ -1056,7 +1056,7 @@ impl SearchPanel {
                             .when(fresh, |d| {
                                 d.child(tag(s::NEW_HIT, None, t.accent, t.accent_soft))
                             })
-                            .child(div().line_clamp(2).child(words))
+                            .child(div().line_clamp(2).text_ellipsis().child(words))
                             .children(hit.heading.clone().map(|heading| {
                                 div()
                                     .truncate()
@@ -1268,10 +1268,7 @@ impl SearchPanel {
 
     /// Chân sidebar: phím dùng được ngay lúc này.
     pub fn hints(&self, window: &Window, cx: &App) -> Div {
-        let row = div()
-            .flex()
-            .gap(px(space::S8 + space::S2))
-            .whitespace_nowrap();
+        let row = div().flex().gap(px(space::S8)).whitespace_nowrap();
         let key = |key: &str, label: &str| format!("{} {label}", key_label(key));
         if !self.input.focus_handle(cx).is_focused(window) {
             return row.child(key(keys::SEARCH_PROJECT, s::SEARCH_ON));

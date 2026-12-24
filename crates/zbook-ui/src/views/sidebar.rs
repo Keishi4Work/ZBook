@@ -446,7 +446,9 @@ impl Sidebar {
                         .child(left)
                         .child(right),
                 )
-                .child(progress(read as f32 / total as f32, cx)),
+                .when(read > 0, |d| {
+                    d.child(progress(read as f32 / total as f32, cx))
+                }),
         )
     }
 
@@ -842,7 +844,10 @@ impl Sidebar {
             .border_color(t.border_subtle)
             .text(text::SMALL)
             .text_color(t.text_tertiary)
-            .children(jobs.progress.map(|part| ring(part, metrics::ICON_SM, cx)))
+            .children(
+                (jobs.progress.filter(|_| self.search_panel().is_none()))
+                    .map(|part| ring(part, metrics::ICON_SM, cx)),
+            )
             .child(match self.search_panel() {
                 Some(panel) => div()
                     .flex_1()

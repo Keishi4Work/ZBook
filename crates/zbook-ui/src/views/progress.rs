@@ -3,7 +3,7 @@
 use crate::actions::*;
 use crate::model::Models;
 use crate::model::progress::{Chapter, Passage, ProgressData, count, cut, overlap, within};
-use crate::service::{DocStatus, ItemId, Mark, PageMark, PdfItem, percent};
+use crate::service::{ItemId, Mark, PageMark, PdfItem, percent};
 use crate::strings as s;
 use crate::theme::tokens::{font, radius, size, space, text};
 use crate::theme::{IconName, StyledExt, inset, metrics, theme};
@@ -726,7 +726,10 @@ impl ProgressView {
             .child(div().min_w_0().truncate().medium().child(pdf.title.clone()))
             .into_any_element();
         let (read, total) = (pdf.read_pages(), pdf.counted_pages());
-        let bar = if read == 0 {
+        let gone = total == Some(0) && !pdf.skipped.is_empty();
+        let bar = if gone {
+            div().into_any_element()
+        } else if read == 0 {
             div()
                 .text(text::LABEL)
                 .text_color(t.text_secondary)
@@ -744,7 +747,11 @@ impl ProgressView {
             title,
             lead,
             Some(bar),
-            of(read, total),
+            if gone {
+                s::SKIPPED_PAGES.to_owned()
+            } else {
+                of(read, total)
+            },
             counts,
             wide,
             cx,
@@ -871,12 +878,16 @@ impl ProgressView {
         let (id, doc, page) = (passage.id, passage.doc, passage.page);
         // Lời của người học dùng chữ giao diện, chữ trong sách dùng chữ đọc
         let own = passage.said.clone().filter(|_| self.said);
-        let family = if own.is_some() { font::UI } else { font::READ };
+        let (family, step) = if own.is_some() {
+            (font::UI, metrics::PASSAGE_SAID)
+        } else {
+            (font::READ, metrics::PASSAGE)
+        };
         let words = own.unwrap_or_else(|| passage.text.clone());
         let ring = t.focus_ring();
         div()
             .v_stack()
-            .gap(px(space::S8))
+            .gap(px(space::S6))
             .py(px(space::S12))
             .border_b_1()
             .border_color(t.border_subtle)
@@ -890,7 +901,7 @@ impl ProgressView {
                     .rounded(px(radius::ROW))
                     .focus_visible(move |d| d.shadow(ring))
                     .font_family(family)
-                    .text(text::NOTE_BODY)
+                    .text(step)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // Ở pane kia: danh sách cần còn đó, giống liên kết trong ghi chú
                         let action = OpenPage {
@@ -1098,7 +1109,6 @@ impl Render for ProgressView {
             .min_w_0()
             .child(self.columns(wide, cx))
             .children(pdfs.iter().map(|pdf| self.doc(pdf, wide, cx)));
-        let ocr = (pdfs.iter()).any(|p| matches!(p.status, DocStatus::Ocr { .. }));
         let asking = self.picking.is_some() || (fresh && self.data.passages.is_empty());
         let side = if asking {
             self.ask_read(cx)
@@ -1128,21 +1138,16 @@ impl Render for ProgressView {
                     div()
                         .w_full()
                         .max_w(px(metrics::PROGRESS_W))
-                        .px(px(space::S32))
-                        .py(px(space::S32))
+                        .p(px(if wide { space::S32 } else { space::S24 }))
                         .v_stack()
-                        .gap(px(space::S24))
+                        .gap(px(if wide {
+                            metrics::PROGRESS_WIDE_GAP
+                        } else {
+                            space::S24
+                        }))
                         .child(self.head(fresh, cx))
                         .children((self.error.clone()).map(|e| div().text_color(t.danger).child(e)))
                         .child(sections)
-                        .when(ocr, |d| {
-                            d.child(
-                                div()
-                                    .text(text::LABEL)
-                                    .text_color(t.text_tertiary)
-                                    .child(s::PROGRESS_OCR),
-                            )
-                        })
                         .when(self.picking.is_some(), |d| {
                             d.pb(px(metrics::PICK_BAR_BOTTOM * 2.0 + size::TITLEBAR))
                         }),

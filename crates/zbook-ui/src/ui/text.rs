@@ -1,3 +1,4 @@
+use super::KeepFocus;
 use crate::actions::key_parts;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{StyledExt, metrics, theme};
@@ -111,6 +112,7 @@ pub fn segmented<T: PartialEq + Copy + 'static, L: Clone + Into<SharedString>>(
                 .aria_label(label.clone())
                 .aria_selected(active)
                 .tab_index(0)
+                .keep_focus()
                 .h_row()
                 .h(px(size::HIT_MIN))
                 .px(px(space::S8 + space::S2))
