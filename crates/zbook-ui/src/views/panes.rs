@@ -131,6 +131,7 @@ impl PaneArea {
         let t = theme(cx);
         div()
             .id(("pane", index.unwrap_or(2)))
+            .test_support()
             .role(Role::TabPanel)
             .absolute()
             .top_0()

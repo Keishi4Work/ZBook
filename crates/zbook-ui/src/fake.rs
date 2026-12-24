@@ -192,7 +192,10 @@ fn is_pdf(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
-const SAMPLE_PDFS: [(&str, u32, &[Range<u32>], Option<u32>); 6] = [
+/// Tên, số trang, các khoảng đã đọc, trang đang dở (đếm từ 1).
+type Sample = (&'static str, u32, &'static [Range<u32>], Option<u32>);
+
+const SAMPLE_PDFS: [Sample; 6] = [
     ("Giáo trình Xác suất", 420, &[0..142, 172..198], Some(142)),
     ("Bài giảng tuần 5", 38, &[0..38], Some(38)),
     ("Probability notes", 212, &[0..30, 66..83], Some(47)),
@@ -669,7 +672,9 @@ impl LibraryService for MemoryLibrary {
     }
 
     fn save_settings(&self, settings: Settings, _: &App) -> Task<Result<()>> {
-        self.state.borrow_mut().settings = settings;
-        Task::ready(Ok(()))
+        self.write("save_settings", |state| {
+            state.settings = settings;
+            Ok(())
+        })
     }
 }

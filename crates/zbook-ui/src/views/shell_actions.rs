@@ -938,7 +938,9 @@ impl Shell {
     fn keep_row(&mut self, item: Option<ItemId>, window: &mut Window, cx: &mut Context<Self>) {
         if self.sidebar.focus_handle(cx).contains_focused(window, cx) {
             if let Some(item) = item {
-                self.sidebar.update(cx, |side, cx| side.select(item, cx));
+                // Sau khi sidebar đã chạy theo tab vừa thế chỗ
+                let sidebar = self.sidebar.clone();
+                cx.defer(move |cx| sidebar.update(cx, |side, cx| side.select(item, cx)));
             }
         } else {
             self.focus_main(window, cx);

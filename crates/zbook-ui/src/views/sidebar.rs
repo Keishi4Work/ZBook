@@ -55,6 +55,8 @@ pub struct Sidebar {
     focus: FocusHandle,
     /// Hàng đang chọn bằng bàn phím.
     pub cursor: Option<ItemId>,
+    /// File đang mở lần cuối con trỏ chạy theo.
+    followed: Option<ItemId>,
     hovered: Option<ItemId>,
     /// Hàng đang mở menu, vẫn tô nền khi chuột đã rời đi.
     pub menu_for: Option<ItemId>,
@@ -89,6 +91,7 @@ impl Sidebar {
         let mut this = Self {
             focus: cx.focus_handle(),
             cursor: None,
+            followed: None,
             hovered: None,
             menu_for: None,
             editing: None,
@@ -113,11 +116,13 @@ impl Sidebar {
         }
     }
 
-    /// Con trỏ bàn phím đi theo file đang mở.
+    /// Con trỏ bàn phím đi theo file đang mở, chỉ khi file đó vừa đổi.
     fn follow(&mut self, layout: Entity<Layout>, cx: &mut Context<Self>) {
-        if let Some(item) = layout.read(cx).active_item()
-            && self.cursor != Some(item)
-        {
+        let active = layout.read(cx).active_item();
+        if active == std::mem::replace(&mut self.followed, active) {
+            return;
+        }
+        if let Some(item) = active {
             self.cursor = Some(item);
             self.reveal(item);
         }

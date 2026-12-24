@@ -7,7 +7,10 @@ pub type Instant = std::time::Instant;
 
 /// `cubic-bezier(x1, y1, x2, y2)` như CSS.
 pub fn ease([x1, y1, x2, y2]: [f32; 4], x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
+    // Hai đầu phải đúng tuyệt đối để kích thước cuối không lệch một phần nghìn pixel
+    if x <= 0.0 || x >= 1.0 {
+        return x.clamp(0.0, 1.0);
+    }
     let at = |a: f32, b: f32, t: f32| {
         let u = 1.0 - t;
         3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
@@ -106,6 +109,6 @@ mod tests {
         assert_eq!(t.value(t0), 0.0);
         assert!(!t.done(t0 + Duration::from_millis(199)));
         assert!(t.done(t0 + Duration::from_millis(200)));
-        assert!((t.value(t0 + Duration::from_millis(200)) - 100.0).abs() < 0.01);
+        assert_eq!(t.value(t0 + Duration::from_millis(200)), 100.0);
     }
 }

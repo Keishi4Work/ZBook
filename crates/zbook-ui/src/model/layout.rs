@@ -244,10 +244,10 @@ impl Layout {
         let from = before
             .iter()
             .position(|p| p.tabs.iter().all(|t| t.kind == kind));
-        if !self.workspace.close_kind(kind).is_empty() {
-            if let (Some(from), 2, false) = (from, before.len(), self.is_split()) {
-                self.start_closing(from, before, cx);
-            }
+        if !self.workspace.close_kind(kind).is_empty()
+            && let (Some(from), 2, false) = (from, before.len(), self.is_split())
+        {
+            self.start_closing(from, before, cx);
         }
         self.recent.retain(|i| *i != item);
         cx.notify();

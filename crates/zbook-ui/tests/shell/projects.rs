@@ -1,0 +1,158 @@
+use crate::harness::*;
+use gpui::TestAppContext;
+use zbook_core::ProjectId;
+use zbook_ui::actions::*;
+use zbook_ui::fake::MemoryLibrary;
+use zbook_ui::model::library::Group;
+use zbook_ui::views::dialogs::NameDialog;
+use zbook_ui::views::shell::PopupKind;
+
+fn name(app: &Zbook, cx: &mut TestAppContext) -> Option<String> {
+    app.on(cx, |_, cx| {
+        let project = app
+            .shell
+            .read(cx)
+            .models
+            .library
+            .read(cx)
+            .current
+            .as_ref()?;
+        Some(project.summary.name.to_string())
+    })
+}
+
+#[gpui::test]
+fn the_first_project_comes_from_dropped_files(cx: &mut TestAppContext) {
+    let app = Zbook::with(MemoryLibrary::empty(), (1440.0, 900.0), cx);
+    assert_eq!(name(&app, cx), None);
+    let middle = gpui::point(gpui::px(720.0), gpui::px(450.0));
+    app.drop_files(
+        &["D:/Đại số/Chương 1.pdf", "D:/Đại số/Chương 2.pdf"],
+        middle,
+        cx,
+    );
+    let typed = app.on(cx, |_, cx| {
+        let dialog = app.shell.read(cx).popup_view::<NameDialog>()?;
+        Some(dialog.read(cx).input.read(cx).value().to_string())
+    });
+    assert_eq!(typed.as_deref(), Some("Đại số"));
+    app.press("enter", cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Đại số"));
+    assert_eq!(app.rows(Group::Pdf, cx).len(), 2);
+    assert!(app.shows_home(cx));
+}
+
+#[gpui::test]
+fn a_failed_create_keeps_the_typed_name(cx: &mut TestAppContext) {
+    let app = Zbook::with(MemoryLibrary::empty(), (1440.0, 900.0), cx);
+    app.act(CreateProject, cx);
+    app.typed("Tô pô", cx);
+    app.service.fail_next("Không ghi được thư mục");
+    app.press("enter", cx);
+    let (value, error) = app.on(cx, |_, cx| {
+        let dialog = app.shell.read(cx).popup_view::<NameDialog>();
+        let dialog = dialog.expect("hộp vẫn mở").read(cx);
+        (
+            dialog.input.read(cx).value().to_string(),
+            dialog.error.clone(),
+        )
+    });
+    assert_eq!(value, "Tô pô");
+    assert!(error.is_some_and(|e| e.contains("Không ghi được thư mục")));
+    app.press("enter", cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Tô pô"));
+}
+
+#[gpui::test]
+fn switching_projects_keeps_each_layout(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    let panes = app.panes(cx);
+    app.act(OpenProject(ProjectId(2)), cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Giải tích 1"));
+    app.act(OpenProject(ProjectId(1)), cx);
+    assert_eq!(app.panes(cx), panes);
+    assert!(!app.shows_home(cx));
+}
+
+#[gpui::test]
+fn removing_a_project_asks_first(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    app.act(RemoveProject(ProjectId(1)), cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Xác suất"));
+    app.press("escape", cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Xác suất"));
+
+    // Enter vội rơi vào nút Giữ lại
+    app.act(RemoveProject(ProjectId(1)), cx);
+    app.press("enter", cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Xác suất"));
+
+    app.act(RemoveProject(ProjectId(1)), cx);
+    app.press("tab enter", cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Giải tích 1"));
+    let left = app.on(cx, |_, cx| {
+        app.shell.read(cx).models.library.read(cx).projects.len()
+    });
+    assert_eq!(left, 3);
+}
+
+#[gpui::test]
+fn renaming_a_project_updates_the_title(cx: &mut TestAppContext) {
+    let app = Zbook::home(cx);
+    app.act(RenameProject(ProjectId(1)), cx);
+    app.press("ctrl-a", cx);
+    app.typed("Xác suất thống kê", cx);
+    app.press("enter", cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Xác suất thống kê"));
+}
+
+#[gpui::test]
+fn the_project_menu_opens_by_keyboard(cx: &mut TestAppContext) {
+    let app = Zbook::home(cx);
+    app.act(SwitchProject, cx);
+    let kind = app.on(cx, |_, cx| app.shell.read(cx).popup_kind());
+    assert_eq!(kind, Some(PopupKind::Projects));
+    app.press("down enter", cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Giải tích 1"));
+}
+
+#[gpui::test]
+fn events_from_the_service_reach_the_rows(cx: &mut TestAppContext) {
+    use zbook_ui::service::{AppEvent, DocStatus};
+    let app = Zbook::home(cx);
+    let mut item = app
+        .service
+        .project(ProjectId(1))
+        .and_then(|p| p.pdfs.get(4).cloned())
+        .expect("đề thi");
+    item.status = DocStatus::Ready;
+    app.service.send(AppEvent::Pdf {
+        project: ProjectId(1),
+        item: item.clone(),
+    });
+    app.settle(cx);
+    let seen = app.on(cx, |_, cx| {
+        let library = app.shell.read(cx).models.library.read(cx);
+        library.pdf(item.id).map(|p| p.status.clone())
+    });
+    assert_eq!(seen, Some(DocStatus::Ready));
+}
+
+#[gpui::test]
+fn closing_the_window_saves_the_layout(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    // Đổi bố cục rồi đóng ngay, chưa tới nhịp tự lưu
+    app.on(cx, |_, cx| {
+        let layout = app.shell.read(cx).models.layout.clone();
+        layout.update(cx, |layout, cx| layout.go_home(cx));
+        layout.update(cx, |layout, cx| {
+            let tab = layout.workspace.active_tab().expect("tab").id;
+            layout.close(tab, cx)
+        });
+    });
+    let mut visual = gpui::VisualTestContext::from_window(app.window, cx);
+    assert!(!visual.simulate_close(), "đóng qua đường thoát app");
+    cx.update(|cx| cx.shutdown());
+    let saved = app.service.project(ProjectId(1)).expect("project");
+    assert_eq!(saved.layout.workspace.panes().len(), 1);
+}
