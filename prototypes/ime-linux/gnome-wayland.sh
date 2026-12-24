@@ -64,9 +64,9 @@ gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell \
 if [[ $# -gt 0 ]]; then "$@" & else GSK_RENDERER=cairo "$PY" "$HERE/gtk_control.py" >/dev/null 2>&1 & fi
 PIDS+=($!)
 sleep "${ZBOOK_IME_WAIT:-4}"
-fcitx5-remote -s unikey
-sleep 0.5
-"$PY" "$HERE/mutter_keys.py" "$TELEX " @ff0d "~1"
+# GNOME Shell không màn hình chỉ báo có bàn phím khi phím đầu tiên tới, và GPUI đợi lúc đó mới mở
+# text-input. Nhấn Shift trước rồi mới bật Unikey, nếu không những chữ đầu đi thẳng, không qua bộ gõ.
+"$PY" "$HERE/mutter_keys.py" @ffe1 "~1.5" "!fcitx5-remote -s unikey" "~0.5" "$TELEX " @ff0d "~1"
 
 GOT=$(head -1 "$ZBOOK_IME_OUT" | sed 's/ *$//')
 echo "Mong đợi: $EXPECT"

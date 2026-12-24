@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Zbook Spikes
+Name[vi]=Zbook thử gõ
+Comment=Vietnamese typing test for Zbook
+Comment[vi]=App thử gõ tiếng Việt của Zbook
+Exec=spikes
+Icon=io.github.keishi4work.ZbookSpikes
+Terminal=false
+Categories=Education;
+StartupWMClass=io.github.keishi4work.ZbookSpikes

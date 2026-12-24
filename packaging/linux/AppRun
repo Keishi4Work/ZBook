@@ -1,0 +1,42 @@
+#!/bin/sh
+# Chạy app trong AppImage. Hai cờ phụ thêm và gỡ mục trong menu cùng zbook://,
+# chỉ ghi vào ~/.local/share của người dùng.
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+id=@APPID@
+bin=@BIN@
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+
+refresh() {
+    if command -v update-desktop-database >/dev/null; then
+        update-desktop-database -q "$data/applications" || true
+    fi
+}
+
+case "${1:-}" in
+--install-desktop)
+    : "${APPIMAGE:?chỉ dùng được khi chạy từ file AppImage}"
+    mkdir -p "$data/applications" "$data/icons/hicolor/scalable/apps"
+    cp "$here/usr/share/icons/hicolor/scalable/apps/$id.svg" "$data/icons/hicolor/scalable/apps/"
+    # Trong Exec, đường dẫn phải nằm trong ngoặc kép, với \ " ` $ và % được thoát.
+    # Mỗi \ viết hai lần vì file .desktop còn thoát chuỗi thêm một lớp.
+    quoted=$(printf '%s' "$APPIMAGE" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g')
+    APP_EXEC="\"$quoted\"" awk '
+        /^Exec=/ { sub(/^Exec=[^ ]*/, ""); print "Exec=" ENVIRON["APP_EXEC"] $0; next }
+        { print }
+    ' "$here/$id.desktop" > "$data/applications/$id.desktop"
+    refresh
+    echo "Đã thêm vào menu: $data/applications/$id.desktop"
+    exit 0
+    ;;
+--remove-desktop)
+    rm -f "$data/applications/$id.desktop" "$data/icons/hicolor/scalable/apps/$id.svg"
+    refresh
+    echo "Đã gỡ khỏi menu. Dữ liệu và ghi chú còn nguyên."
+    exit 0
+    ;;
+esac
+
+# Không đặt LD_LIBRARY_PATH: tiến trình con (tesseract của hệ thống) sẽ nạp nhầm
+# thư viện. Binary tìm thư viện đi kèm bằng RPATH.
+exec "$here/usr/bin/$bin" "$@"

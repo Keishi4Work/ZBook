@@ -1,0 +1,75 @@
+name: Gói cài Linux
+
+# Phút chạy tính vào hạn mức của Keishi: chỉ chạy khi bấm tay, hoặc khi PR sửa chính phần đóng gói.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - packaging/linux/**
+      - .github/workflows/package-linux.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build trên Ubuntu 22.04
+    runs-on: ubuntu-latest
+    # glibc 2.35 của 22.04, để chạy được trên bản phân phối cũ hơn Fedora mới.
+    container: ubuntu:22.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Công cụ
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config cmake clang rpm patchelf librsvg2-bin \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev \
+            libfontconfig-dev libfreetype-dev libssl-dev
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: package
+      - name: Build và đóng gói
+        env:
+          RELEASE: ${{ github.run_number }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          for app in spikes zbook; do
+            # App chưa có trong workspace thì bỏ qua: zbook tới ở M1.
+            cargo pkgid -p "$app" >/dev/null 2>&1 || { echo "::notice::Chưa có $app"; continue; }
+            cargo build --release --locked -p "$app"
+            packaging/linux/package.sh "$app" "target/release/$app"
+          done
+          ls dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zbook-linux
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  fedora:
+    name: Cài và gõ thử trên Fedora
+    needs: build
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+      options: --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: zbook-linux
+          path: dist
+      - run: packaging/linux/test-fedora.sh dist
