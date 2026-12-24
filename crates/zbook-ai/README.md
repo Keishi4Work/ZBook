@@ -32,6 +32,7 @@ Mỗi lượt là một luồng `TurnEvent`, luôn kết thúc bằng `Done(Outc
 
 ## Chưa có
 
+- `PassageSource` trên tìm kiếm của `zbook-store`; hiện chỉ có bản tạm trong `xtask`.
 - Tải model (URL, tải tiếp khi đứt) và nhật ký lượt (`TurnLog`).
 - Hiện dần khi JSON đang về: mỗi lượt gọi đọc hết JSON rồi mới hiện, nên câu trích đầu tiên chậm hơn thiết kế (N16).
 - Chạy trên Windows thật: Job Object mới kiểm biên dịch.
