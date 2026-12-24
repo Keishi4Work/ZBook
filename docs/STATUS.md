@@ -2,11 +2,11 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 20:40 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. Bản cài thử 0.1.0-8 (dựng từ `654c122`, chưa có ghi chú) đã gửi Keishi. Lõi AI đã có trong repo, chưa có giao diện.
+**Đang ở (24/12/2026, 21:10 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích" hoặc `Ctrl+Shift+E`, bấm trích dẫn thì về đúng đoạn; menu `/` đổi kiểu khối. Bản cài thử 0.1.0-8 (dựng từ `654c122`, chưa có ghi chú) đã gửi Keishi. Lõi AI đã có trong repo, chưa có giao diện.
 
 **Làm tiếp theo thứ tự này:**
 
-1. Phần còn lại của ghi chú (`docs/ui/note.md`): menu `/`, trích đoạn từ PDF, chip `zbook://` và nhảy về nguồn, dấu ở lề PDF, vẽ công thức.
+1. Phần còn lại của ghi chú (`docs/ui/note.md`): dấu ở lề PDF (NOTE-06), kéo đoạn chọn sang ghi chú, hình chip của liên kết, thanh định dạng, vẽ công thức, khối "Từ AI".
 2. Nối lõi AI vào app (`crates/zbook-ai/README.md`): viết `PassageSource` trên tìm kiếm của `zbook-store`, tải model và llama.cpp, rồi panel AI theo `docs/ui/ai.md`.
 3. Chạy bài gõ tự động GNOME + fcitx5 (N20, 200 câu) trên màn hình ghi chú thật, rồi dựng bản cài thử thứ hai (`RELEASE` lớn hơn 8).
 4. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
@@ -26,7 +26,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M6 | Phần lõi xong | `zbook-ai`: vòng đời llama-server, Hỏi, Giải nghĩa, Tóm tắt, `cargo xtask eval`. Còn: tải model và llama.cpp, nối `PassageSource` vào kho, giao diện |
 | M7 | Phần lõi xong | Kiểm tra ý hiểu, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: giao diện |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; đã đóng app `zbook` 0.1.0-8, cài, mở và gỡ đạt trên Fedora 45. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
-| M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Còn: menu `/`, trích đoạn, chip, dấu ở lề, công thức; gõ thử trên Fedora |
+| M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút và phím, bấm trích dẫn về nguồn, menu `/`. Còn: kéo thả đoạn trích, dấu ở lề, hình chip, thanh định dạng, công thức; gõ thử trên Fedora |
 | M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: chạy trên kho thật. Nhớ chỗ đang đọc và mức zoom của từng PDF. Còn: thử tay trên Fedora |
 
 ## Tiêu chí
@@ -39,6 +39,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N1 (thả file là thấy ngay) | đạt với file mẫu, chờ đo | Tắt app giữa lúc nhập thì lần mở sau nhập nốt. Chưa đo với 40 file lớn | Cloud |
 | N5 | chờ đo | OCR đúng trên trang mẫu tự tạo, chưa thử bản quét thật | Cloud |
 | N6 | đạt phần lõi và kho | Test tự động; test khung: bấm kết quả thì chỗ khớp nằm trong vùng nhìn; đã xem trong app với PDF có chữ và trang quét | Cloud |
+| N10 | đạt trên máy build | Test trên kho thật: trích, ghi vào ghi chú, từ liên kết về đúng đoạn, kể cả khi chữ của trang đã nhận dạng lại (`zbook/tests/library.rs`, `zbook-core/tests/anchor.rs`); test khung: đoạn nằm trong vùng nhìn; đã xem trong app thật | Cloud |
 | N7 | đạt | Giết tiến trình thật 8 lần giữa lúc ghi trang; giết worker giữa chừng | Cloud |
 | N8 | đạt | `proptest` trên `Workspace`, cộng test khung bằng action | Cloud |
 | D1 đến D13 | đạt trên máy build | 20 test ở `notes/durability.rs`; thêm test cho từng lỗi do hai lượt soát độc lập và CI Windows tìm ra; bài ngẫu nhiên `notes/sim.rs` 9.000 chuỗi không mất chữ (Windows trên CI: 400 chuỗi, từ nay 120) | Cloud, Ubuntu, hệ file thật, không `fsync` trong bài ngẫu nhiên |
@@ -133,7 +134,14 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Dấu `#` của tiêu đề | Vẽ ở lề, chỉ ở dòng có con trỏ, để chữ không nhảy; con trỏ đi vào giữa dấu thì dấu mới hiện trong dòng |
 | Dấu `**`, `*`, `` ` `` quanh con trỏ | Chưa hiện ra khi đứng cạnh, như bản fork đang làm; muốn sửa dấu thì bôi đen đoạn đó |
 | Thứ không có trong Zbook | `[[trang]]`, `#thẻ`, `((id))`, bảng `khóa:: giá trị` và màu chữ của bản fork đều tắt; gõ vào thì chỉ là chữ thường |
-| Liên kết bấm được trong ghi chú | Chỉ `http` và `https`, bấm là mở trình duyệt; muốn sửa chữ của liên kết thì bấm bên cạnh rồi dùng mũi tên |
+| Liên kết bấm được trong ghi chú | `http` và `https` mở trình duyệt, `zbook://` về đoạn nguồn; muốn sửa chữ của liên kết thì bấm bên cạnh rồi dùng mũi tên |
+| Trích vào ghi chú đang mở | Chèn sau cả đoạn, danh sách hay khối code có con trỏ, cách nhau một dòng trống. Ghi chú đang chờ chọn bản thì không nhận, và báo |
+| Trích khi ghi chú kèm đang mở ở tab khuất | Vào cuối ghi chú đó, con trỏ của nó ở yên |
+| Trích đoạn dài | Giữ trọn chữ, tối đa 16 trang như highlight |
+| Bấm trích dẫn mà chữ của PDF đã khác hẳn | Mở đúng trang và nói "Không còn thấy đúng đoạn này". PDF không còn trong project thì báo, chưa có nút "Tìm lại" |
+| Bấm trích dẫn xong | Bàn phím sang PDF, `Alt+←` để quay lại chỗ đang đọc |
+| Chữ mờ "Viết lại bằng lời của bạn" | Hiện mỗi khi con trỏ ở dòng trống ngay dưới một trích dẫn PDF, không chỉ lúc vừa trích |
+| Menu `/` | `Tab` cũng là chọn. Chọn tiêu đề hay danh sách giữa dòng thì đổi cả dòng. Không mở trong khối code, công thức |
 | Tên file của ghi chú mới | Lấy theo tiêu đề một lần, khi con trỏ rời dòng đầu, khi rời ghi chú, đóng tab hoặc thoát. Trùng tên thì thêm "(2)". Người dùng đã tự đổi tên thì không đổi nữa |
 | Hai bên cùng sửa khi đang gõ dở | Chờ ngừng tay 1,5 giây mới hiện "Dùng bản nào?", để không giật màn hình lúc đang gõ |
 | "Đang lưu…" | Chỉ hiện khi chữ chưa vào file quá 800 ms sau khi ngừng gõ, hoặc 1,8 giây khi gõ liền |
