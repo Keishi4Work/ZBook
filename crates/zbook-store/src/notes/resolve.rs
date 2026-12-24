@@ -47,12 +47,14 @@ impl Engine {
     }
 
     /// Đặt nội dung file, từ đúng bản vừa đọc. App khác ghi xen thì bản đó thành `<tên> (2).md`.
-    fn put_over(&self, note: &NoteRef, bytes: &[u8], disk: Option<&Vec<u8>>) -> Result<()> {
+    fn put_over(&mut self, i: usize, bytes: &[u8], disk: Option<&Vec<u8>>) -> Result<()> {
+        let note = &self.bufs[i].p.note.clone();
         let Some(disk) = disk else {
+            // Tên cũ có thể vừa bị chiếm, kể cả bởi một tên chỉ khác hoa thường: note theo tên mới.
             let path = note.path();
-            if self.put_new(note, &path, 1, bytes)? != path {
-                // Vừa có file mới ở đúng tên đó: chữ của ta đã ở tên khác, người dùng chọn lại.
-                return Err(NoteError::ChangedAgain);
+            let got = self.put_new(note, &path, 1, bytes)?;
+            if got != path {
+                self.moved_to(i, &got);
             }
             return Ok(());
         };
@@ -109,7 +111,7 @@ impl Engine {
         if picked.is_some() {
             self.put_aside(&note, &ours, Aside::Trash)?;
         }
-        self.put_over(&note, picked.as_ref().unwrap_or(&ours), disk.as_ref())?;
+        self.put_over(i, picked.as_ref().unwrap_or(&ours), disk.as_ref())?;
 
         let b = &mut self.bufs[i];
         // Khi chọn bản kia, editor vẫn đang hiện bản của ta: `base` giữ hash của ta để lần kiểm
@@ -194,7 +196,7 @@ impl Engine {
             self.put_aside(&note, x, how)?;
         }
         if let Some(c) = &chosen {
-            self.put_over(&note, c, disk.as_ref())?;
+            self.put_over(i, c, disk.as_ref())?;
             if disk.is_none() {
                 // Note chưa có file: từ giờ có, và editor (nếu có) vẫn đang hiện bản rỗng.
                 self.bufs[i].p.base = Some(Hash::of(b""));

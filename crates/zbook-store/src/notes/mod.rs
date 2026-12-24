@@ -23,8 +23,8 @@ pub mod text;
 pub mod trash_bin;
 
 pub use drafts::DraftInfo;
-pub use engine::{Choice, Deleted, DraftChoice, Inserted, NoteEvent, NoteRef, Offer, Opened};
-pub use service::{Config, Durability, NoteEditor, NoteService};
+pub use engine::{Choice, Deleted, DraftChoice, Inserted, NoteEvent, NoteRef, Offer};
+pub use service::{Config, Durability, NoteEditor, NoteService, OpenNote};
 pub use shared::{NoteId, NoteState};
 
 use std::io;

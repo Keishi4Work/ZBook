@@ -83,10 +83,15 @@ pub struct Shared {
     pub editor: AtomicBool,
     /// `io-notes` đã bỏ buffer; chỉ còn chờ `io-drafts` dọn.
     pub closed: AtomicBool,
+    /// Giữ trong lúc ghi hoặc xóa nháp thường, kể từ trước khi đọc `latest`: nếu không, `io-drafts`
+    /// có thể đè hoặc xóa bản nháp cuối mà `io-notes` vừa ghi lúc đóng. Panic hook không chờ khóa này.
+    pub draft_io: Mutex<()>,
+    /// `io-notes` đã ghi nháp cuối; `io-drafts` không được đụng vào nữa.
+    pub handed_over: AtomicBool,
 }
 
 impl Shared {
-    pub fn new(persist: Persist, snapshot: Snapshot, editor: bool) -> Self {
+    pub fn new(persist: Persist, snapshot: Snapshot) -> Self {
         Self {
             uuid: Uuid::new_v4(),
             latest: ArcSwap::from_pointee(snapshot),
@@ -94,8 +99,10 @@ impl Shared {
             draft_rev: AtomicU64::new(0),
             panic_rev: AtomicU64::new(0),
             elsewhere_rev: AtomicU64::new(0),
-            editor: AtomicBool::new(editor),
+            editor: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            draft_io: Mutex::new(()),
+            handed_over: AtomicBool::new(false),
         }
     }
 

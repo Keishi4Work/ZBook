@@ -74,10 +74,9 @@ pub enum NoteEvent {
     Restarted,
 }
 
-pub struct Opened {
-    pub(super) shared: Arc<Shared>,
+pub(super) struct Opened {
+    pub shared: Arc<Shared>,
     pub text: Arc<str>,
-    /// Nháp còn treo của note này, để hỏi "Có bản chưa lưu của …".
     pub drafts: Vec<DraftInfo>,
 }
 
@@ -280,7 +279,7 @@ impl Engine {
 
     // ---- Mở, đóng ----
 
-    fn new_buf(&mut self, note: NoteRef, editor: bool, now: Duration) -> Result<usize> {
+    fn new_buf(&mut self, note: NoteRef, now: Duration) -> Result<usize> {
         let path = note.path();
         let bytes = read_opt(&*self.fs, &path)?;
         let (base, text, format, fresh) = match &bytes {
@@ -314,7 +313,7 @@ impl Engine {
                 clean_rev: 0,
             }),
         };
-        let shared = Arc::new(Shared::new(persist, snapshot, editor));
+        let shared = Arc::new(Shared::new(persist, snapshot));
         self.registry.add(shared.clone());
         // `io-drafts` phải biết note này trước khi người dùng gõ được chữ nào.
         let _ = self.drafts_tx.send(DraftMsg::Attach(shared.clone()));
@@ -325,32 +324,30 @@ impl Engine {
     }
 
     pub(super) fn open(&mut self, note: NoteRef, now: Duration) -> Result<Opened> {
-        let i = match self.find(note.id) {
-            Some(i) if self.bufs[i].has_editor() => return Err(NoteError::AlreadyOpen),
-            Some(i) if self.bufs[i].p.state == NoteState::Deleted => {
-                self.drop_buf(i);
-                self.new_buf(note, true, now)?
-            }
-            // Buffer không editor (đang chờ ghi lại, hoặc vừa nhận trích dẫn): dùng tiếp chữ của nó.
-            Some(i) => {
-                self.bufs[i].set_editor(true);
-                i
-            }
-            None => {
-                if let Some(dir) = note.path().parent() {
-                    let _ = self.recover_dir(&note.project_dir, dir, &note.project_uuid);
-                }
-                self.new_buf(note, true, now)?
-            }
-        };
+        if self
+            .find(note.id)
+            .is_some_and(|i| self.bufs[i].has_editor())
+        {
+            return Err(NoteError::AlreadyOpen);
+        }
+        self.recover_note(&note);
+        let i = self.ensure(&note, now)?;
         let shared = self.bufs[i].shared.clone();
         let text = shared.latest.load().text.clone();
         let p = self.bufs[i].p.note.clone();
-        let drafts = self
-            .pending_drafts(&p.project_uuid)?
+        let drafts = match self.pending_drafts(&p.project_uuid) {
+            Ok(d) => d,
+            Err(e) => {
+                self.settle(i);
+                return Err(e);
+            }
+        };
+        let drafts = drafts
             .into_iter()
             .filter(|d| same_note(&d.file.note_path, &p.rel_path))
             .collect();
+        // Chỉ nhận là có editor khi chắc chắn trả được kết quả; nếu không note kẹt ở `AlreadyOpen`.
+        self.bufs[i].set_editor(true);
         Ok(Opened {
             shared,
             text,
@@ -414,10 +411,12 @@ impl Engine {
         if b.shared.in_file() {
             self.finished.push(uuid);
         } else {
+            let _own = b.shared.draft_io.lock().unwrap_or_else(|e| e.into_inner());
             // Ghi nháp ngay tại đây, để mở lại note liền sau đó đã thấy nháp mà hỏi.
             let snap = b.shared.latest.load_full();
             let dir = &self.drafts_dir;
             if drafts::write_draft(&*self.fs, dir, &b.shared, &snap, false).is_ok() {
+                b.shared.handed_over.store(true, Ordering::Release);
                 self.registry.remove(uuid);
                 let _ = self.drafts_tx.send(DraftMsg::Forget(uuid));
                 return;
@@ -578,7 +577,7 @@ impl Engine {
         Ok(())
     }
 
-    fn moved_to(&mut self, i: usize, path: &Path) {
+    pub(super) fn moved_to(&mut self, i: usize, path: &Path) {
         let b = &mut self.bufs[i];
         if let Ok(rel) = path.strip_prefix(&b.p.note.project_dir) {
             b.p.note.rel_path = rel.to_path_buf();
@@ -615,32 +614,40 @@ impl Engine {
         }
         let (tmp, bak, side) = self.write_tmp(note, &target, Some(expected), bytes)?;
         let _ = self.fs.copy_permissions(&target, &tmp);
-        let old = match self.fs.exchange(&tmp, &target) {
-            Ok(()) => tmp,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+        let new = Hash::of(bytes);
+        // Có hệ file báo lỗi sau khi đã làm: chỉ xóa file tạm khi nó còn đúng là bản mới của ta.
+        let drop_tmp = || {
+            if self.fs.read(&tmp).is_ok_and(|b| Hash::of(&b) == new) {
                 self.drop_aux(&tmp, &side);
+            }
+        };
+        let old = match self.fs.exchange(&tmp, &target) {
+            Ok(()) => tmp.clone(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                drop_tmp();
                 return Ok(Put::Moved);
             }
             Err(e) if e.kind() != io::ErrorKind::Unsupported => {
-                self.drop_aux(&tmp, &side);
+                drop_tmp();
                 return Err(e.into());
             }
             Err(_) => match self.fs.replace_with_backup(&tmp, &target, &bak) {
-                Ok(()) => bak,
+                Ok(()) => bak.clone(),
                 Err(e) if e.kind() != io::ErrorKind::Unsupported => {
                     // Có thể đích đang mang tên bản sao lưu: chỉ dọn khi đích còn đó.
                     if self.fs.read(&target).is_ok()
                         && matches!(read_opt(&*self.fs, &bak), Ok(None))
                     {
-                        self.drop_aux(&tmp, &side);
+                        drop_tmp();
                     } else {
                         let _ = self.fs.rename_noreplace(&bak, &target);
                     }
                     return Err(e.into());
                 }
                 Err(_) => {
-                    if let Err(e) = self.fs.rename_noreplace(&target, &bak) {
-                        self.drop_aux(&tmp, &side);
+                    // `bak` là tên chưa ai dùng, nên đổi tên thường là đủ, và nó dời đúng bản đang có.
+                    if let Err(e) = self.fs.rename_replace(&target, &bak) {
+                        drop_tmp();
                         return match e.kind() {
                             io::ErrorKind::NotFound => Ok(Put::Moved),
                             _ => Err(e.into()),
@@ -649,20 +656,19 @@ impl Engine {
                     if let Err(e) = self.fs.rename_noreplace(&tmp, &target) {
                         // App khác vừa tạo file mới ở đó thì để nguyên; `leftovers` xét bản sao lưu sau.
                         if self.fs.rename_noreplace(&bak, &target).is_ok() {
-                            self.drop_aux(&tmp, &side);
+                            drop_tmp();
                         }
                         return Err(e.into());
                     }
-                    bak
+                    bak.clone()
                 }
             },
         };
         // Tên mới phải chắc trên đĩa trước khi xóa bản cũ.
-        if let Some(dir) = target.parent() {
-            self.fs.sync_dir(dir)?;
-        }
+        let synced = target.parent().map_or(Ok(()), |d| self.fs.sync_dir(d));
         match self.fs.read(&old) {
             Ok(b) if Hash::of(&b) == expected => {
+                synced?;
                 self.drop_aux(&old, &side);
                 Ok(Put::Done)
             }
@@ -753,7 +759,9 @@ impl Engine {
 
     /// Watcher báo có thay đổi, hoặc cửa sổ vừa lấy focus.
     pub(super) fn external_change(&mut self, now: Duration) {
-        for i in 0..self.bufs.len() {
+        let ids: Vec<NoteId> = self.bufs.iter().map(|b| b.p.note.id).collect();
+        for id in ids {
+            let Some(i) = self.find(id) else { continue };
             let snap = self.bufs[i].sync();
             match self.bufs[i].p.state {
                 NoteState::Deleted => {}
@@ -766,6 +774,7 @@ impl Engine {
                 }
                 _ => self.check_clean(i, now),
             }
+            self.settle(i);
         }
     }
 
@@ -783,7 +792,8 @@ impl Engine {
 
     pub(super) fn check_clean(&mut self, i: usize, now: Duration) {
         self.bufs[i].next_try = None;
-        if self.bufs[i].p.base.is_none() {
+        let rev = self.bufs[i].sync().rev;
+        if self.bufs[i].p.base.is_none() || rev > self.bufs[i].p.saved_rev {
             return;
         }
         let path = self.bufs[i].p.note.path();
@@ -804,7 +814,6 @@ impl Engine {
         if b.is_ours(hash) {
             return;
         }
-        let rev = b.shared.latest.load().rev;
         if b.offered == Some((hash, rev)) {
             return;
         }
@@ -855,10 +864,20 @@ impl Engine {
 
     /// Buffer sẵn có, hoặc một buffer không editor cho note đang đóng.
     pub(super) fn ensure(&mut self, note: &NoteRef, now: Duration) -> Result<usize> {
-        match self.find(note.id) {
-            Some(i) => Ok(i),
-            None => self.new_buf(note.clone(), false, now),
+        if let Some(i) = self.find(note.id) {
+            let b = &self.bufs[i];
+            // Buffer không editor chỉ dùng tiếp khi còn chữ chưa vào đúng file này. Sạch thì đọc lại
+            // file; id bị cấp lại cho note khác thì không được đưa nhầm chữ.
+            let same = b.p.note.rel_path == note.rel_path
+                && b.p.note.project_dir == note.project_dir
+                && b.p.state != NoteState::Deleted
+                && !b.shared.in_file();
+            if b.has_editor() || same {
+                return Ok(i);
+            }
+            self.drop_buf(i);
         }
+        self.new_buf(note.clone(), now)
     }
 
     pub(super) fn rename(&mut self, note: &NoteRef, title: &str, now: Duration) -> Result<PathBuf> {
@@ -948,6 +967,9 @@ impl Engine {
         let b = &mut self.bufs[i];
         b.p.others.clear();
         b.p.saved_rev = b.p.saved_rev.max(snap.rev);
+        // Để khi hoàn tác, lần kiểm đầu tiên thấy được file có khác bản trong editor hay không.
+        b.p.base = Some(Hash::of(&ours));
+        b.p.attempted = None;
         self.set_state(i, NoteState::Deleted);
         let bytes = match disk {
             Some(d) if !unsaved => d,
@@ -974,8 +996,15 @@ impl Engine {
     }
 
     /// Hoàn tác xóa. Không đè: tên đã có thì thêm số.
-    pub(super) fn undelete(&mut self, d: &Deleted) -> Result<PathBuf> {
+    pub(super) fn undelete(&mut self, d: &Deleted, now: Duration) -> Result<PathBuf> {
         let got = self.put_new(&d.note, &d.note.path(), 1, &d.bytes)?;
+        if let Some(i) = self.find(d.note.id)
+            && self.bufs[i].p.state == NoteState::Deleted
+        {
+            self.moved_to(i, &got);
+            self.set_state(i, NoteState::Ok);
+            self.check_clean(i, now);
+        }
         Ok(got
             .strip_prefix(&d.note.project_dir)
             .map(Path::to_path_buf)

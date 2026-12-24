@@ -7,9 +7,14 @@ use uuid::Uuid;
 
 use super::Result;
 use super::drafts::{self, DraftFile};
-use super::engine::{Engine, Sidecar, read_opt};
+use super::engine::{Engine, NoteRef, Sidecar, read_opt};
 use super::names::AUX_PREFIX;
 use super::text::{Hash, decode};
+
+/// Bản của Zbook luôn là UTF-8; ghi dở thì chỉ hỏng ở đúng ký tự cuối.
+fn foreign(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_err_and(|e| e.error_len().is_some())
+}
 
 impl Engine {
     /// Dọn cả project, khi mở project.
@@ -26,9 +31,29 @@ impl Engine {
                     .filter(|(n, is_dir)| *is_dir && !n.to_string_lossy().starts_with('.'))
                     .map(|(n, _)| dir.join(n)),
             );
-            let _ = self.recover_dir(project_dir, &dir, project_uuid);
+            let _ = self.recover_dir(project_dir, &dir, project_uuid, false);
+            for (n, _) in items.iter().filter(|(_, is_dir)| !is_dir) {
+                self.recover_link(project_dir, &dir.join(n), project_uuid);
+            }
         }
         Ok(())
+    }
+
+    /// Trước khi mở một note.
+    pub(super) fn recover_note(&mut self, note: &NoteRef) {
+        let path = note.path();
+        if let Some(dir) = path.parent() {
+            let _ = self.recover_dir(&note.project_dir, dir, &note.project_uuid, false);
+        }
+        self.recover_link(&note.project_dir, &path, &note.project_uuid);
+    }
+
+    /// Note là symlink thì file phụ nằm cạnh file thật, có thể ở ngoài project.
+    fn recover_link(&mut self, project_dir: &Path, path: &Path, project_uuid: &str) {
+        let real = self.fs.link_target(path);
+        if let Some(dir) = real.as_deref().and_then(Path::parent) {
+            let _ = self.recover_dir(project_dir, dir, project_uuid, true);
+        }
     }
 
     pub(super) fn recover_dir(
@@ -36,6 +61,7 @@ impl Engine {
         project_dir: &Path,
         dir: &Path,
         project_uuid: &str,
+        outside: bool,
     ) -> Result<()> {
         let names: Vec<PathBuf> = self.fs.list(dir)?.into_iter().map(|x| x.0).collect();
         let sides = names.iter().filter(|n| {
@@ -57,7 +83,7 @@ impl Engine {
                 continue;
             }
             // Lỗi ở một file thì để nguyên nó cho lần sau.
-            let _ = self.recover_one(project_dir, project_uuid, &side, &tmp, &bak);
+            let _ = self.recover_one(project_dir, project_uuid, &side, outside);
         }
         Ok(())
     }
@@ -67,9 +93,9 @@ impl Engine {
         project_dir: &Path,
         project_uuid: &str,
         side: &Path,
-        tmp: &Path,
-        bak: &Path,
+        outside: bool,
     ) -> Result<()> {
+        let (tmp, bak) = (&side.with_extension("tmp"), &side.with_extension("bak"));
         let info: Option<Sidecar> = serde_json::from_slice(&self.fs.read(side)?).ok();
         let Some(info) = info else {
             // File kèm ghi dở nghĩa là chưa tới bước ghi file tạm.
@@ -78,11 +104,12 @@ impl Engine {
             }
             return Ok(());
         };
-        // Project có thể đã được chép sang chỗ khác: tính lại theo thư mục hiện tại.
-        let target = match side.parent().zip(info.target.file_name()) {
-            Some((d, n)) if !info.target.exists() => d.join(n),
-            _ => info.target.clone(),
-        };
+        if outside && info.project_uuid != project_uuid {
+            return Ok(());
+        }
+        // File phụ luôn nằm cạnh file thật. Không tin đường dẫn tuyệt đối đã ghi: project có thể là
+        // bản chép của một project khác vẫn còn trên máy.
+        let target = side.with_file_name(info.target.file_name().unwrap_or_default());
 
         if let Some(old) = read_opt(&*self.fs, bak)? {
             match read_opt(&*self.fs, &target)? {
@@ -106,6 +133,11 @@ impl Engine {
                 }
                 // Ghi dở, và phần đã ghi đều có trong file hiện tại.
                 Some(now) if hash != info.new && now.starts_with(&left) => self.fs.remove(tmp)?,
+                // Không phải chữ do Zbook ghi: giữ nguyên từng byte, không đổi sang chữ.
+                now if foreign(&left) => {
+                    let now = now.unwrap_or_default();
+                    self.adopt(project_dir, project_uuid, &info, &now, Some(tmp))?;
+                }
                 _ => {
                     self.adopt(project_dir, project_uuid, &info, &left, None)?;
                     self.fs.remove(tmp)?;

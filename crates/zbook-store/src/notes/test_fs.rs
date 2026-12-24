@@ -148,6 +148,9 @@ impl NoteFs for TestFs {
         self.whole("read", p)?;
         RealFs.resolve(p)
     }
+    fn link_target(&self, p: &Path) -> Option<PathBuf> {
+        RealFs.link_target(p)
+    }
     fn is_readonly(&self, p: &Path) -> io::Result<bool> {
         RealFs.is_readonly(p)
     }

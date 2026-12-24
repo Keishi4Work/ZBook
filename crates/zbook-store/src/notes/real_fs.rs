@@ -75,6 +75,11 @@ impl NoteFs for RealFs {
         fs::canonicalize(path)
     }
 
+    fn link_target(&self, path: &Path) -> Option<PathBuf> {
+        let to = fs::read_link(path).ok()?;
+        Some(path.parent()?.join(to))
+    }
+
     fn is_readonly(&self, path: &Path) -> io::Result<bool> {
         Ok(fs::metadata(path)?.permissions().readonly())
     }
@@ -182,7 +187,7 @@ mod sys {
             }
             Err(_) => return rename_by_copy(from, to),
         }
-        let removed = sync_parent(to).and_then(|()| fs::remove_file(from));
+        let removed = sync_parent(to).and_then(|()| unlink_same(from, to));
         if removed.is_err() {
             // Chỉ lùi khi `to` vẫn là hard link mình vừa tạo, không phải file app khác mới đặt vào.
             if let (Ok(a), Ok(b)) = (file_id(from), file_id(to))
@@ -192,6 +197,22 @@ mod sys {
             }
         }
         removed
+    }
+
+    /// Bỏ tên `from`, chỉ khi nó vẫn là chính file đã có tên `to`. App khác có thể vừa đổi tên một
+    /// file mới đè lên `from`, nên dời nó sang tên riêng rồi mới xét, không xóa thẳng.
+    fn unlink_same(from: &Path, to: &Path) -> io::Result<()> {
+        let aside = from.with_file_name(format!(".~zbook-{}.old", uuid::Uuid::new_v4()));
+        fs::rename(from, &aside)?;
+        if file_id(&aside)? == file_id(to)? {
+            return fs::remove_file(&aside);
+        }
+        fs::hard_link(&aside, from)?;
+        fs::remove_file(&aside)?;
+        Err(io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            "file nguồn vừa bị thay",
+        ))
     }
 
     pub(super) fn rename_by_copy(from: &Path, to: &Path) -> io::Result<()> {
@@ -480,6 +501,37 @@ mod tests {
     fn rename_fallbacks_keep_both() {
         check_noreplace(sys::rename_by_link);
         check_noreplace(sys::rename_by_copy);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn r3_rename_by_link_xoa_ban_app_khac_vua_thay() {
+        let mut lost = 0;
+        for n in 0..300 {
+            let d = dir();
+            let (t, b, o) = (
+                d.path().join("a.md"),
+                d.path().join("x.bak"),
+                d.path().join("other"),
+            );
+            fs::write(&t, "goc").unwrap();
+            fs::write(&o, "ngoai").unwrap();
+            let (t2, b2, o2) = (t.clone(), b.clone(), o.clone());
+            let h = std::thread::spawn(move || {
+                while fs::symlink_metadata(&b2).is_err() {
+                    std::hint::spin_loop();
+                }
+                // app khac luu kieu ghi-tam-roi-doi-ten
+                fs::rename(o2, t2).unwrap();
+            });
+            let r = sys::rename_by_link(&t, &b);
+            h.join().unwrap();
+            if r.is_ok() && !t.exists() && fs::read(&b).unwrap() == b"goc" {
+                lost += 1;
+                let _ = n;
+            }
+        }
+        assert_eq!(lost, 0, "ban cua app khac bi xoa {lost}/300 lan");
     }
 
     #[test]

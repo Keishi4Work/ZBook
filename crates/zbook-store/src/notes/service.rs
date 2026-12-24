@@ -11,9 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::drafts::{self, DraftEngine, DraftInfo, DraftMsg};
-use super::engine::{
-    Choice, Deleted, DraftChoice, Engine, Inserted, NoteEvent, NoteRef, Offer, Opened,
-};
+use super::engine::{Choice, Deleted, DraftChoice, Engine, Inserted, NoteEvent, NoteRef, Offer};
 use super::fs::{NoteFs, Trash};
 use super::shared::{Base, NoteId, NoteState, Registry, Shared, Snapshot};
 use super::{NoteError, Result, Timing};
@@ -145,6 +143,13 @@ impl Drop for NoteEditor {
     }
 }
 
+pub struct OpenNote {
+    pub editor: NoteEditor,
+    pub text: Arc<str>,
+    /// Nháp còn treo của note này, để hỏi "Có bản chưa lưu của …".
+    pub drafts: Vec<DraftInfo>,
+}
+
 fn next_msg<T>(rx: &flume::Receiver<T>, start: Instant, due: Option<Duration>) -> Option<T> {
     match due {
         None => rx.recv().ok(),
@@ -273,18 +278,23 @@ impl NoteService {
         rx
     }
 
-    pub fn open(&self, note: NoteRef) -> Reply<Opened> {
-        self.run(move |e, now| e.open(note, now))
-    }
-
-    /// Đổi kết quả `open` thành đầu của editor.
-    pub fn editor(&self, opened: &Opened) -> NoteEditor {
-        NoteEditor {
-            note: opened.shared.persist.load().note.id,
-            shared: opened.shared.clone(),
-            notes: self.notes.clone(),
-            drafts: self.drafts.clone(),
-        }
+    /// Bỏ [`Reply`] giữa chừng cũng được: `NoteEditor` nằm trong đó tự đóng note.
+    pub fn open(&self, note: NoteRef) -> Reply<OpenNote> {
+        let (notes, drafts) = (self.notes.clone(), self.drafts.clone());
+        self.run(move |e, now| {
+            let id = note.id;
+            let o = e.open(note, now)?;
+            Ok(OpenNote {
+                editor: NoteEditor {
+                    note: id,
+                    shared: o.shared,
+                    notes,
+                    drafts,
+                },
+                text: o.text,
+                drafts: o.drafts,
+            })
+        })
     }
 
     /// Gọi khi mở project: xử lý file phụ còn sót rồi trả về mọi nháp cần hỏi, kể cả của note đã gỡ.
@@ -313,7 +323,7 @@ impl NoteService {
     }
 
     pub fn undelete(&self, d: Deleted) -> Reply<PathBuf> {
-        self.run(move |e, _| e.undelete(&d))
+        self.run(move |e, now| e.undelete(&d, now))
     }
 
     pub fn append(&self, note: NoteRef, block: String) -> Reply<Inserted> {

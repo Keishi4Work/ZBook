@@ -50,6 +50,9 @@ pub trait NoteFs: Send + Sync + 'static {
     /// Đường dẫn thật sau khi theo symlink. File chưa có thì `NotFound`.
     fn resolve(&self, path: &Path) -> io::Result<PathBuf>;
 
+    /// Đích của symlink (đã ghép thư mục), kể cả khi đích không còn. Không phải symlink thì `None`.
+    fn link_target(&self, path: &Path) -> Option<PathBuf>;
+
     /// `true` khi người dùng đã đặt file chỉ đọc. Phải tự kiểm vì đổi tên đè được cả file chỉ đọc.
     fn is_readonly(&self, path: &Path) -> io::Result<bool>;
 

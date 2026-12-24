@@ -245,6 +245,12 @@ impl DraftEngine {
     fn poll_slot(&mut self, i: usize, now: Duration, force: bool) -> Option<Duration> {
         let slot = &mut self.slots[i];
         let shared = slot.shared.clone();
+        let _own = shared.draft_io.lock().unwrap_or_else(|e| e.into_inner());
+        if shared.handed_over.load(Ordering::Acquire) {
+            slot.marks.clear();
+            slot.retry_at = None;
+            return None;
+        }
         let snap = shared.latest.load_full();
         let p = shared.persist.load_full();
         let saved = shared.saved_rev();

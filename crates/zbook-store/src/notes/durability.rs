@@ -79,7 +79,7 @@ impl App {
 
     fn open(&self, id: i64, name: &str) -> (NoteEditor, Vec<DraftInfo>) {
         let o = wait(self.s.open(note(&self.root, id, name))).unwrap();
-        (self.s.editor(&o), o.drafts)
+        (o.editor, o.drafts)
     }
 
     fn pending(&self) -> Vec<DraftInfo> {
@@ -156,10 +156,15 @@ fn child_process() {
     };
     let mode = std::env::var("ZBOOK_CHILD_MODE").unwrap();
     let root = PathBuf::from(root);
-    let (s, _ev) = NoteService::start(config(&root, Arc::new(RealFs)));
+    // D1 đo đúng nhịp và đúng hạn 2 giây của bản thật.
+    let timing = Timing::default();
+    let (s, _ev) = NoteService::start(Config {
+        timing,
+        ..config(&root, Arc::new(RealFs))
+    });
     s.install_panic_hook();
     let o = wait(s.open(note(&root, 1, "Ghi chú mới.md"))).unwrap();
-    let mut e = s.editor(&o);
+    let mut e = o.editor;
     let mut out = io::stdout().lock();
     writeln!(out, "\nbegin").unwrap();
     let mut text = o.text.to_string();
@@ -192,8 +197,8 @@ fn spawn_child(root: &Path, mode: &str) -> std::process::Child {
         .unwrap()
 }
 
-/// Giết sau `after`, trả về mã cuối cùng đã gõ trước lúc chết hơn 400 ms.
-fn kill_after(root: &Path, after: Duration) -> Option<String> {
+/// Giết sau `after`, trả về các mã đã gõ và tuổi của chúng lúc chết, mới nhất trước.
+fn kill_after(root: &Path, after: Duration) -> Vec<(Duration, String)> {
     let mut child = spawn_child(root, "type");
     let out = child.stdout.take().unwrap();
     let reader = std::thread::spawn(move || {
@@ -211,16 +216,17 @@ fn kill_after(root: &Path, after: Duration) -> Option<String> {
     lines
         .into_iter()
         .rev()
-        .find(|(t, l)| l.starts_with('t') && l.ends_with('.') && *t + BOUND < killed)
-        .map(|x| x.1)
+        .filter(|(t, l)| l.starts_with('t') && l.ends_with('.') && *t < killed)
+        .map(|(t, l)| (killed - t, l))
+        .collect()
 }
 
 #[test]
 fn d1_d13_giet_tien_trinh_50_lan_khi_dang_go() {
     let next = std::sync::atomic::AtomicU64::new(0);
-    let checked = std::sync::atomic::AtomicU64::new(0);
+    let ages = std::sync::Mutex::new(vec![]);
     std::thread::scope(|s| {
-        for _ in 0..5 {
+        for _ in 0..10 {
             s.spawn(|| {
                 loop {
                     let n = next.fetch_add(1, Ordering::Relaxed);
@@ -228,15 +234,21 @@ fn d1_d13_giet_tien_trinh_50_lan_khi_dang_go() {
                         return;
                     }
                     let dir = tempfile::tempdir().unwrap();
-                    // Rải đều, có lẻ, để rơi vào mọi chỗ của chu kì lưu 300 ms.
-                    let after = Duration::from_micros(500_000 + n * 17_377);
-                    let last = kill_after(dir.path(), after);
+                    // Rải đều, có lẻ, để rơi vào mọi chỗ của chu kì lưu 1,5 giây.
+                    let typed =
+                        kill_after(dir.path(), Duration::from_micros(2_400_000 + n * 37_377));
                     let app = App::new(dir.path());
                     let _ = app.pending();
-                    if let Some(t) = last {
-                        assert!(has(dir.path(), &t), "lần {n}: mất {t}");
-                        checked.fetch_add(1, Ordering::Relaxed);
-                    }
+                    let all = everything(dir.path());
+                    let (age, last) = typed
+                        .iter()
+                        .find(|(_, t)| all.contains(t.as_str()))
+                        .expect("không còn chữ nào");
+                    assert!(
+                        *age < Duration::from_secs(2),
+                        "lần {n}: chữ mới nhất còn lại là {last}, gõ {age:?} trước lúc chết"
+                    );
+                    ages.lock().unwrap().push(*age);
                     let left = std::fs::read_dir(dir.path().join("project"))
                         .unwrap()
                         .flatten()
@@ -247,7 +259,9 @@ fn d1_d13_giet_tien_trinh_50_lan_khi_dang_go() {
             });
         }
     });
-    assert!(checked.load(Ordering::Relaxed) >= 40);
+    let ages = ages.into_inner().unwrap();
+    assert_eq!(ages.len(), 50);
+    println!("mất nhiều nhất {:?} chữ cuối", ages.iter().max().unwrap());
 }
 
 // ---- D2 ----
@@ -822,4 +836,529 @@ fn mot_note_chi_co_mot_editor() {
         wait(app.s.open(note(dir.path(), 1, "a.md"))),
         Err(NoteError::AlreadyOpen)
     ));
+}
+
+/// Các chuỗi mà lượt soát độc lập đã dựng được ở bản đầu; mỗi chuỗi giữ lại một test.
+mod review {
+    use super::super::drafts::{DraftEngine, DraftMsg};
+    use super::super::engine::Engine;
+    use super::super::shared::{Registry, Shared, Snapshot};
+    use super::*;
+    use std::sync::Mutex;
+
+    // 1
+    #[test]
+    fn r1_offer_nuot_chu_go_trong_luc_doc_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        let (mut e, _) = app.open(1, "a.md");
+        e.edit("gốc");
+        app.saved("a.md", "gốc");
+        std::thread::sleep(BOUND);
+        app.external("a.md", "ngoài");
+        let e = Arc::new(Mutex::new(e));
+        let e2 = e.clone();
+        let drafts = dir.path().join("drafts");
+        // ổ chậm: lần đọc a.md treo, người dùng gõ trong lúc đó, nháp kịp ghi
+        app.fs
+            .before_step(app.fs.steps.load(Ordering::SeqCst), move || {
+                e2.lock().unwrap().edit("gốc CHỮ MỚI");
+                let end = Instant::now() + Duration::from_secs(3);
+                while !has(&drafts, "CHỮ MỚI") && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert!(has(&drafts, "CHỮ MỚI"));
+            });
+        wait(app.s.check_disk()).unwrap();
+        let offer = app.reload();
+        let took = e.lock().unwrap().accept_reload(&offer);
+        std::thread::sleep(BOUND * 2);
+        assert!(has(dir.path(), "CHỮ MỚI"), "mất chữ; accept_reload={took}");
+    }
+
+    struct Two {
+        fs: Arc<TestFs>,
+        e: Arc<Mutex<Engine>>,
+        d: DraftEngine,
+        rx: flume::Receiver<DraftMsg>,
+        _ev: flume::Receiver<NoteEvent>,
+    }
+    fn two(root: &Path) -> Two {
+        let fs = Arc::new(TestFs::new());
+        let c = config(root, fs.clone());
+        let reg = Registry::default();
+        let (etx, ev) = flume::unbounded();
+        let (dtx, rx) = flume::unbounded();
+        let t = Timing::default();
+        Two {
+            e: Arc::new(Mutex::new(Engine::new(
+                fs.clone(),
+                c.trash.clone(),
+                c.drafts_dir.clone(),
+                t,
+                reg.clone(),
+                etx.clone(),
+                dtx,
+                Duration::ZERO,
+            ))),
+            d: DraftEngine::new(fs.clone(), c.drafts_dir, t, reg, etx),
+            rx,
+            fs,
+            _ev: ev,
+        }
+    }
+    fn pump(t: &mut Two) {
+        while let Ok(m) = t.rx.try_recv() {
+            match m {
+                DraftMsg::Attach(s) => t.d.attach(s),
+                DraftMsg::Forget(u) => t.d.forget(u),
+                _ => {}
+            }
+        }
+    }
+    fn type_(s: &Arc<Shared>, text: &str) {
+        let old = s.latest.load_full();
+        s.latest.store(Arc::new(Snapshot {
+            rev: old.rev + 1,
+            text: text.into(),
+            base: old.base.clone(),
+        }));
+    }
+
+    // 2: io-drafts đang ghi bản cũ, io-notes đóng buffer và ghi bản mới; bản cũ đè lên bản mới
+    #[test]
+    fn r2_nhap_cu_de_nhap_moi_khi_dong_tab() {
+        for step in 0..3u64 {
+            let dir = tempfile::tempdir().unwrap();
+            let mut t = two(dir.path());
+            let sec = Duration::from_secs;
+            let s =
+                t.e.lock()
+                    .unwrap()
+                    .open(note(dir.path(), 1, "a.md"), sec(0))
+                    .unwrap()
+                    .shared;
+            type_(&s, "gốc");
+            t.e.lock().unwrap().poll(sec(1));
+            t.e.lock().unwrap().poll(sec(2));
+            pump(&mut t);
+            t.d.poll(sec(2), false);
+            std::fs::write(dir.path().join("project/a.md"), "ngoài").unwrap();
+            type_(&s, "gốc một");
+            t.e.lock().unwrap().poll(sec(3));
+            t.e.lock().unwrap().poll(sec(5));
+            assert_eq!(s.persist.load().state, NoteState::Conflict);
+            let (e, s2) = (t.e.clone(), s.clone());
+            t.fs.before_step(t.fs.steps.load(Ordering::SeqCst) + step, move || {
+                type_(&s2, "gốc một hai");
+                std::thread::spawn(move || {
+                    e.lock().unwrap().close(NoteId(1), Duration::from_secs(5))
+                });
+                std::thread::sleep(Duration::from_millis(100));
+            });
+            t.d.poll(sec(5), true);
+            std::thread::sleep(Duration::from_millis(100));
+            pump(&mut t);
+            t.d.poll(sec(20), true);
+            println!("step {step}: {}", has(dir.path(), "gốc một hai"));
+            assert!(
+                has(dir.path(), "gốc một hai"),
+                "bước {step}: mất chữ vĩnh viễn"
+            );
+        }
+    }
+
+    // 2b: io-drafts xóa nháp (bản cũ đã lưu) đúng sau khi io-notes ghi nháp cuối
+    #[test]
+    fn r2b_xoa_nham_nhap_cuoi() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = two(dir.path());
+        let sec = Duration::from_secs;
+        let s =
+            t.e.lock()
+                .unwrap()
+                .open(note(dir.path(), 1, "a.md"), sec(0))
+                .unwrap()
+                .shared;
+        type_(&s, "gốc");
+        pump(&mut t);
+        t.d.poll(sec(0), true); // có nháp
+        t.e.lock().unwrap().poll(sec(1));
+        t.e.lock().unwrap().poll(sec(2)); // đã vào file
+        let (e, s2) = (t.e.clone(), s.clone());
+        let p = dir.path().join("project/a.md");
+        t.fs.before_step(t.fs.steps.load(Ordering::SeqCst), move || {
+            std::fs::write(p, "ngoài").unwrap();
+            type_(&s2, "gốc hai");
+            std::thread::spawn(move || e.lock().unwrap().close(NoteId(1), Duration::from_secs(5)));
+            std::thread::sleep(Duration::from_millis(100));
+        });
+        t.d.poll(sec(5), false);
+        std::thread::sleep(Duration::from_millis(100));
+        pump(&mut t);
+        t.d.poll(sec(20), true);
+        assert!(has(dir.path(), "gốc hai"), "mất chữ vĩnh viễn");
+    }
+
+    // 4
+    #[test]
+    fn r4a_open_loi_o_thu_muc_nhap_roi_khoa_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        app.external("a.md", "gốc");
+        app.fs.fail_when(|op, p| {
+            (op == "read" && p.ends_with("drafts")).then(|| io::ErrorKind::PermissionDenied.into())
+        });
+        assert!(wait(app.s.open(note(dir.path(), 1, "a.md"))).is_err());
+        app.fs.heal();
+        let r = wait(app.s.open(note(dir.path(), 1, "a.md")));
+        assert!(r.is_ok(), "{:?}", r.err());
+    }
+    #[test]
+    fn r4b_bo_reply_cua_open_roi_khoa_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        app.external("a.md", "gốc");
+        drop(app.s.open(note(dir.path(), 1, "a.md")));
+        std::thread::sleep(BOUND);
+        let r = wait(app.s.open(note(dir.path(), 1, "a.md")));
+        assert!(r.is_ok(), "{:?}", r.err());
+    }
+
+    // 5
+    #[test]
+    fn r5_missing_ma_co_ten_khac_hoa_thuong() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        let (mut e, _) = app.open(1, "a.md");
+        e.edit("gốc");
+        app.saved("a.md", "gốc");
+        std::fs::remove_file(dir.path().join("project/a.md")).unwrap();
+        app.external("A.md", "ngoài");
+        e.edit("gốc hai");
+        app.until("missing", || e.state() == NoteState::Missing);
+        let mut rs = vec![];
+        for c in [
+            Choice::KeepMine,
+            Choice::KeepBoth,
+            Choice::KeepOther,
+            Choice::KeepMine,
+        ] {
+            rs.push(format!("{:?}", wait(app.s.resolve(NoteId(1), c))));
+        }
+        let mut n: Vec<_> = std::fs::read_dir(dir.path().join("project"))
+            .unwrap()
+            .flatten()
+            .map(|x| x.file_name())
+            .collect();
+        n.sort();
+        assert_eq!(e.state(), NoteState::Ok, "{rs:?} {n:?}");
+    }
+
+    // 6
+    #[cfg(unix)]
+    #[test]
+    fn r6_symlink_ra_ngoai_project_khong_duoc_phuc_hoi() {
+        let mut bad = 0;
+        for no_exchange in [true, false] {
+            for step in 0..14 {
+                let dir = tempfile::tempdir().unwrap();
+                std::fs::create_dir(dir.path().join("ngoai")).unwrap();
+                let app = App::new(dir.path());
+                app.fs.no_exchange.store(no_exchange, Ordering::SeqCst);
+                let real = dir.path().join("ngoai/that.md");
+                std::fs::write(&real, "gốc").unwrap();
+                std::os::unix::fs::symlink(&real, dir.path().join("project/a.md")).unwrap();
+                let (mut e, _) = app.open(1, "a.md");
+                std::thread::sleep(Duration::from_millis(30));
+                let now = app.fs.steps.load(Ordering::SeqCst);
+                let r2 = real.clone();
+                // app khác ghi ngay trước lúc tráo, rồi tiến trình chết ở `step`
+                let fs2 = app.fs.clone();
+                app.fs.fail_when(move |op, p| {
+                    if op == "rename"
+                        && (p.ends_with("that.md") || p.extension().is_some_and(|x| x == "bak"))
+                        && fs2.steps.load(Ordering::SeqCst) < u64::MAX
+                    {
+                        let _ = &r2;
+                    }
+                    None
+                });
+                app.fs.die_at.store(now + step, Ordering::SeqCst);
+                e.edit("gốc hai");
+                std::thread::sleep(BOUND);
+                app.kill();
+                let app = App::new(dir.path());
+                let asked = app.pending();
+                let r = wait(app.s.open(NoteRef {
+                    fresh: false,
+                    ..note(dir.path(), 1, "a.md")
+                }));
+                let left: Vec<_> = std::fs::read_dir(dir.path().join("ngoai"))
+                    .unwrap()
+                    .flatten()
+                    .map(|x| x.file_name())
+                    .collect();
+                println!(
+                    "noex {no_exchange} step {step}: open={:?} asked={} left={left:?}",
+                    r.as_ref()
+                        .map(|o| o.text.clone())
+                        .map_err(|e| e.to_string()),
+                    asked.len()
+                );
+                if r.is_err() || left.len() != 1 {
+                    bad += 1;
+                }
+            }
+        }
+        assert_eq!(bad, 0);
+    }
+
+    // 7
+    #[test]
+    fn r7_ban_khong_utf8_trong_file_phu_bi_lam_hong() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        let raw = [0x41u8, 0xff, 0xfe, 0x42];
+        app.external("a.md", "gốc");
+        let (mut e, _) = app.open(1, "a.md");
+        std::thread::sleep(Duration::from_millis(30));
+        let p = dir.path().join("project/a.md");
+        // ghi xen ngay trước lúc tráo, rồi `sync_dir` lỗi một lần; người dùng gõ tiếp
+        let done = std::sync::atomic::AtomicU64::new(0);
+        app.fs.fail_when(move |op, q| {
+            if op == "rename" && q.ends_with("a.md") && done.fetch_add(1, Ordering::SeqCst) == 0 {
+                std::fs::write(&p, raw).unwrap();
+            }
+            if op == "sync" && q.ends_with("project") && done.fetch_add(1, Ordering::SeqCst) == 1 {
+                return Some(io::ErrorKind::Other.into());
+            }
+            None
+        });
+        e.edit("của tôi");
+        app.until("xung đột", || e.state() == NoteState::Conflict);
+        e.edit("của tôi hai");
+        let find = || {
+            fn walk(d: &Path, raw: &[u8]) -> bool {
+                std::fs::read_dir(d).unwrap().flatten().any(|x| {
+                    if x.path().is_dir() {
+                        walk(&x.path(), raw)
+                    } else {
+                        std::fs::read(x.path()).unwrap() == raw
+                    }
+                })
+            }
+            walk(dir.path(), &raw)
+        };
+        assert!(find(), "chưa dọn mà đã mất");
+        drop(e);
+        app.s.flush();
+        app.kill();
+        let app = App::new(dir.path());
+        let asked = app.pending();
+        assert!(
+            find(),
+            "byte của app khác bị xóa; nháp {:?}",
+            asked
+                .iter()
+                .map(|d| (&d.file.text, &d.file.others))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// File phụ do bản app cũ hoặc ổ lỗi để lại, không còn khớp với file nào.
+    #[test]
+    fn r7b_byte_la_con_sot_khong_bi_doi_thanh_chu() {
+        use super::super::engine::Sidecar;
+        use super::super::text::Hash;
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        app.external("a.md", "đã sửa thêm");
+        let raw = [0x41u8, 0xff, 0xfe, 0x42];
+        let project = dir.path().join("project");
+        std::fs::write(project.join(".~zbook-x.tmp"), raw).unwrap();
+        let side = Sidecar {
+            project_uuid: "p".into(),
+            note_path: "a.md".into(),
+            target: project.join("a.md"),
+            base: Some(Hash::of(b"goc")),
+            new: Hash::of(b"moi"),
+        };
+        let side = serde_json::to_vec(&side).unwrap();
+        std::fs::write(project.join(".~zbook-x.json"), side).unwrap();
+        let d = app.pending();
+        assert_eq!(d.len(), 1);
+        wait(app.s.resolve_draft(
+            note(dir.path(), 1, "a.md"),
+            d[0].clone(),
+            DraftChoice::KeepBoth,
+        ))
+        .unwrap();
+        assert_eq!(std::fs::read(project.join("a (2).md")).unwrap(), raw);
+        assert_eq!(app.file("a.md"), "đã sửa thêm");
+        assert_eq!(std::fs::read_dir(&project).unwrap().count(), 2);
+    }
+
+    // 8
+    #[test]
+    fn r8_buffer_khong_editor_thanh_conflict_ma_khong_hoi() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        let (mut e, _) = app.open(1, "a.md");
+        e.edit("gốc");
+        app.saved("a.md", "gốc");
+        app.fs.fail_when(|op, p| {
+            (p.to_string_lossy().contains("project") && op != "zz")
+                .then(|| io::ErrorKind::PermissionDenied.into())
+        });
+        e.edit("gốc hai");
+        app.until("blocked", || e.state() == NoteState::Blocked);
+        drop(e);
+        app.external("a.md", "ngoài");
+        std::thread::sleep(Duration::from_millis(20));
+        app.fs.heal();
+        wait(app.s.check_disk()).unwrap();
+        std::thread::sleep(BOUND * 2);
+        assert_eq!(
+            app.pending().len(),
+            1,
+            "note đã đóng, có bản chưa lưu mà mở project không hỏi"
+        );
+    }
+
+    // 9
+    #[test]
+    fn r9_id_dung_lai_tro_toi_file_khac() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        app.external("b.md", "nội dung b");
+        let (mut e, _) = app.open(1, "a.md");
+        e.edit("gốc");
+        app.saved("a.md", "gốc");
+        app.fs.fail_when(|op, p| {
+            (op == "rename" && p.ends_with("a.md")).then(|| io::ErrorKind::PermissionDenied.into())
+        });
+        e.edit("gốc hai");
+        app.until("blocked", || e.state() == NoteState::Blocked);
+        drop(e);
+        let (e, _) = app.open(1, "b.md");
+        assert_eq!(&*e.text(), "nội dung b");
+    }
+
+    // 10
+    #[test]
+    fn r10_project_duoc_chep_sang_cho_khac() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        app.fs.no_exchange.store(true, Ordering::SeqCst);
+        let (mut e, _) = app.open(1, "a.md");
+        e.edit("gốc");
+        app.saved("a.md", "gốc");
+        // chết giữa hai bước đổi tên
+        app.fs.fail_when({
+            let fs = app.fs.clone();
+            move |op, p| {
+                if op == "rename" && p.ends_with("project/a.md") {
+                    fs.dead.store(true, Ordering::SeqCst);
+                    return Some(io::ErrorKind::Other.into());
+                }
+                None
+            }
+        });
+        e.edit("gốc hai");
+        std::thread::sleep(BOUND);
+        assert!(!dir.path().join("project/a.md").exists());
+        let copy = dir.path().join("copy");
+        std::fs::create_dir(&copy).unwrap();
+        for f in std::fs::read_dir(dir.path().join("project"))
+            .unwrap()
+            .flatten()
+        {
+            std::fs::copy(f.path(), copy.join(f.file_name())).unwrap();
+        }
+        let app = App::new(dir.path());
+        app.pending(); // bản gốc tự phục hồi
+        assert_eq!(app.file("a.md"), "gốc");
+        wait(app.s.open_project(copy.clone(), "q".into())).unwrap();
+        assert!(
+            copy.join("a.md").exists(),
+            "bản trong project chép sang bị xóa: {:?}",
+            std::fs::read_dir(&copy)
+                .unwrap()
+                .flatten()
+                .map(|x| x.file_name())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    // 11
+    #[test]
+    fn r11_hoan_tac_xoa_khi_editor_con_mo() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        let (mut e, _) = app.open(1, "a.md");
+        e.edit("gốc");
+        app.saved("a.md", "gốc");
+        let d = wait(app.s.delete(note(dir.path(), 1, "a.md"))).unwrap();
+        wait(app.s.undelete(d)).unwrap();
+        e.edit("gốc hai");
+        std::thread::sleep(BOUND * 2);
+        assert_eq!(app.file("a.md"), "gốc hai", "{:?}", e.state());
+    }
+
+    // 1b: resolve(KeepOther) trong lúc người dùng gõ
+    #[test]
+    fn r1b_keep_other_nuot_chu_go_trong_luc_xu_ly() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        let (mut e, _) = app.open(1, "a.md");
+        e.edit("gốc");
+        app.saved("a.md", "gốc");
+        app.external("a.md", "ngoài");
+        e.edit("gốc x");
+        app.until("xung đột", || e.state() == NoteState::Conflict);
+        app.until("nháp", || has(&dir.path().join("drafts"), "gốc x"));
+        std::thread::sleep(BOUND);
+        let e = Arc::new(Mutex::new(e));
+        let e2 = e.clone();
+        let drafts = dir.path().join("drafts");
+        app.fs
+            .before_step(app.fs.steps.load(Ordering::SeqCst) + 1, move || {
+                e2.lock().unwrap().edit("gốc x CHỮ MỚI");
+                let end = Instant::now() + Duration::from_secs(3);
+                while !has(&drafts, "CHỮ MỚI") && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+        wait(app.s.resolve(NoteId(1), Choice::KeepOther)).unwrap();
+        let took = e.lock().unwrap().accept_reload(&app.reload());
+        std::thread::sleep(BOUND * 2);
+        assert!(has(dir.path(), "CHỮ MỚI"), "mất chữ; accept_reload={took}");
+    }
+
+    // 8b: buffer không editor không bao giờ được bỏ, mở lại thấy chữ cũ
+    #[test]
+    fn r8b_mo_lai_thay_ban_cu() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path());
+        let (mut e, _) = app.open(1, "a.md");
+        e.edit("gốc");
+        app.saved("a.md", "gốc");
+        app.fs.fail_when(|_, p| {
+            p.to_string_lossy()
+                .contains("project")
+                .then(|| io::ErrorKind::PermissionDenied.into())
+        });
+        e.edit("gốc hai");
+        app.until("blocked", || e.state() == NoteState::Blocked);
+        drop(e);
+        app.s.flush();
+        app.fs.heal();
+        wait(app.s.check_disk()).unwrap();
+        app.until("lưu", || app.file("a.md") == "gốc hai");
+        std::thread::sleep(BOUND);
+        app.external("a.md", "ngoài mới");
+        let (e, _) = app.open(1, "a.md");
+        assert_eq!(&*e.text(), "ngoài mới");
+    }
 }

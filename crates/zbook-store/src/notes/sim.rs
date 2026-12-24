@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -69,6 +69,8 @@ struct World {
     next_token: u32,
     log: Vec<String>,
     no_exchange: bool,
+    /// `now` cho các hàm chèn vào giữa bước đĩa, tính bằng mili giây.
+    clock: Arc<AtomicU64>,
 }
 
 fn start(root: &Path, now: Duration, no_exchange: bool) -> Live {
@@ -149,6 +151,7 @@ impl World {
             next_token: 0,
             log: vec![],
             no_exchange,
+            clock: Arc::default(),
         }
     }
 
@@ -178,11 +181,17 @@ impl World {
 
     /// Cho hai luồng chạy tới `until`, đúng hẹn của chúng.
     fn run_until(&mut self, until: Duration) {
+        let rev = |w: &Self| w.editor.as_ref().map(|s| s.latest.load().rev);
         for _ in 0..500 {
+            self.tick();
+            let before = rev(self);
             let a = self.live.engine.poll(self.now);
             self.pump();
             let b = self.live.drafts.poll(self.now, false);
             self.pump();
+            if rev(self) != before {
+                continue; // gõ ngay trong lúc chạy: ở bản thật, `edit` đánh thức cả hai luồng
+            }
             let next = [a, b].into_iter().flatten().min().unwrap_or(until);
             if next >= until {
                 break;
@@ -190,6 +199,11 @@ impl World {
             self.now = self.now.max(next);
         }
         self.now = until;
+    }
+
+    fn tick(&self) {
+        let ms = self.now.as_millis() as u64;
+        self.clock.store(ms, Ordering::SeqCst);
     }
 
     fn dead(&self) -> bool {
@@ -278,6 +292,7 @@ impl World {
     }
 
     fn step(&mut self) {
+        self.tick();
         let k = self.rng.below(100);
         self.log.push(format!(
             "{:?} op {k} state {:?} rel {:?}",
@@ -303,6 +318,27 @@ impl World {
                 self.edit(&s, text);
             }
             40..=49 => self.external()(),
+            // Người dùng gõ đúng lúc một lệnh đang đọc hoặc ghi đĩa.
+            50..=52 if self.editor.is_some() => {
+                let Some(s) = self.editor.clone() else { return };
+                self.next_token += 1;
+                let (t, clock) = (format!("v{}.", self.next_token), self.clock.clone());
+                let tokens = self.tokens.clone();
+                let at = self.live.fs.steps.load(Ordering::SeqCst) + self.rng.below(14);
+                self.live.fs.before_step(at, move || {
+                    if s.closed.load(Ordering::SeqCst) || !s.editor.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let old = s.latest.load_full();
+                    let due = Duration::from_millis(clock.load(Ordering::SeqCst) + 2001);
+                    tokens.lock().unwrap().insert(t.clone(), due);
+                    s.latest.store(Arc::new(Snapshot {
+                        rev: old.rev + 1,
+                        text: format!("{}{t}", old.text).into(),
+                        base: old.base.clone(),
+                    }));
+                });
+            }
             50..=57 => {
                 let f = self.external();
                 let at = self.live.fs.steps.load(Ordering::SeqCst) + self.rng.below(14);
@@ -360,7 +396,7 @@ impl World {
                         self.live.engine.close(self.note.id, self.now);
                     }
                     if self.rng.below(2) == 0 {
-                        let _ = self.live.engine.undelete(&d);
+                        let _ = self.live.engine.undelete(&d, self.now);
                     }
                     self.note.fresh = true;
                 }
@@ -458,7 +494,7 @@ fn khong_chuoi_su_kien_nao_lam_mat_chu() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
-    let next = std::sync::atomic::AtomicU64::new(from);
+    let next = AtomicU64::new(from);
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| {
