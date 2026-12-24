@@ -76,6 +76,15 @@ pub enum Opened {
     NotFound,
 }
 
+/// Lời thử so với đáp án.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reached {
+    Same,
+    Other,
+    /// Chưa nêu kết luận nào.
+    NotYet,
+}
+
 impl Tutor {
     /// Tìm đoạn cho câu hỏi tự gõ. Không đoạn nào đủ căn cứ mà project có tài liệu khác ngôn ngữ thì
     /// nhờ model sinh từ khóa hai ngôn ngữ rồi tìm lại đúng một lần; lượt đó chỉ thấy câu hỏi.
@@ -202,8 +211,25 @@ impl Tutor {
                 // Câu gốc để hiện thay cho nhận xét bị giữ lại.
                 let mut behind: Vec<Cited> = Vec::new();
                 if matches!(action, Action::Respond | Action::Judge) {
-                    let r = ask.read_remarks(&v);
+                    let mut r = ask.read_remarks(&v);
                     behind = r.sources;
+                    // Model đối chiếu từng câu với đoạn gốc có lúc khen cả lời thử sai. Chỉ khen khi kết luận
+                    // của người học còn trùng với đáp án giải riêng; hai nguồn trái nhau thì không phán.
+                    if !r.right.is_empty() && r.off_count == 0 {
+                        yield TurnEvent::Status(Status::CheckingHint);
+                        let keep = match tutor.reaches(&mut ask).await {
+                            Ok(Reached::Same) => true,
+                            Ok(Reached::NotYet) => action == Action::Respond,
+                            Ok(Reached::Other) => false,
+                            Err(e) => {
+                                yield TurnEvent::Done(Outcome::Failed(e));
+                                return;
+                            }
+                        };
+                        if !keep {
+                            r.right.clear();
+                        }
+                    }
                     // Hai lần nhận xét trái nhau thì không khen lời thử.
                     let contradicts = was_off && r.off_count == 0;
                     was_off |= r.off_count > 0;
@@ -316,24 +342,62 @@ impl Tutor {
         if answer_key.is_some_and(|key| pair_overlap(key, &said, &ask.question) > 0.5) {
             return Ok(true);
         }
-        if ask.answer.is_none() {
-            ask.answer = self.solve(&ask.passages, &ask.question).await?;
-        }
-        let Some(answer) = ask.answer.as_deref() else {
+        let Some(answer) = self.answer(ask).await? else {
             return Ok(true);
         };
         let known = format!("{} . {}", ask.question, ask.last_attempt);
-        if pair_overlap(answer, &praise, &known) > 0.5 {
+        if pair_overlap(&answer, &praise, &known) > 0.5 {
             return Ok(true);
         }
         if said.is_empty() {
             return Ok(false);
         }
-        self.gives_away(&ask.question, answer, &ask.last_attempt, &said)
+        self.gives_away(&ask.question, &answer, &ask.last_attempt, &said)
             .await
     }
 
-    /// Đáp án để đối chiếu lời dẫn, một lần cho mỗi câu hỏi. Không đưa vào phiên đang soạn lời dẫn.
+    async fn answer(&self, ask: &mut Ask) -> Result<Option<String>, AiError> {
+        if ask.answer.is_none() {
+            ask.answer = self.solve(&ask.passages, &ask.question).await?;
+        }
+        Ok(ask.answer.clone())
+    }
+
+    /// Lời thử đã tới đáp án chưa. Không giải được bài hay trả lời hỏng thì coi là chưa.
+    async fn reaches(&self, ask: &mut Ask) -> Result<Reached, AiError> {
+        let Some(answer) = self.answer(ask).await? else {
+            return Ok(Reached::NotYet);
+        };
+        self.conclusion(&ask.question, &answer, &ask.last_attempt)
+            .await
+    }
+
+    pub async fn conclusion(
+        &self,
+        question: &str,
+        answer: &str,
+        attempt: &str,
+    ) -> Result<Reached, AiError> {
+        let values = [
+            ("cau_hoi", question),
+            ("dap_an", answer),
+            ("loi_thu", attempt),
+        ];
+        let schema = object(vec![
+            field("quote", text(160)),
+            field("status", one_of(json!(["khop", "khac", "chua_noi"]))),
+        ]);
+        let user = fill(prompt::ATTEMPT, &values);
+        let req = GenRequest::without_passages(Op::AttemptCheck, user, schema, 100);
+        let v = self.call(req).await?;
+        Ok(match v.as_ref().and_then(|v| v["status"].as_str()) {
+            Some("khop") => Reached::Same,
+            Some("khac") => Reached::Other,
+            _ => Reached::NotYet,
+        })
+    }
+
+    /// Đáp án để đối chiếu lời dẫn và lời thử, một lần cho mỗi câu hỏi. Không đưa vào phiên đang soạn lời dẫn.
     pub async fn solve(
         &self,
         passages: &PassageSet,

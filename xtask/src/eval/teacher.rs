@@ -183,6 +183,7 @@ impl Teacher for TutorTeacher {
                 step: if i == 0 { 1 } else { 2 },
                 learner,
                 text: said.join(" "),
+                praised: events.iter().any(|e| matches!(e, TurnEvent::OnTrack(_))),
             });
         }
         Ok(out)

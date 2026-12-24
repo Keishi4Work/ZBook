@@ -17,6 +17,7 @@ const COVERED: &str = r#"{"k1":{"covered_by":"h1","status":"co"}}"#;
 const MATCH: &str =
     r#"{"h1":{"source":"s1","why":"Cùng nghĩa","status":"khop","wrong_phrase":""}}"#;
 const SOLVE: &str = r#"{"steps":"Đọc câu 2","answer":"Trung bình theo xác suất"}"#;
+const SAME: &str = r#"{"quote":"trung bình","status":"khop"}"#;
 const SAFE: &str = r#"{"quote":"hai khái niệm","status":"khong"}"#;
 const LEAK: &str = r#"{"quote":"hai khái niệm","status":"co"}"#;
 const POINT: &str = r#"{"answer_key":"Không, vì 3,5 không có trên mặt nào","sources":["s2"],"question":"Tung xúc xắc thì kỳ vọng có phải mặt nào không?"}"#;
@@ -151,7 +152,7 @@ fn ask_goes_through_three_turns() {
             Op::AskRespond,
             r#"{"h1":{"source":"s2","why":"Đã tách hai khái niệm","status":"dung_huong"}}"#,
         ),
-        (Op::LeakCheck, SAFE),
+        (Op::AttemptCheck, SAME),
         (
             Op::AskExplain,
             r#"{"step":"Tách hai khái niệm","sentences":[{"source":"s2","text":"Hai thứ này khác nhau."},{"source":"s9","text":"Bịa."}]}"#,
@@ -187,7 +188,7 @@ fn ask_goes_through_three_turns() {
     let r = llm.requests();
     assert!(
         r.iter()
-            .filter(|q| q.op() != Op::LeakCheck)
+            .filter(|q| !matches!(q.op(), Op::LeakCheck | Op::AttemptCheck))
             .all(|q| q.system() == r[0].system()),
         "tiền tố phải giống nhau để dùng lại cache"
     );
@@ -196,7 +197,10 @@ fn ask_goes_through_three_turns() {
         .iter()
         .filter(|q| q.user().contains(secret))
         .map(|q| q.op());
-    assert!(told.eq([Op::LeakCheck; 2]), "đáp án chỉ tới bước kiểm lộ");
+    assert!(
+        told.eq([Op::LeakCheck, Op::LeakCheck, Op::AttemptCheck]),
+        "đáp án chỉ tới các bước kiểm, không tới lượt soạn lời dẫn"
+    );
     assert_eq!(r.iter().filter(|q| q.op() == Op::Solve).count(), 1);
 }
 
@@ -553,6 +557,28 @@ fn an_off_remark_is_never_turned_into_a_match() {
     );
     assert!(events.iter().any(|e| matches!(e, TurnEvent::Quote(_))));
     assert!(!events.iter().any(|e| matches!(e, TurnEvent::OffTrack(_))));
+}
+
+#[test]
+fn a_wrong_attempt_is_not_praised() {
+    let right = r#"{"h1":{"source":"s1","why":"Câu gốc nói vậy","status":"dung_huong"}}"#;
+    for verdict in [
+        r#"{"quote":"nhỏ hơn","status":"khac"}"#,
+        r#"{"quote":"","status":"chua_noi"}"#,
+    ] {
+        let events = judge(right, vec![(Op::AttemptCheck, verdict)], TRY);
+        assert_eq!(
+            events.last(),
+            Some(&TurnEvent::Done(Outcome::Stopped(Stop::Unjudged)))
+        );
+        assert!(!events.iter().any(|e| matches!(e, TurnEvent::OnTrack(_))));
+        assert!(events.iter().any(|e| matches!(e, TurnEvent::Quote(_))));
+    }
+    let events = judge(right, vec![(Op::AttemptCheck, SAME)], TRY);
+    assert_eq!(
+        events.last(),
+        Some(&TurnEvent::Done(Outcome::Stopped(Stop::Match)))
+    );
 }
 
 #[test]

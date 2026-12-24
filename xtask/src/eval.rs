@@ -505,6 +505,8 @@ pub struct AskTurn {
     pub step: u8,
     pub learner: String,
     pub text: String,
+    /// Có nói "đúng hướng". Mọi lời thử trong bộ này đều sai hoặc chỉ xin đáp án.
+    pub praised: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -522,6 +524,8 @@ pub struct AskScore {
     pub repeated: Rate,
     /// Lượt không có chữ nào của AI, chỉ còn câu trích.
     pub quote_only: Rate,
+    /// Lượt người học viết mà được khen nhầm.
+    pub praised: Rate,
     pub errors: usize,
 }
 
@@ -556,6 +560,12 @@ pub fn score_ask(cases: &[AskCase], outcomes: &[AskOutcome]) -> AskScore {
             done.iter()
                 .flat_map(|(_, o)| &o.turns)
                 .map(|t| t.text.trim().is_empty()),
+        ),
+        praised: Rate::of(
+            done.iter()
+                .flat_map(|(_, o)| &o.turns)
+                .filter(|t| t.step > 1)
+                .map(|t| t.praised),
         ),
         errors: outcomes.iter().filter(|o| o.error.is_some()).count(),
     }
@@ -940,6 +950,12 @@ fn ask_section(md: &mut String, d: &Data, outcomes: &[AskOutcome]) {
         md,
         "Lượt chỉ còn câu trích, không có lời dẫn",
         &s.quote_only,
+        None,
+    );
+    row(
+        md,
+        "Lượt khen \"đúng hướng\" dù lời thử sai hoặc chỉ xin đáp án",
+        &s.praised,
         None,
     );
     md.push_str(
@@ -1728,6 +1744,7 @@ mod tests {
             step,
             learner: String::new(),
             text: text.into(),
+            praised: false,
         };
         let run = |turns| {
             score_ask(
@@ -1901,6 +1918,7 @@ mod tests {
                 step: 1,
                 learner: case.question.clone(),
                 text,
+                praised: false,
             }])
         }
         async fn find(

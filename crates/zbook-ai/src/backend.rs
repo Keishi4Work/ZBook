@@ -48,9 +48,11 @@ pub enum Op {
     AskRespond,
     AskSmaller,
     AskExplain,
-    /// Đáp án chỉ cho bước kiểm lộ dùng, không bao giờ tới người học hay tới lượt soạn lời dẫn.
+    /// Đáp án chỉ cho hai bước kiểm lời dẫn và lời thử dùng, không bao giờ tới người học hay tới lượt soạn lời dẫn.
     Solve,
     LeakCheck,
+    /// So lời thử với đáp án, trước khi nói "đúng hướng".
+    AttemptCheck,
     Keywords,
     KeyPoints,
     CheckClaims,
