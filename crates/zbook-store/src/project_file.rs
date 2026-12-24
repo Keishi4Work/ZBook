@@ -84,13 +84,28 @@ pub fn write(folder: &Path, file: &ProjectFile) -> Result<()> {
     }
     let path = location(folder);
     let bytes = serde_json::to_vec_pretty(file)?;
-    if fs::read(&path).is_ok_and(|old| old == bytes) {
-        return Ok(());
+    if let Ok(old) = fs::read(&path) {
+        if old == bytes {
+            return Ok(());
+        }
+        keep_foreign(&path, &old, file)?;
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(Error::io(dir))?;
     }
     write_atomic(&path, &bytes)
+}
+
+/// File đang có thuộc project khác, của bản app mới hơn, hoặc không đọc được: chép sang tên khác trước khi đè,
+/// vì sau khi mất DB nó có thể là danh sách PDF duy nhất còn lại.
+fn keep_foreign(path: &Path, old: &[u8], new: &ProjectFile) -> Result<()> {
+    if serde_json::from_slice::<ProjectFile>(old)
+        .is_ok_and(|f| f.id == new.id && f.format <= FORMAT)
+    {
+        return Ok(());
+    }
+    let tag = &blake3::hash(old).to_hex()[..8];
+    write_atomic(&path.with_file_name(format!("project-cu-{tag}.json")), old)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,7 +231,7 @@ pub(crate) fn track_changes(conn: &Connection) -> Result<()> {
         "CREATE TEMP TABLE project_dirty(id INTEGER PRIMARY KEY);
          CREATE TEMP TRIGGER project_ins AFTER INSERT ON main.project BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.id); END;
-         CREATE TEMP TRIGGER project_upd AFTER UPDATE OF name, folder, opened_at, removed_at ON main.project BEGIN
+         CREATE TEMP TRIGGER project_upd AFTER UPDATE OF name, folder, removed_at ON main.project BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.id); END;
          CREATE TEMP TRIGGER project_doc_ins AFTER INSERT ON main.project_doc BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.project_id); END;

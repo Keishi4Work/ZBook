@@ -94,6 +94,8 @@ pub struct Shell {
     /// Bề rộng đang thấy của sidebar.
     side: Tween<f32>,
     loaded: bool,
+    /// Số lần mở project, để kết quả nạp chậm của lần trước không đè lần sau.
+    pub(super) opening: u64,
     layout_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -237,6 +239,7 @@ impl Shell {
             resizing_side: false,
             side: Tween::new(0.0, 0.0, motion::LAYOUT, now),
             loaded: false,
+            opening: 0,
             layout_save: None,
             _subscriptions: subscriptions,
         };

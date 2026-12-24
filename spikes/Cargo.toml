@@ -1,0 +1,23 @@
+[package]
+name = "spikes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = "=0.3.0"
+# gpui-kit chỉ bật x11 sẵn; đường gõ tiếng Việt cần wayland.
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
+gpui-kit = "=1.1.0"
+zorite-editor = { path = "../vendor/zorite-editor" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 2
+debug = false
+
+[patch.crates-io]
+gpui_platform_linux = { path = "../vendor/gpui_platform_linux" }
+
+# Tách khỏi workspace chính: đây là app thử, không phải một phần của Zbook.
+[workspace]

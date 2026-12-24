@@ -11,6 +11,7 @@ anyhow.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
 zbook-core.workspace = true
+zbook-ingest.workspace = true
 zbook-ui.workspace = true
 
 [features]

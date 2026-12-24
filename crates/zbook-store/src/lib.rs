@@ -24,6 +24,7 @@ pub mod index;
 pub mod mark;
 pub mod meta;
 pub mod note;
+pub mod notes;
 mod open;
 mod order;
 pub mod page;

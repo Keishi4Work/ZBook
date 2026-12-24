@@ -215,10 +215,11 @@ pub(crate) fn restore_latest(backups_dir: &Path, target: &Path) -> Result<Option
                 fs::rename(&tmp, target).map_err(Error::io(target))?;
                 return Ok(Some(b));
             }
-            // Bản này hỏng hoặc không đọc được: thử bản cũ hơn. Hết đĩa thì bản khác cũng vậy.
+            // Chỉ bỏ qua bản hỏng thật. Lỗi đọc ghi có thể là tạm thời: mở kho trống lúc này rồi lần sau
+            // thấy kho trống "lành" thì không bao giờ khôi phục nữa.
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
-                if e.is_disk_full() {
+                if !matches!(e, Error::Corrupt(_) | Error::NewerSchema { .. }) {
                     return Err(e);
                 }
             }
