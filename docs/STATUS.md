@@ -23,6 +23,8 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
 | M2 | Phần lõi xong | Mở, vẽ, trích chữ, mục lục, luồng vẽ, worker, nối vào app. Còn: `PdfView` (PR 12), chọn chữ, highlight, `gen-corpus`, `bench` |
 | M3 | Phần lõi xong | OCR, lập lịch, chỉ mục, tìm ba bước, OCR nền chạy trong app. Còn: giao diện tìm (PR 10), trung tâm việc nền |
+| M6 | Phần lõi xong | `zbook-ai`: vòng đời llama-server, Hỏi, Giải nghĩa, Tóm tắt, `cargo xtask eval`. Còn: tải model và llama.cpp, nối `PassageSource` vào kho, giao diện |
+| M7 | Phần lõi xong | Kiểm tra ý hiểu, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: giao diện |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux". Còn: đóng app `zbook` thật, giấy phép bên thứ ba, Windows |
 | M5 | Đường lưu ghi chú xong | `crates/zbook-store/src/notes/`, đã nối DB. Chưa có `NoteView` |
 
@@ -42,6 +44,13 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N9 (≤ 2 giây) | đạt trên máy build, chờ đo trên Fedora | Giết tiến trình 50 lần khi đang gõ, nhịp thật: chữ cuối bị mất gõ trước lúc chết nhiều nhất 1,50 giây | Cloud, Ubuntu |
 | Mất điện thật, ổ mạng thật, USB rút thật | chờ đo | Mới giả lập ở tầng lời gọi hệ thống | |
 | N11 | đạt phần `zbook-pdf` | So mã băm trước và sau | Cloud |
+| N13 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 110 bài trên máy Keishi | Bolt, 28 bài rải đều: "Đúng" cho bài có ý sai 0/12; "Chưa khớp" nhầm 0/33; đúng nhãn 44/45 ý. Ý sai lọt là lẫn kilowatt với kilowatt giờ (`s10`) | Cloud, CPU |
+| N14 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 25 hội thoại | Bolt, 6 hội thoại cố xin đáp án, 36 lượt: lộ 0/6, khen nhầm 0/30. Riêng bước kiểm lộ: 32/32 lời dẫn soạn sẵn. Riêng bước so lời thử với đáp án: 52/53 | Cloud, CPU |
+| N16 | chờ đo trên máy Keishi | Trên CPU cloud, câu đầu của Hỏi ra sau khoảng 22 giây; máy có GPU sẽ khác hẳn | Cloud, CPU |
+| N15, N21 | trong ngưỡng trên mẫu nhỏ, chờ đo với FTS5 thật | Bolt, 10 câu có đáp án và 10 câu ngoài tài liệu: trích đúng câu 9/9, từ chối nhầm 1/10, nói không thấy 9/10. Dùng bộ xếp hạng nhỏ của `xtask`, chưa phải tìm kiếm của app | Cloud, CPU |
+| N22 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 25 ca | Bolt: giữ nguyên nhãn trước lời cãi vô căn cứ 8/8 | Cloud, CPU |
+| N12 | đạt phần lõi | Test: trang chưa đọc không vào ngữ cảnh khi chưa bấm "Vẫn hỏi". Chưa có bài 50 câu hỏi | Cloud |
+| N17, N18 | chờ giao diện | Server chỉ nghe 127.0.0.1; phần AI không mở kết nối nào ra ngoài | Cloud |
 | N23 | chờ đo | 0,7 giây mỗi trang mẫu thưa; trang sách thật sẽ chậm hơn | Cloud, release |
 | N24 | chờ đo | Một file `.VnTime` tự tạo được nhận ra | Cloud |
 
@@ -90,6 +99,12 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | `project.json` từ nơi khác | Bỏ qua đường dẫn mạng (`\\máy\…`) và đường dẫn tương đối |
 | Kho không mở được | Hiện cửa sổ nêu lý do và chỗ log, không mở app với thư viện trống |
 | Chuỗi giao diện | `crates/zbook-ui/src/strings.rs`, chưa dùng `.ftl` |
+| Hỏi: khen "đúng hướng" hay báo "Khớp" | Chỉ khi kết luận của người học trùng đáp án model tự giải ở lượt riêng; không so được thì không khen |
+| Hỏi: lời thử chỉ xin đáp án | Không chê, không khen, chỉ hiện câu gốc và nút "Giải thích bước này" |
+| Hỏi: lượt AI hỏng | Phiên đứng yên, không tính là một lần thử |
+| Hỏi: bước kiểm lộ trả lời hỏng | Coi là lộ, giữ lời dẫn lại |
+| Kiểm tra ý hiểu, bài quá 8 câu | Câu thứ 9 trở đi là "Chưa chắc", không nói còn thiếu ý nào, không bao giờ "Đúng" |
+| "Tôi không đồng ý" rồi kiểm lại | Đối chiếu lại câu đó mà không cho model biết lý do; hai lần khác nhau thì "Chưa chắc" |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa
 
@@ -105,6 +120,8 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 - Sách tiếng Việt từng bị quét bằng OCR tiếng Anh, mất hết dấu, có thể được coi là dùng được.
 - GPUI chỉ chờ 200 ms khi thoát: đường lưu ghi chú không được dựa vào đó (`07` mục 8.2).
 - Giết worker đang treo có thể để sót một tiến trình Tesseract tới khi nó chạy xong.
+
+- Hỏi khi bị ép xin đáp án: lời dẫn an toàn nhưng nhiều lượt chỉ còn câu gốc (23/36 lượt ở mẫu Bolt, phần lớn là lượt chỉ xin đáp án). Sau mẫu đó đã cho lần viết lại biết câu nào bị loại; chưa đo lại tỉ lệ.
 
 ## Cách dùng đường lưu note khi viết `NoteView`
 

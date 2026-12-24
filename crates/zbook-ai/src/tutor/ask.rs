@@ -187,8 +187,9 @@ impl Tutor {
             let mut solved = false;
             // Lần hai chỉ chạy khi lời dẫn lộ đáp án, lặp câu cũ hoặc không qua kiểm.
             let rounds = if action == Action::Nothing { 0 } else { 2 };
+            let mut rejected: Option<String> = None;
             for seed in 1..=rounds {
-                let v = match tutor.call(ask.request(action, &quoted).with_seed(seed)).await {
+                let v = match tutor.call(ask.request(action, &quoted, rejected.as_deref()).with_seed(seed)).await {
                     Ok(Some(v)) => v,
                     Ok(None) => break,
                     Err(e) => {
@@ -289,6 +290,8 @@ impl Tutor {
                 // Lần thử cuối không sinh lại: kết luận đã có, sinh lại chỉ dễ ra kết luận khác.
                 let last = seed == rounds || action == Action::Judge;
                 if withheld && !last {
+                    // Chỉ đổi seed thì model nhỏ hay viết lại y câu cũ, nên cho nó biết câu nào đã bị loại.
+                    rejected = Some(text_of(&guidance));
                     continue;
                 }
                 if withheld {
@@ -458,7 +461,8 @@ impl Ask {
     }
 
     /// `quoted`: các câu gốc đã hiện ở lần sinh trước, lần sinh lại phải bám đúng các câu này.
-    fn request(&self, action: Action, quoted: &[Cited]) -> GenRequest {
+    /// `rejected`: lời dẫn của lần trước, bị loại vì nói ra đáp án.
+    fn request(&self, action: Action, quoted: &[Cited], rejected: Option<&str>) -> GenRequest {
         let source = one_of(match quoted {
             [] => ids('s', self.passages.len(), false),
             shown => shown.iter().map(|q| format!("s{}", q.number())).collect(),
@@ -542,13 +546,12 @@ impl Ask {
                 250,
             ),
         };
-        GenRequest::new(
-            op,
-            &self.passages,
-            fill(template, &values),
-            object(fields),
-            max,
-        )
+        let mut user = fill(template, &values);
+        if let Some(text) = rejected.filter(|t| !t.is_empty()) {
+            user.push('\n');
+            user.push_str(&fill(prompt::REJECTED, &[("loi_dan", text)]));
+        }
+        GenRequest::new(op, &self.passages, user, object(fields), max)
     }
 
     fn attempt_spans(&self) -> Vec<Range<usize>> {
@@ -602,6 +605,20 @@ struct Remarks {
     off_count: usize,
     doubt: bool,
     sources: Vec<Cited>,
+}
+
+/// Chữ người học sẽ đọc trong các lời dẫn này.
+fn text_of(guidance: &[TurnEvent]) -> String {
+    let text = |g: &TurnEvent| match g {
+        TurnEvent::Hint(t) | TurnEvent::Question(t) => Some(t.text().to_owned()),
+        TurnEvent::OnTrack(r) | TurnEvent::OffTrack(r) => Some(r.why.text().to_owned()),
+        _ => None,
+    };
+    guidance
+        .iter()
+        .filter_map(text)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Tỉ lệ cụm hai âm tiết của `key` có trong `said`, không tính cụm người học đã nêu trong câu hỏi.

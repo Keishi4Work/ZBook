@@ -22,6 +22,7 @@ pub const SUMMARY: &str = include_str!("../../../assets/prompts/summary.txt");
 pub const KEYWORDS: &str = include_str!("../../../assets/prompts/keywords.txt");
 pub const SOLVE: &str = include_str!("../../../assets/prompts/solve.txt");
 pub const ATTEMPT: &str = include_str!("../../../assets/prompts/attempt_check.txt");
+pub const REJECTED: &str = include_str!("../../../assets/prompts/rejected.txt");
 pub const LEAK: &str = include_str!("../../../assets/prompts/leak_check.txt");
 
 pub fn system(passages: &PassageSet) -> String {

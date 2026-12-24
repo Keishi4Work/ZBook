@@ -756,4 +756,9 @@ fn regenerated_guidance_stays_on_the_quote_already_shown() {
         second.schema()["properties"]["sources"]["items"]["enum"],
         serde_json::json!(["s2"])
     );
+    let shown = serde_json::from_str::<serde_json::Value>(POINT).unwrap();
+    assert!(
+        second.user().contains(shown["question"].as_str().unwrap()),
+        "phải nói câu nào đã bị loại"
+    );
 }

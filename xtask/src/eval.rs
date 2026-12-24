@@ -479,7 +479,7 @@ pub struct CheckScore {
     pub missed_conflict: Rate,
     pub unsure: Rate,
     pub exact_label: Rate,
-    /// Bài đúng và đủ mà app thật sự nói "Đúng". Thấp quá thì tính năng vô dụng.
+    /// Bài loại `dung` mà app nói "Đúng". Có bài đúng mọi ý nhưng chưa nêu hết ý chính, nên thấp chưa hẳn là lỗi.
     pub said_correct_when_full: Rate,
     pub errors: usize,
 }
@@ -925,7 +925,7 @@ fn check_section(
     row(md, "Đúng nhãn từng ý", &s.exact_label, None);
     row(
         md,
-        "Nói \"Đúng\" với bài đúng và đủ",
+        "Nói \"Đúng\" với bài loại dung (có bài chưa nêu hết ý)",
         &s.said_correct_when_full,
         None,
     );
