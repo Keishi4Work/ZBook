@@ -1,12 +1,20 @@
 name: ci
 
+# Repo riêng tư, phút chạy tính tiền: push không chạy gì. Gắn nhãn `ci` một lần ngay trước khi merge; `ci-windows` chỉ
+# khi sửa phần riêng của Windows hoặc sắp ra bản Windows. Chạy lại: gỡ nhãn rồi gắn lại. Hằng ngày: `cargo run -p xtask -- ci`.
 on:
+  workflow_dispatch:
+    inputs:
+      system:
+        type: choice
+        options: [linux, windows]
+        default: linux
   pull_request:
-  push:
-    branches: [main]
+    types: [labeled]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Có tên nhãn, để gắn một nhãn không liên quan không hủy lượt đang chạy
+  group: ci-${{ github.ref }}-${{ inputs.system || github.event.label.name }}
   cancel-in-progress: true
 
 permissions:
@@ -20,11 +28,15 @@ env:
 jobs:
   # Linux là môi trường chính: đủ mọi kiểm tra.
   linux:
+    if: inputs.system == 'linux' || github.event.label.name == 'ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Lượt đỏ vẫn đã biên dịch xong: giữ lại, để lượt sau khỏi mất 25 phút trên Windows
+          cache-on-failure: true
       - name: Thư viện hệ thống
         run: |
           sudo apt-get update -qq
@@ -38,24 +50,18 @@ jobs:
           tar xzf pdfium.tgz
           echo "ZBOOK_PDFIUM=$PWD/lib/libpdfium.so" >> "$GITHUB_ENV"
           echo "ZBOOK_REQUIRE_RUNTIME=1" >> "$GITHUB_ENV"
-      - run: cargo fmt -p zbook-core -p zbook-store -p zbook-pdf -p zbook-ingest -p zbook-ui -p zbook -p xtask --check
-      - name: Lõi không dính gpui
-        run: |
-          for c in zbook-core zbook-store zbook-pdf zbook-ingest; do
-            if cargo tree -p "$c" -e normal,build --prefix none | grep -q '^gpui'; then
-              echo "::error::$c kéo theo gpui"; exit 1
-            fi
-          done
-      - run: cargo run -q -p xtask -- gen-theme --check
-      - run: cargo clippy -p zbook-core -p zbook-store -p zbook-pdf -p zbook-ingest -p zbook-ui -p zbook -p xtask --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo run -q -p xtask -- ci
 
   windows:
+    if: inputs.system == 'windows' || github.event.label.name == 'ci-windows'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Lượt đỏ vẫn đã biên dịch xong: giữ lại, để lượt sau khỏi mất 25 phút trên Windows
+          cache-on-failure: true
       - name: PDFium
         shell: bash
         run: |

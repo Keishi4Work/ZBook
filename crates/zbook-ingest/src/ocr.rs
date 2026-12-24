@@ -1,6 +1,5 @@
 //! Chạy Tesseract cho một trang và đổi kết quả sang chữ kèm tọa độ (07 mục 5.3).
 
-use crate::process;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -8,6 +7,7 @@ use std::time::{Duration, Instant};
 use unicode_normalization::UnicodeNormalization;
 use zbook_pdf::runtime::{self, Found};
 use zbook_pdf::{CharBox, GrayImage, to_unit};
+use zbook_platform::proc::{self, Priority};
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OcrError {
@@ -94,7 +94,6 @@ impl Tesseract {
         if let Some(dir) = &self.tessdata {
             cmd.env("TESSDATA_PREFIX", dir);
         }
-        process::quiet(&mut cmd);
         cmd
     }
 
@@ -116,7 +115,9 @@ impl Tesseract {
     }
 }
 
-/// Chạy lệnh, đẩy `input` vào stdin và lấy stdout. Ba ống đều có luồng riêng, nên chương trình con treo ở đâu thì ở đây
+/// Chạy lệnh, đẩy `input` vào stdin và lấy stdout. `limit` tính theo CPU mà lệnh đã dùng: máy đang bận việc khác thì
+/// OCR chờ lâu, trang không vì thế mà hỏng. Lệnh đứng yên, không dùng thêm chút CPU nào suốt `limit`, thì là treo.
+/// Ba ống đều có luồng riêng, nên chương trình con treo ở đâu thì ở đây
 /// vẫn hết giờ và giết được.
 fn run(
     mut cmd: Command,
@@ -124,15 +125,12 @@ fn run(
     limit: Duration,
     cancel: Cancel<'_>,
 ) -> Result<String, OcrError> {
-    let started = Instant::now();
-    let mut child = cmd
-        .stdin(Stdio::piped())
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| {
-            OcrError::Unavailable(format!("{}: {e}", cmd.get_program().to_string_lossy()))
-        })?;
+        .stderr(Stdio::piped());
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = proc::spawn(cmd, Priority::Idle)
+        .map_err(|e| OcrError::Unavailable(format!("{program}: {e}")))?;
     let mut stdin = child.stdin.take().expect("vừa mở ống");
     let mut stdout = child.stdout.take().expect("vừa mở ống");
     let mut stderr = child.stderr.take().expect("vừa mở ống");
@@ -153,13 +151,17 @@ fn run(
             let r = stdout.read_to_end(&mut buf).map(|_| buf);
             let _ = done.send(r);
         });
+        let (mut used, mut moved) = (Duration::ZERO, Instant::now());
         let output = loop {
             match wait.recv_timeout(Duration::from_millis(50)) {
                 Ok(r) => break r,
                 Err(_) => {
+                    if let Some(now) = proc::cpu_time(&child).filter(|now| *now > used) {
+                        (used, moved) = (now, Instant::now());
+                    }
                     let stop = if cancel() {
                         OcrError::Cancelled
-                    } else if started.elapsed() >= limit {
+                    } else if used >= limit || moved.elapsed() >= limit {
                         OcrError::TimedOut
                     } else {
                         continue;
@@ -324,6 +326,13 @@ mod tests {
             );
             assert_eq!(r, Err(OcrError::TimedOut));
             let r = run(
+                sh("while :; do :; done"),
+                &input,
+                Duration::from_millis(200),
+                &|| false,
+            );
+            assert_eq!(r, Err(OcrError::TimedOut), "chạy mãi không xong");
+            let r = run(
                 sh("exec sleep 30"),
                 &input,
                 Duration::from_secs(30),
@@ -331,6 +340,17 @@ mod tests {
             );
             assert_eq!(r, Err(OcrError::Cancelled));
             assert!(started.elapsed() < Duration::from_secs(5));
+        }
+
+        /// Nghỉ nhiều hơn làm, tổng thời gian vượt hạn vài lần: vẫn không phải là treo.
+        #[test]
+        fn a_starved_program_is_not_a_hung_one() {
+            let slow = "for i in 1 2 3 4 5 6; do sleep 0.2; n=0; \
+                        while [ $n -lt 20000 ]; do n=$((n+1)); done; done; echo xong";
+            let started = Instant::now();
+            let limit = Duration::from_millis(900);
+            assert_eq!(run(sh(slow), b"", limit, &|| false).unwrap(), "xong\n");
+            assert!(started.elapsed() > limit);
         }
 
         #[test]

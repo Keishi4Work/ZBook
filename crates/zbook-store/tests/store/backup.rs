@@ -174,6 +174,33 @@ fn a_stale_wal_is_not_replayed_onto_the_backup() {
     assert_eq!(names.len(), 1);
 }
 
+/// Bản mới nhất không đọc được (ở đây: một thư mục trùng tên) thì dùng bản cũ hơn và nói ra; không còn bản nào
+/// khác thì báo lỗi, không mở kho trống.
+#[test]
+fn an_unreadable_backup_does_not_block_older_ones() {
+    let db = Db::new();
+    db.project("p");
+    let good = backup::create(&db.user, &db.paths.backups, BackupKind::Daily, NOW).unwrap();
+    let mut read_only = fs::metadata(&good).unwrap().permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(&good, read_only).unwrap();
+    let name = good.file_name().unwrap().to_string_lossy().into_owned();
+    let bad = good.with_file_name(format!("zbook-2999{}", &name["zbook-2999".len()..]));
+    fs::create_dir(&bad).unwrap();
+    let paths = db.paths.clone();
+    let dir = db.close();
+    fs::write(&paths.user_db, b"rac").unwrap();
+    let db = Db::at(dir);
+    match &db.report.user {
+        UserDb::Restored { backup, unread, .. } => {
+            assert_eq!((backup, unread.as_ref()), (&good, Some(&bad)));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(project::list(&db.user).unwrap().len(), 1);
+    db.project("ghi được");
+}
+
 /// Khôi phục bị ngắt sau khi dời file hỏng: lần sau vẫn thấy bản sao lưu.
 #[test]
 fn missing_or_empty_db_with_backups_is_restored() {

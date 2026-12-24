@@ -36,6 +36,9 @@ pub const PICK_FILES: &str = "chọn file";
 pub const SETTINGS: &str = "Cài đặt";
 pub const JOB_OCR: &str = "Đang nhận dạng chữ";
 pub const JOB_IDLE: &str = "Sẵn sàng";
+pub const JOB_CHECKING: &str = "Đang lấy chữ từ PDF";
+pub const JOB_PAUSED: &str = "Đã tạm dừng nhận dạng chữ";
+pub const JOB_WAITING_AI: &str = "Nhận dạng chữ chờ AI xong";
 
 // Menu ngữ cảnh
 pub const OPEN_BESIDE: &str = "Mở bên cạnh";
@@ -177,6 +180,12 @@ pub const ALL_PAGES_READ: &str = "Đã đọc hết các trang.";
 pub const MARK_FINISHED: &str = "Đánh dấu đã xong";
 pub const PROGRESS_FOOT: &str = "Tự ghi khi bạn đọc, sửa tay được";
 pub const FILE_MISSING: &str = "Không tìm thấy file";
+pub const FILE_BROKEN: &str = "Không mở được file";
+pub const ENCRYPTION_UNSUPPORTED: &str = "Kiểu mã hóa này chưa được hỗ trợ";
+pub const FILE_CHANGED: &str = "File đã đổi nội dung từ lúc thêm vào project";
+pub const NEEDS_PASSWORD: &str = "Cần mật khẩu";
+/// Cho chỗ hẹp.
+pub const LOCKED: &str = "Có khóa";
 
 // Cài đặt
 pub const LOOK: &str = "Giao diện";
@@ -502,6 +511,40 @@ pub fn expressed(n: u32) -> String {
 
 pub fn ocr(done: u32, total: u32) -> String {
     format!("Nhận dạng chữ {done}/{total}")
+}
+
+pub fn job_blocked(why: &str) -> String {
+    format!("Không lấy được chữ từ PDF: {why}")
+}
+
+/// Mở app bằng bản sao lưu. `when` là ngày giờ của bản đó.
+pub fn restored(when: Option<&str>) -> String {
+    let from = when.map_or_else(String::new, |w| format!(" lúc {w}"));
+    format!("Dữ liệu bị hỏng nên Zbook mở bản sao lưu{from}. File hỏng vẫn được giữ lại.")
+}
+
+pub const DATA_LOST: &str =
+    "Dữ liệu bị hỏng và không có bản sao lưu nào dùng được. File hỏng vẫn được giữ lại.";
+
+pub const CANNOT_START: &str = "Zbook chưa mở được dữ liệu";
+pub const CANNOT_START_HINT: &str = "Chưa có gì bị xóa. Đóng Zbook, xử lý lỗi bên dưới rồi mở lại.";
+
+pub fn log_at(path: &str) -> String {
+    format!("Chi tiết nằm trong {path}")
+}
+
+/// Tên của ghi chú kèm một PDF, cũng là tên file.
+pub fn companion_title(pdf: &str) -> String {
+    format!("Ghi chú {pdf}")
+}
+
+/// Các file vừa thêm mà không đọc được.
+pub fn unreadable(titles: &[String]) -> String {
+    match titles {
+        [one] => format!("Không đọc được {one}"),
+        [first, rest @ ..] => format!("Không đọc được {first} và {} file khác", rest.len()),
+        [] => String::new(),
+    }
 }
 
 pub fn drive(name: &str) -> String {

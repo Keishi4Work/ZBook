@@ -32,17 +32,114 @@ pub struct Library {
     pub flagged: Option<ItemId>,
     /// Tăng mỗi khi đoạn vướng hoặc đoạn đã diễn đạt đổi, để tab Tiến độ nạp lại.
     pub passages_version: u64,
+    /// Sự kiện tới trước khi hàng của nó có mặt.
+    early: Vec<Early>,
+    /// Danh sách ghi chú tới trước khi project của nó hiện ra.
+    early_notes: Option<(ProjectId, Vec<NoteItem>, u64)>,
     pub service: Rc<dyn LibraryService>,
 }
 
-/// Một PDF vừa gỡ, đủ để trả lại chỗ cũ.
-#[derive(Clone, Debug)]
-pub struct RemovedPdf {
-    pub item: PdfItem,
-    pub index: usize,
+struct Early {
+    project: ProjectId,
+    item: PdfItem,
+    /// Đây là PDF mới thêm, không phải trạng thái mới của hàng đã có.
+    added: bool,
 }
 
 impl Library {
+    pub fn new(service: Rc<dyn LibraryService>) -> Self {
+        Self {
+            passages_version: 0,
+            projects: Vec::new(),
+            current: None,
+            jobs: JobStatus {
+                label: crate::strings::JOB_IDLE.into(),
+                progress: None,
+            },
+            flagged: None,
+            early: Vec::new(),
+            early_notes: None,
+            service,
+        }
+    }
+
+    /// Đổi project đang mở.
+    pub fn show(&mut self, project: Option<ProjectData>) {
+        self.current = project;
+        self.flagged = None;
+        let current = self.project_id();
+        for early in std::mem::take(&mut self.early) {
+            if current == Some(early.project)
+                && !self.replace_pdf(early.item.clone())
+                && early.added
+            {
+                self.add_pdf(early.item);
+            }
+        }
+        if let Some((project, items, rev)) = self.early_notes.take() {
+            self.set_notes(project, items, rev);
+        }
+        self.sync_summary();
+    }
+
+    /// Nạp lại project đang mở. Sự kiện tới trong lúc chờ có thể mới hơn bản vừa đọc, nên giữ những hàng đó.
+    pub fn refresh(&mut self, project: ProjectData) {
+        let same = |old: &mut ProjectData| old.summary.id == project.summary.id;
+        let Some(old) = self.current.take_if(same) else {
+            return;
+        };
+        let rev = project.rev;
+        self.current = Some(project);
+        for item in old.pdfs.into_iter().filter(|p| p.rev > rev) {
+            self.add_pdf(item);
+        }
+        self.set_notes(old.summary.id, old.notes, old.rev);
+        self.sync_summary();
+    }
+
+    /// Thay cả danh sách ghi chú. `false` khi không có gì mới.
+    fn set_notes(&mut self, project: ProjectId, items: Vec<NoteItem>, rev: u64) -> bool {
+        let Some(p) = self
+            .current
+            .as_mut()
+            .filter(|p| p.summary.id == project && p.rev < rev)
+        else {
+            return false;
+        };
+        p.rev = rev;
+        let changed = p.notes != items;
+        p.notes = items;
+        changed
+    }
+
+    /// Thêm hàng vào project đang mở, đúng chỗ theo `sort_key`. `false` khi đã có hàng đó.
+    pub fn add_pdf(&mut self, item: PdfItem) -> bool {
+        if self.pdf(item.id).is_some() {
+            return self.replace_pdf(item);
+        }
+        let (id, project) = (item.id, self.project_id());
+        self.put_pdf(item);
+        let mine = |e: &Early| Some(e.project) == project && e.item.id == id;
+        if let Some(at) = self.early.iter().position(mine) {
+            let early = self.early.swap_remove(at);
+            self.replace_pdf(early.item);
+        }
+        true
+    }
+
+    fn keep_early(&mut self, new: Early) {
+        let same = |e: &&mut Early| e.project == new.project && e.item.id == new.item.id;
+        match self.early.iter_mut().find(same) {
+            Some(old) => {
+                old.added |= new.added;
+                if new.item.rev >= old.item.rev {
+                    old.item = new.item;
+                }
+            }
+            None => self.early.push(new),
+        }
+    }
+
     pub fn project_id(&self) -> Option<ProjectId> {
         self.current.as_ref().map(|p| p.summary.id)
     }
@@ -166,7 +263,7 @@ impl Library {
         }
     }
 
-    /// Thay một hàng đã có bằng bản mới từ dịch vụ. Hàng đã bị gỡ thì thôi.
+    /// Thay một hàng đã có bằng bản mới từ dịch vụ. `false` khi không có hàng đó hoặc không có gì mới.
     pub fn replace_pdf(&mut self, item: PdfItem) -> bool {
         let Some(old) = self
             .current
@@ -175,27 +272,26 @@ impl Library {
         else {
             return false;
         };
+        if item.rev < old.rev {
+            return false;
+        }
         let changed = *old != item;
         *old = item;
         self.sync_summary();
         changed
     }
 
-    pub fn take_pdf(&mut self, id: DocId) -> Option<RemovedPdf> {
+    pub fn take_pdf(&mut self, id: DocId) -> Option<PdfItem> {
         let pdfs = &mut self.current.as_mut()?.pdfs;
         let index = pdfs.iter().position(|d| d.id == id)?;
-        Some(RemovedPdf {
-            item: pdfs.remove(index),
-            index,
-        })
+        Some(pdfs.remove(index))
     }
 
-    pub fn put_pdf(&mut self, removed: RemovedPdf) {
+    /// Xếp theo `sort_key`, nên hàng vừa gỡ được trả về đúng chỗ cũ kể cả khi vừa có file mới.
+    fn put_pdf(&mut self, item: PdfItem) {
         if let Some(p) = &mut self.current {
-            // `sort_key` giữ nguyên nên chỗ cũ là chỗ đúng thứ tự, kể cả khi vừa có file mới.
-            let key = &removed.item.sort_key;
-            let at = p.pdfs.partition_point(|d| d.sort_key < *key);
-            p.pdfs.insert(at, removed.item);
+            let at = p.pdfs.partition_point(|d| d.sort_key < item.sort_key);
+            p.pdfs.insert(at, item);
         }
     }
 
@@ -223,8 +319,29 @@ impl Library {
         let current = self.project_id();
         match event {
             AppEvent::Pdf { project, item } => {
-                // Hàng vừa bị gỡ: sự kiện tới muộn không được làm nó sống lại
-                return current == Some(project) && self.replace_pdf(item);
+                if current == Some(project) && self.pdf(item.id).is_some() {
+                    return self.replace_pdf(item);
+                }
+                // Hàng chưa tới, hoặc vừa bị gỡ: `added` là `false` nên nó không sống lại
+                self.keep_early(Early {
+                    project,
+                    item,
+                    added: false,
+                });
+                return false;
+            }
+            AppEvent::PdfAdded { project, item } => {
+                if current != Some(project) {
+                    self.keep_early(Early {
+                        project,
+                        item,
+                        added: true,
+                    });
+                    return false;
+                }
+                let added = self.add_pdf(item);
+                self.sync_summary();
+                return added;
             }
             AppEvent::Note { project, item } => {
                 let Some(p) = self.current.as_mut().filter(|_| current == Some(project)) else {
@@ -235,6 +352,22 @@ impl Library {
                     None => return false,
                 }
             }
+            AppEvent::Notes {
+                project,
+                items,
+                rev,
+            } => {
+                if current != Some(project) {
+                    self.early_notes = Some((project, items, rev));
+                    return false;
+                }
+                if !self.set_notes(project, items, rev) {
+                    return false;
+                }
+                self.sync_summary();
+            }
+            // Khung báo thẳng bằng toast.
+            AppEvent::Failed(_) => return false,
             AppEvent::Projects(projects) => self.projects = projects,
             AppEvent::Jobs(jobs) => {
                 if self.jobs == jobs {

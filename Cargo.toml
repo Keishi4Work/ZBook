@@ -15,6 +15,7 @@ license = "UNLICENSED"
 [workspace.dependencies]
 # Trong repo
 zbook-core = { path = "crates/zbook-core" }
+zbook-platform = { path = "crates/zbook-platform" }
 zbook-store = { path = "crates/zbook-store" }
 zbook-pdf = { path = "crates/zbook-pdf" }
 zbook-ingest = { path = "crates/zbook-ingest" }
@@ -32,6 +33,7 @@ anyhow = "1"
 arrayvec = { version = "0.7", features = ["serde"] }
 blake3 = "1.8"
 flume = "0.12"
+jiff = "0.2"
 nucleo-matcher = "0.3"
 pdfium-render = "0.9.8"
 proptest = "1"

@@ -214,6 +214,16 @@ pub fn view(conn: &Connection, doc: DocId) -> Result<Option<DocView>> {
     )
 }
 
+/// Lần xem PDF này gần nhất, mili giây Unix.
+pub fn viewed_at(conn: &Connection, doc: DocId) -> Result<Option<i64>> {
+    first(
+        conn,
+        "SELECT updated_at FROM doc_view WHERE doc_id = ?1",
+        [doc.0],
+        |r| r.get(0),
+    )
+}
+
 fn view_row(r: &Row<'_>, at: usize) -> rusqlite::Result<DocView> {
     Ok(DocView {
         page: PageIx(r.get(at)?),

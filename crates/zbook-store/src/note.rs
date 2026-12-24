@@ -21,9 +21,10 @@ pub struct Note {
     /// Hash byte thô trên đĩa; `None` khi chưa từng ghi file.
     pub content_hash: Option<[u8; 32]>,
     pub removed_at: Option<i64>,
+    pub sort_key: String,
 }
 
-const COLS: &str = "id, project_id, rel_path, title, content_hash, removed_at";
+const COLS: &str = "id, project_id, rel_path, title, content_hash, removed_at, sort_key";
 
 fn row(r: &Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
@@ -33,12 +34,13 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Note> {
         title: r.get(3)?,
         content_hash: r.get(4)?,
         removed_at: r.get(5)?,
+        sort_key: r.get(6)?,
     })
 }
 
 /// Tạo dòng note, chưa có file. Đường dẫn đang có note sống (không phân biệt hoa thường) thì báo lỗi.
 ///
-/// Note đã xóa cùng tên không được hồi sinh: lần diễn đạt cũ thuộc về note cũ.
+/// Note đã xóa cùng tên không được hồi sinh: lần diễn đạt cũ thuộc về note cũ. Đúng là file cũ thì dùng [`revive`].
 pub fn create(
     conn: &Connection,
     project: ProjectId,
@@ -108,21 +110,40 @@ pub fn set_content_hash(conn: &Connection, id: NoteId, hash: [u8; 32]) -> Result
     )?)
 }
 
-/// Gỡ mềm, để lần diễn đạt còn chỗ bám.
+/// Gỡ mềm, để lần diễn đạt và PDF mà nó đi kèm còn chỗ bám nếu file trở lại.
 pub fn remove(conn: &Connection, id: NoteId, now: i64) -> Result<()> {
-    atomic(conn, || {
-        changed(exec(
-            conn,
-            "UPDATE note SET removed_at = ?2 WHERE id = ?1",
-            (id.0, now),
-        )?)?;
-        exec(
-            conn,
-            "UPDATE project_doc SET companion_note_id = NULL WHERE companion_note_id = ?1",
-            [id.0],
-        )?;
-        Ok(())
-    })
+    changed(exec(
+        conn,
+        "UPDATE note SET removed_at = ?2 WHERE id = ?1",
+        (id.0, now),
+    )?)
+}
+
+/// Hoàn tác [`remove`] khi đúng file đó trở lại (lấy ra khỏi Thùng rác, cắm lại ổ): cùng tên và cùng nội dung.
+pub fn revive(
+    conn: &Connection,
+    project: ProjectId,
+    rel_path: &str,
+    hash: [u8; 32],
+) -> Result<Option<NoteId>> {
+    first(
+        conn,
+        "UPDATE note SET removed_at = NULL WHERE id =
+           (SELECT id FROM note WHERE project_id = ?1 AND rel_path = ?2 AND content_hash = ?3
+              AND removed_at IS NOT NULL ORDER BY removed_at DESC LIMIT 1)
+         RETURNING id",
+        (project.0, rel_path, hash),
+        |r| r.get(0).map(NoteId),
+    )
+}
+
+/// Đặt thẳng khóa thứ tự mà giao diện đã tính từ hai hàng kề bên.
+pub fn set_sort_key(conn: &Connection, id: NoteId, key: &str) -> Result<()> {
+    changed(exec(
+        conn,
+        "UPDATE note SET sort_key = ?2 WHERE id = ?1",
+        (id.0, key),
+    )?)
 }
 
 /// Đặt ngay sau `after` trong nhóm Ghi chú (`None`: lên đầu).
@@ -242,6 +263,16 @@ pub fn index(
     })
 }
 
+/// Hash của nội dung đang nằm trong chỉ mục. Kết nối đọc.
+pub fn indexed(conn: &Connection, id: NoteId) -> Result<Option<[u8; 32]>> {
+    first(
+        conn,
+        "SELECT content_hash FROM note_text WHERE note_id = ?1",
+        [id.0],
+        |r| r.get(0),
+    )
+}
+
 /// Bỏ note khỏi chỉ mục. Kết nối `db-text`.
 pub fn unindex(conn: &Connection, id: NoteId) -> Result<()> {
     atomic(conn, || {
@@ -256,7 +287,7 @@ pub fn unindex(conn: &Connection, id: NoteId) -> Result<()> {
 pub fn to_index(conn: &Connection) -> Result<Vec<Note>> {
     all(
         conn,
-        "SELECT n.id, n.project_id, n.rel_path, n.title, n.content_hash, n.removed_at
+        "SELECT n.id, n.project_id, n.rel_path, n.title, n.content_hash, n.removed_at, n.sort_key
          FROM u.note n JOIN u.project p ON p.id = n.project_id AND p.removed_at IS NULL
          LEFT JOIN note_text t ON t.note_id = n.id
          WHERE n.removed_at IS NULL AND n.content_hash IS NOT NULL

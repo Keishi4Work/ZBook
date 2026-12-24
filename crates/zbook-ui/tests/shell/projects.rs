@@ -75,6 +75,26 @@ fn switching_projects_keeps_each_layout(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_late_project_does_not_take_over(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    // Bấm nhầm project khác rồi bấm lại project đang mở
+    let go = app.service.slow_open();
+    app.act(OpenProject(ProjectId(2)), cx);
+    app.act(OpenProject(ProjectId(1)), cx);
+    go.send(()).unwrap();
+    app.settle(cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Xác suất"));
+
+    // Sang project thứ ba trong lúc chờ
+    let go = app.service.slow_open();
+    app.act(OpenProject(ProjectId(2)), cx);
+    app.act(OpenProject(ProjectId(3)), cx);
+    go.send(()).unwrap();
+    app.settle(cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Học máy"));
+}
+
+#[gpui::test]
 fn removing_a_project_asks_first(cx: &mut TestAppContext) {
     let app = Zbook::reading(cx);
     app.act(RemoveProject(ProjectId(1)), cx);
@@ -136,6 +156,127 @@ fn events_from_the_service_reach_the_rows(cx: &mut TestAppContext) {
         library.pdf(item.id).map(|p| p.status.clone())
     });
     assert_eq!(seen, Some(DocStatus::Ready));
+}
+
+/// Kết quả của `add_pdfs` và sự kiện nền tới bằng hai đường, không đường nào chờ đường nào.
+#[gpui::test]
+fn a_newer_state_wins_whatever_order_it_comes_in(cx: &mut TestAppContext) {
+    use zbook_core::DocId;
+    use zbook_ui::service::{AppEvent, DocStatus, PdfItem};
+    let app = Zbook::home(cx);
+    let old = app
+        .service
+        .project(ProjectId(1))
+        .and_then(|p| p.pdfs.last().cloned())
+        .expect("một PDF");
+    let item = |id, rev, status| PdfItem {
+        id: DocId(id),
+        rev,
+        status,
+        ..old.clone()
+    };
+    let send = |event, cx: &mut TestAppContext| {
+        app.service.send(event);
+        app.settle(cx);
+    };
+    let status = |id, cx: &mut TestAppContext| {
+        app.on(cx, |_, cx| {
+            let library = app.shell.read(cx).models.library.read(cx);
+            library.pdf(DocId(id)).map(|p| p.status.clone())
+        })
+    };
+    let project = ProjectId(1);
+
+    // Đọc xong trước khi hàng của nó tới
+    let done = item(901, 8, DocStatus::Ready);
+    send(
+        AppEvent::Pdf {
+            project,
+            item: done,
+        },
+        cx,
+    );
+    assert_eq!(status(901, cx), None, "trạng thái không tự tạo ra hàng");
+    let first = item(901, 7, DocStatus::Checking);
+    send(
+        AppEvent::PdfAdded {
+            project,
+            item: first.clone(),
+        },
+        cx,
+    );
+    assert_eq!(status(901, cx), Some(DocStatus::Ready));
+    send(
+        AppEvent::Pdf {
+            project,
+            item: first,
+        },
+        cx,
+    );
+    assert_eq!(status(901, cx), Some(DocStatus::Ready), "bản cũ tới muộn");
+
+    // Cùng PDF ở project khác không được lấy nhầm
+    let other = item(902, 9, DocStatus::Missing);
+    send(
+        AppEvent::Pdf {
+            project: ProjectId(2),
+            item: other,
+        },
+        cx,
+    );
+    let here = item(902, 5, DocStatus::Queued);
+    send(
+        AppEvent::PdfAdded {
+            project,
+            item: here,
+        },
+        cx,
+    );
+    assert_eq!(status(902, cx), Some(DocStatus::Queued));
+}
+
+#[gpui::test]
+fn reloading_keeps_what_arrived_while_it_was_being_read(cx: &mut TestAppContext) {
+    use zbook_ui::model::library::Library;
+    use zbook_ui::service::{AppEvent, DocStatus};
+    let app = Zbook::home(cx);
+    let id = ProjectId(1);
+    let mut old = app.service.project(id).expect("project");
+    old.rev = 5;
+    let mut library = Library::new(app.service.clone());
+
+    // Danh sách ghi chú tới trước cả project
+    let mut notes = old.notes.clone();
+    notes.pop();
+    library.apply(AppEvent::Notes {
+        project: id,
+        items: notes.clone(),
+        rev: 6,
+    });
+    library.show(Some(old.clone()));
+    let count = |library: &Library| library.current.as_ref().map(|p| p.notes.len());
+    assert_eq!(count(&library), Some(notes.len()));
+
+    // Bản đọc lại (7) cũ hơn hai sự kiện (8, 9) tới trong lúc đọc
+    let mut done = old.pdfs[0].clone();
+    done.rev = 8;
+    done.status = DocStatus::Ready;
+    library.apply(AppEvent::Pdf {
+        project: id,
+        item: done.clone(),
+    });
+    library.apply(AppEvent::Notes {
+        project: id,
+        items: Vec::new(),
+        rev: 9,
+    });
+    let mut read = old.clone();
+    read.rev = 7;
+    read.pdfs[0].rev = 7;
+    read.pdfs[0].status = DocStatus::Checking;
+    library.refresh(read);
+    assert_eq!(library.pdf(done.id), Some(&done));
+    assert_eq!(count(&library), Some(0));
 }
 
 #[gpui::test]

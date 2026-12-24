@@ -6,6 +6,7 @@ use crate::util::{all, now_ms, tmp_beside, user_schema, write_atomic};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use zbook_core::DocHash;
 
@@ -203,29 +204,60 @@ fn usable(path: &Path) -> Result<()> {
 /// Chép bản sao lưu lành mới nhất vào `target`. `None` khi không còn bản nào dùng được.
 ///
 /// Nơi gọi phải dời file hỏng cùng `-wal`, `-shm` của nó đi trước.
-pub(crate) fn restore_latest(backups_dir: &Path, target: &Path) -> Result<Option<BackupFile>> {
+pub(crate) fn restore_latest(backups_dir: &Path, target: &Path) -> Result<Option<Restored>> {
+    let mut unread: Option<(PathBuf, Error)> = None;
     for b in list(backups_dir)? {
         let tmp = tmp_beside(target);
-        let copied = fs::copy(&b.path, &tmp)
-            .map_err(Error::io(&b.path))
-            .and_then(|_| usable(&tmp))
-            .and_then(|()| sync(&tmp));
+        let copied = match read_backup(&b.path) {
+            Ok(bytes) => {
+                // Chỗ đích không ghi được (đĩa đầy) thì bản cũ hơn cũng không cứu được gì
+                if let Err(e) = write_new(&tmp, &bytes) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                usable(&tmp)
+            }
+            Err(e) => Err(e),
+        };
         match copied {
             Ok(()) => {
                 fs::rename(&tmp, target).map_err(Error::io(target))?;
-                return Ok(Some(b));
+                return Ok(Some(Restored {
+                    file: b,
+                    unread: unread.map(|(path, _)| path),
+                }));
             }
-            // Chỉ bỏ qua bản hỏng thật. Lỗi đọc ghi có thể là tạm thời: mở kho trống lúc này rồi lần sau
-            // thấy kho trống "lành" thì không bao giờ khôi phục nữa.
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
                 if !matches!(e, Error::Corrupt(_) | Error::NewerSchema { .. }) {
-                    return Err(e);
+                    unread.get_or_insert((b.path, e));
                 }
             }
         }
     }
-    Ok(None)
+    // Không bản nào dùng được mà có bản chưa đọc nổi: lỗi có thể là tạm thời. Mở kho trống lúc này rồi lần
+    // sau thấy kho trống "lành" thì không bao giờ khôi phục nữa.
+    match unread {
+        Some((_, e)) => Err(e),
+        None => Ok(None),
+    }
+}
+
+pub(crate) struct Restored {
+    pub file: BackupFile,
+    /// Bản mới hơn đã phải bỏ qua vì không đọc được, vẫn còn ở chỗ cũ.
+    pub unread: Option<PathBuf>,
+}
+
+fn read_backup(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).map_err(Error::io(path))
+}
+
+/// Khác `fs::copy` ở chỗ không chép quyền: bản sao lưu chỉ đọc vẫn phải ra một file ghi được.
+fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut out = fs::File::create_new(path).map_err(Error::io(path))?;
+    out.write_all(bytes).map_err(Error::io(path))?;
+    out.sync_all().map_err(Error::io(path))
 }
 
 /// Nội dung `userdata.json`: đọc được khi không có app, khóa theo hash của PDF.

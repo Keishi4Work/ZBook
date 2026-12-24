@@ -3,19 +3,18 @@
 //! PDF: mỗi trang khớp là một kết quả, nhảy tới chỗ khớp nhất của trang. Ghi chú: mỗi chỗ khớp là một kết quả.
 
 use gpui::SharedString;
-use rusqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use zbook_core::query::{Hit, Query};
 use zbook_core::reading::ReadEvent;
 use zbook_core::tuning::{OCR_BLURRY_BELOW, SEARCH_FIRST_LIMIT, SEARCH_PER_DOC};
-use zbook_core::{DocId, NoteId, PageIx, ProjectId};
+use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_pdf::OutlineItem;
 use zbook_store::index::{self, Match};
 use zbook_store::page::{self, PageState, TextSource};
 use zbook_store::progress::{self, ReadSource};
 use zbook_store::search::{self, NoteHit};
-use zbook_store::{Fts5, PageHit, Result, Scope, doc, note, passage, project};
+use zbook_store::{Connection, Fts5, PageHit, Result, Scope, doc, note, passage, project};
 use zbook_ui::model::progress::{Chapter, Passage, ProgressData};
 use zbook_ui::model::search::{
     GroupKey, HitGroup, SearchHit, SearchRequest, SearchResults, SearchScope, SearchStep,
@@ -464,8 +463,8 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use tempfile::TempDir;
-    use zbook_core::DocHash;
     use zbook_core::anchor::{Anchor, TextPos};
+    use zbook_core::{DocHash, NoteId};
     use zbook_store::doc::NewDoc;
     use zbook_store::mark::{self, MarkKind};
     use zbook_store::page::{OcrReason, PageContent};

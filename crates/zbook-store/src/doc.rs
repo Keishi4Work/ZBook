@@ -73,6 +73,7 @@ pub struct ProjectDoc {
     pub companion_note: Option<NoteId>,
     /// Đường dẫn thấy gần đây nhất.
     pub path: Option<PathBuf>,
+    pub sort_key: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +174,22 @@ pub fn place(
     DOCS.place(conn, project.0, doc.0, after.map(|d| d.0))
 }
 
+/// Đặt thẳng khóa thứ tự mà giao diện đã tính từ hai hàng kề bên.
+pub fn set_sort_key(conn: &Connection, project: ProjectId, doc: DocId, key: &str) -> Result<()> {
+    update_link(conn, project, doc, "sort_key = ?3", key)
+}
+
+/// Các project đang có PDF này.
+pub fn projects_of(conn: &Connection, doc: DocId) -> Result<Vec<ProjectId>> {
+    all(
+        conn,
+        "SELECT pd.project_id FROM project_doc pd JOIN project p ON p.id = pd.project_id
+         WHERE pd.doc_id = ?1 AND pd.removed_at IS NULL AND p.removed_at IS NULL",
+        [doc.0],
+        |r| r.get(0).map(ProjectId),
+    )
+}
+
 /// Note kèm: nơi trích dẫn rơi vào khi chưa mở note nào.
 pub fn set_companion(
     conn: &Connection,
@@ -194,7 +211,7 @@ fn update_link(
     project: ProjectId,
     doc: DocId,
     set: &str,
-    v: Option<i64>,
+    v: impl rusqlite::ToSql,
 ) -> Result<()> {
     let n = exec(
         conn,
@@ -263,8 +280,10 @@ pub fn list(conn: &Connection, project: ProjectId) -> Result<Vec<ProjectDoc>> {
     all(
         conn,
         &format!(
-            "SELECT {COLS}, pd.companion_note_id,
-               (SELECT path FROM doc_path dp WHERE dp.doc_id = d.id ORDER BY seen_at DESC, path LIMIT 1)
+            "SELECT {COLS},
+               (SELECT n.id FROM note n WHERE n.id = pd.companion_note_id AND n.removed_at IS NULL),
+               (SELECT path FROM doc_path dp WHERE dp.doc_id = d.id ORDER BY seen_at DESC, path LIMIT 1),
+               pd.sort_key
              FROM project_doc pd JOIN doc d ON d.id = pd.doc_id
              WHERE pd.project_id = ?1 AND pd.removed_at IS NULL ORDER BY pd.sort_key, d.id"
         ),
@@ -274,6 +293,7 @@ pub fn list(conn: &Connection, project: ProjectId) -> Result<Vec<ProjectDoc>> {
                 doc: row(r)?,
                 companion_note: r.get::<_, Option<i64>>(10)?.map(NoteId),
                 path: r.get::<_, Option<String>>(11)?.map(PathBuf::from),
+                sort_key: r.get(12)?,
             })
         },
     )

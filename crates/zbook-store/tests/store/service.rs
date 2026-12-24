@@ -271,6 +271,74 @@ fn project_json_follows_changes_and_close_flushes() {
     assert!(!dir.path().join("text.db-wal").exists());
 }
 
+/// `zbook.db` vừa khôi phục từ bản cũ, `project.json` có PDF mà DB không biết: lần đổi đầu tiên không được làm
+/// mất danh sách đó, và mở project thì gộp lại.
+#[test]
+fn a_newer_project_json_survives_an_older_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("note");
+    let store = open(dir.path());
+    let p = make_project(&store, &folder);
+    for t in ["a", "b", "go roi"] {
+        store
+            .user(move |c| doc::add(c, p, &new_doc(t), NOW))
+            .recv()
+            .unwrap();
+    }
+    store.close();
+    let newer = project_file::read(&folder).unwrap().unwrap();
+    assert_eq!(newer.docs.len(), 3);
+
+    // DB quên hẳn "b"; còn "go roi" thì người dùng đã gỡ.
+    let store = open(dir.path());
+    store
+        .user(move |c| {
+            c.execute(
+                "DELETE FROM project_doc WHERE doc_id = (SELECT id FROM doc WHERE title = 'b')",
+                [],
+            )?;
+            let gone = doc::find_by_hash(c, &hash("go roi"))?.unwrap();
+            doc::remove(c, p, gone, NOW)?;
+            project::rename(c, p, "ten moi")
+        })
+        .recv()
+        .unwrap();
+    store.close();
+    assert_eq!(project_file::read(&folder).unwrap().unwrap().docs.len(), 1);
+    let at = project_file::location(&folder);
+    let kept: Vec<_> = std::fs::read_dir(at.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|f| f.to_string_lossy().contains("project-cu-"))
+        .collect();
+    assert_eq!(kept.len(), 1);
+
+    std::fs::copy(&kept[0], &at).unwrap();
+    let store = open(dir.path());
+    let on_disk = project_file::read(&folder).unwrap();
+    store
+        .user(move |c| project_file::refresh(c, p, on_disk.as_ref(), NOW))
+        .recv()
+        .unwrap();
+    store.close();
+    let f = project_file::read(&folder).unwrap().unwrap();
+    let mut titles: Vec<_> = f.docs.iter().map(|d| d.title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!((f.name.as_str(), titles), ("ten moi", vec!["a", "b"]));
+
+    // Gỡ PDF bình thường thì không để lại bản chép; file bị xóa thì mở project là có lại.
+    std::fs::remove_file(&at).unwrap();
+    let store = open(dir.path());
+    store
+        .user(move |c| project_file::refresh(c, p, None, NOW))
+        .recv()
+        .unwrap();
+    store.close();
+    assert!(at.exists());
+    let files = std::fs::read_dir(at.parent().unwrap()).unwrap().count();
+    assert_eq!(files, 2);
+}
+
 #[test]
 fn close_runs_everything_already_sent() {
     let dir = tempfile::tempdir().unwrap();

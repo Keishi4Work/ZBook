@@ -8,6 +8,7 @@ use crate::protocol::{
     FromWorker, OpenProblem, PageFault, Stage, ToWorker, read_frame, write_frame,
 };
 use crate::sink::{OcrReason, PageContent, TextSource};
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufWriter, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -20,11 +21,10 @@ use zbook_core::tuning::{OCR_RETRY_BELOW, OCR_RETRY_DPI, PAGES_PER_DOC, WORKER_S
 use zbook_core::{DocId, PageIx};
 use zbook_pdf::{Error as PdfError, GrayImage, OutlineItem, PageExtract, PageSize, PdfFile};
 
-/// Hạn cho Tesseract mỗi trang, tính cả lần chạy lại. Ngắn hơn ngưỡng im lặng, để trang chậm chỉ là trang lỗi chứ
-/// không làm tiến trình chính tưởng worker treo.
-const OCR_LIMIT: Duration = Duration::from_millis(WORKER_SILENCE_MS - 10_000);
-/// Lần chạy lại ở 300 dpi chỉ đáng thử khi còn ít nhất chừng này.
-const RETRY_NEEDS: Duration = Duration::from_secs(5);
+/// Hạn cho mỗi lần chạy Tesseract, tính theo CPU nó dùng.
+const OCR_LIMIT: Duration = Duration::from_secs(50);
+/// Trong lúc chờ Tesseract, cứ chừng này báo còn sống một lần để tiến trình chính khỏi tưởng worker treo.
+const HEARTBEAT: Duration = Duration::from_millis(WORKER_SILENCE_MS / 6);
 /// Worker chỉ đi qua lại giữa vài file.
 const OPEN_DOCS: usize = 4;
 
@@ -369,15 +369,10 @@ impl<B: Backend, W: Write> Worker<B, W> {
     }
 
     fn ocr(&mut self, doc: DocId, page: PageIx, dpi: u32) -> Result<FromWorker, Stop> {
-        let started = Instant::now();
-        let mut best = self.ocr_at(doc, page, dpi, OCR_LIMIT)?;
-        let left = OCR_LIMIT.saturating_sub(started.elapsed());
+        let mut best = self.ocr_at(doc, page, dpi)?;
         // Trang không ra từ nào thường là hình vẽ hoặc trang trắng: chạy lại chỉ tốn gấp đôi thời gian.
-        if best.quality.is_some_and(|q| q < OCR_RETRY_BELOW)
-            && dpi < OCR_RETRY_DPI
-            && left > RETRY_NEEDS
-        {
-            match self.ocr_at(doc, page, OCR_RETRY_DPI, left) {
+        if best.quality.is_some_and(|q| q < OCR_RETRY_BELOW) && dpi < OCR_RETRY_DPI {
+            match self.ocr_at(doc, page, OCR_RETRY_DPI) {
                 Ok(again) if again.quality > best.quality => best = again,
                 Err(stop @ (Stop::Cancelled | Stop::Io(_))) => return Err(stop),
                 _ => {}
@@ -390,20 +385,26 @@ impl<B: Backend, W: Write> Worker<B, W> {
         })
     }
 
-    fn ocr_at(
-        &mut self,
-        doc: DocId,
-        page: PageIx,
-        dpi: u32,
-        limit: Duration,
-    ) -> Result<PageContent, Stop> {
+    fn ocr_at(&mut self, doc: DocId, page: PageIx, dpi: u32) -> Result<PageContent, Stop> {
         self.stage(doc, page, Stage::Pdfium).map_err(Stop::Io)?;
         let image = self.backend.gray(doc, page, dpi)?;
         self.stage(doc, page, Stage::Tesseract).map_err(Stop::Io)?;
-        let inbox = self.inbox.clone();
-        let words = self
-            .backend
-            .recognize(&image, dpi, limit, &|| inbox.cancelled())?;
+        let (inbox, out) = (&self.inbox, RefCell::new(&mut self.out));
+        let told = Cell::new(Instant::now());
+        let cancel = || {
+            if told.get().elapsed() >= HEARTBEAT {
+                told.set(Instant::now());
+                let alive = FromWorker::Progress {
+                    doc,
+                    page: Some(page),
+                    stage: Stage::Tesseract,
+                };
+                // Đầu kia đã đóng thì lần gửi kết quả sẽ báo lỗi
+                let _ = write_frame(&mut **out.borrow_mut(), &alive);
+            }
+            inbox.cancelled()
+        };
+        let words = self.backend.recognize(&image, dpi, OCR_LIMIT, &cancel)?;
         let (text, geom) = place_words(&words, image.width, image.height);
         let scored: Vec<(String, f32)> =
             words.into_iter().map(|w| (w.text, w.confidence)).collect();

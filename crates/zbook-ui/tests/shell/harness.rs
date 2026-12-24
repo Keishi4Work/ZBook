@@ -67,6 +67,8 @@ impl Zbook {
             shell,
             service,
         };
+        // Máy chạy test có thể đang tắt hiệu ứng, như Windows trên CI: test không được phụ thuộc vào đó
+        cx.update(|cx| cx.set_reduce_motion(false));
         this.settle(cx);
         this
     }

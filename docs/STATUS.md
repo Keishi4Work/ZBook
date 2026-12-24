@@ -2,27 +2,30 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 17:03 UTC):** lõi và khung app đã ghép ở PR 9. App chạy bằng **dữ liệu mẫu trong bộ nhớ** (`MemoryLibrary`), chưa nối kho và PDF thật. Keishi cho chạy tiếp lúc 16:58 UTC; việc đang làm là mục 2 và 3.
+**Đang ở (24/12/2026, 17:35 UTC):** app chạy với **kho thật**: tạo project từ file hoặc thư mục, băm, trích chữ, OCR nền, ghi chú là file `.md`, mở lại thấy đúng chỗ cũ. Nội dung tab PDF và ghi chú còn là khung giữ chỗ.
 
 **Làm tiếp theo thứ tự này:**
 
-1. Ghép các PR đang mở: 10 (bảng tìm, tab Tiến độ), 12 (màn hình đọc PDF, nháp), 14 (lõi AI, nháp). Các PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (PR 14: `gate`, `guide`, `verdict`, `verify`).
-2. `crates/zbook-platform` theo `07` mục 2.3: khóa một phiên bản cho mỗi `data_dir` **trước khi mở DB**, luồng `proc-spawn`, `PDEATHSIG`, ưu tiên thấp cho worker, tìm thư viện ở `../lib/zbook`. Dời các `cfg` theo hệ điều hành về đây.
-3. Nối dữ liệu thật ở `crates/zbook`: `LibraryService` với `zbook-store`, `IngestSink` với `Ingest`, `ContentProvider` với `PdfView`. Báo người dùng khi `OpenReport.user` là `Restored` hoặc `Lost`. Đường lưu ghi chú: xem mục "Cách dùng đường lưu note" ở dưới.
+1. Ghép các PR đang mở: 12 (màn hình đọc PDF), 10 (bảng tìm, tab Tiến độ), 14 (lõi AI). Các PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (PR 14: `gate`, `guide`, `verdict`, `verify`).
+2. Bản cài thử cho Fedora với app `zbook` thật.
+3. `NoteView` theo `docs/ui/note.md`, dùng `NoteService` đã chạy sẵn trong `Backend` (`crates/zbook/src/library.rs`). Xem mục "Cách dùng đường lưu note".
 4. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
-5. `xtask fetch-runtime`, `gen-corpus`, `bench`.
+5. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
+6. `xtask gen-corpus`, `bench`, tải llama.cpp.
+
+**Chạy thử:** `cargo run -p zbook`; thêm `--sample` để xem dữ liệu mẫu. `ZBOOK_DATA_DIR=/tmp/thu` để không đụng dữ liệu thật. Cần PDFium (`cargo run -p xtask -- fetch-pdfium linux <thư mục>`, rồi `ZBOOK_PDFIUM=<thư mục>/libpdfium.so`) và Tesseract có `vie`, `eng`.
 
 ## Mốc
 
 | Mốc | Trạng thái | Ghi chú |
 |---|---|---|
-| M0 | Gần xong | Editor và `gpui_platform_linux` đã vá trong `vendor/`; app thử gõ ở `spikes/`. Còn: `xtask fetch-runtime`, `xtask m0` đo S2 đến S4 |
-| M1 | Gần xong | Lõi, kho, khung app xong. Còn: nối kho thật vào khung, hộp "file khác nội dung" khi Tìm lại |
-| M2 | Phần lõi xong | Mở, vẽ, trích chữ, mục lục, luồng vẽ, worker. Còn: `PdfView`, chọn chữ, highlight, `gen-corpus`, `bench` |
-| M3 | Phần lõi xong | OCR, lập lịch, chỉ mục, tìm ba bước. Bảng tìm và `Ctrl+F` đã có, chạy bằng dữ liệu mẫu (PR 10). Còn: nối `IngestSink` và tìm kiếm thật, trung tâm việc nền |
+| M0 | Gần xong | Editor và `gpui_platform_linux` đã vá trong `vendor/`; app thử gõ ở `spikes/`. Còn: phần llama.cpp của `xtask fetch-runtime`, `xtask m0` đo S2 đến S4 |
+| M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
+| M2 | Phần lõi xong | Mở, vẽ, trích chữ, mục lục, luồng vẽ, worker, nối vào app. Còn: `PdfView` (PR 12), chọn chữ, highlight, `gen-corpus`, `bench` |
+| M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật. Còn: tô chỗ khớp trên trang PDF (PR 12), trung tâm việc nền |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux". Còn: đóng app `zbook` thật, giấy phép bên thứ ba, Windows |
-| M5 | Đường lưu ghi chú xong | `crates/zbook-store/src/notes/`. Chưa nối DB, chưa có `NoteView` |
-| M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: xong giao diện, chạy bằng dữ liệu mẫu (PR 10) |
+| M5 | Đường lưu ghi chú xong | `crates/zbook-store/src/notes/`, đã nối DB. Chưa có `NoteView` |
+| M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: chạy trên kho thật. Còn: ghi vị trí đọc và highlight (PR 12) |
 
 ## Tiêu chí
 
@@ -31,6 +34,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | Mã | Trạng thái | Số đo | Máy |
 |---|---|---|---|
 | N4 | chờ đo trên máy Keishi | Phần SQL, 10.000 trang giả lập: S1 p95 16 ms, S2 p95 17 ms, S3 p95 28 ms. Cắt 200 đoạn trích thêm p95 16 ms. Chưa tính vẽ | Cloud, release |
+| N1 (thả file là thấy ngay) | đạt với file mẫu, chờ đo | Tắt app giữa lúc nhập thì lần mở sau nhập nốt. Chưa đo với 40 file lớn | Cloud |
 | N5 | chờ đo | OCR đúng trên trang mẫu tự tạo, chưa thử bản quét thật | Cloud |
 | N6 | đạt phần lõi và kho | Test tự động; phần bấm kết quả mở đúng trang chưa có giao diện | Cloud |
 | N7 | đạt | Giết tiến trình thật 8 lần giữa lúc ghi trang; giết worker giữa chừng | Cloud |
@@ -42,7 +46,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N23 | chờ đo | 0,7 giây mỗi trang mẫu thưa; trang sách thật sẽ chậm hơn | Cloud, release |
 | N24 | chờ đo | Một file `.VnTime` tự tạo được nhận ra | Cloud |
 
-Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
+Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), chưa thử tay.
 
 ## Đã tự chọn
 
@@ -68,13 +72,24 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 | Đường lưu ghi chú: đóng tab khi file đang bị khóa | Giữ buffer không editor để thử lại tiếp, không cần mở lại note |
 | Đường lưu ghi chú: hệ file không có `RENAME_EXCHANGE` | Dời file cũ sang tên phụ, rồi đổi tên bản mới vào mà không đè, thay cho "hash lại rồi rename" |
 | Đường lưu ghi chú: file người dùng đặt chỉ đọc | Không ghi, báo "Chưa lưu được" |
-| Đường lưu ghi chú: hai cửa sổ Zbook chạy cùng lúc | **Chưa xử lý ở tầng này.** Bin `zbook` phải bảo đảm một tiến trình cho mỗi `data_dir` |
+| Đường lưu ghi chú: hai cửa sổ Zbook chạy cùng lúc | Không xảy ra: `zbook-platform::single` giữ một tiến trình cho mỗi `data_dir` |
 | Tên `app_id` | `io.github.keishi4work.Zbook`, app thử gõ `…ZbookSpikes`: trùng tên file `.desktop` thì GNOME mới hiện icon |
 | Chỗ đặt PDFium, llama.cpp khi cài | `<thư mục chứa binary>/../lib/zbook`, giống nhau trong `.rpm` và AppImage |
 | Icon app | Bản tạm: hai trang cạnh nhau, một dòng tô vàng. Keishi chưa duyệt |
 | Chỗ lưu kết quả thử gõ | Thư mục Tải về, vì AppImage không chạy trong repo |
 | Màu và cỡ chữ của `spikes/` | Ghi thẳng trong mã: app thử, bỏ sau M0 |
-| Khi nào chạy job "Gói cài Linux" | Bấm tay, hoặc PR sửa phần đóng gói (mỗi lần 11 phút). Phép thử gõ cho mỗi lần sửa editor vẫn phải có trong CI chính |
+| Khi nào chạy job "Gói cài Linux" | Chỉ bấm tay (mỗi lần 11 phút) |
+| Khi nào chạy CI | Gắn nhãn `ci` hoặc `ci-windows` vào PR ngay trước khi merge; push không chạy gì. Phép thử gõ cũng chạy ở máy của phiên mỗi khi sửa editor |
+| Hạn giờ OCR một trang | 50 giây CPU của Tesseract, không phải giờ đồng hồ: máy bận hay ngủ không làm hỏng trang |
+| Mở app lần hai | Linux: bản đang chạy nhận file và lên trước; đang đóng dở thì chờ tới 10 giây. Windows: bản thứ hai chỉ thoát, chưa chuyển file (M8) |
+| Thêm nhiều PDF | Trả kết quả sau tối đa 400 ms (một file thì chờ tới 10 giây), file băm xong sau đó hiện dần. Thứ tự giữ như lúc thả |
+| Thả thư mục | Lấy mọi PDF bên trong, bỏ qua thư mục ẩn; file khác loại trong đó không nhắc tới. PDF có tên không phải UTF-8 thì tính vào số file bỏ qua |
+| Ghi chú trong project | Chỉ file `.md` nằm ngay trong thư mục project. Hai file chỉ khác hoa thường thì chỉ hiện một |
+| Ghi chú đổi tên ngoài app | Nhận ra bằng nội dung giống hệt; vừa đổi tên vừa sửa thì thành note mới. Lấy lại từ Thùng rác mà nội dung y nguyên thì vẫn là note cũ |
+| Project có ghi chú mà thư mục trống trơn | Coi như ổ chưa gắn: giữ danh sách ghi chú, không ghi `project.json` vào đó |
+| File PDF đổi nội dung mà giữ tên | Không lấy chữ từ file mới; chưa đọc xong thì báo "File đã đổi nội dung". Chưa có hộp hỏi thay thế |
+| `project.json` từ nơi khác | Bỏ qua đường dẫn mạng (`\\máy\…`) và đường dẫn tương đối |
+| Kho không mở được | Hiện cửa sổ nêu lý do và chỗ log, không mở app với thư viện trống |
 | Chuỗi giao diện | `crates/zbook-ui/src/strings.rs`, chưa dùng `.ftl` |
 | Kết quả ở project khác | Mũi tên chỉ chọn, không xem trước; `Enter` mở project đó và nhảy tới trang; không có "Bên cạnh" |
 | `Alt+←` khi đang xem trước kết quả | Như `Esc`: về chỗ cũ |
@@ -97,16 +112,8 @@ Trên Windows mới biên dịch và chạy test trong CI, chưa thử tay.
 
 | Chỗ | Lỗi | Sửa trước khi |
 |---|---|---|
-| `zbook-ingest/src/supervisor.rs`, `lost()` và `blame()` | Worker bị hệ điều hành giết, hoặc bị chính app giết vì quá 60 giây, vẫn tính là trang làm sập PDFium | nối ingest |
 | `zbook-pdf/src/render_thread.rs`, `Drop` | `join()` không hạn giờ, PDFium kẹt thì app treo lúc thoát | nối `PdfView` |
-| `zbook-ui`, `Shell::reload` | Ghi lỗi khi gỡ hoặc hoàn tác PDF thì bố cục tab không trở lại như cũ | nối kho |
-| `zbook-store/src/project_file.rs` | Sau khi khôi phục sao lưu, chưa gộp PDF mới hơn từ `project.json`; nhận cả đường dẫn UNC và tương đối từ file lạ; tên trống thì không mở được thư mục | nối kho |
 | `zbook-store/src/backup.rs` | "Sao lưu ngay" đẩy mất bản của các ngày trước, vì giữ 7 file chứ không phải 7 ngày | có nút Sao lưu |
-| `zbook-store/src/project.rs`, `create_with` | Tạo project trên thư mục của project đang mở thì đổi tên nó | nối kho |
-| `zbook-store/src/backup.rs`, `restore_latest` | Bản sao lưu mới nhất không đọc được (cấm đọc, chỉ đọc, lỗi đĩa) thì kho không bao giờ mở được, dù còn bản cũ lành | nối kho |
-| `zbook-store/src/project_file.rs`, `keep_foreign` | Sau khi khôi phục sao lưu, lần đổi đầu tiên đè mất danh sách PDF mới hơn trong `project.json`, không giữ bản chép; file không đọc được cũng bị đè | nối kho |
-| `zbook-store/src/project_file.rs` | `project.json` bị xóa thì không tự ghi lại khi mở project | nối kho |
-| `zbook-ui`, `open_project` | Mở project chậm rồi đổi ý (bấm lại project cũ, tạo project, gỡ project): kết quả về muộn vẫn chiếm màn hình | nối kho |
 | `zbook-ingest/src/supervisor.rs`, `waiting_on_time()` | Có thể thức 4 lần mỗi giây sau một lần worker chết | M8 |
 
 ## Gõ tiếng Việt vào ô tìm (24/12/2026)
@@ -128,4 +135,4 @@ GNOME Shell 46 ẩn, fcitx5 5.1.7, Unikey kiểu Telex, bài gõ ở `prototypes
 - `Restarted` hoặc `Interrupted`: gọi lại lệnh vừa rồi, không phải dựng lại gì.
 - Lệnh chèn trích dẫn trả `UseEditor` thì tự chèn vào editor đang mở.
 
-**Bước kế tiếp của đường lưu note:** nối `NoteEvent::Saved`, `Renamed`, `Folder` vào DB của `zbook-store`; một tiến trình cho mỗi `data_dir` và `install_panic_hook` ở bin `zbook`; rồi `NoteView` theo `docs/ui/note.md`.
+**Còn thiếu khi viết `NoteView`:** note đang mở mà file bị xóa ngoài app thì `sync_notes` gỡ dòng của nó khỏi kho; `NoteView` phải báo cho `Backend` note nào đang mở để giữ dòng đó.

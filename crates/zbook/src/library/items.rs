@@ -1,0 +1,173 @@
+//! Dựng các dòng của giao diện từ kho. Chỉ SQL: việc file còn trên đĩa hay không ở [`super::files`].
+
+use gpui::SharedString;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use zbook_core::{DocId, PageIx, ProjectId};
+use zbook_pdf::OutlineItem;
+use zbook_store::doc::{DocState, ProjectDoc};
+use zbook_store::page::{PageCounts, TextStatus};
+use zbook_store::progress::PageRead;
+use zbook_store::project::Project;
+use zbook_store::{
+    Connection, Error, Result, doc, note, page, passage, progress, project as projects,
+};
+use zbook_ui::service::*;
+
+/// Gọi trước câu đọc đầu tiên: lệnh ghi nào xong sau đó sẽ báo lại bằng số lớn hơn.
+pub fn next_rev() -> u64 {
+    static REV: AtomicU64 = AtomicU64::new(1);
+    REV.fetch_add(1, Ordering::Relaxed)
+}
+
+pub fn summary(c: &Connection, p: Project) -> Result<ProjectSummary> {
+    let progress = progress::of_project(c, p.id)?;
+    let total: progress::Progress = progress.iter().map(|(_, p)| *p).sum();
+    Ok(ProjectSummary {
+        id: p.id,
+        name: p.name.into(),
+        folder: p.folder,
+        folder_missing: false,
+        pdf_count: progress.len(),
+        note_count: note::list(c, p.id)?.len(),
+        read_pages: total.read,
+        total_pages: total.total,
+        opened_ms: p.opened_at,
+    })
+}
+
+pub fn project(c: &Connection, id: ProjectId) -> Result<ProjectData> {
+    let rev = next_rev();
+    let p = projects::get(c, id)?.ok_or(Error::NotFound("project"))?;
+    let folder = p.folder.clone();
+    let counts = page::counts_in_project(c, id)?;
+    let counts_of = |id| {
+        counts
+            .iter()
+            .find(|(d, _)| *d == id)
+            .map_or_else(PageCounts::default, |(_, c)| *c)
+    };
+    let pdfs = doc::list(c, id)?
+        .into_iter()
+        .map(|d| {
+            let counts = counts_of(d.doc.id);
+            row(c, d, counts, rev)
+        })
+        .collect::<Result<_>>()?;
+    let notes = note::list(c, id)?
+        .into_iter()
+        .map(|n| note_item(&folder, n))
+        .collect();
+    // Bố cục của bản app khác mà không đọc được thì về mặc định, không cản việc mở project.
+    let layout = projects::layout(c, id)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default();
+    let said = (passage::in_project(c, id)?.iter())
+        .filter(|p| p.said.is_some())
+        .count();
+    Ok(ProjectData {
+        rev,
+        summary: summary(c, p)?,
+        pdfs,
+        notes,
+        expressed: said as u32,
+        layout,
+        last_session: last_session(c, id)?,
+    })
+}
+
+pub fn pdf(c: &Connection, project: ProjectId, id: DocId) -> Result<Option<PdfItem>> {
+    let rev = next_rev();
+    let Some(d) = doc::list(c, project)?.into_iter().find(|d| d.doc.id == id) else {
+        return Ok(None);
+    };
+    let counts = page::counts(c, id)?;
+    row(c, d, counts, rev).map(Some)
+}
+
+fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<PdfItem> {
+    let id = d.doc.id;
+    let pages = progress::pages(c, id)?;
+    let having =
+        |of: fn(&PageRead) -> bool| ranges(pages.iter().filter(|p| of(p)).map(|p| p.page.0));
+    Ok(PdfItem {
+        id,
+        title: d.doc.title.into(),
+        path: d.path.unwrap_or_default(),
+        sort_key: d.sort_key,
+        page_count: d.doc.page_count,
+        read: having(|p| p.read),
+        skipped: having(|p| p.skipped),
+        last_page: progress::view(c, id)?.map(|v| v.page),
+        status: match d.doc.state {
+            DocState::Checking => DocStatus::Checking,
+            DocState::Locked => DocStatus::Locked,
+            DocState::Broken => DocStatus::Broken(d.doc.broken_reason.unwrap_or_default().into()),
+            DocState::Ok => match counts.status() {
+                TextStatus::Checking => DocStatus::Checking,
+                TextStatus::Ocr { done: 0, .. } => DocStatus::Queued,
+                TextStatus::Ocr { done, total } => DocStatus::Ocr { done, total },
+                TextStatus::Ready | TextStatus::ReadyWithErrors(_) => DocStatus::Ready,
+            },
+        },
+        finished: d.doc.finished_at.is_some(),
+        rev,
+    })
+}
+
+/// Gộp các trang tăng dần thành khoảng.
+fn ranges(pages: impl Iterator<Item = u32>) -> Vec<Range<u32>> {
+    let mut out: Vec<Range<u32>> = Vec::new();
+    for p in pages {
+        match out.last_mut() {
+            Some(r) if r.end == p => r.end += 1,
+            _ => out.push(p..p + 1),
+        }
+    }
+    out
+}
+
+pub fn note_item(folder: &std::path::Path, n: note::Note) -> NoteItem {
+    NoteItem {
+        id: n.id,
+        title: n.title.into(),
+        path: folder.join(PathBuf::from(n.rel_path)),
+        sort_key: n.sort_key,
+        modified_ms: 0,
+    }
+}
+
+fn last_session(c: &Connection, project: ProjectId) -> Result<Option<LastSession>> {
+    let Some((doc, view)) = progress::resume(c, project)? else {
+        return Ok(None);
+    };
+    let Some(at_ms) = progress::viewed_at(c, doc)? else {
+        return Ok(None);
+    };
+    let outline = page::outline(c, doc)?;
+    Ok(Some(LastSession {
+        at_ms,
+        heading: outline.and_then(|json| heading(&json, view.page)),
+    }))
+}
+
+/// Mục gần nhất bắt đầu trước hoặc ngay tại trang này.
+fn heading(outline_json: &str, page: PageIx) -> Option<SharedString> {
+    let items: Vec<OutlineItem> = serde_json::from_str(outline_json).ok()?;
+    items
+        .into_iter()
+        .rfind(|i| i.page.is_some_and(|p| p <= page))
+        .map(|i| i.title.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ranges;
+
+    #[test]
+    fn pages_become_ranges() {
+        assert_eq!(ranges([0, 1, 2, 5, 7, 8].into_iter()), [0..3, 5..6, 7..9]);
+        assert!(ranges(std::iter::empty()).is_empty());
+    }
+}
