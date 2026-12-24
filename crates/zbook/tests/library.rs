@@ -229,7 +229,7 @@ async fn a_new_project_becomes_searchable_and_survives_a_restart(cx: &mut TestAp
         ..Settings::default()
     };
     ask!(cx, app, save_settings(settings.clone())).unwrap();
-    ask!(cx, app, mark_finished(id("scan"), true)).unwrap();
+    ask!(cx, app, mark_finished(project, id("scan"), true)).unwrap();
     app.backend.close();
     drop(app);
 
@@ -720,7 +720,7 @@ async fn search_and_progress_use_the_real_store(cx: &mut TestAppContext) {
         mark,
     };
     let marks = vec![mark(0..3, PageMark::Read), mark(0..1, PageMark::Skip)];
-    let changed = ask!(cx, app, mark_pages(marks)).unwrap();
+    let changed = ask!(cx, app, mark_pages(project, marks)).unwrap();
     assert_eq!(changed.len(), 1);
     assert_eq!(only(&changed[0].read), 0..3);
     assert_eq!(only(&changed[0].skipped), 0..1);
@@ -734,7 +734,7 @@ async fn search_and_progress_use_the_real_store(cx: &mut TestAppContext) {
         },
         ReadEvent::PageBecameRead { doc: viet, page },
     ];
-    let changed = ask!(cx, app, record_reading(events)).unwrap();
+    let changed = ask!(cx, app, record_reading(project, events)).unwrap();
     assert_eq!(only(&changed[0].read), 1..2);
     app.backend.close();
     drop(app);
@@ -746,5 +746,46 @@ async fn search_and_progress_use_the_real_store(cx: &mut TestAppContext) {
     assert_eq!(only(&row(&current, "chu-viet").read), 1..2);
     assert_eq!(ask!(cx, app, dwell(viet)).unwrap(), [(page, 700)]);
     assert_eq!(ask!(cx, app, recent_searches()).unwrap(), ["ky vong"]);
+    app.backend.close();
+}
+
+/// Bấm nhầm project khác rồi ở lại: hàng trả về phải của project người dùng đang xem.
+#[gpui::test]
+async fn marks_answer_for_the_project_on_screen(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    ask!(cx, app, startup()).unwrap();
+    let file = home.pdf("muc-luc.pdf");
+    let a = ask!(
+        cx,
+        app,
+        create_project(home.project("a", vec![file.clone()]))
+    )
+    .unwrap();
+    let doc = a.pdfs[0].id;
+    app.until_pdf(doc, &DocStatus::Ready);
+    let other = home.pdf("chu-viet.pdf");
+    let b = ask!(
+        cx,
+        app,
+        create_project(home.project("b", vec![other, file]))
+    )
+    .unwrap();
+    let key = |p: &ProjectData| row(p, "muc-luc").sort_key.clone();
+    assert_ne!(key(&a), key(&b));
+
+    let marks = vec![Mark {
+        doc,
+        pages: 0..1,
+        mark: PageMark::Read,
+    }];
+    let items = ask!(cx, app, mark_pages(a.summary.id, marks)).unwrap();
+    assert_eq!((items.len(), &items[0].sort_key), (1, &key(&a)));
+    let items = ask!(cx, app, mark_finished(b.summary.id, doc, true)).unwrap();
+    assert!(items[0].finished && only(&items[0].read) == (0..1));
+    assert_eq!(items[0].sort_key, key(&b));
     app.backend.close();
 }

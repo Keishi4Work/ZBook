@@ -15,6 +15,7 @@ use rows::Rows;
 use sink::StoreSink;
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
@@ -24,15 +25,18 @@ use zbook_platform::dirs::Dirs;
 use zbook_store::notes::fs::Trash;
 use zbook_store::notes::{Config, NoteEvent, NoteService, ProjectWatch, Timing, real_fs::RealFs};
 use zbook_store::{
-    OpenReport, Store, UserDb, doc, meta, note, now_ms, passage, project, project_file, search,
+    Fts5, Generation, OpenReport, Store, UserDb, doc, meta, note, now_ms, passage, project,
+    project_file, search,
 };
 use zbook_ui::model::progress::ProgressData;
-use zbook_ui::model::search::{GroupKey, SearchHit, SearchRequest, SearchResults};
+use zbook_ui::model::search::{GroupKey, HitPos, SearchHit, SearchRequest, SearchResults};
 use zbook_ui::service::*;
 use zbook_ui::strings;
 
 /// Số lần tìm gần đây hiện dưới ô tìm.
 const RECENT_SHOWN: usize = 10;
+/// Số trang mỗi đợt của `Ctrl+F`.
+const FIND_PAGES: usize = 100;
 
 pub struct Backend {
     pub store: Store,
@@ -44,6 +48,7 @@ pub struct Backend {
     dirs: Dirs,
     log: Arc<Log>,
     current: Mutex<Current>,
+    turns: AtomicU64,
     /// Một lượt đối chiếu hoặc đổi tên file ghi chú mỗi lúc.
     sync: Mutex<()>,
     settings: Mutex<Settings>,
@@ -54,6 +59,8 @@ pub struct Backend {
 
 #[derive(Default)]
 struct Current {
+    /// Lần gọi mở project; lần cũ xong sau không được giành chỗ của lần mới.
+    turn: u64,
     project: Option<ProjectId>,
     /// PDF của project đang mở, để worker làm chúng trước các project khác.
     docs: Vec<DocId>,
@@ -104,6 +111,7 @@ impl Backend {
             dirs,
             log,
             current: Mutex::default(),
+            turns: AtomicU64::new(0),
             sync: Mutex::default(),
             notice: Mutex::new(notice(&report)),
         });
@@ -161,7 +169,19 @@ impl Backend {
         let _ = self.events.send(event);
     }
 
-    async fn startup(self: Arc<Self>) -> Result<Startup> {
+    /// Số thứ tự cho [`enter`](Self::enter). Lấy ngay lúc người dùng bấm.
+    fn turn(&self) -> u64 {
+        self.turns.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn set_current(&self, next: Current) {
+        let mut current = lock(&self.current);
+        if current.turn <= next.turn {
+            *current = next;
+        }
+    }
+
+    async fn startup(self: Arc<Self>, turn: u64) -> Result<Startup> {
         let (projects, last) = self
             .store
             .read(|c| {
@@ -173,7 +193,7 @@ impl Backend {
             })
             .await?;
         let current = match last {
-            Some(p) => Some(self.clone().open_project(p.id).await?),
+            Some(p) => Some(self.clone().open_project(p.id, turn).await?),
             None => None,
         };
         Ok(Startup {
@@ -188,7 +208,7 @@ impl Backend {
         })
     }
 
-    async fn open_project(self: Arc<Self>, id: ProjectId) -> Result<ProjectData> {
+    async fn open_project(self: Arc<Self>, id: ProjectId, turn: u64) -> Result<ProjectData> {
         let p = self.project(id).await?;
         match project_file::read(&p.folder) {
             Ok(on_disk) => {
@@ -200,11 +220,11 @@ impl Backend {
             // Vẫn mở được bằng kho; lần ghi sau tự giữ lại file lạ.
             Err(e) => self.log.line(&format!("project.json: {e}")),
         }
-        self.enter(id).await
+        self.enter(id, turn).await
     }
 
     /// Phần chung của mở, tạo và nhận project: note trên đĩa, việc nền, rồi dữ liệu để hiện.
-    async fn enter(self: Arc<Self>, id: ProjectId) -> Result<ProjectData> {
+    async fn enter(self: Arc<Self>, id: ProjectId, turn: u64) -> Result<ProjectData> {
         let p = self.project(id).await?;
         if p.folder.is_dir() {
             // Theo dõi trước rồi mới quét, để không sót thay đổi nào ở giữa
@@ -212,11 +232,12 @@ impl Backend {
             if let Err(e) = &watch {
                 self.log.line(&format!("theo dõi thư mục: {e}"));
             }
-            *lock(&self.current) = Current {
+            self.set_current(Current {
+                turn,
                 project: Some(id),
                 docs: Vec::new(),
                 _watch: watch.ok(),
-            };
+            });
             if let Err(e) = self.sync_notes(&p) {
                 self.log.line(&format!("quét ghi chú: {e:#}"));
             }
@@ -228,10 +249,11 @@ impl Backend {
                     .await,
             );
         } else {
-            *lock(&self.current) = Current {
+            self.set_current(Current {
+                turn,
                 project: Some(id),
                 ..Current::default()
-            };
+            });
         }
         let now = now_ms();
         self.store
@@ -256,7 +278,7 @@ impl Backend {
             .context("không thấy project này")
     }
 
-    async fn create_project(self: Arc<Self>, new: NewProject) -> Result<ProjectData> {
+    async fn create_project(self: Arc<Self>, new: NewProject, turn: u64) -> Result<ProjectData> {
         let folder = new.folder.clone();
         let taken = self
             .store
@@ -280,10 +302,10 @@ impl Backend {
             self.log.line(&format!("nhập PDF: {e:#}"));
             self.send(AppEvent::Failed(strings::failed(&format!("{e:#}")).into()));
         }
-        self.enter(id).await
+        self.enter(id, turn).await
     }
 
-    async fn adopt_project(self: Arc<Self>, folder: PathBuf) -> Result<ProjectData> {
+    async fn adopt_project(self: Arc<Self>, folder: PathBuf, turn: u64) -> Result<ProjectData> {
         let file = project_file::read(&folder)?;
         let now = now_ms();
         let (id, _) = self
@@ -292,7 +314,7 @@ impl Backend {
                 project_file::open_folder(c, &folder, file.as_ref(), |old| old.is_dir(), now)
             })
             .await?;
-        self.enter(id).await
+        self.enter(id, turn).await
     }
 
     /// PDF không còn ở project nào thì thôi xử lý.
@@ -349,16 +371,17 @@ impl Backend {
         self.pdf(project, id)
     }
 
-    /// Hàng mới của các PDF vừa đổi trong project đang mở. Các project khác đọc lại khi mở.
-    async fn changed(&self, docs: Vec<DocId>) -> Result<Vec<PdfItem>> {
-        let Some(project) = lock(&self.current).project else {
-            return Ok(Vec::new());
-        };
+    /// Hàng mới của các PDF vừa đổi, sau khi đã ghi xong. Vì đã ghi nên đọc lại hỏng thì không báo lỗi: nơi gọi
+    /// sẽ tưởng chưa ghi và ghi thêm lần nữa.
+    fn changed(&self, project: ProjectId, docs: Vec<DocId>) -> Vec<PdfItem> {
         let mut out = Vec::new();
         for id in docs {
-            out.extend(self.rows.pdf(project, id)?);
+            match self.rows.pdf(project, id) {
+                Ok(item) => out.extend(item),
+                Err(e) => self.log.line(&format!("đọc lại PDF {}: {e}", id.0)),
+            }
         }
-        Ok(out)
+        out
     }
 
     fn note_event(&self, event: NoteEvent) -> Result<()> {
@@ -414,11 +437,13 @@ fn notice(report: &OpenReport) -> Option<String> {
 pub struct StoreLibrary {
     backend: Arc<Backend>,
     events: RefCell<Option<flume::Receiver<AppEvent>>>,
+    searches: Generation,
 }
 
 impl StoreLibrary {
     pub fn new(backend: Arc<Backend>, events: flume::Receiver<AppEvent>) -> Self {
         Self {
+            searches: backend.store.new_search(),
             backend,
             events: RefCell::new(Some(events)),
         }
@@ -460,7 +485,8 @@ impl StoreLibrary {
 
 impl LibraryService for StoreLibrary {
     fn startup(&self, cx: &App) -> Task<Result<Startup>> {
-        self.go(cx, Backend::startup)
+        let turn = self.backend.turn();
+        self.go(cx, move |b| b.startup(turn))
     }
 
     fn events(&self) -> Option<flume::Receiver<AppEvent>> {
@@ -468,7 +494,8 @@ impl LibraryService for StoreLibrary {
     }
 
     fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>> {
-        self.go(cx, |b| b.open_project(id))
+        let turn = self.backend.turn();
+        self.go(cx, move |b| b.open_project(id, turn))
     }
 
     fn note_folder(
@@ -489,11 +516,13 @@ impl LibraryService for StoreLibrary {
     }
 
     fn create_project(&self, new: NewProject, cx: &App) -> Task<Result<ProjectData>> {
-        self.go(cx, |b| b.create_project(new))
+        let turn = self.backend.turn();
+        self.go(cx, move |b| b.create_project(new, turn))
     }
 
     fn adopt_project(&self, folder: PathBuf, cx: &App) -> Task<Result<ProjectData>> {
-        self.go(cx, |b| b.adopt_project(folder))
+        let turn = self.backend.turn();
+        self.go(cx, move |b| b.adopt_project(folder, turn))
     }
 
     fn rename_project(&self, id: ProjectId, name: String, cx: &App) -> Task<Result<()>> {
@@ -546,22 +575,48 @@ impl LibraryService for StoreLibrary {
         self.go(cx, |b| b.relocate_pdf(project, id, path))
     }
 
-    fn mark_pages(&self, marks: Vec<Mark>, cx: &App) -> Task<Result<Vec<PdfItem>>> {
+    fn mark_pages(
+        &self,
+        project: ProjectId,
+        marks: Vec<Mark>,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
         let done = self.write(cx, move |c| reading::mark_pages(c, &marks, now_ms()));
-        self.go(cx, |b| async move { b.changed(done.await?).await })
+        self.go(
+            cx,
+            move |b| async move { Ok(b.changed(project, done.await?)) },
+        )
     }
 
     fn dwell(&self, id: DocId, cx: &App) -> Task<Result<Vec<(PageIx, u64)>>> {
         self.read(cx, move |c| reading::dwell(c, id))
     }
 
-    fn record_reading(&self, events: Vec<ReadEvent>, cx: &App) -> Task<Result<Vec<PdfItem>>> {
+    fn record_reading(
+        &self,
+        project: ProjectId,
+        events: Vec<ReadEvent>,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
         let done = self.write(cx, move |c| reading::record_reading(c, &events, now_ms()));
-        self.go(cx, |b| async move { b.changed(done.await?).await })
+        self.go(
+            cx,
+            move |b| async move { Ok(b.changed(project, done.await?)) },
+        )
     }
 
-    fn mark_finished(&self, id: DocId, finished: bool, cx: &App) -> Task<Result<()>> {
-        self.write(cx, move |c| doc::set_finished(c, id, finished.then(now_ms)))
+    fn mark_finished(
+        &self,
+        project: ProjectId,
+        id: DocId,
+        finished: bool,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
+        let done = self.write(cx, move |c| doc::set_finished(c, id, finished.then(now_ms)));
+        self.go(cx, move |b| async move {
+            done.await?;
+            Ok(b.changed(project, vec![id]))
+        })
     }
 
     fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>> {
@@ -618,10 +673,11 @@ impl LibraryService for StoreLibrary {
         self.write(cx, move |c| passage::set_stuck(c, id, stuck, now_ms()))
     }
 
-    /// Lượt mới hủy truy vấn đang chạy của lượt trước.
+    /// Bảng tìm và `Ctrl+F` cùng gọi hàm này, nên lượt mới không được hủy lượt của bên kia: mọi lượt dùng chung một
+    /// `Generation`. Bỏ [`Task`] thì truy vấn còn xếp hàng không chạy nữa.
     fn search(&self, request: SearchRequest, cx: &App) -> Task<Result<SearchResults>> {
         let store = &self.backend.store;
-        let reply = store.search(store.new_search(), move |c| reading::search(c, &request));
+        let reply = store.search(self.searches, move |c| reading::search(c, &request));
         cx.background_executor()
             .spawn(async move { Ok(reply.await?) })
     }
@@ -638,8 +694,29 @@ impl LibraryService for StoreLibrary {
         })
     }
 
-    fn find_in_file(&self, item: ItemId, query: Query, cx: &App) -> Task<Result<Vec<SearchHit>>> {
-        self.read(cx, move |c| reading::find_in_file(c, item, &query))
+    /// Đọc từng đợt trang, để file dài không chiếm luồng đọc và bỏ [`Task`] là dừng ở đợt đang chạy.
+    fn find_in_file(&self, item: ItemId, query: Query, cx: &App) -> Task<Result<Vec<HitPos>>> {
+        let id = match item {
+            ItemId::Pdf(id) => id,
+            ItemId::Note(id) => {
+                return self.read(cx, move |c| reading::find_in_note(c, id, &query));
+            }
+        };
+        self.go(cx, move |b| async move {
+            let query = Arc::new(query);
+            let words = query.clone();
+            let found = move |c: &_| search::pages_in_doc(&Fts5(c), &words, id);
+            let pages: Vec<PageIx> = (b.store.read(found).await?.iter())
+                .map(|hit| hit.page)
+                .collect();
+            let mut out = Vec::new();
+            for part in pages.chunks(FIND_PAGES) {
+                let (part, words) = (part.to_vec(), query.clone());
+                let read = move |c: &_| reading::find_on_pages(c, id, &part, &words);
+                out.extend(b.store.read(read).await?);
+            }
+            Ok(out)
+        })
     }
 
     fn recent_searches(&self, cx: &App) -> Task<Result<Vec<SharedString>>> {

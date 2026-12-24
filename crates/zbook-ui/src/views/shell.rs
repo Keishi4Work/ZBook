@@ -35,6 +35,7 @@ use gpui_kit::TestSupportExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+use zbook_core::ProjectId;
 use zbook_core::reading::ReadEvent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +79,9 @@ impl Default for Options {
     }
 }
 
+/// Lượt ghi thời gian đọc đang chờ.
+type Recording = (ProjectId, Vec<ReadEvent>, Task<Result<Vec<PdfItem>>>);
+
 pub struct Shell {
     pub models: Models,
     pub sidebar: Entity<Sidebar>,
@@ -100,6 +104,8 @@ pub struct Shell {
     pub(super) waiting: Vec<PathBuf>,
     /// Số lần mở project, để kết quả nạp chậm của lần trước không đè lần sau.
     pub(super) opening: u64,
+    /// Đã gọi mở một project mà chưa hiện nó.
+    pub(super) entering: bool,
     layout_save: Option<Task<()>>,
     /// Thời gian đọc chưa ghi được, thử lại ở nhịp sau.
     pub(super) unsaved_reading: Vec<ReadEvent>,
@@ -201,10 +207,9 @@ impl Shell {
                 let save = this.save_layout_now(cx);
                 let mut events = std::mem::take(&mut this.unsaved_reading);
                 events.extend(this.models.reading.update(cx, |r, _| r.flush()));
-                let read =
-                    (!events.is_empty()).then(|| this.models.service.record_reading(events, cx));
+                let read = this.record(events, cx);
                 async move {
-                    if let Some(read) = read {
+                    if let Some((_, _, read)) = read {
                         read.await.ok();
                     }
                     if let Some(save) = save {
@@ -238,6 +243,7 @@ impl Shell {
             loaded: false,
             waiting: Vec::new(),
             opening: 0,
+            entering: false,
             layout_save: None,
             unsaved_reading: Vec::new(),
             _subscriptions: subscriptions,
@@ -258,18 +264,17 @@ impl Shell {
                     let on = window.is_window_active();
                     let mut events = std::mem::take(&mut this.unsaved_reading);
                     events.extend(this.models.reading.update(cx, |r, cx| r.tick(on, cx)));
-                    (!events.is_empty()).then(|| {
-                        let task = this.models.service.record_reading(events.clone(), cx);
-                        (events, task)
-                    })
+                    this.record(events, cx)
                 });
                 let Ok(task) = task else { return };
-                let Some((events, task)) = task else { continue };
+                let Some((project, events, task)) = task else {
+                    continue;
+                };
                 let result = task.await;
                 let alive = this.update(cx, |this, cx| match result {
                     Ok(items) => {
                         failing = false;
-                        this.show_pdfs(items, cx);
+                        this.show_pdfs(project, items, cx);
                     }
                     Err(error) => {
                         // Bộ đếm đã coi là phát xong: giữ lại để ghi ở nhịp sau, và chỉ báo một lần
@@ -287,13 +292,29 @@ impl Shell {
         .detach();
     }
 
-    /// Thay các hàng PDF vừa đổi.
+    fn record(&mut self, events: Vec<ReadEvent>, cx: &App) -> Option<Recording> {
+        if events.is_empty() {
+            return None;
+        }
+        let Some(project) = self.models.library.read(cx).project_id() else {
+            self.unsaved_reading = events;
+            return None;
+        };
+        let task = (self.models.service).record_reading(project, events.clone(), cx);
+        Some((project, events, task))
+    }
+
+    /// Thay các hàng PDF vừa đổi. Đã sang project khác thì bỏ.
     pub(super) fn show_pdfs(
         &mut self,
+        project: ProjectId,
         items: Vec<crate::service::PdfItem>,
         cx: &mut Context<Self>,
     ) {
         self.models.library.update(cx, |library, cx| {
+            if library.project_id() != Some(project) {
+                return;
+            }
             let changed = items
                 .into_iter()
                 .fold(false, |any, i| library.replace_pdf(i) | any);
@@ -403,7 +424,7 @@ impl Shell {
     }
 
     /// Nạp lại project sau khi một thao tác không ghi được: màn hình phải đúng với thứ đã lưu.
-    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Project của kết quả đang chờ có thể vừa mở hỏng: lần mở sau không được tự nhảy
         self.models
             .search
@@ -436,6 +457,7 @@ impl Shell {
         self.undo = None;
         // Màn hình vừa có project: kết quả của lần bấm trước đó tới sau thì bỏ
         self.opening += 1;
+        self.entering = false;
         let saved = project
             .as_ref()
             .map(|p| p.layout.clone())

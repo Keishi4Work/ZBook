@@ -77,8 +77,8 @@ pub fn project(c: &Connection, id: ProjectId) -> Result<ProjectData> {
     })
 }
 
-pub fn pdf(c: &Connection, project: ProjectId, id: DocId) -> Result<Option<PdfItem>> {
-    let rev = next_rev();
+/// `rev` lấy từ [`next_rev`] trước câu đọc đầu tiên của cả lượt.
+pub fn pdf(c: &Connection, project: ProjectId, id: DocId, rev: u64) -> Result<Option<PdfItem>> {
     let Some(d) = doc::list(c, project)?.into_iter().find(|d| d.doc.id == id) else {
         return Ok(None);
     };

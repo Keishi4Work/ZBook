@@ -230,3 +230,33 @@ fn enter_on_a_button_is_not_enter_on_the_row(cx: &mut TestAppContext) {
     assert!(!panes.iter().any(|p| p.contains("Bài giảng")), "{panes:?}");
     assert!(!panes.iter().any(|p| p.contains("*Tiến độ")), "{panes:?}");
 }
+
+#[gpui::test]
+fn chapters_load_when_a_new_file_has_been_read(cx: &mut TestAppContext) {
+    use zbook_core::ProjectId;
+    use zbook_ui::service::{AppEvent, DocStatus};
+    let app = Zbook::home(cx);
+    app.act(OpenProgress, cx);
+    let loads = || {
+        app.service
+            .calls()
+            .iter()
+            .filter(|c| *c == "progress")
+            .count()
+    };
+    let before = loads();
+    let project = ProjectId(1);
+    let mut item = app.service.project(project).unwrap().pdfs[0].clone();
+    for (status, more) in [
+        (DocStatus::Checking, 1),
+        (DocStatus::Ready, 2),
+        (DocStatus::Ready, 2),
+    ] {
+        item.rev += 1;
+        item.status = status;
+        let item = item.clone();
+        app.service.send(AppEvent::Pdf { project, item });
+        app.settle(cx);
+        assert_eq!(loads(), before + more);
+    }
+}

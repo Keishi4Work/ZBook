@@ -782,7 +782,9 @@ impl LibraryService for MemoryLibrary {
     }
 
     fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>> {
-        let project = self.state.borrow_mut().project(id).map(|p| p.data());
+        let mut state = self.state.borrow_mut();
+        state.calls.push("open_project".to_owned());
+        let project = state.project(id).map(|p| p.data());
         match self.slow_open.borrow_mut().take() {
             Some(go) => cx.background_executor().spawn(async move {
                 go.recv_async().await.ok();
@@ -952,7 +954,7 @@ impl LibraryService for MemoryLibrary {
         })
     }
 
-    fn mark_pages(&self, marks: Vec<Mark>, _: &App) -> Task<Result<Vec<PdfItem>>> {
+    fn mark_pages(&self, _: ProjectId, marks: Vec<Mark>, _: &App) -> Task<Result<Vec<PdfItem>>> {
         self.write("mark_pages", |s| {
             let mut docs: Vec<DocId> = Vec::new();
             for Mark { doc, pages, mark } in marks {
@@ -965,7 +967,12 @@ impl LibraryService for MemoryLibrary {
         })
     }
 
-    fn record_reading(&self, events: Vec<ReadEvent>, _: &App) -> Task<Result<Vec<PdfItem>>> {
+    fn record_reading(
+        &self,
+        _: ProjectId,
+        events: Vec<ReadEvent>,
+        _: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
         self.write("record_reading", |s| {
             let mut out = Vec::new();
             for event in events {
@@ -979,10 +986,17 @@ impl LibraryService for MemoryLibrary {
         })
     }
 
-    fn mark_finished(&self, id: DocId, finished: bool, _: &App) -> Task<Result<()>> {
+    fn mark_finished(
+        &self,
+        _: ProjectId,
+        id: DocId,
+        finished: bool,
+        _: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
         self.write("mark_finished", |s| {
-            s.doc(id)?.finished = finished;
-            Ok(())
+            let item = s.doc(id)?;
+            item.finished = finished;
+            Ok(vec![item.clone()])
         })
     }
 
@@ -1077,6 +1091,7 @@ impl LibraryService for MemoryLibrary {
     }
 
     fn progress(&self, project: ProjectId, _: &App) -> Task<Result<ProgressData>> {
+        (self.state.borrow_mut().calls).push("progress".to_owned());
         if project != ProjectId(1) {
             return Task::ready(Ok(ProgressData::default()));
         }
@@ -1158,7 +1173,7 @@ impl LibraryService for MemoryLibrary {
         })
     }
 
-    fn find_in_file(&self, item: ItemId, query: Query, cx: &App) -> Task<Result<Vec<SearchHit>>> {
+    fn find_in_file(&self, item: ItemId, query: Query, cx: &App) -> Task<Result<Vec<HitPos>>> {
         let state = self.state.borrow();
         let owner = (state.projects.iter()).find(|p| match item {
             ItemId::Pdf(id) => p.data.pdfs.iter().any(|d| d.id == id),
@@ -1175,7 +1190,7 @@ impl LibraryService for MemoryLibrary {
             step: SearchStep::First,
         };
         let groups = state.found(&request, false).into_iter();
-        let mut hits: Vec<SearchHit> = groups.flat_map(|g| g.hits).collect();
+        let mut hits: Vec<HitPos> = groups.flat_map(|g| g.hits).map(|h| h.place()).collect();
         hits.sort_by_key(|h| (h.page, h.at));
         self.after_search(Ok(hits), cx)
     }

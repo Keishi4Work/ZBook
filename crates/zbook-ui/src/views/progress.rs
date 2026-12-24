@@ -2,8 +2,9 @@
 
 use crate::actions::*;
 use crate::model::Models;
+use crate::model::library::Library;
 use crate::model::progress::{Chapter, Passage, ProgressData, count, cut, overlap, within};
-use crate::service::{ItemId, Mark, PageMark, PdfItem, percent};
+use crate::service::{DocStatus, ItemId, Mark, PageMark, PdfItem, percent};
 use crate::strings as s;
 use crate::theme::tokens::{font, radius, size, space, text};
 use crate::theme::{IconName, StyledExt, inset, metrics, theme};
@@ -44,7 +45,7 @@ pub struct ProgressView {
     corner: Rc<Cell<Point<Pixels>>>,
     /// Con trỏ vừa đổi: cuộn tới nó ở lần vẽ sau.
     follow: Rc<Cell<bool>>,
-    version: u64,
+    version: Version,
     error: Option<String>,
     loading: Option<Task<()>>,
 }
@@ -172,10 +173,19 @@ pub fn read_menu(pdf: &PdfItem, page: PageIx, chapter: Option<&Chapter>) -> Vec<
     menu
 }
 
+/// Khi khác lần nạp trước thì phải nạp lại. Mục lục được ghi trước khi PDF hết "đang kiểm tra".
+type Version = (u64, Vec<(DocId, Option<u32>, bool)>);
+
+fn version(library: &Library) -> Version {
+    let pdfs = library.current.iter().flat_map(|p| &p.pdfs);
+    let pdfs = pdfs.map(|p| (p.id, p.page_count, p.status == DocStatus::Checking));
+    (library.passages_version, pdfs.collect())
+}
+
 impl ProgressView {
     pub fn new(tab: TabId, models: Models, cx: &mut Context<Self>) -> Self {
         cx.observe(&models.library, |this, library, cx| {
-            if library.read(cx).passages_version != this.version {
+            if version(library.read(cx)) != this.version {
                 this.load(cx);
             }
             cx.notify();
@@ -195,7 +205,7 @@ impl ProgressView {
             cursor: None,
             corner: Rc::default(),
             follow: Rc::default(),
-            version: 0,
+            version: Version::default(),
             error: None,
             loading: None,
         };
@@ -208,7 +218,7 @@ impl ProgressView {
         let Some(project) = library.project_id() else {
             return;
         };
-        self.version = library.passages_version;
+        self.version = version(library);
         let task = self.models.service.progress(project, cx);
         self.loading = Some(cx.spawn(async move |this, cx| {
             let found = task.await;

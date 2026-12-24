@@ -12,7 +12,7 @@ use zbook_core::workspace::{TabKind, Workspace};
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 
 use crate::model::progress::{ProgressData, count, cut, join, overlap};
-use crate::model::search::{GroupKey, SearchHit, SearchRequest, SearchResults};
+use crate::model::search::{GroupKey, HitPos, SearchHit, SearchRequest, SearchResults};
 use crate::theme::ThemeMode;
 
 /// Một hàng trong sidebar.
@@ -422,17 +422,33 @@ pub trait LibraryService: 'static {
         cx: &App,
     ) -> Task<Result<PdfItem>>;
     /// Đánh dấu tay, theo đúng thứ tự, được hết hoặc không gì cả. "Chưa đọc" cũng xóa thời gian đã xem.
-    /// Trả về các hàng đã đổi.
-    fn mark_pages(&self, marks: Vec<Mark>, cx: &App) -> Task<Result<Vec<PdfItem>>>;
+    /// Trả về các hàng đã đổi, như chúng nằm trong `project`.
+    fn mark_pages(
+        &self,
+        project: ProjectId,
+        marks: Vec<Mark>,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>>;
     /// Thời gian đã xem của từng trang, để tính tiếp khi mở lại file.
     fn dwell(&self, _: DocId, _: &App) -> Task<Result<Vec<(PageIx, u64)>>> {
         Task::ready(Ok(Vec::new()))
     }
     /// Ghi thời gian xem và trang vừa thành đã đọc. Trả về các hàng có tiến độ đổi.
-    fn record_reading(&self, _: Vec<ReadEvent>, _: &App) -> Task<Result<Vec<PdfItem>>> {
+    fn record_reading(
+        &self,
+        _: ProjectId,
+        _: Vec<ReadEvent>,
+        _: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
         Task::ready(Ok(Vec::new()))
     }
-    fn mark_finished(&self, id: DocId, finished: bool, cx: &App) -> Task<Result<()>>;
+    fn mark_finished(
+        &self,
+        project: ProjectId,
+        id: DocId,
+        finished: bool,
+        cx: &App,
+    ) -> Task<Result<Vec<PdfItem>>>;
 
     fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>>;
     /// Mở hoặc tạo ghi chú gắn với PDF.
@@ -480,7 +496,7 @@ pub trait LibraryService: 'static {
         Task::ready(Err(anyhow::anyhow!("chưa nối chỉ mục tìm kiếm")))
     }
     /// Mọi chỗ khớp trong một file theo thứ tự đọc, cho `Ctrl+F`.
-    fn find_in_file(&self, _: ItemId, _: Query, _: &App) -> Task<Result<Vec<SearchHit>>> {
+    fn find_in_file(&self, _: ItemId, _: Query, _: &App) -> Task<Result<Vec<HitPos>>> {
         Task::ready(Err(anyhow::anyhow!("chưa nối chỉ mục tìm kiếm")))
     }
     /// Các lần tìm đã mở ít nhất một kết quả, mới nhất trước.

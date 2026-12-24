@@ -67,6 +67,22 @@ pub struct SearchHit {
     pub blurry: bool,
 }
 
+impl SearchHit {
+    pub fn place(&self) -> HitPos {
+        HitPos {
+            page: self.page,
+            at: self.at,
+        }
+    }
+}
+
+/// Chỗ khớp không kèm đoạn trích: một file dài có thể có hàng trăm nghìn chỗ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HitPos {
+    pub page: Option<PageIx>,
+    pub at: u32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct HitGroup {
     pub project: ProjectId,
@@ -262,11 +278,11 @@ impl Search {
         &mut self,
         tab: TabId,
         query: Query,
-        hit: &SearchHit,
+        place: HitPos,
         preview: bool,
         cx: &mut Context<Self>,
     ) {
-        self.push(tab, hit.page, hit.at, query, None);
+        self.push(tab, place.page, place.at, query, None);
         self.preview = preview.then_some(tab);
         cx.notify();
     }

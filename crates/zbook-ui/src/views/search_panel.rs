@@ -276,6 +276,7 @@ impl SearchPanel {
         if tag {
             self.new.extend(new);
         }
+        self.error = None;
     }
 
     /// Bỏ kết quả của file hay project vừa gỡ, và theo tên mới.
@@ -554,7 +555,7 @@ impl SearchPanel {
         self.origin = Some(origin);
         let query = self.query(cx);
         self.models.search.update(cx, |search, cx| {
-            search.reveal(opened.tab, query, &hit, true, cx)
+            search.reveal(opened.tab, query, hit.place(), true, cx)
         });
     }
 
@@ -713,9 +714,9 @@ impl SearchPanel {
             let item = picked.group.0;
             let models = self.models.clone();
             let tab = models.open_page(item.into(), hit.page, Target::Other, cx);
-            self.models
-                .search
-                .update(cx, |search, cx| search.reveal(tab, query, &hit, false, cx));
+            self.models.search.update(cx, |search, cx| {
+                search.reveal(tab, query, hit.place(), false, cx)
+            });
             self.picked = Some(picked);
             tab
         } else {

@@ -8,7 +8,7 @@ use std::ops::Range;
 use zbook_core::query::{Hit, Query};
 use zbook_core::reading::ReadEvent;
 use zbook_core::tuning::{OCR_BLURRY_BELOW, SEARCH_FIRST_LIMIT, SEARCH_PER_DOC};
-use zbook_core::{DocId, PageIx, ProjectId};
+use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 use zbook_pdf::OutlineItem;
 use zbook_store::index::{self, Match};
 use zbook_store::page::{self, PageState, TextSource};
@@ -17,7 +17,7 @@ use zbook_store::search::{self, NoteHit};
 use zbook_store::{Connection, Fts5, PageHit, Result, Scope, doc, note, passage, project};
 use zbook_ui::model::progress::{Chapter, Passage, ProgressData};
 use zbook_ui::model::search::{
-    GroupKey, HitGroup, SearchHit, SearchRequest, SearchResults, SearchScope, SearchStep,
+    GroupKey, HitGroup, HitPos, SearchHit, SearchRequest, SearchResults, SearchScope, SearchStep,
     search_hit,
 };
 use zbook_ui::service::{ItemId, Mark, PageMark};
@@ -88,25 +88,36 @@ pub fn search_more(
     }
 }
 
-/// Mọi chỗ khớp cụm của một file theo thứ tự đọc, cho `Ctrl+F`.
-pub fn find_in_file(c: &Connection, item: ItemId, query: &Query) -> Result<Vec<SearchHit>> {
-    let doc = match item {
-        ItemId::Pdf(doc) => doc,
-        ItemId::Note(id) => {
-            let notes = search::notes(c, query, Match::Phrase, Scope::All, Some(id), 1)?;
-            return Ok((notes.iter())
-                .flat_map(|n| note_hits(n, Match::Phrase))
-                .collect());
-        }
-    };
+/// Mọi chỗ khớp cụm trên các trang này theo thứ tự đọc, cho `Ctrl+F`.
+pub fn find_on_pages(
+    c: &Connection,
+    doc: DocId,
+    pages: &[PageIx],
+    query: &Query,
+) -> Result<Vec<HitPos>> {
     let mut out = Vec::new();
-    for hit in search::pages_in_doc(&Fts5(c), query, doc)? {
-        if let Some(text) = page::text(c, doc, hit.page)? {
-            let hits = query.find_in(&text.text);
-            out.extend((0..hits.len()).map(|at| search_hit(&text.text, &hits, at, Some(hit.page))));
+    for &page in pages {
+        if let Some(text) = page::text(c, doc, page)? {
+            let hits = query.find_in(&text.text).into_iter();
+            out.extend(hits.map(|h| HitPos {
+                page: Some(page),
+                at: h.range.start,
+            }));
         }
     }
     Ok(out)
+}
+
+/// Như [`find_on_pages`], cho ghi chú.
+pub fn find_in_note(c: &Connection, id: NoteId, query: &Query) -> Result<Vec<HitPos>> {
+    let notes = search::notes(c, query, Match::Phrase, Scope::All, Some(id), 1)?;
+    let hits = notes.into_iter().flat_map(|n| n.hits);
+    Ok(hits
+        .map(|h| HitPos {
+            page: None,
+            at: h.range.start,
+        })
+        .collect())
 }
 
 /// Các file trong phạm vi tìm, mỗi file một lần kể cả khi nằm ở nhiều project.
@@ -463,8 +474,8 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use tempfile::TempDir;
+    use zbook_core::DocHash;
     use zbook_core::anchor::{Anchor, TextPos};
-    use zbook_core::{DocHash, NoteId};
     use zbook_store::doc::NewDoc;
     use zbook_store::mark::{self, MarkKind};
     use zbook_store::page::{OcrReason, PageContent};
@@ -600,13 +611,11 @@ mod tests {
         assert_eq!(found.groups[2].hits[0].page, Some(PageIx(2)));
 
         // Ctrl+F: mọi chỗ, theo thứ tự đọc
-        let places = find_in_file(&db.read, pdf, &request.query).unwrap();
+        let pages = [PageIx(0), PageIx(1), PageIx(2)];
+        let places = find_on_pages(&db.read, a, &pages[..2], &request.query).unwrap();
         let at: Vec<_> = places.iter().map(|h| (h.page.unwrap().0, h.at)).collect();
         assert_eq!(at, [(1, 0), (1, 12)]);
-        assert_eq!(
-            find_in_file(&db.read, note, &request.query).unwrap().len(),
-            3
-        );
+        assert_eq!(find_in_note(&db.read, n, &request.query).unwrap().len(), 3);
         assert!(search(&db.read, &ask(p, "")).unwrap().groups.is_empty());
     }
 

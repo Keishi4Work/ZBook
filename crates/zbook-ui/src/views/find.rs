@@ -27,7 +27,7 @@ pub struct FindBar {
     tab: Tab,
     item: ItemId,
     input: Entity<InputState>,
-    hits: Vec<SearchHit>,
+    hits: Vec<HitPos>,
     at: usize,
     /// Trang đang đọc trước khi gõ. Gõ thêm chữ thì tìm lại từ đây, không trôi dần về cuối file.
     from: Option<PageIx>,
@@ -128,7 +128,7 @@ impl FindBar {
     /// Trả về việc đếm trong cả project khi file này không có.
     fn show(
         &mut self,
-        found: anyhow::Result<Vec<SearchHit>>,
+        found: anyhow::Result<Vec<HitPos>>,
         query: Query,
         cx: &mut Context<Self>,
     ) -> Option<Task<anyhow::Result<SearchResults>>> {
@@ -165,7 +165,9 @@ impl FindBar {
     }
 
     fn go(&mut self, at: usize, cx: &mut Context<Self>) {
-        let Some(hit) = self.hits.get(at) else { return };
+        let Some(&place) = self.hits.get(at) else {
+            return;
+        };
         self.at = at;
         if !std::mem::replace(&mut self.left, true)
             && let Some((pane, _)) = self.models.layout.read(cx).workspace.find(self.tab.id)
@@ -178,7 +180,7 @@ impl FindBar {
         }
         let (tab, query) = (self.tab.id, Query::parse(&self.last_text));
         self.models.search.update(cx, |search, cx| {
-            search.reveal(tab, query, hit, false, cx);
+            search.reveal(tab, query, place, false, cx);
             search.commit(tab, cx);
         });
         cx.notify();

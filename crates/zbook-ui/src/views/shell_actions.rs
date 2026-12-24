@@ -255,7 +255,7 @@ impl Shell {
             layout.open(waiting.item.into(), Target::Focused, false, cx)
         });
         self.models.search.update(cx, |search, cx| {
-            search.reveal(opened.tab, waiting.query, &waiting.hit, false, cx);
+            search.reveal(opened.tab, waiting.query, waiting.hit.place(), false, cx);
             search.commit(opened.tab, cx);
         });
     }
@@ -645,9 +645,14 @@ impl Shell {
     fn go_to(&mut self, id: ProjectId, home: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.opening += 1;
         if self.project(cx) == Some(id) {
+            // Đổi ý ở lại khi project kia đang mở dở: dịch vụ cũng phải quay về
+            if std::mem::take(&mut self.entering) {
+                self.reload(window, cx);
+            }
             return;
         }
         self.leave_project(cx);
+        self.entering = true;
         let opening = self.opening;
         let task = self.models.service.open_project(id, cx);
         self.run(task, window, cx, move |this, project, window, cx| {
@@ -1139,15 +1144,18 @@ impl Shell {
     /// Áp dụng ngay, có Hoàn tác.
     fn mark_pages(&mut self, action: &MarkPages, window: &mut Window, cx: &mut Context<Self>) {
         let library = self.models.library.read(cx);
+        let Some(project) = library.project_id() else {
+            return;
+        };
         let undo = (action.marks.iter())
             .filter_map(|m| Some(library.pdf(m.doc)?.undo(&m.pages, m.mark)))
             .flatten()
             .collect();
         let said = action.said.clone();
         let marks = action.marks.clone();
-        let task = self.models.service.mark_pages(marks.clone(), cx);
+        let task = self.models.service.mark_pages(project, marks.clone(), cx);
         self.run(task, window, cx, move |this, items, _, cx| {
-            this.show_pdfs(items, cx);
+            this.show_pdfs(project, items, cx);
             // Lượt ghi đang chờ thử lại không được đánh dấu "đã đọc" trở lại
             this.unsaved_reading.retain(|event| {
                 let (ReadEvent::Dwell { doc, page, .. } | ReadEvent::PageBecameRead { doc, page }) =
@@ -1209,12 +1217,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let task = self.models.service.mark_finished(id, finished, cx);
-        self.run(task, window, cx, move |this, (), _, cx| {
-            if let Some(mut item) = this.models.library.read(cx).pdf(id).cloned() {
-                item.finished = finished;
-                this.show_pdfs(vec![item], cx);
-            }
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let task = (self.models.service).mark_finished(project, id, finished, cx);
+        self.run(task, window, cx, move |this, items, _, cx| {
+            this.show_pdfs(project, items, cx);
         });
     }
 
