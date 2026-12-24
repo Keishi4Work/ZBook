@@ -17,7 +17,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 
 | Mã | Trạng thái | Số đo | Máy |
 |---|---|---|---|
-| D1 đến D13 | đạt trên máy build | 21 test ở `notes/durability.rs`; thêm 14 test cho 11 lỗi do lượt soát độc lập tìm ra; bài ngẫu nhiên `notes/sim.rs` 12.000 chuỗi không mất chữ | Cloud, Ubuntu, hệ file thật, không `fsync` trong bài ngẫu nhiên |
+| D1 đến D13 | đạt trên máy build | 20 test ở `notes/durability.rs`; thêm 16 test cho 11 lỗi do lượt soát độc lập tìm ra; bài ngẫu nhiên `notes/sim.rs` 12.000 chuỗi không mất chữ | Cloud, Ubuntu, hệ file thật, không `fsync` trong bài ngẫu nhiên |
 | N9 (≤ 2 giây) | đạt trên máy build, chờ đo trên Fedora | Giết tiến trình 50 lần khi đang gõ, nhịp thật: chữ cuối bị mất gõ trước lúc chết nhiều nhất 1,50 giây | Cloud, Ubuntu |
 | Mất điện thật, ổ mạng thật, USB rút thật | chờ đo | Mới giả lập ở tầng lời gọi hệ thống | |
 
