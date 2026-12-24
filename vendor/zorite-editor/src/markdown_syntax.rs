@@ -83,6 +83,13 @@ pub struct SyntaxStyle {
     /// in the property panel. Host-provided (asset path through the host's
     /// `AssetSource`) so the crate stays asset-agnostic; `None` = no icons.
     pub property_icon: Option<PropertyIconFn>,
+    /// Zbook: the page-graph syntax of Zorite and Logseq — `[[page]]`, `#tag`,
+    /// `((id))`, a trailing ` ^id`, `![[page]]` and `key:: value` panels. `false`
+    /// leaves all of it as plain, editable text, for a host with no page graph.
+    pub pages: bool,
+    /// Zbook: offer text and highlight colors, written as HTML, in the
+    /// selection's menu.
+    pub color_menu: bool,
 }
 
 impl Style {
@@ -646,7 +653,8 @@ fn scan_line(text: &str, start: usize, end: usize, st: &SyntaxStyle, out: &mut V
     // place (Logseq-style; the anchor hitbox/click emit `refs:^id`).
     // Hidden BEFORE the heading fast-path — heading lines carry anchors too
     // (`### Notes ^id` used to show the raw tail).
-    let end = match zorite_markdown::syntax::block_id(&text[start..end]) {
+    let anchor = zorite_markdown::syntax::block_id(&text[start..end]).filter(|_| st.pages);
+    let end = match anchor {
         Some((at, id)) => {
             let refs = st.block_ref_count.as_ref().map_or(0, |f| f(id));
             if refs > 0 {
@@ -1000,7 +1008,8 @@ fn scan_inline(
         // Block ref, frontend form: `((id))` — a construct ONLY when the
         // host's resolver knows the id (so prose parens stay prose). Renders
         // as the target block's text, link-colored; raw on caret.
-        if c == b'('
+        if st.pages
+            && c == b'('
             && !is_backslash_escaped(b, i)
             && i + 1 < end
             && b[i + 1] == b'('
@@ -1028,7 +1037,8 @@ fn scan_inline(
             }
         }
         // Wiki-link: [[Page]] (check before single-[ link).
-        if c == b'['
+        if st.pages
+            && c == b'['
             && !is_backslash_escaped(b, i)
             && i + 1 < end
             && b[i + 1] == b'['
@@ -1231,7 +1241,7 @@ fn scan_inline(
             }
         }
         // Tag: #tag (at a non-word boundary; needs at least one tag char).
-        if c == b'#' && (i == start || !is_word(b[i - 1])) {
+        if st.pages && c == b'#' && (i == start || !is_word(b[i - 1])) {
             let mut j = i + 1;
             while j < end && is_tag(b[j]) {
                 j += 1;
@@ -1732,6 +1742,48 @@ pub(crate) fn image_row(line: &str) -> Option<(&str, Option<f32>, usize)> {
     Some((src, width, plen))
 }
 
+/// Zbook: text sizes for the whole app, relative to the editor's font size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TypeScale {
+    /// Row height as a multiple of the row's font size.
+    pub line_height: f32,
+    /// Font size of `#` to `######`.
+    pub headings: [f32; 6],
+}
+
+impl Default for TypeScale {
+    fn default() -> Self {
+        Self {
+            line_height: crate::LINE_HEIGHT_RATIO,
+            headings: [1.8, 1.5, 1.3, 1.15, 1.05, 1.0],
+        }
+    }
+}
+
+static TYPE_SCALE: std::sync::OnceLock<TypeScale> = std::sync::OnceLock::new();
+
+/// Set the text sizes, once, before the first editor is laid out. Later calls
+/// change nothing.
+pub fn set_type_scale(scale: TypeScale) {
+    let _ = TYPE_SCALE.set(scale);
+}
+
+pub(crate) fn type_scale() -> &'static TypeScale {
+    TYPE_SCALE.get_or_init(TypeScale::default)
+}
+
+pub(crate) fn line_height_ratio() -> f32 {
+    type_scale().line_height
+}
+
+/// The length of a heading's `## ` marker, space included. `None` for a line that
+/// isn't a heading, or whose marker has no space after it yet.
+pub(crate) fn heading_prefix(line: &str) -> Option<(usize, u8)> {
+    let level = heading_level(line)?;
+    let len = level as usize + 1;
+    (line.len() >= len).then_some((len, level))
+}
+
 /// Font-size multiplier for a line — larger for headings (matching the reading
 /// view's scale), 1.0 for body text. Drives the editor's variable line heights.
 /// A heading right after a list/task marker (`- ### Notes`) counts too, same
@@ -1739,12 +1791,8 @@ pub(crate) fn image_row(line: &str) -> Option<(&str, Option<f32>, usize)> {
 pub(crate) fn line_scale(line: &str) -> f32 {
     let body = list_prefix(line).map_or(line, |(p, ..)| &line[p..]);
     match heading_level(body) {
-        Some(1) => 1.8,
-        Some(2) => 1.5,
-        Some(3) => 1.3,
-        Some(4) => 1.15,
-        Some(5) => 1.05,
-        _ => 1.0,
+        Some(level) => type_scale().headings[level as usize - 1],
+        None => 1.0,
     }
 }
 
@@ -3030,6 +3078,8 @@ pub(crate) mod tests {
             popover_danger: c,
             mono: gpui::font("monospace"),
             property_icon: None,
+            pages: true,
+            color_menu: true,
         }
     }
 

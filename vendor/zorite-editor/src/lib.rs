@@ -46,7 +46,10 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 mod markdown_syntax;
-pub use markdown_syntax::{AlertIcons, MathAlign, PropertyIconFn, SyntaxStyle};
+use markdown_syntax::line_height_ratio;
+pub use markdown_syntax::{
+    AlertIcons, MathAlign, PropertyIconFn, SyntaxStyle, TypeScale, set_type_scale,
+};
 
 mod tables;
 use tables::*;
@@ -432,22 +435,6 @@ impl TurnKind {
             TurnKind::Code => labels.code_block.clone(),
             TurnKind::Math => labels.math_block.clone(),
         }
-    }
-}
-
-/// Canonicalize freshly loaded content: words-attached `$$` forms (mixed
-/// lines, words-on-fence-lines) normalize onto their own lines — in memory,
-/// persisted on the first edit — so STORED documents render display math
-/// exactly like fresh typing and the reader's pre-parse normalization.
-/// Unpaired `$$` prose/code is untouched. Both load paths (`with_text`,
-/// `set_text`) route through here.
-fn normalize_loaded(content: String) -> String {
-    if !content.contains("$$") {
-        return content;
-    }
-    match zorite_markdown::syntax::normalize_math_fences(&content) {
-        std::borrow::Cow::Owned(n) => n,
-        std::borrow::Cow::Borrowed(_) => content,
     }
 }
 
@@ -1271,7 +1258,7 @@ impl EditorState {
     /// Builder: start with the given text (caret at the start).
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
         self.content_gen += 1;
-        self.content = normalize_loaded(text.into());
+        self.content = text.into();
         let caret = caret_off_marker_line(&self.content, 0);
         self.selected_range = caret..caret;
         self
@@ -1286,6 +1273,42 @@ impl EditorState {
     /// The current document text.
     pub fn text(&self) -> &str {
         &self.content
+    }
+
+    /// Zbook: a number that changes with every change of the text, whoever made
+    /// it. Observe the entity and compare to never miss an edit.
+    pub fn generation(&self) -> u64 {
+        self.content_gen
+    }
+
+    /// Zbook: an input method is composing a word. Its text is already in
+    /// [`Self::text`], underlined.
+    pub fn is_composing(&self) -> bool {
+        self.marked_range.is_some()
+    }
+
+    /// Zbook: the selected byte range; empty when there is only a caret.
+    pub fn selection(&self) -> Range<usize> {
+        self.selected_range.clone()
+    }
+
+    /// Zbook: where the text was last painted, in window space.
+    pub fn painted_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.last_bounds
+    }
+
+    /// Zbook: put the caret at the text nearest to a window position, for a click
+    /// in the host's margins.
+    pub fn move_caret_near(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.layout_is_stale() {
+            let offset = self.index_for_mouse_position(position);
+            self.move_to(offset, cx);
+        }
+    }
+
+    /// Zbook: whether the page-graph syntax is on ([`SyntaxStyle::pages`]).
+    fn pages(&self) -> bool {
+        self.markdown_style.as_ref().is_some_and(|st| st.pages)
     }
 
     /// Replace byte `range` with `text` as ONE recorded (undoable) edit, leaving the caret
@@ -1320,7 +1343,7 @@ impl EditorState {
     /// Replace the whole document; resets the caret to the start.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.content_gen += 1;
-        self.content = normalize_loaded(text.into());
+        self.content = text.into();
         // Never park the loaded caret on a collapsed marker line (`<!-- table/
         // math:… -->`): the first focus would reveal it raw mid-interaction.
         // This is the ONE passive parking path — every other caret write is a
@@ -1926,7 +1949,11 @@ impl EditorState {
             tables: markdown_syntax::table_regions(&self.content),
             mermaid: markdown_syntax::mermaid_blocks(&self.content),
             math: markdown_syntax::math_regions(&self.content),
-            props: markdown_syntax::property_regions(&self.content),
+            props: if self.pages() {
+                markdown_syntax::property_regions(&self.content)
+            } else {
+                Vec::new()
+            },
             alert_folds: markdown_syntax::alert_fold_regions(&self.content),
             fence_odd,
         });
@@ -2391,6 +2418,7 @@ impl EditorState {
             .map(|(l, ..)| l)
             .or_else(|| markdown_syntax::list_prefix(line).map(|(l, ..)| l))
             .or_else(|| markdown_syntax::blockquote_prefix(line))
+            .or_else(|| markdown_syntax::heading_prefix(line).map(|(l, _)| l))
             .unwrap_or(0)
     }
 
@@ -3234,7 +3262,10 @@ impl EditorState {
                         .replace('\n', " ")
                         .replace("\\|", "|")
                         .replace('|', "\\|");
-                } else if self.markdown_style.is_some() && text.contains("$$") {
+                } else if self.block_math.is_some()
+                    && self.markdown_style.is_some()
+                    && text.contains("$$")
+                {
                     // Words-attached `$$` fences / words-mixed pairs in pasted
                     // text split onto their own lines (issue #54) — same
                     // normalization typing gets.
@@ -3546,6 +3577,9 @@ impl EditorState {
     /// (both fences) and the LaTeX between them — so a double-click can hand it to the host's
     /// structural editor.
     fn math_block_at(&self, row: usize) -> Option<(Range<usize>, SharedString)> {
+        // Zbook: with no math provider the block shows its raw source, so the
+        // caret must land in it like in any other text.
+        self.block_math.as_ref()?;
         // The structural LaTeX editor is a WYSIWYG affordance (markdown_style is set only in
         // live-preview mode). In raw-markdown mode the user edits `$$…$$` as plain text, so
         // report no math block here — clicks / arrows / `/math` stay in the text editor.
@@ -3647,6 +3681,9 @@ impl EditorState {
     /// instead of landing in (and revealing) the raw `key:: value` lines.
     /// WYSIWYG-only, like [`Self::math_block_at`].
     fn property_block_at(&self, row: usize) -> Option<(Range<usize>, SharedString)> {
+        if !self.pages() {
+            return None;
+        }
         self.markdown_style.as_ref()?;
         let region = markdown_syntax::property_regions(&self.content)
             .into_iter()
@@ -3660,6 +3697,7 @@ impl EditorState {
     /// as an absolute byte range + inner LaTeX — so arrowing the caret into a formula opens its
     /// structural editor instead of landing in (and revealing) the raw source. WYSIWYG-only.
     fn inline_math_span_at(&self, off: usize) -> Option<(Range<usize>, SharedString)> {
+        self.block_math.as_ref()?; // Zbook: see `math_block_at`
         self.markdown_style.as_ref()?;
         let (row, _) = self.row_col(off);
         let line_start = *self.line_starts().get(row)?;
@@ -3915,6 +3953,7 @@ impl EditorState {
             // the anchor is hidden — with the caret on the line the raw text
             // is revealed for editing and clicks place the caret as usual.
             if self.row_col(self.selected_range.start).0 != row
+                && self.pages()
                 && let Some((at, id)) = zorite_markdown::syntax::block_id(line)
                 && offset - start >= at
                 && self
@@ -4499,6 +4538,9 @@ impl EditorState {
             || self.code_lang_menu.take().is_some()
         {
             cx.notify();
+        } else {
+            // Zbook: no menu to close, so Escape belongs to the host.
+            cx.propagate();
         }
     }
 
@@ -6209,7 +6251,8 @@ impl Render for EditorState {
                 // Color swatches under the format bar: text colors, then
                 // highlights (theme tint first, then colored `<mark>`s).
                 let mark_bg = st.map_or(rgba(0xFFD60066).into(), |s| s.mark_bg);
-                let color_rows = has_sel.then(|| {
+                let colors = has_sel && st.is_none_or(|s| s.color_menu);
+                let color_rows = colors.then(|| {
                     div()
                         .flex()
                         .flex_col()
@@ -7060,6 +7103,8 @@ struct TableRow {
 /// Task checkbox edge, as a fraction of the line's font size — shared by the
 /// shaping (body inset), the pointer hitbox, and the paint so they agree.
 const CHECKBOX_SCALE: f32 = 0.9;
+/// Zbook: size of the `#`s in the margin, relative to the body text.
+const HEADING_MARK_SCALE: f32 = 0.75;
 
 /// room. Covers blockquotes now; list bullets + task checkboxes reuse it.
 #[derive(Clone, Copy)]
@@ -7118,6 +7163,9 @@ enum LineMark {
     /// Thematic break (`---`): a full-width muted divider painted in place of the
     /// source; the line has no body text (reveal-on-caret shows the raw `---`).
     Rule(Hsla),
+    /// Zbook: a heading. Its `#`s hang in the margin left of the text, and only
+    /// while the caret is on the line, so revealing them moves nothing.
+    Heading { level: u8, color: Hsla, show: bool },
 }
 
 impl LineMark {
@@ -7129,7 +7177,7 @@ impl LineMark {
             LineMark::List { text_inset, .. }
             | LineMark::Check { text_inset, .. }
             | LineMark::Hang { text_inset, .. } => text_inset,
-            LineMark::Rule(_) => px(0.),
+            LineMark::Rule(_) | LineMark::Heading { .. } => px(0.),
         }
     }
 }
@@ -7174,25 +7222,12 @@ impl ShapedDoc {
     #[allow(clippy::too_many_arguments)]
     fn push_placeholder(
         &mut self,
-        window: &mut Window,
-        base_font_size: Pixels,
-        wrap_width: Option<Pixels>,
         h: Pixels,
         widget: Option<Block>,
         mark: Option<LineMark>,
         rows: usize,
     ) {
-        let wl = shape_runs(
-            window,
-            &SharedString::default(),
-            base_font_size,
-            &[],
-            wrap_width,
-        )
-        .into_iter()
-        .next()
-        .expect("a line always shapes to one wrapped line");
-        self.wrapped.push(wl);
+        self.wrapped.push(WrappedLine::default());
         self.heights.push(h);
         self.widgets.push(widget);
         self.backgrounds.push(None);
@@ -7636,6 +7671,21 @@ struct ShapeMemo {
     shaped: ShapedDoc,
 }
 
+impl ShapeMemo {
+    fn fits(
+        &self,
+        wrap_width: Option<Pixels>,
+        caret_row: Option<usize>,
+        selection: (usize, usize),
+        font_size: Pixels,
+    ) -> bool {
+        self.wrap_width == wrap_width
+            && self.caret_row == caret_row
+            && self.selection == selection
+            && self.font_size == font_size
+    }
+}
+
 /// `utf16` code units into `text`, as a byte offset — clamped to `text.len()`,
 /// and never inside a character.
 fn utf16_to_byte(text: &str, utf16: usize) -> usize {
@@ -7951,6 +8001,51 @@ mod tests {
                 assert_eq!(e.content, "");
                 e.redo(&super::Redo, win, cx);
                 assert_eq!(e.content, "tiếng ");
+            })
+            .unwrap();
+    }
+
+    /// Zbook: opening a file changes nothing in it, and without the page graph its
+    /// syntax stays plain text.
+    #[gpui::test]
+    fn zbook_text_is_loaded_as_is(cx: &mut gpui::TestAppContext) {
+        let text = "$$x$$ words $$y\nz$$\nkey:: value\n- [[Page]] #tag ((id)) ^id\n";
+        let window = cx.add_window(|window, cx| {
+            let mut e = EditorState::new(window, cx);
+            let mut style = super::markdown_syntax::tests::test_style();
+            style.pages = false;
+            e.set_markdown_style(style, cx);
+            e.set_text(text, cx);
+            e
+        });
+        cx.run_until_parked();
+        window
+            .update(cx, |e, _, cx| {
+                assert_eq!(e.text(), text);
+                let at = text.find("key").unwrap();
+                e.move_to(at, cx);
+                assert!(e.property_block_at_caret().is_none());
+            })
+            .unwrap();
+    }
+
+    /// Zbook: a heading's marker is hidden, so Home stops after it and a second
+    /// Home goes before it.
+    #[gpui::test]
+    fn zbook_home_stops_after_the_heading_marker(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|window, cx| {
+            let mut e = EditorState::new(window, cx);
+            e.set_markdown_style(super::markdown_syntax::tests::test_style(), cx);
+            e.set_text("## Title", cx);
+            e
+        });
+        window
+            .update(cx, |e, window, cx| {
+                e.move_to(6, cx);
+                e.home(&super::Home, window, cx);
+                assert_eq!(e.cursor_offset(), 3);
+                e.home(&super::Home, window, cx);
+                assert_eq!(e.cursor_offset(), 0);
             })
             .unwrap();
     }
