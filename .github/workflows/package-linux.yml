@@ -39,20 +39,25 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: package
+          workspaces: |
+            . -> target
+            spikes -> target
           # Build GPUI mất hơn 8 phút: giữ lại cả khi bước đóng gói hỏng.
           cache-on-failure: true
-      - name: Build và đóng gói
+      - name: Build và đóng gói app thử gõ
         env:
           RELEASE: ${{ github.run_number }}
         run: |
-          git config --global --add safe.directory "$PWD"
-          for app in spikes zbook; do
-            # App chưa có trong workspace thì bỏ qua: zbook tới ở M1.
-            cargo pkgid -p "$app" >/dev/null 2>&1 || { echo "::notice::Chưa có $app"; continue; }
-            cargo build --release --locked -p "$app"
-            packaging/linux/package.sh "$app" "target/release/$app"
-          done
-          ls dist
+          (cd spikes && cargo test --release --locked && cargo build --release --locked)
+          packaging/linux/package.sh spikes spikes/target/release/spikes
+      - name: Build và đóng gói Zbook
+        # Chưa có trước M1.
+        if: hashFiles('crates/zbook/Cargo.toml') != ''
+        env:
+          RELEASE: ${{ github.run_number }}
+        run: |
+          cargo build --release --locked -p zbook
+          packaging/linux/package.sh zbook target/release/zbook
       - uses: actions/upload-artifact@v7
         with:
           name: zbook-linux
