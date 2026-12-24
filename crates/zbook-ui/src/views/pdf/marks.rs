@@ -42,7 +42,7 @@ impl PdfView {
             return Vec::new();
         };
         let len = text.chars.len() as u32;
-        let paint = |selection: Selection, color: Hsla| {
+        let rects = |selection: Selection| {
             selection
                 .on_page(page, len)
                 .map(|range| line_rects(text, range))
@@ -52,15 +52,18 @@ impl PdfView {
                     let mut b = on_page(r, whole);
                     b.origin.y -= px(metrics::MARK_PAD);
                     b.size.height += px(metrics::MARK_PAD * 2.0);
-                    (b, color)
+                    b
                 })
+                .collect::<Vec<_>>()
         };
+        let paint = |selection, color: Hsla| rects(selection).into_iter().map(move |b| (b, color));
         let selected = colors.accent.opacity(if colors.dark { 0.32 } else { 0.25 });
         self.highlights
             .read(cx)
             .list()
             .iter()
             .flat_map(|h| paint(h.into(), highlight_color(h.color, paper, colors)))
+            .chain(self.match_marks(page, rects, paper, colors))
             .chain(self.selection.into_iter().flat_map(|s| paint(s, selected)))
             .collect()
     }
@@ -110,6 +113,7 @@ impl PdfView {
     }
 
     pub(super) fn press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.stay(cx);
         self.close_bars();
         self.glide = 0.0;
         self.pointer = event.position;

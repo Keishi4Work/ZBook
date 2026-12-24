@@ -11,7 +11,7 @@ pub use button::{Button, IconButton};
 pub use field::field;
 pub use icon::{icon, kind_icon, spinner};
 pub use menu::{MenuEntry, MenuItem, menu_list};
-pub use meter::{progress, read_map, ring};
+pub use meter::{progress, read_map, read_map_tall, ring};
 pub use text::{Tip, group_title, hint, kbd, link, marked, segmented};
 
 /// Nút trên khung (tiêu đề, sidebar): bấm chuột không lấy bàn phím khỏi tài liệu đang đọc. Vẫn tới được bằng Tab.

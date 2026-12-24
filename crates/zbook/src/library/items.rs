@@ -8,8 +8,11 @@ use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_pdf::OutlineItem;
 use zbook_store::doc::{DocState, ProjectDoc};
 use zbook_store::page::{PageCounts, TextStatus};
+use zbook_store::progress::PageRead;
 use zbook_store::project::Project;
-use zbook_store::{Connection, Error, Result, doc, note, page, progress, project as projects};
+use zbook_store::{
+    Connection, Error, Result, doc, note, page, passage, progress, project as projects,
+};
 use zbook_ui::service::*;
 
 /// Gọi trước câu đọc đầu tiên: lệnh ghi nào xong sau đó sẽ báo lại bằng số lớn hơn.
@@ -60,19 +63,22 @@ pub fn project(c: &Connection, id: ProjectId) -> Result<ProjectData> {
     let layout = projects::layout(c, id)?
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default();
+    let said = (passage::in_project(c, id)?.iter())
+        .filter(|p| p.said.is_some())
+        .count();
     Ok(ProjectData {
         rev,
         summary: summary(c, p)?,
         pdfs,
         notes,
-        expressed: 0,
+        expressed: said as u32,
         layout,
         last_session: last_session(c, id)?,
     })
 }
 
-pub fn pdf(c: &Connection, project: ProjectId, id: DocId) -> Result<Option<PdfItem>> {
-    let rev = next_rev();
+/// `rev` lấy từ [`next_rev`] trước câu đọc đầu tiên của cả lượt.
+pub fn pdf(c: &Connection, project: ProjectId, id: DocId, rev: u64) -> Result<Option<PdfItem>> {
     let Some(d) = doc::list(c, project)?.into_iter().find(|d| d.doc.id == id) else {
         return Ok(None);
     };
@@ -82,18 +88,20 @@ pub fn pdf(c: &Connection, project: ProjectId, id: DocId) -> Result<Option<PdfIt
 
 fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<PdfItem> {
     let id = d.doc.id;
-    let read = progress::pages(c, id)?
-        .into_iter()
-        .filter(|p| p.read && !p.skipped)
-        .map(|p| p.page.0);
+    let pages = progress::pages(c, id)?;
+    let last = progress::view(c, id)?;
+    let having =
+        |of: fn(&PageRead) -> bool| ranges(pages.iter().filter(|p| of(p)).map(|p| p.page.0));
     Ok(PdfItem {
         id,
         title: d.doc.title.into(),
         path: d.path.unwrap_or_default(),
         sort_key: d.sort_key,
         page_count: d.doc.page_count,
-        read: ranges(read),
-        last_page: progress::view(c, id)?.map(|v| v.page),
+        read: having(|p| p.read),
+        skipped: having(|p| p.skipped),
+        last_page: last.as_ref().map(|v| v.page),
+        last_top: last.map_or(0.0, |v| v.y_frac as f32),
         status: match d.doc.state {
             DocState::Checking => DocStatus::Checking,
             DocState::Locked => DocStatus::Locked,

@@ -1,5 +1,7 @@
 //! Kích thước lấy từ `design/zbook.css` và `design/src/*.py` mà `tokens.json` không có. Chỉ ở đây, không ở view.
 
+use super::TextStep;
+
 /// Cỡ chữ gốc của ô nhập trong `gpui-component` (dòng 1,25 rem = 20 px).
 pub const REM: f32 = 16.0;
 
@@ -22,6 +24,54 @@ pub const TRAFFIC_LIGHTS: f32 = 72.0;
 pub const SIDE_SEARCH_H: f32 = 44.0;
 pub const SIDE_PROGRESS_H: f32 = 40.0;
 pub const GROUP_H: f32 = 28.0;
+pub const PROGRESS_W: f32 = 1080.0;
+/// Từ bề rộng này tab Tiến độ có hai cột.
+pub const PROGRESS_WIDE: f32 = 900.0;
+pub const PROGRESS_SIDE_W: f32 = 304.0;
+pub const PROGRESS_GAP: f32 = 48.0;
+pub const PROGRESS_ROW: f32 = 36.0;
+pub const PROGRESS_CHAPTER: f32 = 30.0;
+/// Tên bắt đầu sau mũi tên và icon.
+pub const PROGRESS_NAME_X: f32 = 54.0;
+/// Cột mũi tên, cột icon.
+pub const PROGRESS_LEAD: f32 = 16.0;
+pub const PROGRESS_MAP_W: f32 = 176.0;
+pub const PROGRESS_MAP_NARROW: f32 = 88.0;
+pub const PROGRESS_PAGES_W: f32 = 60.0;
+pub const PROGRESS_PAGES_NARROW: f32 = 56.0;
+pub const PROGRESS_SAID_W: f32 = 56.0;
+pub const PROGRESS_STUCK_W: f32 = 48.0;
+pub const PROGRESS_COUNT_NARROW: f32 = 32.0;
+/// Dải trang của file dày hơn của chương.
+pub const PROGRESS_FILE_BAR: f32 = 6.0;
+/// Số đoạn hiện sẵn, rồi mỗi lần "Xem thêm".
+pub const PASSAGES_SHOWN: usize = 20;
+pub const PASSAGES_SAID_SHOWN: usize = 3;
+/// Nền chip nguồn PDF: màu loại file ở mức này.
+pub const SOURCE_BG: f32 = 0.1;
+pub const CHECK: f32 = 16.0;
+pub const PICK_BAR_BOTTOM: f32 = 18.0;
+/// Cột số trang của kết quả tìm, chữ bắt đầu ngay sau.
+pub const SEARCH_TEXT_X: f32 = 40.0;
+pub const SEARCH_LINE: f32 = 18.0;
+/// Icon của màn trống trong bảng tìm.
+pub const ICON_EMPTY: f32 = 20.0;
+pub const SEARCH_PAGE_W: f32 = 26.0;
+/// Có trang vừa nhận dạng xong: chờ chừng này rồi tìm lại một lần cho cả đợt.
+pub const SEARCH_AGAIN_MS: u64 = 1000;
+/// Chữ đang chọn dài hơn mức này thì không điền vào ô tìm.
+pub const SEARCH_PREFILL: usize = 200;
+/// Số trang lỗi liệt kê trong menu.
+pub const FAILED_LISTED: usize = 12;
+pub const SEARCH_OVERDRAW: f32 = 200.0;
+/// Ngừng gõ chừng này thì xếp hạng (07 mục 6.1).
+pub const SEARCH_REST_MS: u64 = 150;
+/// Số chỗ hiện sẵn ở mỗi file.
+pub const SEARCH_FIRST_HITS: usize = 3;
+/// Tách id của hàng ở hai nhóm khác nhau.
+pub const SEARCH_ID_STEP: usize = 100_000;
+/// Nền chỗ khớp trong danh sách ở theme tối.
+pub const MATCH_DARK: f32 = 0.24;
 pub const GROUP_GAP: f32 = 11.0;
 /// Bước hàng: 28 cộng khe 1.
 pub const ROW_STEP: f32 = 29.0;
@@ -69,6 +119,23 @@ pub const PAPER_LINE_H: f32 = 10.0;
 pub const PAPER_LINE_GAP: f32 = 15.0;
 pub const PAPER_GAP: f32 = 12.0;
 pub const READ_MAP_W: f32 = 3.0;
+/// Vạch của trang có chỗ khớp, bên trái dải đã đọc. Hai vạch gần hơn `MATCH_TICK_NEAR` thì gộp.
+pub const MATCH_TICK_W: f32 = 8.0;
+pub const MATCH_TICK_NOW_W: f32 = 12.0;
+pub const MATCH_TICK_H: f32 = 3.0;
+pub const MATCH_TICK_GAP: f32 = 2.0;
+pub const MATCH_TICK_NEAR: f32 = 3.0;
+
+// Tìm trong một file, chip quay lại
+pub const FIND_W: f32 = 400.0;
+pub const FIND_TOP: f32 = 8.0;
+pub const FIND_RIGHT: f32 = 20.0;
+pub const CHIP_BOTTOM: f32 = 16.0;
+/// Chip không rộng quá chừng này phần của pane.
+pub const CHIP_MAX: f32 = 0.8;
+pub const CHIP_RADIUS: f32 = 14.0;
+/// Nhịp đếm thời gian đọc.
+pub const READ_TICK_MS: u64 = 1000;
 
 // Trang PDF
 /// Trang hở ra ít hơn mức này thì chưa hiện câu "Không hiện được trang này".
@@ -130,10 +197,12 @@ pub const QUICK_OPEN_TOP: f32 = 40.0;
 pub const QUICK_ROW: f32 = 32.0;
 pub const QUICK_VISIBLE: usize = 8;
 pub const MENU_W: f32 = 240.0;
+pub const MENU_WIDE_W: f32 = 300.0;
 pub const PROJECT_MENU_W: f32 = 320.0;
 pub const PROJECT_ROW: f32 = 44.0;
 pub const PROJECT_SUBMENU_W: f32 = 200.0;
 pub const TAB_LIST_W: f32 = 280.0;
+pub const NUMBER_W: f32 = 96.0;
 pub const DIALOG_W: f32 = 420.0;
 pub const DIALOG_WIDE_W: f32 = 460.0;
 pub const DIALOG_TOP: f32 = 140.0;
@@ -172,3 +241,17 @@ pub const SKETCH_SIDE: f32 = 0.26;
 pub const DISABLED: f32 = 0.45;
 pub const LIFTED: f32 = 0.5;
 pub const KEY_DIM: f32 = 0.75;
+
+/// Đoạn đã đánh dấu trong tab Tiến độ: chữ trong sách và lời của người học.
+pub const PASSAGE: TextStep = TextStep {
+    size: 15.0,
+    line: 23.0,
+    weight: 400.0,
+};
+pub const PASSAGE_SAID: TextStep = TextStep {
+    size: 14.0,
+    line: 22.0,
+    weight: 400.0,
+};
+/// Khoảng giữa phần đầu và bảng khi tab Tiến độ đủ rộng.
+pub const PROGRESS_WIDE_GAP: f32 = 28.0;

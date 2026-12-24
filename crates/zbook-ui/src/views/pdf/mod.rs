@@ -2,6 +2,7 @@
 
 mod bar;
 mod cache;
+mod found;
 mod geometry;
 mod highlights;
 mod marks;
@@ -30,6 +31,7 @@ use crate::strings as s;
 use crate::theme::tokens::{space, text};
 use crate::theme::{StyledExt, metrics, theme, tokens};
 use crate::ui::Button;
+use found::{Found, ticks, words};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Corners, DispatchPhase, Entity, FocusHandle,
     Hsla, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
@@ -43,6 +45,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use zbook_core::anchor::TextPos;
 use zbook_core::workspace::{Tab, TabId, TabKind};
 use zbook_core::{DocId, PageIx};
 
@@ -123,6 +126,26 @@ impl ContentProvider for PdfContent {
     }
 }
 
+/// Chỗ cần đưa vào vùng nhìn; chờ tới khi biết chiều cao vùng nhìn.
+#[derive(Clone, Copy)]
+enum Jump {
+    /// Lên mép trên vùng nhìn.
+    Top(ViewAnchor),
+    /// Vào giữa vùng nhìn.
+    Center(ViewAnchor),
+    /// Chữ này phải nhìn thấy được.
+    Char(TextPos),
+}
+
+impl Jump {
+    fn page(self) -> PageIx {
+        match self {
+            Self::Top(at) | Self::Center(at) => at.page,
+            Self::Char(at) => at.page,
+        }
+    }
+}
+
 enum PageChars {
     Ready(PageText),
     /// Chưa trích hoặc chưa nhận dạng xong: hỏi lại khi thư viện báo có thay đổi.
@@ -166,9 +189,17 @@ pub struct PdfView {
     zoom: Option<f32>,
     /// Điểm nằm giữa vùng nhìn.
     center: ViewAnchor,
-    /// Trang cần đưa lên mép trên; chờ tới khi biết chiều cao vùng nhìn.
-    jump: Option<PageIx>,
-    /// Chỗ vừa mở hoặc vừa nhảy tới, để biết khi nào người dùng đã đọc tiếp. `None`: đã giữ tab.
+    jump: Option<Jump>,
+    /// Chỗ khớp cần tới khi trang của nó nạp chữ xong.
+    seeking: Option<TextPos>,
+    /// Chỗ đang đọc trước khi xem trước kết quả tìm.
+    before: Option<Jump>,
+    found: Option<Found>,
+    /// Lượt nhảy gần nhất của tìm kiếm đã làm.
+    followed: u64,
+    /// Vừa nhảy, chưa ghi lại chỗ tới vào `landed`.
+    jumped: bool,
+    /// Mép trên vùng nhìn lúc vừa mở hoặc vừa nhảy tới, để biết khi nào người dùng đã đọc tiếp. `None`: đã giữ tab.
     landed: Option<ViewAnchor>,
     /// Dời ngang so với chính giữa, khi trang rộng hơn pane.
     pan: f64,
@@ -188,9 +219,13 @@ pub struct PdfView {
     painted: HashSet<gpui::ImageId>,
     texts: HashMap<PageIx, PageChars>,
     text_tasks: HashMap<PageIx, Task<()>>,
+    /// Số từ của những trang đã nạp chữ.
+    words: HashMap<PageIx, u32>,
     /// Trang có thể đã được nhận dạng lại: đọc lại chữ, trong lúc đó vẫn dùng bản cũ.
     stale: HashSet<PageIx>,
     selection: Option<Selection>,
+    /// Đoạn chọn đã báo cho ô tìm.
+    told: Option<Selection>,
     selecting: bool,
     /// Con trỏ trong lúc kéo chọn, để cuộn theo khi ra khỏi mép.
     pointer: Point<Pixels>,
@@ -260,11 +295,24 @@ impl PdfView {
                 .retain(|tab, (doc, _)| *tab != this.tab.id || *doc != this.doc);
             drop(views);
             this.report_views(cx);
+            let (search, tab) = (this.models.search.clone(), this.tab.id);
+            search.update(cx, |search, _| search.select(tab, None));
         })
         .detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.search, |this, _, cx| this.follow_search(cx))
+            .detach();
+        cx.subscribe(&models.search, |this, _, event, cx| {
+            this.search_event(*event, cx)
+        })
+        .detach();
         let item = models.library.read(cx).pdf(doc);
-        let first = item.and_then(|p| p.last_page).unwrap_or(PageIx(0));
+        let place = models.reading.read(cx).place(doc).map(|p| (p.page, p.top));
+        let place = place.or_else(|| item.and_then(|p| Some((p.last_page?, p.last_top))));
+        let first = place.map_or(ViewAnchor::START, |(page, top)| ViewAnchor {
+            page,
+            y_frac: top.into(),
+        });
         let status = item.map(|p| p.status.clone()).unwrap_or_default();
         let mut this = Self {
             tab,
@@ -279,11 +327,13 @@ impl PdfView {
             sizes: Vec::new(),
             zoom: None,
             center: ViewAnchor::START,
-            jump: Some(first),
-            landed: Some(ViewAnchor {
-                page: first,
-                ..ViewAnchor::START
-            }),
+            jump: Some(Jump::Top(first)),
+            seeking: None,
+            before: None,
+            found: None,
+            followed: 0,
+            jumped: true,
+            landed: Some(first),
             pan: 0.0,
             glide: 0.0,
             glided_at: None,
@@ -297,8 +347,10 @@ impl PdfView {
             painted: HashSet::new(),
             texts: HashMap::new(),
             text_tasks: HashMap::new(),
+            words: HashMap::new(),
             stale: HashSet::new(),
             selection: None,
+            told: None,
             selecting: false,
             pointer: Point::default(),
             dragged_at: None,
@@ -314,6 +366,7 @@ impl PdfView {
             opening: None,
         };
         this.open_file(cx);
+        this.follow_search(cx);
         this
     }
 
@@ -365,6 +418,7 @@ impl PdfView {
         self.text_tasks.clear();
         if changed && status == DocStatus::Ready {
             self.stale.extend(self.texts.keys());
+            self.find_pages(cx);
             self.highlights
                 .update(cx, |marks, cx| marks.load(window, cx));
         }
@@ -447,6 +501,7 @@ impl PdfView {
         let half = self.height() / 2.0;
         let at = self.pages.offset(self.center);
         self.jump
+            .map(Jump::page)
             .or_else(|| self.pages.main_page(at - half, at + half))
             .unwrap_or(self.center.page)
     }
@@ -479,22 +534,23 @@ impl PdfView {
 
     /// Đưa đầu trang lên mép trên.
     pub fn go_to(&mut self, page: PageIx, cx: &mut Context<Self>) {
-        self.jump = Some(PageIx(page.0.min(self.page_count().saturating_sub(1))));
+        let page = PageIx(page.0.min(self.page_count().saturating_sub(1)));
+        self.jump_to(Jump::Top(ViewAnchor { page, y_frac: 0.0 }), cx);
+    }
+
+    fn jump_to(&mut self, jump: Jump, cx: &mut Context<Self>) {
+        self.jump = Some(jump);
+        self.seeking = None;
         self.glide = 0.0;
-        if self.landed.is_some() {
-            self.landed = Some(ViewAnchor {
-                page,
-                ..ViewAnchor::START
-            });
-        }
+        self.jumped = true;
         cx.notify();
     }
 
     pub fn turn(&mut self, by: i32, cx: &mut Context<Self>) {
-        let landed = self.landed;
+        self.stay(cx);
         self.go_to(PageIx(self.page().0.saturating_add_signed(by)), cx);
         // Lật trang là đọc tiếp, không phải một cú nhảy.
-        self.landed = landed;
+        self.jumped = false;
     }
 
     /// Đọc quá một trang hoặc đã tô thì tab xem trước thành tab giữ lại (ui/pdf.md mục 3).
@@ -507,6 +563,7 @@ impl PdfView {
 
     /// Cuộn trôi: con lăn và phím. Tắt chuyển động thì tới ngay.
     fn glide_by(&mut self, dy: f64, cx: &mut Context<Self>) {
+        self.stay(cx);
         if cx.reduce_motion() {
             return self.scroll_by(dy, cx);
         }
@@ -519,6 +576,7 @@ impl PdfView {
     }
 
     fn scroll_by(&mut self, dy: f64, cx: &mut Context<Self>) {
+        self.stay(cx);
         self.move_by(dy);
         cx.notify();
     }
@@ -541,9 +599,20 @@ impl PdfView {
     }
 
     fn settle_jump(&mut self) {
-        if let Some((top, _)) = self.jump.take().and_then(|p| self.pages.row(p)) {
-            let gap = f64::from(metrics::PAPER_GAP);
-            self.center = self.pages.anchor(top - gap + self.height() / 2.0);
+        match self.jump.take() {
+            Some(Jump::Top(at)) if self.pages.row(at.page).is_some() => {
+                // Đầu trang thì chừa khe phía trên.
+                let gap = if at.y_frac == 0.0 {
+                    f64::from(metrics::PAPER_GAP)
+                } else {
+                    0.0
+                };
+                let top = self.pages.offset(at) - gap;
+                self.center = self.pages.anchor(top + self.height() / 2.0);
+            }
+            Some(Jump::Center(at)) => self.center = at,
+            Some(Jump::Char(at)) => self.show_char(at),
+            _ => {}
         }
     }
 
@@ -636,6 +705,11 @@ impl PdfView {
         let before = self.page();
         self.scale = f64::from(window.scale_factor());
         self.lay_out(bounds, cx);
+        // Chỗ tới thật khác chỗ được hỏi khi chỗ đó đã nhìn thấy sẵn, hoặc ở cuối tài liệu.
+        if std::mem::take(&mut self.jumped) && self.landed.is_some() {
+            let top = self.pages.offset(self.center) - self.height() / 2.0;
+            self.landed = Some(self.pages.anchor(top));
+        }
         self.advance_glide(window, cx);
         self.follow_pointer(window, cx);
         if let Some(landed) = self.landed {
@@ -668,6 +742,9 @@ impl PdfView {
             self.pan = self.clamp_pan(f64::from(width));
         }
 
+        self.report_seen(visible.clone(), top, cx);
+        self.report_selection(cx);
+
         let mut wanted = HashSet::new();
         let focused = self.focus.contains_focused(window, cx);
         let urgency = if focused {
@@ -691,6 +768,7 @@ impl PdfView {
             let whole = at.band(at.top, f64::from(at.height), scale);
             let strips = self.strips(key, &at, scale, &mut budget, &mut painted);
             self.load_text(page, cx);
+            self.find_on(page);
             frame.pages.push(PageFrame {
                 bounds: whole,
                 marks: self.marks(page, whole, paper, cx),
@@ -936,6 +1014,17 @@ impl PdfView {
 
     fn put_text(&mut self, page: PageIx, text: PageChars) {
         self.stale.remove(&page);
+        self.forget_found(page);
+        if let Some(at) = self.seeking.take_if(|at| at.page == page)
+            && text.ready().is_some()
+        {
+            self.jump = Some(Jump::Char(at));
+            self.jumped = true;
+        }
+        match text.ready() {
+            Some(text) => self.words.insert(page, words(text)),
+            None => self.words.remove(&page),
+        };
         let new = text.ready().cloned();
         let old = self.texts.insert(page, text);
         let changed = old.is_some_and(|old| old.ready() != new.as_ref());
@@ -953,6 +1042,8 @@ impl PdfView {
             let far = self.texts.keys().max_by_key(|p| p.0.abs_diff(here));
             let Some(far) = far.copied() else { break };
             self.texts.remove(&far);
+            self.words.remove(&far);
+            self.forget_found(far);
             self.stale.remove(&far);
         }
     }
@@ -1034,7 +1125,26 @@ impl Render for PdfView {
         let t = theme(cx);
         let (sunken, edge, read) = (t.bg_sunken, t.border_subtle, t.read);
         let bg = paper_bg(self.models.prefs.read(cx).paper(t.dark));
-        let ranges = self.item(cx).map(|p| p.read.clone()).unwrap_or_default();
+        let ranges = self.item(cx).map(PdfItem::read_shown).unwrap_or_default();
+        let (tick, tick_now) = (t.match_current, t.match_current_line);
+        let near = metrics::MATCH_TICK_NEAR / (self.height() as f32).max(1.0);
+        let (spread, now) = self.found.as_ref().map_or((&[][..], None), |f| f.spread());
+        let on_map = move |at: f32, wide: f32, color| {
+            div()
+                .absolute()
+                .right(px(metrics::READ_MAP_W + metrics::MATCH_TICK_GAP))
+                .top(relative(at))
+                .w(px(wide))
+                .h(px(metrics::MATCH_TICK_H))
+                .bg(color)
+        };
+        let ticks: Vec<_> = (ticks(spread, self.page_count(), near).into_iter())
+            .map(|at| on_map(at, metrics::MATCH_TICK_W, tick))
+            .chain(now.map(|page| {
+                let at = page.0 as f32 / self.page_count().max(1) as f32;
+                on_map(at, metrics::MATCH_TICK_NOW_W, tick_now)
+            }))
+            .collect();
         let total = self.page_count().max(1) as f32;
         let view = cx.entity();
         let follow = view.clone();
@@ -1094,7 +1204,10 @@ impl Render for PdfView {
             )
             .on_action(cx.listener(|v, _: &PdfScreenUp, _, cx| v.glide_by(-v.screen(), cx)))
             .on_action(cx.listener(|v, _: &PdfScreenDown, _, cx| v.glide_by(v.screen(), cx)))
-            .on_action(cx.listener(|v, _: &PdfStart, _, cx| v.go_to(PageIx(0), cx)))
+            .on_action(cx.listener(|v, _: &PdfStart, _, cx| {
+                v.stay(cx);
+                v.go_to(PageIx(0), cx);
+            }))
             .on_action(cx.listener(|v, _: &PdfEnd, _, cx| {
                 v.glide = 0.0;
                 v.scroll_by(v.pages.total, cx);
@@ -1140,6 +1253,7 @@ impl Render for PdfView {
                                     .bg(read)
                             })),
                     )
+                    .children(ticks)
                     .children(undrawn)
                     .children(overlay),
             })

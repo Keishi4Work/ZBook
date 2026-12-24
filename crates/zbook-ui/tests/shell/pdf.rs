@@ -2,14 +2,16 @@
 
 use crate::harness::{SLIDES, TEXTBOOK, Zbook};
 use gpui::{App, Bounds, Modifiers, Pixels, Point, RenderImage, Task, TestAppContext, point, px};
-use gpui_kit::test::{ClickOptions, TestWindowExt};
+use gpui_kit::test::{ClickOptions, TestQueryExt, TestWindowExt};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use zbook_core::anchor::TextPos;
+use zbook_core::query::Query;
 use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_ui::fake::MemoryLibrary;
+use zbook_ui::model::search::HitPos;
 use zbook_ui::service::{AppEvent, DocStatus, ItemId, PdfItem};
 use zbook_ui::views::pdf::{
     Highlight, MAX_PAGE_WIDTH, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip,
@@ -541,4 +543,269 @@ fn switching_project_shows_its_own_pdf(cx: &mut TestAppContext) {
         }));
     }
     assert_eq!(shown[0], shown[1], "phép thử cần hai tab trùng số");
+}
+
+/// Phần đang nhìn thấy của pane trái: trang, phần đã trôi qua mép trên, phần của trang còn hiện.
+fn seen(app: &Zbook, cx: &mut TestAppContext) -> Vec<(u32, f32, f32)> {
+    app.on(cx, |_, cx| {
+        let models = &app.shell.read(cx).models;
+        let tab = models.layout.read(cx).active_in(0).expect("có tab");
+        let seen = models.reading.read(cx).seen(tab.id);
+        seen.iter()
+            .map(|p| (p.page.0, p.top, p.page_frac))
+            .collect()
+    })
+}
+
+/// Chữ thứ `at` của một trang có đang nằm trong vùng nhìn không.
+fn sees(app: &Zbook, page: u32, at: usize, cx: &mut TestAppContext) -> bool {
+    let y = f32::from(sample_text().boxes[at][1]) / 65535.0;
+    (seen(app, cx).into_iter())
+        .any(|(p, top, shown)| p == page && (top.max(0.0)..top.max(0.0) + shown).contains(&y))
+}
+
+/// Bảng tìm chỉ tới một chỗ khớp ở pane trái.
+fn reveal(app: &Zbook, page: u32, at: usize, preview: bool, cx: &mut TestAppContext) {
+    app.on(cx, |_, cx| {
+        let models = app.shell.read(cx).models.clone();
+        let tab = models.layout.read(cx).active_in(0).expect("có tab").id;
+        let place = HitPos {
+            page: Some(PageIx(page)),
+            at: at as u32,
+        };
+        (models.search).update(cx, |search, cx| {
+            search.reveal(tab, Query::parse("dieu kien"), place, preview, cx)
+        });
+    });
+    app.settle(cx);
+}
+
+const HIT: usize = 10;
+const LAST_HIT: usize = 9 * (LINE.len() + 1) + HIT;
+
+#[gpui::test]
+fn a_hit_is_brought_into_view(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    reveal(&app, 250, LAST_HIT, true, cx);
+    assert!(sees(&app, 250, LAST_HIT, cx), "{:?}", seen(&app, cx));
+    // Chỗ kế bên đang nhìn thấy thì trang đứng yên.
+    let before = seen(&app, cx);
+    reveal(&app, 250, LAST_HIT - LINE.len() - 1, true, cx);
+    assert_eq!(seen(&app, cx), before);
+}
+
+#[gpui::test]
+fn short_pages_land_on_the_page_of_the_hit(cx: &mut TestAppContext) {
+    let slide = PageSize {
+        width: 600.0,
+        height: 200.0,
+    };
+    let (app, _) = open_with(|s| s.paper.set(Some(slide)), cx);
+    reveal(&app, 40, LAST_HIT, false, cx);
+    let shown = seen(&app, cx);
+    assert_eq!((shown[0].0, shown[0].2), (40, 1.0), "{shown:?}");
+    let page = app.on(cx, |_, cx| {
+        let models = &app.shell.read(cx).models;
+        let tab = models.layout.read(cx).active_in(0).expect("có tab");
+        models.reading.read(cx).page(tab.id)
+    });
+    assert_eq!(
+        page,
+        Some(PageIx(40)),
+        "thấy trọn nhiều trang thì lấy trang trên cùng"
+    );
+}
+
+#[gpui::test]
+fn a_preview_returns_to_the_exact_place_until_the_reader_scrolls(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    app.press("pagedown pagedown down", cx);
+    let start = seen(&app, cx);
+    let restore = |cx: &mut TestAppContext| {
+        app.on(cx, |_, cx| {
+            let models = app.shell.read(cx).models.clone();
+            let tab = models.layout.read(cx).active_in(0).expect("có tab").id;
+            (models.search).update(cx, |search, cx| search.restore(tab, cx));
+        });
+        app.settle(cx);
+    };
+    reveal(&app, 100, HIT, true, cx);
+    reveal(&app, 200, HIT, true, cx);
+    restore(cx);
+    assert_eq!(seen(&app, cx), start);
+
+    reveal(&app, 100, HIT, true, cx);
+    app.press("down", cx);
+    let here = seen(&app, cx);
+    restore(cx);
+    assert_eq!(seen(&app, cx), here, "đã cuộn thì ở lại chỗ mới");
+}
+
+#[gpui::test]
+fn a_page_without_text_yet_is_shown_from_its_top(cx: &mut TestAppContext) {
+    let (app, _) = open_with(|s| s.unread_from.set(Some(100)), cx);
+    reveal(&app, 300, LAST_HIT, true, cx);
+    let shown = seen(&app, cx);
+    assert!(shown[0].0 == 300 && shown[0].1.abs() < 0.05, "{shown:?}");
+}
+
+/// Đọc một lúc, đổi chỗ, rồi mở lại ở tab mới.
+#[gpui::test]
+fn the_reading_place_is_remembered(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    app.on(cx, |window, _| window.activate_window());
+    app.press("pagedown pagedown down", cx);
+    let wait = |cx: &mut TestAppContext| {
+        for _ in 0..3 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            app.settle(cx);
+        }
+        let calls = app.service.calls();
+        calls.iter().filter(|c| *c == "save_place").count()
+    };
+    let saves = wait(cx);
+    let start = seen(&app, cx);
+    assert!(saves > 0 && start.len() > 1, "{start:?}");
+    assert_eq!(wait(cx), saves, "đứng yên thì không ghi nữa");
+    // Xem trước kết quả tìm không phải là đọc.
+    reveal(&app, 400, HIT, true, cx);
+    assert_eq!(wait(cx), saves);
+    app.act(zbook_ui::actions::CloseTab, cx);
+    app.click(app.row(TEXTBOOK, cx), ClickOptions::default(), cx);
+    let again = seen(&app, cx);
+    assert_eq!(again[0].0, start[0].0);
+    assert!(
+        (again[0].1 - start[0].1).abs() < 0.01,
+        "{start:?} {again:?}"
+    );
+}
+
+#[gpui::test]
+fn selected_words_reach_the_search(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    sweep(&app, 0, 7, cx);
+    let text = |cx: &mut TestAppContext| {
+        app.on(cx, |_, cx| {
+            let models = &app.shell.read(cx).models;
+            let tab = models.layout.read(cx).active_in(0)?.id;
+            models.selected_text(tab, cx)
+        })
+    };
+    assert_eq!(text(cx).as_deref(), Some("ky vong"));
+    app.press("escape", cx);
+    assert_eq!(text(cx), None);
+}
+
+/// Nút ở thanh dưới mở menu có cả dòng "cả chương".
+#[gpui::test]
+fn the_read_button_marks_the_chapter(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    press_button(&app, "read-state", cx);
+    let at = app.on(cx, |window, _| {
+        let label = zbook_ui::strings::mark_chapter("1. Không gian xác suất");
+        window.find_by_label(&label).bounds().center()
+    });
+    app.click(at, ClickOptions::default(), cx);
+    assert!(app.service.calls().contains(&"mark_pages".to_owned()));
+}
+
+/// Cùng một chỗ, trừ sai số làm tròn.
+fn assert_same_place(now: &[(u32, f32, f32)], then: &[(u32, f32, f32)]) {
+    let same = now.len() == then.len()
+        && now
+            .iter()
+            .zip(then)
+            .all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 0.001);
+    assert!(same, "{now:?} {then:?}");
+}
+
+fn seconds(app: &Zbook, n: u32, cx: &mut TestAppContext) {
+    for _ in 0..n {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        app.settle(cx);
+    }
+}
+
+fn saved_page(app: &Zbook, project: i64, cx: &mut TestAppContext) -> Option<u32> {
+    app.settle(cx);
+    let pdfs = app.service.project(ProjectId(project)).expect("có").pdfs;
+    let ItemId::Pdf(id) = TEXTBOOK else {
+        unreachable!()
+    };
+    pdfs.iter().find(|p| p.id == id)?.last_page.map(|p| p.0)
+}
+
+#[gpui::test]
+fn leaving_during_a_preview_keeps_the_real_place(cx: &mut TestAppContext) {
+    for wait in [0, 3] {
+        let (app, _) = open(cx);
+        app.press("pagedown pagedown down", cx);
+        seconds(&app, wait, cx);
+        let start = seen(&app, cx);
+        app.press("ctrl-shift-f", cx);
+        app.typed("ky vong co dieu kien", cx);
+        app.press("down", cx);
+        assert_ne!(seen(&app, cx), start, "đang xem trước chỗ khác");
+        app.act(zbook_ui::actions::CreateProject, cx);
+        app.typed("Mon moi", cx);
+        app.press("enter", cx);
+        assert_eq!(saved_page(&app, 1, cx), Some(2));
+        app.act(zbook_ui::actions::OpenProject(ProjectId(1)), cx);
+        assert_same_place(&seen(&app, cx), &start);
+    }
+}
+
+#[gpui::test]
+fn a_tab_closed_at_once_still_remembers_its_place(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    seconds(&app, 3, cx);
+    reveal(&app, 300, HIT, false, cx);
+    let start = seen(&app, cx);
+    app.act(zbook_ui::actions::CloseTab, cx);
+    app.click(app.row(TEXTBOOK, cx), ClickOptions::default(), cx);
+    assert_same_place(&seen(&app, cx), &start);
+    seconds(&app, 3, cx);
+    assert_eq!(saved_page(&app, 1, cx), Some(300));
+}
+
+#[gpui::test]
+fn previewing_visible_slides_does_not_keep_the_tab(cx: &mut TestAppContext) {
+    let slide = PageSize {
+        width: 600.0,
+        height: 200.0,
+    };
+    let (app, _) = open_with(|s| s.paper.set(Some(slide)), cx);
+    app.click(app.row(SLIDES, cx), ClickOptions::default(), cx);
+    for page in [40, 41, 42, 43, 499] {
+        reveal(&app, page, HIT, true, cx);
+        assert!(app.panes(cx)[0].contains("*~"), "{:?}", app.panes(cx));
+        assert!(sees(&app, page, HIT, cx));
+    }
+}
+
+/// Trang nhận dạng lại có thể ngắn hơn lúc tìm.
+#[gpui::test]
+fn a_hit_past_the_end_of_the_text_stays_on_its_page(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    reveal(&app, 250, 5000, true, cx);
+    assert_eq!(seen(&app, cx)[0].0, 250);
+}
+
+#[gpui::test]
+fn each_tab_keeps_its_own_selection(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    sweep(&app, 0, 7, cx);
+    app.click(app.row(SLIDES, cx), ClickOptions::default(), cx);
+    app.act(zbook_ui::actions::FocusLeftPane, cx);
+    app.press("home", cx);
+    sweep(&app, 1, 2, cx);
+    app.click(app.tab(TEXTBOOK, cx), ClickOptions::default(), cx);
+    let text = app.on(cx, |_, cx| {
+        let models = &app.shell.read(cx).models;
+        let tab = models.layout.read(cx).active_in(0)?.id;
+        models.selected_text(tab, cx)
+    });
+    assert_eq!(text.as_deref(), Some("ky vong"));
 }

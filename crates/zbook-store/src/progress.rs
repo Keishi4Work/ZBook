@@ -42,7 +42,7 @@ pub struct Progress {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocView {
     pub page: PageIx,
-    /// Phần của trang nằm phía trên mép khung nhìn, 0 đến 1.
+    /// Phần của trang nằm phía trên mép khung nhìn; âm khi trang bắt đầu bên dưới mép đó.
     pub y_frac: f64,
     pub zoom: f64,
     /// Kiểu vừa khung, do lớp giao diện đặt.

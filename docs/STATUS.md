@@ -2,11 +2,11 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 18:40 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, mở lại thấy đúng chỗ cũ. Nội dung tab ghi chú còn là khung giữ chỗ.
+**Đang ở (24/12/2026, 19:15 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ cũ. Nội dung tab ghi chú còn là khung giữ chỗ.
 
 **Làm tiếp theo thứ tự này:**
 
-1. Ghép các PR đang mở: 10 (bảng tìm, tab Tiến độ), 14 (lõi AI). Các PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (PR 14: `gate`, `guide`, `verdict`, `verify`).
+1. Ghép PR 14 (lõi AI). PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (`gate`, `guide`, `verdict`, `verify`).
 2. Bản cài thử cho Fedora với app `zbook` thật.
 3. `NoteView` theo `docs/ui/note.md`, dùng `NoteService` đã chạy sẵn trong `Backend` (`crates/zbook/src/library.rs`). Xem mục "Cách dùng đường lưu note".
 4. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
@@ -22,9 +22,10 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M0 | Gần xong | Editor và `gpui_platform_linux` đã vá trong `vendor/`; app thử gõ ở `spikes/`. Còn: phần llama.cpp của `xtask fetch-runtime`, `xtask m0` đo S2 đến S4 |
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
 | M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight; mới chạy trên X11 của máy build. Còn: mục lục, ô nhập số trang, nhập mật khẩu, chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
-| M3 | Phần lõi xong | OCR, lập lịch, chỉ mục, tìm ba bước, OCR nền chạy trong app. Còn: giao diện tìm (PR 10), trung tâm việc nền |
+| M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Còn: trung tâm việc nền |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux". Còn: đóng app `zbook` thật, giấy phép bên thứ ba, Windows |
 | M5 | Đường lưu ghi chú xong | `crates/zbook-store/src/notes/`, đã nối DB. Chưa có `NoteView` |
+| M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: chạy trên kho thật. Nhớ chỗ đang đọc của từng PDF. Còn: nhớ mức zoom |
 
 ## Tiêu chí
 
@@ -32,10 +33,10 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 
 | Mã | Trạng thái | Số đo | Máy |
 |---|---|---|---|
-| N4 | chờ đo trên máy Keishi | Phần SQL, 10.000 trang giả lập: S1 p95 16 ms, S2 p95 17 ms, S3 p95 28 ms. Chưa tính vẽ | Cloud, release |
+| N4 | chờ đo trên máy Keishi | Phần SQL, 10.000 trang giả lập: S1 p95 16 ms, S2 p95 17 ms, S3 p95 28 ms. Cắt 200 đoạn trích thêm p95 16 ms. Chưa tính vẽ | Cloud, release |
 | N1 (thả file là thấy ngay) | đạt với file mẫu, chờ đo | Tắt app giữa lúc nhập thì lần mở sau nhập nốt. Chưa đo với 40 file lớn | Cloud |
 | N5 | chờ đo | OCR đúng trên trang mẫu tự tạo, chưa thử bản quét thật | Cloud |
-| N6 | đạt phần lõi và kho | Test tự động; phần bấm kết quả mở đúng trang chưa có giao diện | Cloud |
+| N6 | đạt phần lõi và kho | Test tự động; test khung: bấm kết quả thì chỗ khớp nằm trong vùng nhìn; đã xem trong app với PDF có chữ và trang quét | Cloud |
 | N7 | đạt | Giết tiến trình thật 8 lần giữa lúc ghi trang; giết worker giữa chừng | Cloud |
 | N8 | đạt | `proptest` trên `Workspace`, cộng test khung bằng action | Cloud |
 | D1 đến D13 | đạt trên máy build | 20 test ở `notes/durability.rs`; thêm test cho từng lỗi do hai lượt soát độc lập và CI Windows tìm ra; bài ngẫu nhiên `notes/sim.rs` 9.000 chuỗi không mất chữ (Windows trên CI: 400 chuỗi, từ nay 120) | Cloud, Ubuntu, hệ file thật, không `fsync` trong bài ngẫu nhiên |
@@ -99,6 +100,22 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | `project.json` từ nơi khác | Bỏ qua đường dẫn mạng (`\\máy\…`) và đường dẫn tương đối |
 | Kho không mở được | Hiện cửa sổ nêu lý do và chỗ log, không mở app với thư viện trống |
 | Chuỗi giao diện | `crates/zbook-ui/src/strings.rs`, chưa dùng `.ftl` |
+| Kết quả ở project khác | Mũi tên chỉ chọn, không xem trước; `Enter` mở project đó và nhảy tới trang; không có "Bên cạnh" |
+| `Alt+←` khi đang xem trước kết quả | Như `Esc`: về chỗ cũ |
+| Lật trang hoặc cuộn khi đang xem trước kết quả | Coi là ở lại đọc: giữ tab đó, `Esc` không kéo về nữa |
+| `Enter` khi kết quả của câu vừa gõ chưa về | Chờ kết quả rồi mở, không mở kết quả của câu cũ |
+| Đổi project khi đang xem trước | Trả bố cục về trước lượt xem trước rồi mới lưu |
+| Không ghi được thời gian đọc | Giữ lại, thử lại mỗi giây, chỉ báo một lần |
+| Số kết quả của một file | PDF: mỗi trang khớp một kết quả, nhảy tới chỗ đúng dấu nhất và tô mọi chỗ trong trang; ghi chú: mỗi chỗ khớp một kết quả. Đếm từng chỗ trong mọi trang khớp thì phải đọc chữ của tất cả các trang đó. `Ctrl+F` vẫn đếm từng chỗ |
+| Rất nhiều file cùng khớp | Cắt đoạn trích cho tối đa 200 hàng, sau đó mỗi file còn một hàng và nút "Xem thêm" |
+| Chương trong tab Tiến độ khi mục lục bọc trong một mục mang tên sách | Lấy cấp nông nhất có từ hai mục trở lên |
+| Một đoạn diễn đạt nhiều lần, hoặc vừa diễn đạt vừa còn vướng | Gộp thành một đoạn, lấy lời mới nhất |
+| Có trang mới nhận dạng xong khi đang tìm | Gom 1 giây rồi tìm lại một lần, kết quả mới gắn "Mới" |
+| Nút "Quay lại" sau khi nhảy tới trang | Tự ẩn khi đã cuộn quá 2 trang |
+| `Ctrl+F` khi đang gõ | Tính từ trang đang xem, không trôi theo từng chữ |
+| Tính thời gian đọc | Mỗi giây một lần, mọi pane đang hiện PDF, khi cửa sổ đang focus và có chuột hoặc phím trong 60 giây qua |
+| "Đã rõ" ở tab Tiến độ | Gỡ ngay, có "Hoàn tác" |
+| PDF bỏ qua hết mọi trang | Ghi "Bỏ qua", không tính vào tổng |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa
 
@@ -106,6 +123,10 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 |---|---|---|
 | `zbook-store/src/backup.rs` | "Sao lưu ngay" đẩy mất bản của các ngày trước, vì giữ 7 file chứ không phải 7 ngày | có nút Sao lưu |
 | `zbook-ingest/src/supervisor.rs`, `waiting_on_time()` | Có thể thức 4 lần mỗi giây sau một lần worker chết | M8 |
+
+## Gõ tiếng Việt vào ô tìm (24/12/2026)
+
+GNOME Shell 46 ẩn, fcitx5 5.1.7, Unikey kiểu Telex, bài gõ ở `prototypes/linux-ime-gpui/`: đúng 46/46 câu ở "Tìm trong project" và 22/22 câu ở `Ctrl+F`. Chưa thử trên Fedora thật, chưa thử kiểu Backspace của Unikey trên Windows.
 
 ## Còn yếu, đã biết
 
@@ -123,3 +144,6 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 - Lệnh chèn trích dẫn trả `UseEditor` thì tự chèn vào editor đang mở.
 
 **Còn thiếu khi viết `NoteView`:** note đang mở mà file bị xóa ngoài app thì `sync_notes` gỡ dòng của nó khỏi kho; `NoteView` phải báo cho `Backend` note nào đang mở để giữ dòng đó.
+| Tô chỗ khớp trên trang | Trang chỉ có vài từ rời thì không tô, trừ trang của kết quả đang chọn. Trang màu tối: chỗ hiện tại chỉ có viền vàng, vì nền vàng đậm nuốt chữ sáng |
+| Tới một kết quả | Đang thấy thì trang đứng yên; trang thấp hơn vùng nhìn thì đưa đầu trang lên mép trên; còn lại đưa chỗ khớp vào giữa |
+| Ghi chỗ đang đọc | Khi đứng yên một nhịp (1 giây), và ngay khi đổi project hoặc thoát. Trang xem trước từ kết quả tìm không ghi |

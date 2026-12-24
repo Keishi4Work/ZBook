@@ -84,6 +84,17 @@ fn a_late_project_does_not_take_over(cx: &mut TestAppContext) {
     go.send(()).unwrap();
     app.settle(cx);
     assert_eq!(name(&app, cx).as_deref(), Some("Xác suất"));
+    // Dịch vụ cũng được báo là quay về
+    let opened = |app: &Zbook| {
+        app.service
+            .calls()
+            .iter()
+            .filter(|c| *c == "open_project")
+            .count()
+    };
+    assert_eq!(opened(&app), 2);
+    app.act(OpenProject(ProjectId(1)), cx);
+    assert_eq!(opened(&app), 2);
 
     // Sang project thứ ba trong lúc chờ
     let go = app.service.slow_open();

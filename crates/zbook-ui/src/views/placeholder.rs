@@ -1,16 +1,20 @@
 //! Nội dung giữ chỗ của M1. `PdfView` (M2) và `NoteView` (M3) thay vào qua [`ContentProvider`].
 
+use super::progress::{ProgressView, read_button};
 use crate::model::Models;
+use crate::model::reading::SeenPage;
+use crate::model::search::SearchEvent;
 use crate::service::{DocStatus, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme, tokens};
-use crate::ui::{IconButton, icon, ring};
+use crate::ui::{IconButton, ring};
 use gpui::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Window, accesskit::Role, div,
     prelude::FluentBuilder, px, relative,
 };
+use zbook_core::PageIx;
 use zbook_core::workspace::{Tab, TabKind};
 
 /// Nội dung của một tab: phần chính, thanh dưới, và chỗ nhận bàn phím.
@@ -30,6 +34,9 @@ pub struct Placeholders;
 
 impl ContentProvider for Placeholders {
     fn open(&self, tab: Tab, models: &Models, _: &mut Window, cx: &mut App) -> TabContent {
+        if tab.kind == TabKind::Progress {
+            return progress_tab(tab, models, cx);
+        }
         let body = cx.new(|cx| Placeholder::new(tab, models.clone(), cx));
         let status = cx.new(|cx| {
             cx.observe(&body, |_, _, cx| cx.notify()).detach();
@@ -43,12 +50,40 @@ impl ContentProvider for Placeholders {
     }
 }
 
+/// Tab Tiến độ, dùng chung cho mọi [`ContentProvider`].
+pub fn progress_tab(tab: Tab, models: &Models, cx: &mut App) -> TabContent {
+    let body = cx.new(|cx| ProgressView::new(tab.id, models.clone(), cx));
+    TabContent {
+        focus: body.read(cx).focus.clone(),
+        status: cx.new(|_| ProgressStatus).into(),
+        body: body.into(),
+    }
+}
+
+struct ProgressStatus;
+
+impl Render for ProgressStatus {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .h_row()
+            .px(px(space::S12))
+            .text(text::SMALL)
+            .text_color(theme(cx).text_tertiary)
+            .child(s::PROGRESS_FOOT)
+    }
+}
+
 struct Placeholder {
     tab: Tab,
     models: Models,
     focus: FocusHandle,
     /// Trang đang xem, đếm từ 0.
     page: u32,
+    /// Lượt nhảy tới kết quả tìm gần nhất đã làm.
+    seen: u64,
+    /// Trang đang đọc trước khi xem trước kết quả tìm.
+    before: Option<u32>,
 }
 
 impl Placeholder {
@@ -56,15 +91,73 @@ impl Placeholder {
         cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.layout, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.search, |this, _, cx| this.follow_search(cx))
+            .detach();
+        cx.subscribe(&models.search, |this, _, event, cx| match *event {
+            SearchEvent::Restore(tab) if tab == this.tab.id => {
+                if let Some(page) = this.before.take() {
+                    this.page = page;
+                    this.report(cx);
+                    cx.notify();
+                }
+            }
+            SearchEvent::Commit(tab) if tab == this.tab.id => this.before = None,
+            _ => {}
+        })
+        .detach();
         let page = match tab.kind {
             TabKind::Pdf(id) => models.library.read(cx).pdf(id).and_then(|p| p.last_page),
             _ => None,
         };
-        Self {
+        let mut this = Self {
             tab,
             models,
             focus: cx.focus_handle(),
             page: page.map_or(0, |p| p.0),
+            seen: 0,
+            before: None,
+        };
+        this.follow_search(cx);
+        this.report(cx);
+        this
+    }
+
+    /// Báo phần đang nhìn thấy, để tính tiến độ đọc và nhớ chỗ quay lại.
+    fn report(&self, cx: &mut Context<Self>) {
+        if !matches!(self.tab.kind, TabKind::Pdf(_)) {
+            return;
+        }
+        let seen = SeenPage {
+            page: PageIx(self.page),
+            page_frac: 1.0,
+            viewport_frac: 1.0,
+            top: 0.0,
+            word_count: None,
+        };
+        let tab = self.tab;
+        self.models
+            .reading
+            .update(cx, |reading, cx| reading.report(tab, vec![seen], cx));
+    }
+
+    fn follow_search(&mut self, cx: &mut Context<Self>) {
+        let search = self.models.search.read(cx);
+        let previewing = search.previewing(self.tab.id);
+        let Some(reveal) = search.reveal_in(self.tab.id) else {
+            return;
+        };
+        let (seq, page) = (reveal.seq, reveal.page);
+        if let Some(page) = page.filter(|_| seq > self.seen) {
+            self.seen = seq;
+            // Chỉ lượt xem trước mới có chỗ để trả về; nhảy hẳn thì đây là chỗ mới
+            if previewing {
+                self.before.get_or_insert(self.page);
+            } else {
+                self.before = None;
+            }
+            self.page = page.0;
+            self.report(cx);
+            cx.notify();
         }
     }
 
@@ -90,6 +183,14 @@ impl Placeholder {
             .and_then(|p| p.page_count)
             .map_or(0, |n| n.saturating_sub(1));
         self.page = self.page.saturating_add_signed(by).min(last);
+        // Lật trang trong lúc xem trước là bắt đầu đọc ở đây
+        let tab = self.tab.id;
+        (self.models.search).update(cx, |search, cx| {
+            if search.previewing(tab) {
+                search.commit(tab, cx);
+            }
+        });
+        self.report(cx);
         cx.notify();
     }
 
@@ -139,7 +240,7 @@ impl Placeholder {
                 .bottom_0()
                 .right_0()
                 .w(px(metrics::READ_MAP_W))
-                .children(pdf.read.iter().map(|r| {
+                .children(pdf.read_shown().into_iter().map(|r| {
                     div()
                         .absolute()
                         .left_0()
@@ -192,25 +293,6 @@ impl Placeholder {
                 ),
         )
     }
-
-    fn progress(&self, cx: &App) -> impl IntoElement + use<> {
-        let t = theme(cx);
-        let library = self.models.library.read(cx);
-        let (read, total) = library.totals();
-        div().size_full().flex().justify_center().child(
-            div()
-                .w_full()
-                .max_w(px(metrics::HOME_W))
-                .px(px(metrics::NOTE_PAD_X))
-                .py(px(metrics::NOTE_PAD_Y))
-                .child(div().text(text::NOTE_H2).child(s::PROGRESS_TAB))
-                .child(div().tabular().text_color(t.text_secondary).child(format!(
-                    "{}. {}",
-                    s::read_of(read, total),
-                    s::PROGRESS_LATER
-                ))),
-        )
-    }
 }
 
 /// Cỡ chữ ghi chú, giãn dòng theo tỷ lệ của token.
@@ -239,7 +321,8 @@ impl Render for Placeholder {
             .map(|d| match self.tab.kind {
                 TabKind::Pdf(_) => d.child(self.paper(cx)),
                 TabKind::Note(_) => d.child(self.note(cx)),
-                TabKind::Progress => d.child(self.progress(cx)),
+                // `open` đã trao tab này cho `ProgressView`
+                TabKind::Progress => d,
             })
     }
 }
@@ -273,17 +356,10 @@ impl Render for Status {
         };
         let compact = body.width(cx) < metrics::PANE_COMPACT;
         let (page, total) = (body.page, pdf.page_count);
-        let is_read = pdf.read.iter().any(|r| r.contains(&page));
-        let (read_icon, read_label) = if is_read {
-            (IconName::BookOpenCheck, s::READ)
-        } else {
-            (IconName::BookOpen, s::UNREAD)
-        };
         let ocr = match pdf.status {
             DocStatus::Ocr { done, total } => Some((done, total)),
             _ => None,
         };
-        let hover = t.bg_hover;
         let turn = |id: &'static str, name, label, by: i32| {
             let view = self.body.clone();
             IconButton::new(id, name, label)
@@ -296,20 +372,7 @@ impl Render for Status {
                 group()
                     .flex_1()
                     .child(IconButton::new("outline", IconName::List, s::OUTLINE).small())
-                    .child(
-                        div()
-                            .id("read-state")
-                            .role(Role::Button)
-                            .aria_label(read_label)
-                            .h_row()
-                            .gap(px(metrics::GAP_TIGHT))
-                            .h(px(size::HIT_MIN))
-                            .px(px(space::S6))
-                            .rounded(px(radius::CONTROL))
-                            .hover(move |d| d.bg(hover))
-                            .child(icon(read_icon, metrics::ICON_SM, t.text_secondary))
-                            .when(!compact, |d| d.child(read_label)),
-                    )
+                    .child(read_button(&body.models, pdf, PageIx(page), compact, cx))
                     .children(ocr.map(|(done, total)| {
                         div()
                             .h_row()

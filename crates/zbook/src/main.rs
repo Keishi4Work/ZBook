@@ -47,6 +47,7 @@ fn main() -> ExitCode {
         // Dữ liệu mẫu trong bộ nhớ, để chụp giao diện. Không đụng kho thật.
         Some("--sample") => Some(MemoryLibrary::sample()),
         Some("--empty") => Some(MemoryLibrary::empty()),
+        Some("--unread") => Some(MemoryLibrary::unread()),
         _ => None,
     };
     if let Some(library) = sample {

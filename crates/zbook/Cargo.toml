@@ -27,6 +27,7 @@ zbook-ui.workspace = true
 driver = ["gpui-kit/driver"]
 
 [dev-dependencies]
+blake3.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 

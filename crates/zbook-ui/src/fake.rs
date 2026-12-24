@@ -1,12 +1,18 @@
 //! Bản giả của [`LibraryService`] trong bộ nhớ, dữ liệu đúng như hình thiết kế. Dùng cho test, ảnh chụp và chạy thử
 //! khung khi `zbook-store` chưa nối vào. Không đọc ghi đĩa.
 
+use crate::model::progress::{Chapter, Passage, ProgressData};
+use crate::model::reading::ReadPlace;
+use crate::model::search::*;
 use crate::service::*;
 use anyhow::{Result, anyhow, bail};
 use gpui::{App, SharedString, Task};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+use zbook_core::query::Query;
+use zbook_core::reading::ReadEvent;
 use zbook_core::workspace::{TabKind, Target, Workspace, sort_key_between};
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 
@@ -26,6 +32,11 @@ struct State {
     settings: Settings,
     next_id: i64,
     calls: Vec<String>,
+    recent: Vec<SharedString>,
+    /// Trang không nhận dạng được chữ.
+    failed: Vec<(DocId, PageIx)>,
+    /// Đoạn đã bấm "Đã rõ".
+    cleared: Vec<i64>,
 }
 
 pub struct MemoryLibrary {
@@ -33,6 +44,7 @@ pub struct MemoryLibrary {
     events: RefCell<Option<flume::Receiver<AppEvent>>>,
     sender: flume::Sender<AppEvent>,
     fail_next: RefCell<Option<String>>,
+    search_ms: Cell<u64>,
     slow_open: RefCell<Option<flume::Receiver<()>>>,
 }
 
@@ -48,6 +60,7 @@ impl MemoryLibrary {
             events: RefCell::new(Some(events)),
             sender,
             fail_next: RefCell::new(None),
+            search_ms: Cell::new(0),
             slow_open: RefCell::new(None),
         }
     }
@@ -76,10 +89,56 @@ impl MemoryLibrary {
         this
     }
 
+    /// Như [`Self::sample`], chưa đọc trang nào.
+    pub fn unread() -> Self {
+        let this = Self::sample();
+        for pdf in &mut this.state.borrow_mut().projects[0].data.pdfs {
+            pdf.read.clear();
+            pdf.last_page = None;
+        }
+        this
+    }
+
+    /// Nhận dạng chữ tới trang `done` của một PDF, và báo cho app. Tới trang cuối thì `failed` là các trang lỗi.
+    pub fn recognize(&self, id: DocId, done: u32, failed: &[PageIx]) {
+        let mut state = self.state.borrow_mut();
+        state.failed = failed.iter().map(|page| (id, *page)).collect();
+        let Ok(item) = state.doc(id) else { return };
+        let total = item.page_count.unwrap_or(done);
+        item.status = if done < total {
+            DocStatus::Ocr { done, total }
+        } else {
+            DocStatus::Ready
+        };
+        let item = item.clone();
+        drop(state);
+        self.send(AppEvent::Pdf {
+            project: ProjectId(1),
+            item,
+        });
+    }
+
     /// Đổi cài đặt ban đầu trước khi mở app.
     pub fn with_settings(self, settings: Settings) -> Self {
         self.state.borrow_mut().settings = settings;
         self
+    }
+
+    /// Từ giờ mỗi lượt tìm mất chừng này, như kho thật.
+    pub fn slow_search(&self, ms: u64) {
+        self.search_ms.set(ms);
+    }
+
+    fn after_search<T: Send + 'static>(&self, found: Result<T>, cx: &App) -> Task<Result<T>> {
+        let ms = self.search_ms.get();
+        if ms == 0 {
+            return Task::ready(found);
+        }
+        let timer = cx.background_executor().timer(Duration::from_millis(ms));
+        cx.background_executor().spawn(async move {
+            timer.await;
+            found
+        })
     }
 
     /// Lần gọi ghi kế tiếp trả về lỗi này.
@@ -99,7 +158,13 @@ impl MemoryLibrary {
         self.state.borrow().calls.clone()
     }
 
+    /// Giả một sự kiện nền. Hàng PDF trong sự kiện cũng là hàng trong kho, như kho thật.
     pub fn send(&self, event: AppEvent) {
+        if let AppEvent::Pdf { item, .. } = &event
+            && let Ok(stored) = self.state.borrow_mut().doc(item.id)
+        {
+            stored.clone_from(item);
+        }
         self.sender.send(event).ok();
     }
 
@@ -153,7 +218,9 @@ impl State {
             path: path.to_owned(),
             sort_key: sort_key_between(after, None),
             read: Vec::new(),
+            skipped: Vec::new(),
             last_page: None,
+            last_top: 0.0,
             status: DocStatus::Checking,
             finished: false,
             rev: 0,
@@ -167,7 +234,7 @@ impl Project {
         s.pdf_count = d.pdfs.len();
         s.note_count = d.notes.len();
         s.read_pages = d.pdfs.iter().map(PdfItem::read_pages).sum();
-        s.total_pages = d.pdfs.iter().filter_map(|p| p.page_count).sum();
+        s.total_pages = d.pdfs.iter().filter_map(PdfItem::counted_pages).sum();
         s
     }
 
@@ -206,7 +273,12 @@ fn is_pdf(path: &Path) -> bool {
 type Sample = (&'static str, u32, &'static [Range<u32>], Option<u32>);
 
 const SAMPLE_PDFS: [Sample; 6] = [
-    ("Giáo trình Xác suất", 420, &[0..142, 172..198], Some(142)),
+    (
+        "Giáo trình Xác suất",
+        420,
+        &[0..118, 120..142, 317..345],
+        Some(142),
+    ),
     ("Bài giảng tuần 5", 38, &[0..38], Some(38)),
     ("Probability notes", 212, &[0..30, 66..83], Some(47)),
     ("Bài tập có lời giải", 156, &[0..23], Some(23)),
@@ -216,6 +288,292 @@ const SAMPLE_PDFS: [Sample; 6] = [
 
 fn known_pages(title: &str) -> Option<u32> {
     SAMPLE_PDFS.iter().find(|p| p.0 == title).map(|p| p.1)
+}
+
+fn sample_progress() -> ProgressData {
+    let mut at = 0;
+    let chapters = [
+        ("1. Không gian xác suất", 47),
+        ("2. Biến ngẫu nhiên", 44),
+        ("3. Phân phối đồng thời", 29),
+        ("4. Kỳ vọng", 39),
+        ("5. Bất đẳng thức", 28),
+        ("6. Luật số lớn", 38),
+        ("7. Định lý giới hạn trung tâm", 45),
+        ("8. Xích Markov", 47),
+        ("9. Quá trình Poisson", 52),
+        ("Phụ lục", 22),
+        ("Lời giải chọn lọc", 29),
+    ]
+    .map(|(title, pages)| {
+        let start = at;
+        at += pages;
+        Chapter {
+            title: title.into(),
+            pages: start..at,
+        }
+    });
+    let stuck = [
+        (
+            1,
+            142,
+            "Xét kết quả lần tung đầu tiên, ta có E[N] = 1 + ½ · E[N]",
+        ),
+        (
+            1,
+            71,
+            "Khi n lớn và np không đổi, phân phối nhị thức tiến về phân phối Poisson",
+        ),
+        (
+            4,
+            23,
+            "Tính số lần gieo trung bình bằng cách xét kết quả lần gieo đầu tiên",
+        ),
+    ];
+    let said = [
+        (
+            1,
+            142,
+            "Khi biết Y thì mình tính trung bình X trong nhóm đó.",
+        ),
+        (
+            1,
+            31,
+            "Biết biến cố này xảy ra mà xác suất biến cố kia không đổi thì hai cái độc lập.",
+        ),
+        (
+            2,
+            12,
+            "Phương sai đo độ tản quanh trung bình, không phải quanh số 0.",
+        ),
+    ];
+    // Chỗ còn lại cho đủ 22 đoạn như hình: 14 ở giáo trình, 6 ở bài giảng, 2 ở Probability notes
+    let rest = [2, 9, 48, 55, 60, 66, 92, 101, 122, 126, 131, 320]
+        .map(|page| (1, page))
+        .into_iter()
+        .chain([3, 7, 18, 25, 30].map(|page| (2, page)))
+        .chain([14, 70].map(|page| (3, page)))
+        .map(|(doc, page)| (doc, page, "Đoạn mình đã nói lại bằng lời của mình."));
+    let passage = |id: usize, doc, page: u32| Passage {
+        id: id as i64 + 1,
+        doc: DocId(doc),
+        page: PageIx(page - 1),
+        text: SharedString::default(),
+        said: None,
+        stuck: false,
+    };
+    let passages = (stuck.into_iter().enumerate())
+        .map(|(i, (doc, page, text))| Passage {
+            text: text.into(),
+            stuck: true,
+            ..passage(i, doc, page)
+        })
+        .chain(
+            (said.into_iter().chain(rest).enumerate()).map(|(i, (doc, page, words))| Passage {
+                said: Some(words.into()),
+                ..passage(i + stuck.len(), doc, page)
+            }),
+        )
+        .collect();
+    ProgressData {
+        chapters: vec![(DocId(1), chapters.into())],
+        passages,
+    }
+}
+
+/// Chữ mẫu: file (theo tên), trang đếm từ 1 (0 là ghi chú), mục chứa đoạn, đoạn chữ.
+const SAMPLE_TEXT: [(&str, u32, &str, &str); 21] = [
+    (
+        "Giáo trình Xác suất",
+        142,
+        "",
+        "4.3 Kỳ vọng có điều kiện. Cho hai biến ngẫu nhiên rời rạc X và Y. Khi y thay đổi, giá trị này cũng thay đổi. Vì vậy, kỳ vọng có điều kiện E[X | Y] là một biến ngẫu nhiên.",
+    ),
+    (
+        "Giáo trình Xác suất",
+        145,
+        "",
+        "Tính chất tháp của kỳ vọng có điều kiện khi thêm thông tin.",
+    ),
+    (
+        "Giáo trình Xác suất",
+        147,
+        "",
+        "Phương sai có điều kiện định nghĩa qua kỳ vọng có điều kiện.",
+    ),
+    (
+        "Giáo trình Xác suất",
+        151,
+        "",
+        "Bài tập: tính kỳ vọng có điều kiện của tổng hai con xúc xắc.",
+    ),
+    (
+        "Giáo trình Xác suất",
+        71,
+        "",
+        "Khi n lớn và np không đổi, phân phối nhị thức tiến về phân phối Poisson.",
+    ),
+    (
+        "Bài giảng tuần 5",
+        14,
+        "",
+        "Kỳ vọng có điều kiện là trung bình của X trong nhóm Y = y.",
+    ),
+    (
+        "Bài giảng tuần 5",
+        21,
+        "",
+        "Dự báo tốt nhất theo sai số bình phương là kỳ vọng có điều kiện.",
+    ),
+    (
+        "Bài tập có lời giải",
+        23,
+        "",
+        "Tuần 5. Kỳ vọng có điều kiện",
+    ),
+    (
+        "Bài tập có lời giải",
+        31,
+        "",
+        "Dùng kỳ vọng có điều kiện theo lần gieo đầu tiên.",
+    ),
+    (
+        "Bài tập có lời giải",
+        40,
+        "",
+        "Điều kiện để kỳ vọng tồn tại là tổng hội tụ tuyệt đối.",
+    ),
+    (
+        "Đề thi các năm (scan)",
+        57,
+        "",
+        "Câu 2 (2 điểm). Tính kỳ vọng có điều kiện của X khi biết Y.",
+    ),
+    (
+        "Đề thi các năm (scan)",
+        91,
+        "mờ",
+        "Câu 3. Tinh ky vong co điều kiên cua X khi biết Y",
+    ),
+    // Hai trang này chỉ tìm được khi nhận dạng tới nơi
+    (
+        "Đề thi các năm (scan)",
+        178,
+        "",
+        "Tính kỳ vọng có điều kiện của tổng.",
+    ),
+    (
+        "Đề thi các năm (scan)",
+        184,
+        "",
+        "Câu 1. Nêu định nghĩa kỳ vọng có điều kiện.",
+    ),
+    (
+        "Probability notes",
+        47,
+        "",
+        "The conditional expectation E[X | Y] is a random variable.",
+    ),
+    (
+        "Thống kê nhập môn",
+        12,
+        "",
+        "Độ lệch chuẩn đo mức phân tán quanh trung bình.",
+    ),
+    (
+        "Kỳ vọng có điều kiện",
+        0,
+        "Kỳ vọng có điều kiện",
+        "Kỳ vọng có điều kiện là một biến ngẫu nhiên, không phải một số.",
+    ),
+    (
+        "Kỳ vọng có điều kiện",
+        0,
+        "Ví dụ",
+        "Xét kết quả lần tung đầu tiên rồi dùng kỳ vọng có điều kiện.",
+    ),
+    (
+        "Các phân phối hay gặp",
+        0,
+        "Poisson",
+        "Phân phối Poisson đếm số lần xảy ra trong một khoảng.",
+    ),
+    (
+        "Câu hỏi chưa rõ",
+        0,
+        "Tuần 5",
+        "Vì sao kỳ vọng có điều kiện lại là biến ngẫu nhiên?",
+    ),
+    (
+        "Giải tích 1",
+        30,
+        "",
+        "Đạo hàm và điều kiện khả vi. Giá trị kỳ vọng được dùng ở chương sau.",
+    ),
+];
+
+/// Số chỗ trả về ngay cho mỗi file; phần còn lại qua `search_more`.
+const SAMPLE_PER_DOC: usize = 3;
+
+impl State {
+    /// Mọi nhóm khớp trong phạm vi, chưa cắt bớt và chưa lọc loại file.
+    fn found(&self, request: &SearchRequest, all_terms: bool) -> Vec<HitGroup> {
+        let mut projects: Vec<&Project> = self.projects.iter().collect();
+        projects.sort_by_key(|p| p.data.summary.id != request.project);
+        if request.scope != SearchScope::All {
+            projects.truncate(1);
+        }
+        let mut out = Vec::new();
+        for project in projects {
+            let data = &project.data;
+            let pdfs = data.pdfs.iter().map(|d| {
+                let recognized = match d.status {
+                    DocStatus::Ocr { done, .. } => done,
+                    _ => u32::MAX,
+                };
+                (ItemId::Pdf(d.id), &d.title, recognized)
+            });
+            let notes = data.notes.iter().map(|n| (ItemId::Note(n.id), &n.title, 0));
+            for (item, title, recognized) in pdfs.chain(notes) {
+                if matches!(request.scope, SearchScope::File(one) if one != item) {
+                    continue;
+                }
+                let mut hits = Vec::new();
+                for (file, page, heading, text) in SAMPLE_TEXT {
+                    if file != title.as_ref() || item.is_pdf() != (page > 0) || page > recognized {
+                        continue;
+                    }
+                    let found = request.query.find_in(text);
+                    let phrase = found.iter().any(|h| h.phrase);
+                    let every = request.query.terms.iter().all(|t| {
+                        let one = zbook_core::query::Query::parse(&t.fold);
+                        !one.find_in(text).is_empty()
+                    });
+                    if found.is_empty() || phrase == all_terms || (all_terms && !every) {
+                        continue;
+                    }
+                    let count = if all_terms { 1 } else { found.len() };
+                    hits.extend((0..count).map(|focus| SearchHit {
+                        heading: (page == 0).then(|| heading.into()),
+                        blurry: page > 0 && !heading.is_empty(),
+                        ..search_hit(text, &found, focus, PageIx::from_display(page))
+                    }));
+                }
+                if !hits.is_empty() {
+                    out.push(HitGroup {
+                        project: data.summary.id,
+                        project_name: data.summary.name.clone(),
+                        item,
+                        title: title.clone(),
+                        all_terms,
+                        total: hits.len() as u32,
+                        hits,
+                    });
+                }
+            }
+        }
+        out
+    }
 }
 
 fn keys(n: usize) -> Vec<String> {
@@ -240,7 +598,9 @@ fn sample_project() -> Project {
             sort_key,
             page_count: Some(*pages),
             read: read.to_vec(),
+            skipped: Vec::new(),
             last_page: last.and_then(PageIx::from_display),
+            last_top: 0.0,
             status: if i == 4 {
                 DocStatus::Ocr {
                     done: 128,
@@ -328,6 +688,24 @@ fn sample_project() -> Project {
 /// 23/12/2026 22:40 UTC.
 const YESTERDAY_2240_MS: i64 = NOW_MS - 10 * HOUR_MS - 20 * 60_000;
 
+#[cfg(test)]
+pub fn sample_pdf(pages: u32, read: &[Range<u32>]) -> PdfItem {
+    PdfItem {
+        id: DocId(1),
+        title: "Mẫu".into(),
+        path: PathBuf::from("mau.pdf"),
+        sort_key: "a".to_owned(),
+        page_count: Some(pages),
+        read: read.to_vec(),
+        skipped: Vec::new(),
+        last_page: None,
+        last_top: 0.0,
+        status: DocStatus::Ready,
+        finished: false,
+        rev: 0,
+    }
+}
+
 fn small_project(
     id: i64,
     name: &str,
@@ -346,7 +724,9 @@ fn small_project(
             sort_key,
             page_count: Some(pages),
             read: vec![0..read],
+            skipped: Vec::new(),
             last_page: PageIx::from_display(read),
+            last_top: 0.0,
             status: DocStatus::Ready,
             finished: false,
             rev: 0,
@@ -414,7 +794,9 @@ impl LibraryService for MemoryLibrary {
     }
 
     fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>> {
-        let project = self.state.borrow_mut().project(id).map(|p| p.data());
+        let mut state = self.state.borrow_mut();
+        state.calls.push("open_project".to_owned());
+        let project = state.project(id).map(|p| p.data());
         match self.slow_open.borrow_mut().take() {
             Some(go) => cx.background_executor().spawn(async move {
                 go.recv_async().await.ok();
@@ -584,18 +966,58 @@ impl LibraryService for MemoryLibrary {
         })
     }
 
-    fn mark_read(&self, id: DocId, _: &App) -> Task<Result<PdfItem>> {
-        self.write("mark_read", |s| {
-            let item = s.doc(id)?;
-            item.read = vec![0..item.page_count.unwrap_or(0)];
-            Ok(item.clone())
+    fn mark_pages(&self, _: ProjectId, marks: Vec<Mark>, _: &App) -> Task<Result<Vec<PdfItem>>> {
+        self.write("mark_pages", |s| {
+            let mut docs: Vec<DocId> = Vec::new();
+            for Mark { doc, pages, mark } in marks {
+                s.doc(doc)?.mark(&pages, mark);
+                if !docs.contains(&doc) {
+                    docs.push(doc);
+                }
+            }
+            docs.into_iter().map(|id| s.doc(id).cloned()).collect()
         })
     }
 
-    fn mark_finished(&self, id: DocId, finished: bool, _: &App) -> Task<Result<()>> {
+    fn record_reading(
+        &self,
+        _: ProjectId,
+        events: Vec<ReadEvent>,
+        _: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
+        self.write("record_reading", |s| {
+            let mut out = Vec::new();
+            for event in events {
+                if let ReadEvent::PageBecameRead { doc, page } = event {
+                    let item = s.doc(doc)?;
+                    item.mark(&(page.0..page.0 + 1), PageMark::Read);
+                    out.push(item.clone());
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn save_place(&self, _: ProjectId, place: ReadPlace, _: &App) -> Task<Result<Vec<PdfItem>>> {
+        self.write("save_place", |s| {
+            let item = s.doc(place.doc)?;
+            item.last_page = Some(place.page);
+            item.last_top = place.top;
+            Ok(vec![item.clone()])
+        })
+    }
+
+    fn mark_finished(
+        &self,
+        _: ProjectId,
+        id: DocId,
+        finished: bool,
+        _: &App,
+    ) -> Task<Result<Vec<PdfItem>>> {
         self.write("mark_finished", |s| {
-            s.doc(id)?.finished = finished;
-            Ok(())
+            let item = s.doc(id)?;
+            item.finished = finished;
+            Ok(vec![item.clone()])
         })
     }
 
@@ -684,6 +1106,121 @@ impl LibraryService for MemoryLibrary {
                         n.sort_key = key;
                     }
                 }
+            }
+            Ok(())
+        })
+    }
+
+    fn progress(&self, project: ProjectId, _: &App) -> Task<Result<ProgressData>> {
+        (self.state.borrow_mut().calls).push("progress".to_owned());
+        if project != ProjectId(1) {
+            return Task::ready(Ok(ProgressData::default()));
+        }
+        let mut data = sample_progress();
+        let state = self.state.borrow();
+        if state.projects[0].summary().read_pages == 0 {
+            data.passages.clear();
+        }
+        for passage in &mut data.passages {
+            passage.stuck &= !state.cleared.contains(&passage.id);
+        }
+        Task::ready(Ok(data))
+    }
+
+    fn set_stuck(&self, passage: i64, stuck: bool, _: &App) -> Task<Result<()>> {
+        self.write("set_stuck", |s| {
+            s.cleared.retain(|id| *id != passage);
+            if !stuck {
+                s.cleared.push(passage);
+            }
+            Ok(())
+        })
+    }
+
+    fn search(&self, request: SearchRequest, cx: &App) -> Task<Result<SearchResults>> {
+        let state = self.state.borrow();
+        let mut groups = state.found(&request, false);
+        if request.step == SearchStep::Ranked && !request.query.exact {
+            groups.extend(state.found(&request, true));
+        }
+        let filtered_out = (groups.iter())
+            .filter(|g| !request.kind.takes(g.item))
+            .map(|g| g.total)
+            .sum();
+        groups.retain(|g| request.kind.takes(g.item));
+        for group in &mut groups {
+            group.hits.truncate(SAMPLE_PER_DOC);
+        }
+        let current = (state.projects.iter()).find(|p| p.data.summary.id == request.project);
+        let pending_pages = (current.iter().flat_map(|p| &p.data.pdfs))
+            .map(|d| match d.status {
+                DocStatus::Ocr { done, total } => total - done,
+                _ => 0,
+            })
+            .sum();
+        let found = SearchResults {
+            groups,
+            filtered_out,
+            pending_pages,
+            failed: state.failed.clone(),
+            rebuilding: false,
+        };
+        self.after_search(Ok(found), cx)
+    }
+
+    fn search_more(
+        &self,
+        request: SearchRequest,
+        key: GroupKey,
+        offset: usize,
+        _: &App,
+    ) -> Task<Result<Vec<SearchHit>>> {
+        let groups = self.state.borrow().found(&request, key.1);
+        let group = groups.into_iter().find(|g| g.key() == key);
+        Task::ready(Ok(
+            group.map_or(Vec::new(), |g| g.hits.into_iter().skip(offset).collect())
+        ))
+    }
+
+    fn recent_searches(&self, _: &App) -> Task<Result<Vec<SharedString>>> {
+        Task::ready(Ok(self.state.borrow().recent.clone()))
+    }
+
+    fn remember_search(&self, query: String, _: &App) -> Task<Result<()>> {
+        self.write("remember_search", |s| {
+            s.recent.retain(|q| q.as_ref() != query);
+            s.recent.insert(0, query.into());
+            Ok(())
+        })
+    }
+
+    fn find_in_file(&self, item: ItemId, query: Query, cx: &App) -> Task<Result<Vec<HitPos>>> {
+        let state = self.state.borrow();
+        let owner = (state.projects.iter()).find(|p| match item {
+            ItemId::Pdf(id) => p.data.pdfs.iter().any(|d| d.id == id),
+            ItemId::Note(id) => p.data.notes.iter().any(|n| n.id == id),
+        });
+        let Some(owner) = owner else {
+            return Task::ready(Err(anyhow!("không có file này")));
+        };
+        let request = SearchRequest {
+            project: owner.data.summary.id,
+            query,
+            kind: KindFilter::All,
+            scope: SearchScope::File(item),
+            step: SearchStep::First,
+        };
+        let groups = state.found(&request, false).into_iter();
+        let mut hits: Vec<HitPos> = groups.flat_map(|g| g.hits).map(|h| h.place()).collect();
+        hits.sort_by_key(|h| (h.page, h.at));
+        self.after_search(Ok(hits), cx)
+    }
+
+    fn forget_search(&self, query: Option<String>, _: &App) -> Task<Result<()>> {
+        self.write("forget_search", |s| {
+            match query {
+                Some(query) => s.recent.retain(|q| q.as_ref() != query),
+                None => s.recent.clear(),
             }
             Ok(())
         })

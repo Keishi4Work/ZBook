@@ -1,5 +1,6 @@
+use super::find::{FindBar, FindClosed};
 use super::placeholder::{ContentProvider, TabContent};
-use crate::actions::{LocatePdf, RemoveItem};
+use crate::actions::{GoBack, LocatePdf, RemoveItem, key_label, keys};
 use crate::model::drag::{PaneArea as PaneGeometry, SharedGeometry};
 use crate::model::layout::PaneBox;
 use crate::model::{Layout, Models};
@@ -7,13 +8,14 @@ use crate::service::{DocStatus, ItemId, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::{size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
-use crate::ui::menu::MenuEntry;
-use crate::ui::{Button, icon};
+use crate::ui::menu::{MenuEntry, float};
+use crate::ui::{Button, KeepFocus, icon};
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, EventEmitter, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, Render, ScrollHandle, StatefulInteractiveElement, StyleRefinement, Styled, Window,
-    accesskit::Role, canvas, div, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Bounds, Context, CursorStyle, Entity, EventEmitter,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, accesskit::Role, canvas, div, prelude::FluentBuilder, px,
+    relative,
 };
 use gpui_kit::TestSupportExt;
 use std::cell::RefCell;
@@ -37,6 +39,8 @@ pub struct PaneArea {
     provider: Rc<dyn ContentProvider>,
     /// Khóa có cả loại tab: mỗi project đánh số tab lại từ đầu, nên hai project có thể trùng `TabId`.
     contents: HashMap<(TabId, TabKind), TabContent>,
+    /// Thanh tìm trong file, mỗi tab một thanh.
+    finds: HashMap<TabId, Entity<FindBar>>,
     pub(super) scroll: [ScrollHandle; 2],
     /// Tab đang mở ở lần vẽ trước, để cuộn dải tab khi đổi.
     shown: [Option<TabId>; 2],
@@ -55,10 +59,12 @@ impl PaneArea {
         })
         .detach();
         cx.observe(&models.drag, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.reading, |_, _, cx| cx.notify()).detach();
         Self {
             models,
             provider,
             contents: HashMap::new(),
+            finds: HashMap::new(),
             scroll: Default::default(),
             shown: [None; 2],
             dividing: false,
@@ -75,6 +81,16 @@ impl PaneArea {
             .flat_map(|p| p.tabs.iter().map(|t| (t.id, t.kind)))
             .collect();
         self.contents.retain(|id, _| live.contains(id));
+        self.finds
+            .retain(|id, _| live.iter().any(|(tab, _)| tab == id));
+    }
+
+    /// Sang project khác: `TabId` đánh số lại từ đầu nên nội dung cũ không dùng lại được.
+    pub fn leave_project(&mut self, cx: &mut Context<Self>) {
+        self.contents.clear();
+        self.finds.clear();
+        self.shown = [None; 2];
+        cx.notify();
     }
 
     /// Đưa bàn phím vào nội dung đang mở.
@@ -91,6 +107,75 @@ impl PaneArea {
             let content = self.provider.clone().open(tab, &self.models, window, cx);
             self.contents.insert((tab.id, tab.kind), content);
         }
+    }
+
+    /// Mở thanh tìm cho file đang đọc ở pane đang focus.
+    pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let layout = self.models.layout.read(cx);
+        let (Some(tab), Some(item)) = (layout.workspace.active_tab(), layout.active_item()) else {
+            return;
+        };
+        let models = self.models.clone();
+        let bar = self.finds.entry(tab.id).or_insert_with(|| {
+            let bar = cx.new(|cx| FindBar::new(tab, item, models, window, cx));
+            let id = tab.id;
+            cx.subscribe(&bar, move |this, _, _: &FindClosed, cx| {
+                this.finds.remove(&id);
+                cx.emit(PanesEvent::Focus);
+                cx.notify();
+            })
+            .detach();
+            bar
+        });
+        bar.clone().update(cx, |bar, cx| bar.enter(window, cx));
+        cx.notify();
+    }
+
+    pub fn find_bar(&self, tab: TabId) -> Option<&Entity<FindBar>> {
+        self.finds.get(&tab)
+    }
+
+    /// Chip "Quay lại" sau một cú nhảy.
+    fn back_chip(&self, pane: usize, tab: TabId, cx: &Context<Self>) -> Option<AnyElement> {
+        let t = theme(cx);
+        let spot = self.models.reading.read(cx).chip(pane, tab, cx)?;
+        let title = self.models.library.read(cx).tab_title(spot.kind);
+        let label = s::back_to(&title, spot.page.map(|p| p.display()));
+        let ring = t.focus_ring();
+        Some(
+            float(cx)
+                .id(("back", pane))
+                .test_support()
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .tab_index(0)
+                .keep_focus()
+                .absolute()
+                .right(px(space::S24))
+                .bottom(px(metrics::CHIP_BOTTOM))
+                .max_w(relative(metrics::CHIP_MAX))
+                .occlude()
+                .h_row()
+                .gap(px(space::S6))
+                .h(px(size::BUTTON))
+                .px(px(space::S12))
+                .rounded(px(metrics::CHIP_RADIUS))
+                .medium()
+                .focus_visible(move |d| d.shadow(ring))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.models.dispatch(GoBack, window, cx);
+                }))
+                .child(icon(IconName::ArrowLeft, metrics::ICON_SM, t.text_primary))
+                .child(div().min_w_0().truncate().child(label))
+                .child(
+                    div()
+                        .flex_none()
+                        .text(text::SMALL)
+                        .text_color(t.text_tertiary)
+                        .child(key_label(keys::BACK)),
+                )
+                .into_any_element(),
+        )
     }
 
     fn area(&self, cx: &App) -> f32 {
@@ -129,6 +214,18 @@ impl PaneArea {
             .filter(|_| !blocked)
             .map(|c| c.status.clone().into_any_element());
         let strip = self.strip(pane, index, focused, inner, cx);
+        let tab = active.filter(|_| !blocked).map(|t| t.id);
+        let find = tab.and_then(|tab| self.finds.get(&tab)).map(|bar| {
+            div()
+                .absolute()
+                .top(px(metrics::FIND_TOP))
+                .left(px(metrics::FIND_TOP))
+                .right(px(metrics::FIND_RIGHT))
+                .flex()
+                .justify_end()
+                .child(div().w_full().max_w(px(metrics::FIND_W)).child(bar.clone()))
+        });
+        let chip = (index.zip(tab)).and_then(|(pane, tab)| self.back_chip(pane, tab, cx));
         let t = theme(cx);
         div()
             .id(("pane", index.unwrap_or(2)))
@@ -162,7 +259,10 @@ impl PaneArea {
                             .flex()
                             .justify_center()
                             .overflow_hidden()
-                            .child(div().flex_none().w(px(at.content)).h_full().children(body)),
+                            .relative()
+                            .child(div().flex_none().w(px(at.content)).h_full().children(body))
+                            .children(find)
+                            .children(chip),
                     )
                     .child(
                         div()

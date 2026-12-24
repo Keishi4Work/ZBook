@@ -287,18 +287,23 @@ fn n4_search_on_10k_pages() {
         }
         report(&format!("S3, {label}"), &mut s3);
     }
-    let mut snippets = Vec::new();
-    for typed in &queries {
-        let text = typed.clone();
-        let visible: Vec<_> = (0..20).map(|i| (docs[i], PageIx(i as u32))).collect();
-        let start = Instant::now();
-        store
-            .read(move |c| search::snippets(c, &Query::parse(&text), &visible))
-            .recv()
-            .unwrap();
-        snippets.push(start.elapsed());
+    // 200 là nhiều nhất cho một lần tìm
+    for rows in [20, 200] {
+        let mut snippets = Vec::new();
+        for typed in &queries {
+            let text = typed.clone();
+            let visible: Vec<_> = (0..rows)
+                .map(|i| (docs[i % docs.len()], PageIx((i / docs.len()) as u32)))
+                .collect();
+            let start = Instant::now();
+            store
+                .read(move |c| search::snippets(c, &Query::parse(&text), &visible))
+                .recv()
+                .unwrap();
+            snippets.push(start.elapsed());
+        }
+        report(&format!("{rows} đoạn trích"), &mut snippets);
     }
-    report("20 đoạn trích", &mut snippets);
 
     // Thanh bên hỏi lại số trang theo trạng thái liên tục trong lúc OCR.
     let mut counting = Vec::new();

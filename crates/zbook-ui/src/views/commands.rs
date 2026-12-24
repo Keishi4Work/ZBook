@@ -103,6 +103,20 @@ pub fn commands(state: State) -> Vec<Command> {
     // Từ đây là lệnh thêm, hình chỉ vẽ tám lệnh trên
     add(
         reading,
+        I::FileSearch,
+        s::FIND_IN_FILE,
+        Some(keys::FIND),
+        Box::new(FindInFile),
+    );
+    add(
+        reading,
+        I::History,
+        s::CMD_BACK,
+        Some(keys::BACK),
+        Box::new(GoBack),
+    );
+    add(
+        reading,
         I::ArrowLeft,
         s::CMD_TAB_LEFT,
         None,

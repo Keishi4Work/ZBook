@@ -3,9 +3,10 @@
 use super::PdfView;
 use crate::service::DocStatus;
 use crate::strings as s;
-use crate::theme::tokens::{size, space, text};
+use crate::theme::tokens::{space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
-use crate::ui::{IconButton, icon, ring};
+use crate::ui::{IconButton, ring};
+use crate::views::progress::read_button;
 use gpui::{
     Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window, div,
     prelude::FluentBuilder, px,
@@ -29,12 +30,7 @@ impl Render for Status {
         let compact = body.width(cx) < metrics::PANE_COMPACT;
         let (page, total) = (body.page(), body.page_count());
         let item = body.item(cx);
-        let is_read = item.is_some_and(|p| p.read.iter().any(|r| r.contains(&page.0)));
-        let (read_icon, read_label) = if is_read {
-            (IconName::BookOpenCheck, s::READ)
-        } else {
-            (IconName::BookOpen, s::UNREAD)
-        };
+        let read = item.map(|pdf| read_button(&body.models, pdf, page, compact, cx));
         let ocr = item.and_then(|p| match p.status {
             DocStatus::Ocr { done, total } => Some((done, total)),
             _ => None,
@@ -59,15 +55,7 @@ impl Render for Status {
                 bar.child(
                     group()
                         .flex_1()
-                        .child(
-                            div()
-                                .h_row()
-                                .gap(px(metrics::GAP_TIGHT))
-                                .h(px(size::HIT_MIN))
-                                .px(px(space::S6))
-                                .child(icon(read_icon, metrics::ICON_SM, t.text_secondary))
-                                .when(!compact, |d| d.child(read_label)),
-                        )
+                        .children(read)
                         .children(ocr.map(|(done, total)| {
                             div()
                                 .h_row()
