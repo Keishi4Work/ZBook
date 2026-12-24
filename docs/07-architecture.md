@@ -1,10 +1,10 @@
 # 07. Kiến trúc và giải pháp kĩ thuật Zbook
 
-Cập nhật 24/12/2026. Dành cho phiên Claude Code sẽ build app. Đọc cùng `05-product-spec.md` v0.4 (hành vi, mã `PDF-03`, `N4`…), `02-ux-research.md` (kích thước, chuyển động, phím tắt), `06-ui-design.md` (giao diện), `03-ai-harness.md` bản 2 (prompt, schema chi tiết), `04-tech-stack.md` (lý do chọn thư viện).
+Cập nhật 24/12/2026: **Linux là môi trường chính** (Fedora, GNOME, fcitx5-unikey, theo Keishi 15:46 và 15:51 UTC), Windows vẫn hỗ trợ. Dành cho phiên Claude Code sẽ build app. Đọc cùng `05-product-spec.md` v0.4 (hành vi, mã `PDF-03`, `N4`…), `02-ux-research.md` (kích thước, chuyển động, phím tắt), `06-ui-design.md` (giao diện), `03-ai-harness.md` bản 2 (prompt, schema chi tiết), `04-tech-stack.md` (lý do chọn thư viện).
 
 **Thứ tự ưu tiên khi lệch nhau:** tin nhắn của Keishi, rồi `05`, rồi tài liệu này, rồi `03`/`04`. Mục 15 liệt kê các chỗ tài liệu này cố ý khác `03`/`04`.
 
-**Nhãn:** **[Đo]** đã chạy thử, ghi rõ ở đâu. **[Nguồn]** đọc trực tiếp từ mã nguồn hoặc tài liệu chính thức của thư viện. **[Cần đo]** là phỏng đoán, phải đo trên máy Keishi. Mọi hằng số không có nhãn là giá trị khởi điểm, đặt trong `zbook-core::tuning` để chỉnh một chỗ.
+**Nhãn:** **[Đo]** đã chạy thử, ghi rõ ở đâu. **[Nguồn]** đọc trực tiếp từ mã nguồn hoặc tài liệu chính thức của thư viện. **[Cần đo]** là phỏng đoán, phải đo trên máy Keishi. Wayland của GNOME là đích chính; phiên X11 không được hỗ trợ cho việc gõ tiếng Việt (11.4). Mọi hằng số không có nhãn là giá trị khởi điểm, đặt trong `zbook-core::tuning` để chỉnh một chỗ.
 
 ---
 
@@ -14,22 +14,23 @@ Cập nhật 24/12/2026. Dành cho phiên Claude Code sẽ build app. Đọc cù
 |---|---|---|
 | A1 | Một app Rust native, GPUI 0.3.0 qua `gpui-kit` =1.1.0 | Keishi ưu tiên Rust native; `04` mục 2 |
 | A2 | Lõi nghiệp vụ không phụ thuộc GPUI | Nếu phải bỏ GPUI vì lỗi gõ tiếng Việt thì chỉ thay lớp UI |
-| A3 | Ba loại tiến trình con: `zbook --worker` (trích chữ, OCR), `tesseract.exe`, `llama-server.exe` | OCR lỗi hay tràn VRAM không kéo sập app; PDF hỏng được phát hiện ở worker trước (5.1) |
+| A3 | Ba loại tiến trình con: `zbook --worker` (trích chữ, OCR), `tesseract`, `llama-server` | OCR lỗi hay tràn VRAM không kéo sập app; PDF hỏng được phát hiện ở worker trước (5.1) |
 | A4 | Hai file SQLite: `zbook.db` (không mất được) và `text.db` (dựng lại được) | Ghi OCR hàng loạt không chặn ghi tiến độ; hỏng index không đụng dữ liệu người dùng |
 | A5 | Note là file `.md`, DB chỉ giữ chỉ mục | Mở được bằng app khác |
 | A6 | UI vẽ bằng GPU tích hợp, model chạy trên GTX 1650 Ti | Bonsai đã dùng khoảng 3,2 trong 4 GB VRAM; tránh hai bên giành nhau |
 | A7 | AI là máy trạng thái bằng Rust; model chỉ điền JSON theo schema | Lượt dẫn đường, cổng đọc, kiểm trích dẫn và dòng kết luận phải do code giữ (`05` mục 4.5) |
 | A8 | Pane là kiểu dữ liệu chứa tối đa 2 phần tử, không dùng khung dock tổng quát | N8 đúng ngay từ kiểu dữ liệu |
 | A9 | Model: Bonsai 2 9B mặc định, Bolt E4B chọn được | Keishi chốt 24/12 |
+| A10 | Mọi khác biệt giữa Linux và Windows nằm sau trait `Platform` trong `zbook-platform` (2.3) | Linux làm trước, Windows thêm sau mà không sửa lõi |
 
-**Rủi ro số một** là gõ tiếng Việt trong editor GPUI. Mục 13 (M0) thử việc này trước mọi tính năng và có điểm quyết định rõ ràng.
+**Gõ tiếng Việt trong editor GPUI**, rủi ro lớn nhất trước đây, đã chạy đúng trên GNOME Wayland với fcitx5-unikey trong môi trường tự động, sau hai bản vá (mục 13, S1). Còn phải thử trên máy thật của Keishi.
 
 ---
 
 ## 2. Tổng thể
 
 ```
-┌──────────────────────── zbook.exe (1 tiến trình, 1 cửa sổ) ────────────────────────┐
+┌────────────────────────── zbook (1 tiến trình, 1 cửa sổ) ──────────────────────────┐
 │ Luồng UI (GPUI): vẽ, nhận phím chuột, giữ trạng thái màn hình. KHÔNG đọc đĩa.      │
 │    │ gọi service (async)                      ▲ AppEvent                            │
 │    ▼                                          │                                     │
@@ -37,16 +38,16 @@ Cập nhật 24/12/2026. Dành cho phiên Claude Code sẽ build app. Đọc cù
 │ (PDFium)     (ghi)     (ghi)     read ×2     (file, watcher)  (llama HTTP, tải)     │
 └─────┬───────────┬─────────┬──────────┬─────────┬──────────────────┬─────────────────┘
       │           ▼         ▼          │         ▼                  ▼ 127.0.0.1 + key
-      │        zbook.db   text.db ◄────┘     <project>/*.md     llama-server.exe (GTX)
+      │        zbook.db   text.db ◄────┘     <project>/*.md     llama-server (GTX)
       ▼
-  zbook.exe --worker  (ưu tiên thấp; PDFium riêng) ──► tesseract.exe (1 trang/lần)
+  zbook --worker  (ưu tiên thấp; PDFium riêng) ──► tesseract (1 trang/lần)
 ```
 
-Mọi tiến trình con được gán vào **một Windows Job Object** có cờ kill-on-close, nên app chết kiểu gì thì chúng cũng chết theo. Hai chi tiết bắt buộc:
-- Tạo tiến trình ở trạng thái treo, gán vào Job, rồi mới cho chạy. **Không** gán chính app vào Job, nếu không trình duyệt mở từ link trong note sẽ bị đóng theo app.
-- Mọi tiến trình con dùng cờ `CREATE_NO_WINDOW`, nếu không mỗi trang OCR có thể nháy một cửa sổ console.
+**App chết kiểu gì thì tiến trình con cũng phải chết theo:**
+- **Linux:** đặt `PR_SET_PDEATHSIG = SIGKILL` trong `pre_exec`, rồi kiểm `getppid()` để tránh trường hợp cha đã chết trước đó. Tín hiệu này bắn khi **luồng** tạo ra tiến trình con kết thúc, không phải khi cả app kết thúc **[Đo]**, nên mọi tiến trình con phải được tạo từ một luồng sống suốt đời app (`proc-spawn`), không tạo từ pool. Worker tự làm vậy với `tesseract`. Thêm lớp thứ hai: worker thoát khi stdin đóng.
+- **Windows:** một Job Object có cờ kill-on-close. Tạo tiến trình ở trạng thái treo, gán vào Job, rồi mới cho chạy; **không** gán chính app vào Job, nếu không trình duyệt mở từ link trong note cũng bị đóng theo. Dùng cờ `CREATE_NO_WINDOW`.
 
-Chỉ một phiên bản app chạy cùng lúc. Lần mở thứ hai đưa cửa sổ cũ lên trước rồi thoát.
+Chỉ một phiên bản app chạy cùng lúc. Lần mở thứ hai gửi tham số (`zbook://…`, đường dẫn PDF) cho bản đang chạy rồi thoát: Linux dùng khóa `flock` và Unix socket trong `$XDG_RUNTIME_DIR/zbook/`, Windows dùng named pipe. Trên Wayland, app không tự đưa mình lên trước được nếu thiếu `XDG_ACTIVATION_TOKEN`; bản mở sau phải chuyển token này sang bản đang chạy **[Cần thử]**. GNOME từ chối thì chỉ hiện thông báo "Zbook đã sẵn sàng", và như vậy là chấp nhận được.
 
 ### 2.1 Workspace Cargo
 
@@ -56,6 +57,7 @@ ZBook/
   Cargo.lock                 luôn commit
   crates/
     zbook-core/     kiểu dữ liệu, quy tắc thuần. Không I/O, không GPUI, không thread
+    zbook-platform/ khác biệt giữa Linux và Windows (2.3). Không GPUI
     zbook-store/    SQLite, migration, thư mục project, file note, sao lưu
     zbook-pdf/      bọc PDFium: mở, vẽ, trích chữ và tọa độ, outline
     zbook-ingest/   nhập file, giám sát worker, giao thức worker, OCR, đánh chỉ mục
@@ -64,8 +66,9 @@ ZBook/
     zbook/          bin: ghép mọi thứ; tham số --worker vào chế độ worker
   vendor/
     zorite-editor/ zorite-markdown/ gpui-bidi/    fork, đổi sang gpui 0.3.0, giữ LICENSE
+    gpui_platform_linux/                          bản 0.3.0 cộng một bản vá bộ gõ, dùng qua [patch.crates-io]
   assets/           icon (cắt metadata), font, prompts/, models.toml
-  runtime/          KHÔNG commit: pdfium.dll, tesseract/, llama/ (xtask tải, kiểm SHA-256)
+  runtime/          KHÔNG commit: libpdfium.so hoặc pdfium.dll, tesseract/, llama/ (xtask tải, kiểm SHA-256)
   xtask/            fetch-runtime, package, bench, eval, gen-corpus
   tests/fixtures/   PDF nhỏ tự tạo, không dùng tài liệu có bản quyền
 ```
@@ -100,6 +103,22 @@ Phần quan trọng nhất phải đúng nằm ở đây, là hàm thuần, test
 | `verdict` | Hạ nhãn thiếu căn cứ, ghép dòng đầu của Kiểm tra ý hiểu | AI-02, N13 |
 | `tuning` | Mọi hằng số | |
 
+### 2.3 `zbook-platform`: chỗ duy nhất có `cfg(target_os)`
+
+| Việc | Linux (làm trước) | Windows |
+|---|---|---|
+| Tiến trình con chết theo app | `PR_SET_PDEATHSIG`, luồng `proc-spawn` | Job Object |
+| Ưu tiên thấp cho worker | `nice 10` và `ioprio` mức idle | `BELOW_NORMAL` |
+| Thay file note an toàn (8.2) | `renameat2(RENAME_EXCHANGE)` | `ReplaceFileW` có bản sao lưu |
+| Danh tính file (8.3) | `(st_dev, st_ino)` | Số ổ và file ID của NTFS |
+| Thư mục | XDG (3.1) | `%APPDATA%`, `%LOCALAPPDATA%` |
+| Thùng rác | Crate `trash`, theo chuẩn freedesktop | Crate `trash` |
+| Một phiên bản duy nhất, `zbook://` | Unix socket; file `.desktop` với `MimeType=x-scheme-handler/zbook` | Named pipe; khóa registry của người dùng |
+| Chọn GPU cho UI (11.1) | `GPUI_DEVICE_ID` | Vá hàm chọn card |
+| Đọc thiết lập "giảm chuyển động" | Portal `Settings`, khóa `org.gnome.desktop.interface enable-animations` | `SPI_GETCLIENTAREAANIMATION` |
+
+GPUI 0.3.0 trên Linux: `register_url_scheme` trả lỗi "unimplemented" [Nguồn: `linux/platform.rs:1164`], nên phải tự cài file `.desktop`. `app_id` của cửa sổ phải trùng tên file đó: `io.github.keishi4work.Zbook` (app thử `spikes` là `io.github.keishi4work.ZbookSpikes`), nếu không GNOME hiện biểu tượng trống.
+
 ---
 
 ## 3. Dữ liệu
@@ -107,26 +126,31 @@ Phần quan trọng nhất phải đúng nằm ở đây, là hàm thuần, test
 ### 3.1 Nơi lưu
 
 ```
-%APPDATA%\Zbook\config.json          theme, cỡ chữ, data_dir, ai_enabled, model, đường dẫn .gguf dùng tại chỗ,
-                                     bậc VRAM chạy được gần nhất, tên GPU đã chọn
-<data_dir> (mặc định %LOCALAPPDATA%\Zbook)
+Linux:    config ~/.config/zbook/config.json     data_dir mặc định ~/.local/share/zbook
+Windows:  config %APPDATA%\Zbook\config.json     data_dir mặc định %LOCALAPPDATA%\Zbook
+          (Linux theo $XDG_CONFIG_HOME và $XDG_DATA_HOME khi có đặt)
+
+config.json   theme, cỡ chữ, data_dir, ai_enabled, model, đường dẫn .gguf dùng tại chỗ,
+              bậc VRAM chạy được gần nhất, tên GPU đã chọn
+<data_dir>/
   zbook.db      dữ liệu người dùng, KHÔNG dựng lại được
   text.db       chữ trích, tọa độ, chỉ mục, cache; dựng lại được
-  backups\      zbook-<ngày-giờ>-v<schema>.db và userdata.json
-  drafts\       bản nháp note chưa vào được file .md, mỗi bản một file (8.2)
-  models\       file .gguf, file .part khi đang tải
-  logs\         xoay vòng, tối đa 20 MB, không ghi nội dung tài liệu hay câu hỏi
+  backups/      zbook-<ngày-giờ>-v<schema>.db và userdata.json
+  drafts/       bản nháp note chưa vào được file .md, mỗi bản một file (8.2)
+  models/       file .gguf, file .part khi đang tải
+  logs/         xoay vòng, tối đa 20 MB, không ghi nội dung tài liệu hay câu hỏi
 <thư mục project>
-  *.md, assets\*.png
-  .zbook\project.json    id, tên, thứ tự, danh sách PDF (hash, đường dẫn, tên)
+  *.md, assets/*.png
+  .zbook/project.json    id, tên, thứ tự, danh sách PDF (hash, đường dẫn, tên)
 ```
 
 - `zbook.db` là nguồn thật. `project.json` là bản chép để mở lại project trên máy khác hoặc khi mất DB: app ghi sau mỗi thay đổi (gộp 1 giây), chỉ đọc khi mở một thư mục mà DB chưa biết.
-- Project mới mặc định ở `Documents\Zbook\<tên>`, đổi được lúc tạo. Đổi tên project không đổi tên thư mục. Tên note là tên file; đổi tên note là đổi tên file.
-- Thêm lại project hoặc PDF đã gỡ thì **hồi sinh dòng cũ** (`removed_at = NULL`), không chèn dòng mới. Đường dẫn được chuẩn hóa chữ hoa thường trước khi so.
+- Các chỗ khác trong tài liệu viết đường dẫn kiểu Windows (`drafts\`) vẫn áp dụng cho Linux. Trong DB và `project.json`, đường dẫn tương đối luôn dùng `/`.
+- Project mới mặc định ở thư mục Tài liệu của hệ điều hành (`xdg-user-dir DOCUMENTS`, có thể là `~/Documents` hoặc `~/Tài liệu`), trong `Zbook/<tên>`, đổi được lúc tạo. Đổi tên project không đổi tên thư mục. Tên note là tên file; đổi tên note là đổi tên file.
+- Thêm lại project hoặc PDF đã gỡ thì **hồi sinh dòng cũ** (`removed_at = NULL`), không chèn dòng mới. So đường dẫn: Linux phân biệt hoa thường, so nguyên byte sau khi giải symlink; Windows chuẩn hóa hoa thường trước. Tên file tiếng Việt có thể ở dạng NFC hoặc NFD: **không** đổi tên file đã có, chỉ chuẩn hóa khi so và khi tìm.
 - Đổi `data_dir`: ghi yêu cầu, chuyển file ở lần mở app sau, trước khi mở DB: sao chép, kiểm tra, trỏ sang nơi mới, rồi mới xóa nơi cũ. Màn Cài đặt có nút "Mở lại Zbook để chuyển".
 - `meta.ocr_paused` nhớ việc người dùng đã tạm dừng OCR, còn hiệu lực qua lần mở sau.
-- Từ chối đặt `data_dir` trong OneDrive, Dropbox, Google Drive hoặc ổ mạng. Thư mục note thì được phép.
+- Từ chối đặt `data_dir` trong thư mục đồng bộ (OneDrive, Dropbox, Google Drive, Nextcloud) hoặc ổ mạng (đọc loại hệ file bằng `statfs`). Thư mục note thì được phép.
 
 **Vì sao hai file DB.** Spec chọn một kho chung của app; tài liệu này giữ đúng ý đó nhưng tách vật lý làm hai. SQLite chỉ cho một người ghi mỗi file. Nếu chung một file, một giao dịch ghi index dài sẽ làm việc lưu highlight và tiến độ phải chờ. Tách ra cũng cho phép sao lưu nhanh phần quý (dự kiến vài MB) và xóa hẳn phần dựng lại được khi hỏng.
 
@@ -394,17 +418,17 @@ need_ocr ─► vẽ xám 200 dpi ─► tesseract ─► chữ, tọa độ, đ
 
 **N1 (50 file trong 2 giây).** Danh sách hiện từ tên file trước khi băm. Hàng chưa có hash sống trong bộ nhớ và trong `meta.pending_import` (JSON), nên app sập giữa lúc nhập thì lần sau hỏi làm tiếp. Trùng nội dung chỉ biết sau khi băm: khi đó hàng tạm gộp vào hàng có sẵn, kèm báo "Đã có trong project".
 
-**Mở file không khóa file.** Đọc PDF qua `std::fs::File` và `load_pdf_from_reader`, vì cách mở mặc định của Rust trên Windows cho phép app khác đổi tên hay xóa file. Chỉ mở quyền đọc (N11).
+**Mở file không khóa file.** Đọc PDF qua `std::fs::File` và `load_pdf_from_reader`, để app khác vẫn đổi tên hay xóa file được trên cả hai hệ. Không ánh xạ PDF vào bộ nhớ: trên Linux, app khác cắt ngắn file thì app nhận SIGBUS và sập. Chỉ mở quyền đọc (N11).
 
 ### 5.1 Worker
 
-- Cùng file exe, chạy `zbook.exe --worker`, giao tiếp qua stdin/stdout: khung `u32 độ dài + serde_json`. Ảnh trang không đi qua kênh này. Log ra stderr.
+- Cùng file chạy, gọi bằng `std::env::current_exe()` với tham số `--worker`, giao tiếp qua stdin/stdout: khung `u32 độ dài + serde_json`. Ảnh trang không đi qua kênh này. Log ra stderr.
 - Tin nhắn vào: `OpenDoc{doc, path, password?}`, `Extract{doc, pages}`, `Ocr{doc, page, dpi}`, `Pause`, `Resume`, `Cancel{doc}`. Ra: `DocInfo`, `PageText`, `PageNeedsOcr`, `PageFailed`, `Progress`, `Broken`.
 - Tiến trình chính giữ quyền ghi DB. Worker không mở SQLite.
 - Tiến trình chính gửi việc theo lô nhỏ (trích 16 trang, OCR 1 trang), nên đổi ưu tiên có hiệu lực sau tối đa một trang.
 - Worker chết hoặc im lặng quá 60 giây: khởi động lại; trang đang làm tăng `tries`; `tries = 2` thì `failed`. **Chỉ khi worker chết trong lúc gọi PDFium** mới cộng một lần vào `doc.crash_pages`; Tesseract lỗi hay quá giờ thì không, vì trang đó vẫn đọc được bình thường. Chết ngay ở `OpenDoc` hai lần thì `doc.state = broken`.
 - **Bảo vệ tiến trình chính.** App không vẽ file `broken` hay trang trong `crash_pages`; chỗ đó hiện "Không hiện được trang này" và "Thử lại". Người dùng có thể mở file trước khi worker kiểm xong, nên `pdf-render` ghi `(doc, page)` đang vẽ vào một file đánh dấu ánh xạ bộ nhớ; lần mở app sau mà dấu còn thì cộng một lần vào `crash_pages`. Từ 2 lần thì không tự vẽ nữa, và luôn có nút "Thử lại". Cần 2 lần vì mất điện hay bị tắt ngang đúng lúc đang vẽ cũng để lại dấu. Nhờ vậy khôi phục tab không thành vòng lặp sập.
-- Ưu tiên CPU `BELOW_NORMAL`. Tesseract chạy với `OMP_THREAD_LIMIT=1`.
+- Ưu tiên thấp theo 2.3. Tesseract chạy với `OMP_THREAD_LIMIT=1`.
 - Mật khẩu PDF chỉ giữ trong bộ nhớ, không lưu.
 
 ### 5.2 Khi nào cần OCR
@@ -419,6 +443,7 @@ Các ngưỡng cần chỉnh bằng bộ giáo trình cũ của N24. TCVN3 và V
 
 ### 5.3 OCR
 
+- Thứ tự tìm file đi kèm (PDFium, llama.cpp, Tesseract): `<thư mục chứa binary>/../lib/zbook` (bản đã đóng gói, RPM và AppImage giống nhau), rồi `runtime/` (khi phát triển); riêng Tesseract tìm tiếp trong `PATH`. RPM khai `tesseract` và `tesseract-langpack-vie` ở mức Recommends: dnf cài kèm theo mặc định, thiếu thì app vẫn cài và chạy được. Thiếu hoặc không có `vie` trong `--list-langs`: hiện "Chưa đọc được bản scan" kèm lệnh cài; mọi thứ khác vẫn chạy.
 - Lệnh: `tesseract stdin stdout -l vie+eng --psm 3 --dpi 200 tsv`. Ảnh xám PNM đẩy qua stdin.
 - Khởi điểm 200 dpi vì `04` đo ở mức này. Độ tin cậy trung bình dưới 70 thì chạy lại một lần ở 300 dpi và giữ bản cao hơn.
 - `quality` = trung bình độ tin cậy theo từ, có trọng số độ dài. Dưới 0,70 thì gắn nhãn "OCR mờ".
@@ -542,7 +567,14 @@ Fork `zorite-editor` 0.11.17 trong `vendor/`. Nó đã có ẩn cú pháp quanh 
 
 `zorite-editor` viết lại khối `$$` khi nạp [Nguồn: `lib.rs:438`]. Bỏ bước đó trong bản fork, dạng chuẩn hóa chỉ dùng để hiển thị; nếu không, gõ một chữ ở đầu file cũng làm đổi công thức ở cuối file.
 
-Chuỗi Backspace rồi chèn ký tự của Unikey phải gộp thành một bước Undo. Vòng nạp rồi ghi phải giữ nguyên từng byte ở phần không sửa: test bằng bộ file `.md` thật (Obsidian, CRLF, xuống dòng lẫn lộn, khối `$$`), sửa một chữ rồi so diff.
+**Bộ gõ đi hai đường khác nhau.** Trên Linux, chữ đang gõ là *marked text* (gạch chân) rồi được chốt cả từ, kèm dấu cách. Trên Windows, Unikey gửi Backspace rồi chèn. Quy tắc cho đường marked text, đường chính:
+- Mỗi lần ghép dấu là **một bước Undo**, chụp trước chữ đầu tiên. Bản gốc của editor ghi cả phần đang ghép vào lịch sử, nên Ctrl+Z không xóa được từ đầu tiên **[Đo]**; đã vá (`prototypes/linux-ime-gpui/zorite-editor-0.11.17.patch`).
+- Phần đang ghép vẫn nằm trong nội dung editor. Bản chụp để lưu lấy luôn phần đó, để mất điện giữa chừng không mất từ đang gõ.
+- Không chạy menu `/`, tự đóng ngoặc, tìm trong note hay đổi vùng hiện ký hiệu markdown theo phần đang ghép; đợi chốt. Phím tắt có Ctrl thì bộ gõ tự chốt trước rồi mới tới app **[Đo]**: Ctrl+A, Ctrl+B, Ctrl+Z đều đúng.
+- **Chữ chốt có thể tới sau khi cửa sổ mất focus.** Hàm xử lý mất focus chỉ gọi lưu, không xóa hay khóa editor.
+- Ô tìm kiếm chạy truy vấn theo cả phần đang ghép, vì người dùng chờ kết quả hiện ngay khi gõ (N4).
+
+Chuỗi Backspace rồi chèn ký tự của Unikey (Windows, và chế độ giả phím của vài bộ gõ Linux) phải gộp thành một bước Undo. Vòng nạp rồi ghi phải giữ nguyên từng byte ở phần không sửa: test bằng bộ file `.md` thật (Obsidian, CRLF, xuống dòng lẫn lộn, khối `$$`), sửa một chữ rồi so diff.
 
 Editor tự cao theo nội dung, nên `NoteView` bọc nó trong một vùng cuộn. Công thức dựng bằng `ratex-render` 0.1.16 (MIT) trên pool nền, cache theo nội dung và cỡ chữ; lỗi thì hiện LaTeX gốc. **[Cần đo]** độ phủ LaTeX của nó trên công thức trong tài liệu của Keishi.
 
@@ -559,8 +591,12 @@ Mục tiêu: chữ người dùng đã gõ luôn nằm ở ít nhất một ch�
 **Một lần ghi:**
 1. Đọc file trên đĩa, tính hash. Khác `base_hash` hoặc không còn file: sang 8.3, không ghi.
 2. Ghi file tạm `.~zbook-<uuid>.tmp` cùng thư mục, `sync_all`. Ghi cạnh nó file kèm `.~zbook-<uuid>.json` gồm tên note và `base_hash`.
-3. Thay bằng `ReplaceFileW` **có tên file sao lưu**, rồi tính hash bản sao lưu. Khác `base_hash` nghĩa là app khác vừa ghi xen vào giữa bước 1 và 3: giữ bản sao lưu làm "bản trên đĩa" và sang `Conflict`. Trùng thì xóa bản sao lưu và file kèm. Lỗi 1177 nghĩa là file gốc đang mang tên bản sao lưu: đổi tên nó về ngay [Nguồn: tài liệu Win32 `ReplaceFileW`]. Hệ khác Windows dùng `rename`.
-4. Thành công: `base_hash` = hash vừa ghi, `saved_rev` = `rev` của bản chụp, đọc lại file ID của NTFS (thay file làm ID đổi, mà 8.3 dùng ID để nhận ra đổi tên). Sau đó cập nhật `note_text`, `note_fts`, `note_link` ở nền.
+3. Thay file, giữ lại bản bị thay để kiểm.
+   - **Linux:** `renameat2(tạm, note, RENAME_EXCHANGE)` đổi chỗ hai file trong một bước; file tạm giờ mang nội dung cũ, chính là "bản sao lưu" nói dưới đây **[Đo: ext4, btrfs]**. Rồi `fsync` thư mục. Trước đó chép quyền (`mode`) của file gốc sang file tạm; note là symlink thì ghi vào file đích, không thay symlink. Hệ file không hỗ trợ (`EINVAL`: FAT, vài ổ mạng và FUSE) thì hash lại file gốc ngay trước rồi `rename`, chấp nhận khe hở vài mili giây.
+   - **Windows:** `ReplaceFileW` có tên file sao lưu. Lỗi 1177 nghĩa là file gốc đang mang tên bản sao lưu: đổi tên nó về ngay [Nguồn: tài liệu Win32 `ReplaceFileW`].
+
+   Tính hash bản sao lưu. Khác `base_hash` nghĩa là app khác vừa ghi xen vào giữa bước 1 và 3: giữ bản sao lưu làm "bản trên đĩa" và sang `Conflict`. Trùng thì xóa bản sao lưu và file kèm.
+4. Thành công: `base_hash` = hash vừa ghi, `saved_rev` = `rev` của bản chụp, đọc lại danh tính file (thay file làm inode hoặc file ID đổi, mà 8.3 dùng nó để nhận ra đổi tên). Sau đó cập nhật `note_text`, `note_fts`, `note_link` ở nền.
 5. Thất bại: thử lại 3 lần trong 1 giây, rồi sang `Blocked`: hiện "Chưa lưu được", "Thử lại" và "Lưu nơi khác", và tự thử lại mỗi 5 giây, vì watcher không báo khi app khác nhả khóa.
 
 **Bản nháp** do luồng riêng `io-drafts` ghi, để ổ mạng hay ổ đang ngủ treo một lần ghi `.md` thì nháp vẫn chạy. Bản chụp nào sau 1,5 giây chưa được xác nhận nằm trong file `.md`, vì bất kì lý do gì (treo, lỗi, xung đột, mất file), đều được ghi vào nháp với cùng nhịp. Nháp cũng không ghi được (thường là hết đĩa) thì nói rõ "Chữ này chưa nằm trên đĩa" và chặn đóng app cho tới khi người dùng lưu nơi khác hoặc tự chọn bỏ.
@@ -572,9 +608,9 @@ Mỗi nháp là một file `drafts\<uuid>.json`: `project_uuid`, đường dẫn
 
 **File `.~zbook-*` còn sót** được xét khi mở project, theo file kèm: note đang thiếu file mà có bản sao lưu thì đổi tên về; bản sao lưu có hash bằng `base_hash` trong file kèm thì xóa; khác thì mở `Conflict` với nó là "bản trên đĩa". File tạm trùng nội dung file hiện tại thì xóa, khác thì chuyển thành nháp.
 
-**Đóng và thoát.** Đóng tab, đổi project, thoát app: kết thúc phần đang ghép dấu của bộ gõ, lấy bản chụp cuối, rồi **chờ** ghi xong file; quá 2 giây thì chờ nháp thay thế. GPUI chỉ cho tác vụ async 200 ms khi thoát [Nguồn: `gpui` `app.rs:85`], nên lúc thoát phải chờ đồng bộ trong hàm xử lý; đây là ngoại lệ duy nhất của luật 4.1. Windows tắt máy có thể không gọi hàm đó, khi ấy dựa vào nhịp 1,5 giây.
+**Đóng và thoát.** Đóng tab, đổi project, thoát app: kết thúc phần đang ghép dấu của bộ gõ, lấy bản chụp cuối, rồi **chờ** ghi xong file; quá 2 giây thì chờ nháp thay thế. GPUI chỉ cho tác vụ async 200 ms khi thoát [Nguồn: `gpui` `app.rs:85`], nên lúc thoát phải chờ đồng bộ trong hàm xử lý; đây là ngoại lệ duy nhất của luật 4.1. Tắt máy có thể không gọi hàm đó, khi ấy dựa vào nhịp 1,5 giây; trên Linux bắt thêm `SIGTERM` để ghi nốt.
 
-**Note mới.** Dòng `note` có ngay, file chưa có (`content_hash` NULL) cho tới chữ đầu tiên. Ghi lần đầu bằng chế độ chỉ-tạo-mới; tên đã có thì thêm số, không bao giờ đè. Tạo bằng `Ctrl+N` thì con trỏ ở tiêu đề, file mang tên tạm `Ghi chú mới.md`, rồi đổi theo tiêu đề **một lần** khi con trỏ rời dòng đó; sau này sửa tiêu đề không đổi tên file. Tạo bằng nút `+` ở sidebar thì tên do người dùng gõ tại chỗ. Bỏ ký tự Windows cấm và tên dành riêng (`CON`, `NUL`…).
+**Note mới.** Dòng `note` có ngay, file chưa có (`content_hash` NULL) cho tới chữ đầu tiên. Ghi lần đầu bằng chế độ chỉ-tạo-mới; tên đã có thì thêm số, không bao giờ đè. Tạo bằng `Ctrl+N` thì con trỏ ở tiêu đề, file mang tên tạm `Ghi chú mới.md`, rồi đổi theo tiêu đề **một lần** khi con trỏ rời dòng đó; sau này sửa tiêu đề không đổi tên file. Tạo bằng nút `+` ở sidebar thì tên do người dùng gõ tại chỗ. Bỏ ký tự Windows cấm và tên dành riêng (`CON`, `NUL`…) trên cả hai hệ, để thư mục note chép qua lại được. Tên file tối đa 255 **byte** trên Linux, chữ có dấu chiếm 2 đến 3 byte, nên cắt theo byte ở ranh giới ký tự.
 
 **Đổi tên và xóa** là lệnh trong cùng hàng đợi, chạy sau khi ghi nốt chữ chưa lưu. Đổi tên không đè file có sẵn, và các lần ghi đang chờ chuyển sang đường dẫn mới. Chỉ **xóa** mới hủy các lần ghi còn chờ; nếu không, một lần tự lưu trễ sẽ tạo lại file vừa xóa.
 
@@ -644,7 +680,7 @@ Off ─► NoModel ─► Downloading ─► Stopped ─► Starting ─► Read
 - `/health` được hỏi mỗi 200 ms khi khởi động, quá 60 giây là lỗi.
 - Tiến trình chết sau khi đã `Ready`: giữ yêu cầu hiện tại, khởi động lại, chạy lại **một** lần. Quá 2 lần trong 10 phút thì `Failed`, thẻ hiện "AI đang tắt" và "Thử lại". Xuống bậc VRAM lúc khởi động **không** tính vào 2 lần này, để luôn tới được bậc CPU.
 
-**Bậc thang VRAM**, báo "Sẽ chậm hơn" mỗi khi đi xuống. Đi xuống khi khởi động thất bại, **hoặc** khi tốc độ sinh đo được trong `timings` thấp hơn một nửa mức đã nhớ cho bậc đó trong 3 lượt liền. Dấu hiệu thứ hai cần thiết vì Windows có thể cho cấp quá VRAM và lặng lẽ dùng RAM chung: server vẫn chạy nhưng rất chậm **[Cần đo]**.
+**Bậc thang VRAM**, báo "Sẽ chậm hơn" mỗi khi đi xuống. Đi xuống khi khởi động thất bại, **hoặc** khi tốc độ sinh đo được trong `timings` thấp hơn một nửa mức đã nhớ cho bậc đó trong 3 lượt liền. Trên Linux, thiếu VRAM thường làm server báo lỗi ngay lúc nạp. Dấu hiệu thứ hai chủ yếu cho Windows, vốn có thể lặng lẽ dùng RAM chung nên server vẫn chạy nhưng rất chậm **[Cần đo]**.
 
 | Bậc | Bonsai 2 9B | Bolt E4B |
 |---|---|---|
@@ -658,14 +694,18 @@ Không tự đổi sang model kia. Bậc chạy được gần nhất được n
 ### 9.2 Lệnh khởi động
 
 ```
-llama-server.exe -m <gguf> --host 127.0.0.1 --port <trống>
+llama-server -m <gguf> --host 127.0.0.1 --port <trống>
   --device <GPU rời> -ngl <bậc> -c <bậc> --fit off -np 1 -ctk f16 -ctv f16
   --jinja --no-ui --offline --cache-ram 512
   --ctx-checkpoints 8 --checkpoint-min-step 0
 ```
 
+- **Tắt suy nghĩ ở mọi yêu cầu bằng cả hai tham số**: `chat_template_kwargs: {"enable_thinking": false}` và `thinking_budget_tokens: 0`. Thiếu tham số sau, Bolt vẫn suy nghĩ khi có schema và trả `content` rỗng **[Đo: `ai-eval/README.md`]**. `GenRequest` đặt sẵn cả hai, không cho nơi gọi bỏ qua.
 - `LLAMA_API_KEY` ngẫu nhiên mỗi lần chạy, truyền qua biến môi trường.
 - **`--device` phải chỉ rõ.** Máy Keishi nhiều khả năng có thêm GPU Radeon trong CPU 4600H, và bản Vulkan thấy cả hai. App chạy `--list-devices` một lần, chọn GPU rời nhiều VRAM nhất, nhớ theo tên.
+- **Linux: thử bản CUDA trước, Vulkan là dự phòng.** Báo cáo của người dùng khác cho thấy tốc độ sinh của hai bản gần nhau, còn đọc prompt thì Vulkan chậm hơn ([diễn đàn NVIDIA](https://forums.developer.nvidia.com/t/vulkan-as-alternative-backend-for-llama-cpp/363516)); đọc prompt lại là phần quyết định N16. S3 đo cả hai rồi chọn. Dùng gói CUDA 12.8 thay vì 13.5, vì cần driver ít mới hơn. Bản CUDA không thấy GPU Radeon nên cũng không chọn nhầm.
+- **Cần driver NVIDIA chính thức** (Fedora: `akmod-nvidia` từ RPM Fusion). Có `/proc/driver/nvidia/version` là có driver này; nhánh 595 vẫn hỗ trợ GTX 1650 ([NVIDIA](https://www.nvidia.com/en-us/drivers/details/265870/)). Không có thì máy dùng driver mở của Mesa: vẫn chạy bản Vulkan, nhưng báo "Model sẽ chậm vì máy chưa cài driver NVIDIA".
+- Đặt `LD_LIBRARY_PATH` tới thư mục của gói llama khi tạo tiến trình, không đặt cho cả app.
 - **`--checkpoint-min-step` mặc định là 8.192 token** [Nguồn: README llama-server], dài hơn mọi prompt của Zbook. Đặt 0 để checkpoint có tác dụng, rồi xác nhận bằng `timings` trong phản hồi: ở câu thứ hai cùng đoạn, số token phải đọc lại chỉ nên xấp xỉ độ dài câu hỏi.
 - Đặt `-ngl` và `-c` bằng số đã đo thay cho `--fit`, để cùng một máy luôn ra cùng một cấu hình.
 - Tên cờ thay đổi theo bản. Ghim một build (`03` đã thử b12939), và có một test chạy `--help` để xác nhận đủ cờ.
@@ -731,7 +771,7 @@ pub enum TurnEvent {
 pub enum Outcome { Answered, Gated, NotFound, Unsure { passages: Vec<Passage> }, Unavailable(Reason), Cancelled }
 ```
 
-`ReadScope` theo `03` mục 5. `LearnerSpan` là khoảng ký tự trong lời người học, tạo bằng cách tìm nguyên văn, nên luôn gạch chân được đúng cụm.
+`ReadScope` theo `03` mục 5. `LearnerSpan` là khoảng ký tự trong lời người học: câu `h_i`, hoặc `wrong_phrase` khi tìm thấy nguyên văn trong câu đó.
 
 ### 9.5 Bất biến phải giữ bằng kiểu dữ liệu
 
@@ -744,7 +784,7 @@ pub enum Outcome { Answered, Gated, NotFound, Unsure { passages: Vec<Passage> },
 
 | Kiểu | Tạo bởi | Dùng cho |
 |---|---|---|
-| `Cited` | `verify::cite`, sau khi câu trích khớp đoạn gốc. Phần trích hiện **chữ của PDF**, không phải chữ model chép lại | Mọi câu nói về tài liệu |
+| `Cited` | `verify::cite`, từ số câu `s_i` có thật trong đoạn. Phần trích hiện **chữ của PDF**, không phải chữ model chép lại | Mọi câu nói về tài liệu |
 | `Guided` | `verify::guided`: giới hạn độ dài, lọc chữ lạ, câu hỏi kết thúc bằng "?"; ở lượt 1 và 2 của Hỏi thêm kiểm lộ đáp án | Câu hỏi dẫn, gợi ý, "vì sao lệch", câu nối ý |
 | `GeneralKnowledge` | Chỉ thao tác Giải nghĩa | Luôn kèm nhãn "Kiến thức chung, không có trong tài liệu" |
 
@@ -766,18 +806,22 @@ Có đoạn đang bôi đen thì dùng đoạn đó và bỏ qua mục này.
 
 | Sự kiện | Tới | Đầu ra của model |
 |---|---|---|
-| `Start` | Lượt 1 | `{ "quotes": [{"source","quote"}], "question" }`, 1 đến 2 câu trích |
-| `Guess(text)`, `Attempt(text)` | Lượt 2, có bài thử | `{ "right": {"learner_quote"} \| null, "off": {"learner_quote","source","quote","why"} \| null, "hint", "question" }` |
-| `MoreHint` | Lượt 2, chưa có bài thử | `{ "source", "quote", "hint", "question" }`, tách nhỏ hơn hoặc cho ví dụ tương tự |
-| `ExplainStep` | Lượt 3 | `{ "step", "sentences": [{"source","quote","text"}] }`, dưới 120 từ |
+| `Start` | Lượt 1 | `{ "answer_key", "sources": ["s2"], "question" }`, 1 đến 2 số câu |
+| `Guess(text)`, `Attempt(text)` | Lượt 2, có bài thử | `{ "h1": {"source","why","status"}, …, "question" }`, `status` là `dung_huong`, `lech` hoặc `khong_chac` |
+| `Attempt(text)` khi đang ở lượt 2 | Điểm dừng `khop` hoặc `chua_khop` (`ui/ai.md` mục 3), không hỏi tiếp | Như trên, không có `question` |
+| `MoreHint` | Lượt 2, chưa có bài thử | `{ "answer_key", "sources", "hint", "question" }`, tách nhỏ hơn hoặc cho ví dụ tương tự |
+| `ExplainStep` | Lượt 3 | `{ "step", "sentences": [{"source","text"}] }`, dưới 120 từ |
 | `NextStep` | Lượt 3, bước kế của bài tập | Như trên, kèm tên các bước đã giải thích |
 
+- **Trỏ theo số câu, không chép lại chữ.** Code tách đoạn gốc thành `s1..sn` và lời người học thành `h1..hn`, sinh schema theo đúng số câu của lượt đó (`enum`), rồi tự lấy chữ từ số. Khi phải chép hay tự tách ý, Bolt từng bịa ý của người học từ đoạn gốc rồi báo khớp **[Đo: `ai-eval/README.md`]**. Prompt nguyên văn lấy ở file đó.
+- `answer_key` là điều người học cần tự nhận ra. Nó chỉ giúp model chọn đúng câu gốc: **không hiển thị, không stream, không ghi vào thẻ hay log**. Kiểu Rust của nó không có đường nào sang `Guided`.
+- Từ đây, `right` là các câu `dung_huong`, `off` là các câu `lech` có `source` khác `none`; `lech` mà `source = none` thì bỏ, không hiện nhận xét.
 - **Vị trí nút** là hàm thuần `guide::explain_button(state) -> InMenu | Visible`: `Visible` khi đã có một lần thử hoặc `turn ≥ 2`. Không có trạng thái "khóa".
 - **Không hỏi lại câu cũ.** Danh sách `asked_questions` nằm trong prompt, và code so độ giống sau chuẩn hóa: từ 0,7 trở lên là lặp, sinh lại một lần. Vẫn lặp thì bỏ câu hỏi, chỉ hiện gợi ý.
-- **Kiểm lộ đáp án ở lượt 1 và 2.** Câu trích nguyên văn hiện ngay khi qua `verify`. Câu hỏi và gợi ý được giữ lại tới khi một lượt gọi ngắn `{ "reason", "gives_final_answer" }` cho qua. Lộ thì sinh lại một lần; vẫn lộ thì chỉ hiện câu trích và nút "Gợi ý thêm". Người học vẫn thấy câu trích trong lúc chờ, nên bước kiểm không kéo dài N16.
-- `learner_quote` không có thật trong bài thử thì bỏ phần đó, không hiện nhận xét.
-- Câu trích không qua được sau một lần thử lại: `Unsure`, hiện các đoạn liên quan.
-- "Gợi ý thêm" tối đa 2 lần mỗi câu hỏi **[giả định của tài liệu này]**, vì hỏi thêm câu cùng kiểu khi đang kẹt ít tác dụng (`01` mục 3A). Sau đó còn ô viết thử và nút giải thích.
+- **Kiểm lộ đáp án ở lượt 1 và 2.** Câu trích nguyên văn hiện ngay khi qua `verify`. Câu hỏi và gợi ý được giữ lại tới khi qua hai bước: code so với `answer_key` (trùng quá nửa cụm 2 âm tiết là lộ), rồi một lượt gọi ngắn `{ "reason", "gives_final_answer" }`. Bước này cần thật: 1 trong 6 câu hỏi của Bolt đã để lộ đáp án. Lộ thì sinh lại một lần; vẫn lộ thì chỉ hiện câu trích và nút "Gợi ý thêm". Người học vẫn thấy câu trích trong lúc chờ, nên bước kiểm không kéo dài N16.
+- `sources` rỗng, hoặc JSON hỏng sau một lần thử lại: `Unsure`, hiện các đoạn liên quan.
+- "Gợi ý thêm" chỉ có ở lượt 1, nên mỗi câu hỏi một lần, vì hỏi thêm câu cùng kiểu khi đang kẹt ít tác dụng (`01` mục 3A). Sau đó còn ô viết thử và nút giải thích.
+- **Điểm dừng sau lượt 2** do code chọn: có `off` hợp lệ thì `chua_khop`; không có `off` và có `right` hợp lệ thì `khop`. Không có cả hai thì hiện câu gốc với các nút của `chua_khop`, nhưng không ghi "chưa khớp" **[giả định của tài liệu này]**. "Thử lại" quay về ô viết của lượt 2.
 - Câu tra cứu không cần nhận diện riêng: câu trích ở lượt 1 chính là câu trả lời.
 - "Tóm tắt giúp tôi" nhận ra bằng mẫu chữ. Lần đầu trả dàn ý từ outline bằng code; PDF không có outline thì dùng dòng đầu mỗi trang trong phạm vi. Yêu cầu lại thì tóm tắt nếu vừa 5 đoạn.
 
@@ -787,9 +831,9 @@ Có đoạn đang bôi đen thì dùng đoạn đó và bỏ qua mục này.
 
 ```
 0  code    chép nguyên văn? (verify::overlap > 80% cụm 4 âm tiết) ─► "Thử nói bằng lời của bạn"
-1  code    tách lời người học thành câu s1..sn (tối đa 8)
+1  code    tách lời người học thành câu h1..hn (tối đa 8), đoạn gốc thành s1..sn
 2  model   A: ý chính của đoạn gốc, KHÔNG thấy lời người học; có cache
-3  model   B: từng ý của người học so với nguồn          (bắt ý sai tự thêm)
+3  model   B: từng câu của người học so với nguồn        (bắt ý sai tự thêm)
 4  model   C: từng ý chính có trong lời người học không  (bắt ý còn thiếu)
 5  code    hạ các nhãn thiếu căn cứ xuống "Chưa chắc"
 6  model   chỉ khi mọi ý khớp và không thiếu: chạy lại B và C với seed khác, kèm câu nối ý
@@ -797,21 +841,25 @@ Có đoạn đang bôi đen thì dùng đoạn đó và bỏ qua mục này.
 ```
 
 ```json
-A { "points":  [ { "id": "k1", "quote": "…", "idea": "…" } ] }
-B { "claims":  [ { "sentence": "s1", "learner_quote": "…", "source_quote": "…", "why": "…",
-                   "off_span": "…", "label": "match|conflict|not_in_source|unsure" } ] }
-C { "covered": [ { "point": "k1", "learner_quote": "…", "status": "present|missing|unsure" } ] }
+A { "points": [ { "id": "k1", "source": "s1", "idea": "…" } ] }
+B { "h1": { "source": "s1|…|none", "why": "…", "status": "khop|trai|khong_co|khong_chac", "wrong_phrase": "…" }, "h2": … }
+C { "k1": { "covered_by": "h1|…|none", "status": "co|thieu|khong_chac" }, "k2": … }
 ```
+
+Schema của B và C sinh theo số câu thật, mọi khóa đều bắt buộc, giữ đúng thứ tự trường (`why` trước `status`). `maxLength` 160 cho `why` và 120 cho `wrong_phrase`, vì Bonsai từng viết lặp tới hết token. B đã thử trên 34 bài bằng cả hai model; A và C chưa thử (`ai-eval/README.md`, `03` mục 4.6 và 7.1).
 
 **Bước 5, code hạ nhãn.** Nhãn của model chỉ được giữ khi có đủ căn cứ; thiếu thì thành "Chưa chắc":
 
 | Nhãn | Giữ khi |
 |---|---|
-| Khớp | `source_quote` có thật trong đoạn gốc |
-| Chưa khớp | `source_quote` có thật, `off_span` có thật trong lời người học, và có `why` |
-| Không có trong đoạn này | Không có `source_quote`, và ý đó không trùng nhiều từ khóa với câu nào của đoạn gốc |
+| Khớp (`khop`) | `source` khác `none` |
+| Chưa khớp (`trai`) | `source` khác `none`, và có `why` |
+| Không có trong đoạn này (`khong_co`) | `source` là `none` |
 
-- **Không bỏ sót lời người học.** Phần chữ nào từ 3 từ nội dung trở lên mà không nằm trong `learner_quote` của ý nào, kể cả nửa sau của một câu, thì code tự thêm một ý "Chưa chắc" cho phần đó. Nhờ vậy ý mà model **lờ đi** không thể dẫn tới "Đúng với đoạn này". Ý mà model đọc nhưng gắn nhãn sai thì chỉ có lần kiểm thứ hai và N13 bắt được.
+- `wrong_phrase` chỉ dùng để gạch chân. Không tìm thấy nguyên văn trong câu của người học thì gạch cả câu, không hạ nhãn.
+- JSON bị cắt hoặc hỏng: thử lại một lần, rồi mọi câu chưa có nhãn thành "Chưa chắc".
+- **Không bỏ sót lời người học.** Mỗi câu là một khóa bắt buộc nên model không lờ đi câu nào được. Câu gồm hai ý mà một ý sai thì prompt yêu cầu ghi `trai`; model gắn nhãn sai thì chỉ có lần kiểm thứ hai và N13 bắt được.
+- Nhãn đúng nhưng lý do sai là có thật (Bonsai, bài c04) và code không bắt được. Vì vậy câu gốc luôn hiện cạnh nhận xét.
 - Hai lần chạy khác nhãn ở ý nào thì ý đó thành "Chưa chắc", rồi mới ghép dòng đầu.
 
 **Bước 7.** `verdict::headline(claims, coverage, agreed)`, với `Coverage` là `Known(ý còn thiếu)` hoặc `Unknown`, đi từ trên xuống, lấy dòng đầu tiên đúng:
@@ -823,12 +871,12 @@ C { "covered": [ { "point": "k1", "learner_quote": "…", "status": "present|mis
 | 3 | Có ý "Chưa chắc" | "Mình chắc a ý, còn b ý chưa chắc." |
 | 4 | Có ý "Không có trong đoạn này" | "Phần tài liệu có nói thì khớp. n ý không có trong đoạn này." |
 | 5 | Còn thiếu n ý chính | "Phần bạn nói khớp với tài liệu. Còn thiếu n ý." |
-| 6 | Chưa biết có thiếu ý không: bước A hoặc C lỗi, hoặc C có `unsure` | "Phần bạn nói khớp với tài liệu. Mình chưa chắc có thiếu ý nào không." |
+| 6 | Chưa biết có thiếu ý không: bước A hoặc C lỗi, hoặc C có `khong_chac` | "Phần bạn nói khớp với tài liệu. Mình chưa chắc có thiếu ý nào không." |
 | 7 | Còn lại, và `agreed = true` | "Đúng với đoạn này." |
 
 Nếu mọi ý đều "Không có trong đoạn này" thì dòng 4 đổi thành "Đoạn này không nói về các ý của bạn." `agreed = false` ở dòng 7 không xảy ra vì ý lệch đã thành "Chưa chắc"; code vẫn kiểm và trả dòng 1 nếu gặp. Lời dài hơn 8 câu thì các câu dư là "Chưa chắc", kèm lời mời kiểm từng phần.
 
-**Hiện dần.** Dòng đầu phải đứng trước nhưng được tính sau cùng, nên chỗ của nó hiện trạng thái đang làm ("Đang tách ý chính", "Đang so ý 2/4", "Đang kiểm lại lần hai"). Ý "Chưa khớp" hiện ngay khi qua bước 5. Ý "Khớp" hiện là "đang kiểm lại" tới khi xong, để không có nhãn nào đổi từ khớp sang khác trước mắt người học.
+**Hiện dần.** Dòng đầu phải đứng trước nhưng được tính sau cùng, nên chỗ của nó hiện trạng thái đang làm ("Đang tách ý chính", "Đang so câu 2/4", "Đang kiểm lại lần hai"). Ý "Chưa khớp" hiện ngay khi qua bước 5. Ý "Khớp" hiện là "đang kiểm lại" tới khi xong, để không có nhãn nào đổi từ khớp sang khác trước mắt người học.
 
 **Sửa và kiểm lại.** `check(…, prev)` so câu cũ và mới bằng hash sau chuẩn hóa. Câu không đổi giữ nhãn; B chỉ chạy cho câu đã đổi; C chỉ chạy cho ý chính đang thiếu hoặc từng dựa vào câu đã đổi. Muốn ra dòng 7 thì bước 6 vẫn chạy trên **toàn bộ** lời. Mỗi lần là một dòng `attempt` mới có `parent_id`.
 
@@ -855,7 +903,7 @@ Nếu mọi ý đều "Không có trong đoạn này" thì dòng 4 đổi thành
 - Thứ tự prompt: quy tắc cố định và đoạn trích trong `system`; câu hỏi, bài thử, lời người học trong `user`. `03` đã đo rằng để chung thì model phải đọc lại gần hết. B và C dùng chung đoạn trích nên nằm liền nhau.
 - Stream: bộ đọc JSON tăng dần phát ra từng phần tử mảng ngay khi phần tử đó đóng ngoặc; `verify` kiểm rồi mới hiện.
 
-**Câu đầu của Hỏi và Giải nghĩa** ≈ (token phải đọc ÷ tốc độ đọc) + (khoảng 80 token ÷ tốc độ sinh). Phần sau là khoảng 2 giây với Bonsai và 3 giây với Bolt, theo số Keishi đo. **Tốc độ đọc prompt trên GTX 1650 Ti chưa ai đo**; để đạt 8 giây (N16) với 1.700 token thì cần khoảng 280 token/giây với Bonsai và 340 với Bolt. Không đạt thì làm lần lượt: giảm còn 2 đoạn; đọc trước quy tắc cố định ngay khi mở thẻ; thử gói CUDA thay Vulkan; cuối cùng nới N16.
+**Câu đầu của Hỏi và Giải nghĩa** ≈ (token phải đọc ÷ tốc độ đọc) + (khoảng 80 token ÷ tốc độ sinh). Phần sau là khoảng 2 giây với Bonsai và 3 giây với Bolt, theo số Keishi đo. **Tốc độ đọc prompt trên GTX 1650 Ti chưa ai đo**; để đạt 8 giây (N16) với 1.700 token thì cần khoảng 280 token/giây với Bonsai và 340 với Bolt. Không đạt thì làm lần lượt: giảm còn 2 đoạn; đọc trước quy tắc cố định ngay khi mở thẻ; đổi giữa gói CUDA và Vulkan nếu chưa thử; cuối cùng nới N16.
 
 **Kiểm tra ý hiểu** không theo ngưỡng 8 giây. Riêng phần sinh chữ của B và C, nếu dùng hết mức tối đa, mất khoảng 12 giây với Bonsai và 19 giây với Bolt; ra "Đúng với đoạn này" thì gấp đôi **[Tính]**. Vì vậy phải hiện dần, có nút Dừng, và đo trước khi đặt ngưỡng.
 
@@ -885,7 +933,12 @@ Tự viết bằng API kéo thả của GPUI, theo đặc tả chạy được `
 
 - Trong khi kéo, chỉ khung xem trước và thẻ kéo được vẽ lại. View PDF và note được cache.
 - Mở pane: nội dung pane mới dựng ở **bề rộng đích** ngay từ đầu, phần nhìn thấy trượt ra trong 200 ms.
-- Đọc "giảm chuyển động" của Windows một lần khi mở app và khi hệ thống báo đổi. Bật thì mọi thời lượng bằng 0.
+- Đọc "giảm chuyển động" của hệ điều hành (2.3) một lần khi mở app và khi hệ thống báo đổi. Bật thì mọi thời lượng bằng 0.
+- **Thả file từ trình quản lý file** vào sidebar: GPUI phát `ExternalPaths`. Đã thử kéo hai file từ một app GTK sang cửa sổ GPUI trên GNOME Wayland, đường dẫn có dấu tiếng Việt nhận đúng **[Đo]**.
+
+### 10.2b Khung cửa sổ trên GNOME
+
+GNOME Wayland không vẽ thanh tiêu đề cho app, nên Zbook tự vẽ (`WindowDecorations::Client`), đúng như thiết kế đã có thanh tiêu đề riêng. Việc phải làm thêm trên Linux: vùng kéo giãn quanh mép, bóng và góc bo khi không phóng to, bấm đúp để phóng to, chuột phải mở menu cửa sổ. Nút cửa sổ đọc từ `cx.button_layout()`: GNOME mặc định chỉ có nút đóng, và người dùng có thể để nút ở bên trái. Tỉ lệ lẻ (125%, 150%) dùng `wp_fractional_scale_v1`, GPUI đã hỗ trợ [Nguồn: `wayland/client.rs`]; vẽ mảnh PDF theo tỉ lệ thật của cửa sổ, không làm tròn.
 
 ### 10.3 Thẻ AI
 
@@ -899,14 +952,16 @@ Máy: Ryzen 5 4600H (6 nhân 12 luồng), 32 GB RAM, GTX 1650 Ti. Bản laptop c
 
 ### 11.1 GPU nào làm gì
 
-GPUI trên Windows dùng **card đầu tiên** mà DXGI liệt kê, không có tùy chọn [Nguồn: `gpui_renderer_d3d11` 0.3.0, `directx_devices.rs:115`]. Card đứng đầu thường là card đang nối với màn hình chính, nên:
+**Linux.** GPUI xếp card theo thứ tự: `GPUI_DEVICE_ID` nếu có đặt, card mà GNOME đang dùng để vẽ màn hình, card rời, card tích hợp [Nguồn: `gpui_renderer_wgpu` 0.3.0, `wgpu_context.rs:606`]. Trên laptop hai card, GNOME thường vẽ bằng card tích hợp, nên UI mặc định đã nằm đúng chỗ.
 
 | Tình huống | UI chạy trên | VRAM còn cho model |
 |---|---|---|
-| Chế độ hybrid, màn hình laptop | GPU tích hợp | Gần đủ 4 GB |
-| Tắt hybrid, hoặc màn hình ngoài nối thẳng card rời | GTX 1650 Ti | Trừ phần Windows, trình duyệt và UI |
+| Hybrid, màn hình laptop | Radeon tích hợp | Gần đủ 4 GB |
+| BIOS chỉ bật card rời, hoặc GNOME đang vẽ bằng NVIDIA | GTX 1650 Ti | Trừ phần GNOME, trình duyệt và UI |
 
-Khi khởi động, app so tên card của UI với card của model. Trùng nhau thì bắt đầu từ bậc 1 của 9.1. Không dựa vào `QueryVideoMemoryInfo`: nó báo ngân sách của tiến trình gọi, không phải VRAM còn trống cho `llama-server`. Nếu M0 cho thấy cần ép UI sang GPU tích hợp, sửa hàm chọn card trong bản vendor của `gpui_renderer_d3d11` bằng `EnumAdapterByGpuPreference(MINIMUM_POWER)`.
+Khi khởi động, app đọc `Window::gpu_specs()` và tên card của model. Trùng nhau mà máy có card tích hợp (`/sys/class/drm/card*/device/vendor`, `device`) thì đặt `GPUI_DEVICE_ID` rồi tự chạy lại một lần, vì biến này phải có trước khi GPUI khởi tạo. Máy chỉ có một card dùng được thì bắt đầu từ bậc 1 của 9.1. Đọc VRAM còn trống bằng `nvidia-smi --query-gpu=memory.free`, không có thì bỏ qua. **[Cần đo]**: việc GPUI liệt kê card có đánh thức card NVIDIA và tốn pin không.
+
+**Windows.** GPUI dùng card đầu tiên mà DXGI liệt kê, không có tùy chọn [Nguồn: `gpui_renderer_d3d11` 0.3.0, `directx_devices.rs:115`], thường là card nối với màn hình chính. Trùng card với model thì cũng bắt đầu từ bậc 1; nếu cần ép UI sang card tích hợp thì vá hàm chọn card bằng `EnumAdapterByGpuPreference(MINIMUM_POWER)`. Không dựa vào `QueryVideoMemoryInfo`: nó báo ngân sách của tiến trình gọi, không phải VRAM còn trống cho `llama-server`.
 
 ### 11.2 Bảng ngân sách
 
@@ -933,6 +988,15 @@ Khi khởi động, app so tên card của UI với card của model. Trùng nha
 | N16 | 8 giây | Mục 9.9 |
 | N23 | 300 trang trong 10 phút, tức 2 giây mỗi trang gồm cả vẽ và ghi | Tesseract đo 0,8 đến 1,5 giây mỗi trang trên cloud |
 
+### 11.4 Wayland, không X11
+
+Zbook chạy Wayland thuần. **Không ép app sang XWayland để né lỗi nào**, vì gõ tiếng Việt qua X11 với GPUI 0.3.0 đang hỏng **[Đo]**: với fcitx5, kết nối XIM lỗi ("Can't read xim message") rồi chỉ ra chữ không dấu; với ibus-unikey, phần chữ đứng sau chữ có dấu bị mất ("Tiếng Việt người" thành "TiếViệngườ", trùng [gpui#220](https://github.com/zed-industries/gpui/issues/220)).
+
+- `gpui-kit` mặc định chỉ bật feature `x11`. Phải tự bật `wayland` cho `gpui` và `gpui_platform`.
+- App vẫn build kèm `x11` để mở được ở phiên X11, nhưng khi đó hiện một lần: "Gõ tiếng Việt chưa chạy đúng trên X11, hãy đăng nhập bằng phiên Wayland". GNOME trên Fedora từ bản 43 không còn phiên X11.
+- fcitx5 trên GNOME nói chuyện với GNOME Shell bằng giao thức của IBus, GNOME Shell chuyển chữ tới app qua `text-input-v3`. Không cần `GTK_IM_MODULE` hay client riêng cho fcitx5.
+- GPUI không báo surrounding text, nên bộ gõ luôn ở chế độ gạch chân. Đây là hành vi đúng, không phải lỗi để sửa ở bản đầu.
+
 ---
 
 ## 12. Lỗi, an toàn, kiểm thử
@@ -949,7 +1013,7 @@ Mỗi crate có `enum Error` riêng bằng `thiserror`. Lỗi tới UI được 
 | Hết đĩa | Dừng OCR và tải model; ưu tiên chỗ cho note. Cả file note lẫn `drafts\` đều không ghi được: xem 8.2, bước 5 |
 | PDF bị dời | `doc_path` sai: hiện "Không tìm thấy file". Tự thử lại khi cửa sổ lấy focus. "Tìm lại" so hash |
 | File cùng đường dẫn đổi nội dung | So kích thước và giờ sửa, rồi băm. Hỏi trước khi thay; đồng ý thì tạo `doc` mới, chép tiến độ theo số trang, nối lại highlight bằng `anchor::resolve` |
-| Luồng dịch vụ panic | Bắt tại ranh giới luồng, ghi log, khởi động lại luồng; panic ở luồng UI có thể kết thúc ngay tiến trình trên Windows, nên panic hook chỉ ghi các bản chụp đang chờ ra `drafts\` bằng file thường, không đọc Entity, không đụng SQLite, không chờ khóa (`try_lock`) |
+| Luồng dịch vụ panic | Bắt tại ranh giới luồng, ghi log, khởi động lại luồng; panic ở luồng UI có thể kết thúc ngay tiến trình, nên panic hook chỉ ghi các bản chụp đang chờ ra `drafts\` bằng file thường, không đọc Entity, không đụng SQLite, không chờ khóa (`try_lock`) |
 
 **Sao lưu:** mỗi ngày một lần và trước mỗi migration, `VACUUM INTO` ra file tạm rồi đổi tên. Tên có ngày giờ và số schema, vì lệnh này báo lỗi nếu file đã tồn tại. Giữ 7 bản hằng ngày và 3 bản trước migration, đếm riêng; kèm `userdata.json` (highlight, tiến độ, lần diễn đạt, khóa theo hash) để đọc được cả khi không có app.
 
@@ -959,7 +1023,7 @@ Mỗi crate có `enum Error` riêng bằng `thiserror`. Lỗi tới UI được 
 - PDFium tắt JavaScript và XFA (bản dựng không có V8).
 - `llama-server` chỉ nghe `127.0.0.1`, có key, tắt giao diện web, chạy `--offline`.
 - Kết nối ra ngoài chỉ có hai: tải model và kiểm tra cập nhật, đều do người dùng bấm. Không telemetry.
-- Manifest `asInvoker`, không bao giờ chạy quyền admin (Unikey không gõ được vào cửa sổ quyền cao hơn, theo `04`).
+- Windows: manifest `asInvoker`, không bao giờ chạy quyền admin (Unikey không gõ được vào cửa sổ quyền cao hơn, theo `04`).
 
 ### 12.3 Kiểm thử
 
@@ -971,14 +1035,15 @@ Mỗi crate có `enum Error` riêng bằng `thiserror`. Lỗi tới UI được 
 | Ngắt đột ngột | Giết tiến trình ở điểm ngẫu nhiên khi đang OCR và khi đang gõ, 50 lần | N7, N9 |
 | Lưu note | Bảng tình huống ở 8.5, mỗi dòng một test với hệ file thật; ổ đĩa giả lập lỗi qua trait `NoteFs` | N9 |
 | UI không cửa sổ | `#[gpui::test]`: chạy L1 đến L7 bằng action, worker và AI giả | N8, N17, N19 |
-| UI thật trên Windows | Tính năng `driver` của `gpui-kit`: điều khiển cửa sổ thật và chụp ảnh, chỉ trong bản debug | So với canvas |
-| Gõ tiếng Việt | `SendInput` phát lại chuỗi phím kiểu Unikey (Backspace rồi ký tự Unicode) cho 200 câu; phần Telex của Windows kiểm tay | N20 |
+| UI thật | Tính năng `driver` của `gpui-kit`, hoặc GNOME Shell không màn hình với Vulkan phần mềm (llvmpipe): điều khiển cửa sổ thật và chụp ảnh | So với canvas |
+| Gõ tiếng Việt, Linux | GNOME Shell không màn hình, fcitx5-unikey thật, gõ 200 câu và các tình huống ở S1; không cần GPU, chạy được trên CI (`prototypes/linux-ime-gpui/`) | N20 |
+| Gõ tiếng Việt, Windows | `SendInput` phát lại chuỗi phím kiểu Unikey (Backspace rồi ký tự Unicode) cho 200 câu; Telex của Windows kiểm tay | N20 |
 | AI | `Scripted` cho luồng; `xtask eval` chạy bộ câu hỏi trên model thật, xuất bảng so model | N12 đến N15, N21, N22 |
 | Hiệu năng | `xtask gen-corpus` tạo 50 PDF, 10.000 trang; `xtask bench` xuất JSON, so với lần trước | N1 đến N4, N16, N23 |
 | File gốc | So hash trước và sau cả bộ test | N11 |
 | Mạng | Đếm kết nối ra ngoài 127.0.0.1 trong một phiên | N18 |
 
-CI trên GitHub: `windows-latest` chạy `fmt`, `clippy -D warnings`, test và build; `ubuntu-latest` chạy các crate lõi cho nhanh. Bench và eval chạy trên máy Keishi, vì CI không có GPU.
+CI trên GitHub: `ubuntu-24.04` là job chính, chạy `fmt`, `clippy -D warnings`, mọi test, build, và phép thử gõ tiếng Việt; `windows-latest` build và chạy test lõi. Bench và eval chạy trên máy Keishi, vì CI không có GPU.
 
 ---
 
@@ -990,18 +1055,28 @@ Mỗi mốc kết thúc bằng một bản chạy được. Mỗi tiêu chí có
 
 ### M0. Bốn phép thử rủi ro, trước mọi tính năng
 
-Một app nhỏ `spikes/`, chạy **trên máy Windows của Keishi**. Kết quả ghi vào `docs/spikes.md` trong repo.
+Một app nhỏ `spikes/`, chạy tự động trên CI Linux trước, rồi **trên máy Fedora của Keishi**. Kết quả ghi vào `docs/spikes.md` trong repo. S1 trên Windows làm ở M8, dùng lại cùng app.
 
 | Phép thử | Làm gì | Đạt khi |
 |---|---|---|
-| **S1 gõ tiếng Việt** | Cửa sổ có 2 ô: editor đã fork, và ô nhập của `gpui-kit` làm đối chứng. Gõ bằng Unikey (Telex, VNI), EVKey, Telex của Windows | Không mất dấu, lặp chữ, nhảy con trỏ ở: đoạn thường, giữa **đậm**, tiêu đề, link, đầu và cuối dòng; gõ nhanh; đổi focus khi đang ghép dấu; Backspace; Undo |
+| **S1 gõ tiếng Việt** | Cửa sổ có 2 ô: editor đã fork, và ô nhập của `gpui-kit` làm đối chứng. Linux: fcitx5-unikey trên GNOME Wayland. Windows: Unikey, EVKey, Telex có sẵn | Không mất dấu, lặp chữ, nhảy con trỏ ở: đoạn thường, giữa **đậm**, tiêu đề, link, đầu và cuối dòng; gõ nhanh; bấm chuột chỗ khác và đổi cửa sổ khi đang ghép dấu; Backspace; Undo |
 | **S2 GPU** | 2 PDF cuộn liên tục khi model đang trả lời | N3 đạt; biết UI chạy trên card nào; VRAM không tràn |
 | **S3 model** | `llama-server` Vulkan và CUDA với cả hai file | Có số: tốc độ đọc, tốc độ sinh, VRAM, thời gian nạp; schema chạy khi tắt suy nghĩ; `timings` cho thấy tiền tố được dùng lại |
 | **S4 editor lớn** | Note 5.000 dòng, có công thức | Gõ một phím vẽ xong dưới 16 ms ở p95. Không đạt: tối ưu trong fork; vẫn chậm thì giới hạn vùng định dạng quanh khung nhìn với note trên 2.000 dòng |
 
-**Đã biết trước về S1 [Đo, Linux, không cửa sổ].** Đổi `zorite-editor` sang `gpui` 0.3.0 không phải sửa mã nguồn, 95/95 test gốc đạt. Một test mới phát lại chuỗi nhập kiểu Unikey và kiểu composition trong 13 ngữ cảnh (đậm, tiêu đề, link, bảng, công thức…) cũng đạt. Vậy phần xử lý chữ của editor ổn; **rủi ro còn lại nằm ở lớp nhận phím của GPUI trên Windows**, chỉ thử được trên máy thật. Cách làm lại và mã test: `prototypes/editor-gpui030/`.
+**S1 trên Linux: phần tự động đã đạt [Đo, 24/12].** Cửa sổ GPUI 0.3.0 thật với editor đã fork, trong GNOME Shell 46 không màn hình, fcitx5 5.1.7 và Unikey thật, phím đi qua Mutter như bàn phím thật:
 
-Trước khi nhờ Keishi, tự chạy bản phát lại phím bằng `SendInput` trên bất kì máy Windows nào có được (kể cả CI), để Keishi chỉ phải thử một lần.
+| Phép thử | Kết quả |
+|---|---|
+| 200 câu, 2.046 từ, gõ liên tục khoảng 50 phím mỗi giây | Sai 0 câu |
+| Giữa **đậm**, tiêu đề, danh sách, xóa lùi, mũi tên, Ctrl+A, Ctrl+B khi đang ghép | Đúng |
+| Ctrl+Z | Bản gốc kẹt ở từ đầu tiên; đã vá, lùi từng từ về rỗng |
+| Đổi cửa sổ khi đang ghép dấu | Bản gốc mất từ đang gõ. GNOME báo mất focus trước rồi mới gửi chữ chốt, GPUI bỏ chữ đó. Đã vá, giữ được từ |
+| Bấm chuột khi đang ghép dấu | Mất từ với fcitx5 trước 5.1.20; giữ được khi áp thay đổi của bản đó ([commit](https://github.com/fcitx/fcitx5/commit/10ca8e0c7)). Trang gói Fedora ghi 5.1.21 cho cả 43 và 44 |
+
+Hai bản vá, app thử và script ở `prototypes/linux-ime-gpui/`. Thiếu bản vá `gpui_platform_linux` thì việc chuyển sang trình duyệt giữa lúc gõ làm mất chữ, nên bản vá này là **bắt buộc**, không phải tùy chọn.
+
+**Còn phải thử trên máy Keishi (khoảng 5 phút):** GNOME Shell mới hơn bản 46, fcitx5 thật của Fedora, driver thật, và cảm giác gõ. Đầu phiếu thử ghi `fcitx5 --version` và `gnome-shell --version`.
 
 **Điểm quyết định cho S1.** So hai ô để biết lỗi nằm ở đâu:
 
@@ -1009,12 +1084,12 @@ Trước khi nhờ Keishi, tự chạy bản phát lại phím bằng `SendInput
 |---|---|---|
 | Đạt | Đạt | Đi tiếp |
 | Hỏng | Đạt | Lỗi ở editor. Sửa trong fork, tối đa **3 vòng sửa rồi thử lại** với Keishi. Vẫn hỏng: dùng editor của `gpui-kit`, hiện mã markdown có tô màu, và báo Keishi vì NOTE-01 bị hạ mức |
-| Hỏng | Hỏng | Lỗi ở nền GPUI. Vá `gpui_platform_windows` qua `[patch.crates-io]`, tối đa 3 vòng. Vẫn hỏng: **dừng và hỏi Keishi** về chuyển sang Tauri 2 với CodeMirror 6 |
+| Hỏng | Hỏng | Lỗi ở nền GPUI. Vá `gpui_platform_linux` (hoặc `_windows`) qua `[patch.crates-io]`, tối đa 3 vòng. Vẫn hỏng: **dừng và hỏi Keishi** về chuyển sang Tauri 2 với CodeMirror 6 |
 | Đạt | Hỏng | Ô tìm kiếm và ô Hỏi dùng editor fork ở chế độ một dòng |
 
-Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; chỉ thay `zbook-ui` và phần ghép. Đây là lý do của quyết định A2. Tauri cũng có lỗi IME riêng ở WebView2 (`04` mục 2), nên phải chạy lại đúng S1 trước khi đổi.
+Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; chỉ thay `zbook-ui` và phần ghép. Đây là lý do của quyết định A2. Trên Linux, Tauri dùng WebKitGTK, khác hẳn WebView2 của Windows, nên phải chạy lại đúng S1 và S2 trước khi đổi. Với kết quả ở trên, khả năng phải dùng tới đường này trên Linux là thấp.
 
-**Khi Keishi chưa rảnh để thử:** làm M1 và M2 phần không có giao diện trước. Không viết `NoteView` khi S1 chưa đạt.
+**Khi Keishi chưa rảnh để thử:** S1 tự động đã đạt nên được viết `NoteView` trên Linux ngay sau khi áp hai bản vá và phép thử đó chạy xanh trong CI. Phần thử tay của Keishi gộp vào lần dùng thử M4.
 
 ### M1 đến M7
 
@@ -1027,7 +1102,7 @@ Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; c
 | **M5 Note** | Editor, lưu, xung đột, trích dẫn hai chiều, tìm trong note, công thức, menu `/` | D1 đến D13 (mục 8.5), N9, N10, N20, L3. **Lát 2** |
 | **M6 AI nền và Hỏi** | Vòng đời server, chọn và tải model, `verify`, `gate`; Giải nghĩa trước để dựng phần trích nguồn, rồi Hỏi đủ 3 lượt và cổng mềm, Tóm tắt; `xtask eval` với bộ N14, N15, N21 | N12, N14 đến N18, N21, L4, L6 |
 | **M7 Kiểm tra ý hiểu** | Kiểm hai chiều, dòng đầu, "Sửa và kiểm lại", "Tôi không đồng ý"; bộ eval N13, N22; quyết định `paraphrase_judge` | N13, N22, L5. **Lát 3** |
-| **M8 Đóng gói** | Bộ cài theo người dùng (không cần admin), đăng ký giao thức `zbook://` để bấm link trong Obsidian mở được Zbook, giấy phép bên thứ ba, chạy lại mọi tiêu chí | N1 đến N24 |
+| **M8 Đóng gói và Windows** | Linux: RPM cho Fedora trước, kèm file `.desktop` đăng ký `zbook://`, Recommends `tesseract` và `tesseract-langpack-vie`, Requires `openssl-libs`, `vulkan-loader`, `libwayland-client`; model và gói CUDA tải trong app, không nằm trong RPM. Windows: cài đặt Windows của `zbook-platform`, S1 bằng Unikey, bộ cài theo người dùng. Giấy phép bên thứ ba, chạy lại mọi tiêu chí | N1 đến N24 trên Linux; trên Windows theo `09` |
 
 **Làm song song được** sau M1, mỗi nhánh một crate nên ít đụng nhau: (a) `zbook-pdf` và `PdfView`; (b) `zbook-ingest` và tìm kiếm; (c) editor và lưu note, khi S1 đã đạt; (d) `zbook-ai` với backend `Scripted`. Chốt chữ ký ở `zbook-core` trước khi tách nhánh.
 
@@ -1039,14 +1114,16 @@ Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; c
 
 | # | Rủi ro | Dấu hiệu | Phương án |
 |---|---|---|---|
-| R1 | Unikey sai trong GPUI | S1 | Bảng quyết định ở mục 13 |
+| R1 | Gõ tiếng Việt sai trong GPUI | Linux: phần tự động đã đạt, chờ thử trên Fedora thật. Windows: chưa thử | Hai bản vá; bảng quyết định ở mục 13 |
+| R11 | Bản vá `gpui_platform_linux` phải bê theo mỗi lần nâng GPUI | Phép thử đổi cửa sổ trong CI đỏ | Gửi bản vá lên `zed-industries/gpui` khi Keishi đồng ý; giữ phép thử |
+| R12 | GNOME hoặc fcitx5 mới đổi cách gửi chữ | Phép thử gõ trên máy Keishi khác CI | Ghi phiên bản trong phiếu thử; chạy lại script với bản đó |
 | R2 | `zorite-editor` gần như do một người làm, 18.800 dòng | Lỗi khó sửa trong fork | Coi là code của mình; giữ 95 test gốc và test tiếng Việt chạy trong CI |
 | R3 | Đọc prompt chậm trên GTX 1650 Ti | S3 dưới 280 token/giây | Mục 9.9 |
 | R4 | Model nói "Đúng" cho ý sai, hoặc "Chưa khớp" cho ý đúng | N13, đo sớm ở M6 | Đổi model mặc định; sau đó `paraphrase_judge = false` |
 | R5 | Bộ dò lớp chữ hỏng báo nhầm, OCR đè chữ tốt | N24, đếm trang `broken_text` trên PDF bình thường | Giữ bản có tỉ lệ âm tiết hợp lệ cao hơn giữa hai bản |
 | R6 | GPUI 0.3 còn đổi API | | Khóa phiên bản, chỉ nâng ở mốc riêng |
 | R7 | Ngưỡng "đủ căn cứ" 0,5 sai | Tỉ lệ từ chối nhầm ở N21 | Chỉnh bằng bộ câu hỏi, không chỉnh bằng cảm giác |
-| R8 | Số Keishi đo có thể từ bản CUDA, còn app dùng Vulkan | S3 | Đóng gói bản nhanh hơn |
+| R8 | Chưa rõ Keishi đo số liệu trên Linux hay Windows, bằng CUDA hay Vulkan | S3 | Đo cả hai trên Fedora, dùng bản nhanh hơn |
 | R9 | PDFium trong app sập vì trang hỏng | Dấu đang vẽ còn lại khi mở app | Mục 5.1; nếu xảy ra thường xuyên thì chuyển cả phần vẽ sang một tiến trình riêng |
 | R10 | Kiểm tra ý hiểu chờ quá lâu | S3, mục 9.9 | Trích ý chính sớm; gộp B và C thành một lượt nếu N13 không giảm |
 
@@ -1062,6 +1139,7 @@ Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; c
 | PDF chạy ở đâu | `04`: một luồng PDFium | Luồng vẽ trong app, trích chữ và OCR ở worker | Nhập 50 file không tranh với trang đang xem; PDF hỏng không làm sập app |
 | Lúc rảnh | `03`: `--sleep-idle-seconds 300` | App dừng tiến trình sau 10 phút | Mục 9.1 |
 | Lớp trên GPU | `03`: `-ngl auto --fit on` | Số Keishi đo, có bậc thang | Lặp lại được |
+| Kết quả trả về của model | `03` bản 2: chép câu trích | Trỏ theo số câu | Mục 9.7, 9.8 |
 | Checkpoint | `03`: chỉ đặt số lượng | Thêm `--checkpoint-min-step 0` | Mặc định 8.192 dài hơn prompt của Zbook |
 | Thao tác AI | `03` bản 2: 4 thao tác, thang 3 bậc, kiểm một chiều | 3 thao tác, lượt dẫn đường, kiểm hai chiều | `05` v0.4 theo trọng tâm Keishi nêu 15:22 UTC. Schema ở mục 9.7 và 9.8 thay schema cùng tên trong `03` |
 | Bảng AI | `03`: `ai_turns`, `attempts`, `key_points` | Hai bảng đầu ở `zbook.db`, `key_points` ở `text.db` | Lần diễn đạt không dựng lại được, ý chính thì được |
@@ -1099,9 +1177,10 @@ P1 đã có chỗ đặt mà không phải đổi schema: thư mục con dùng `
 
 ## 17. Chưa kiểm chứng
 
-- Chưa có gì trong tài liệu này chạy trên máy Windows của Keishi. Windows và 4 GB VRAM vẫn là giả định.
-- Hành vi chọn GPU ở 11.1 suy từ mã nguồn GPUI và cách DXGI sắp card, chưa quan sát thật.
+- Chưa có gì trong tài liệu này chạy trên máy của Keishi. Phần gõ tiếng Việt và kéo thả đã chạy trên Ubuntu 24.04 với GNOME 46, chưa chạy trên Fedora. 4 GB VRAM vẫn là suy luận.
+- Hành vi chọn GPU ở 11.1 suy từ mã nguồn GPUI, chưa quan sát trên máy hai card.
+- Một phiên bản duy nhất kèm `XDG_ACTIVATION_TOKEN`, và phần Windows của `zbook-platform` chưa chạy thử. `PR_SET_PDEATHSIG` và `RENAME_EXCHANGE` mới thử bằng chương trình C nhỏ.
 - Cú pháp gọi `driver` của `gpui-kit`, `ratex-render` và `pdfium-render` với `clip` mới đọc mã, chưa biên dịch cùng nhau.
 - Mọi ngưỡng trong `zbook-core::tuning` là giá trị khởi điểm.
 - Hai lượt phản biện độc lập đã đọc bản nháp và các lỗi họ tìm ra đã được sửa ở đây; bản đã sửa đã được đọc lại khi bàn giao (24/12): phần lưu note (8.2, 8.3, 8.5), `crash_pages` và cách tính trang đã đọc được viết lại. Các thay đổi này cũng chưa chạy thử.
-- Mục 9.4 đến 9.9 viết lại theo spec v0.4, chưa được phản biện lại. Khả năng model nhỏ làm được bước B và C của 9.8 bằng tiếng Việt chưa đo.
+- Mục 9.4 đến 9.9 viết lại theo spec v0.4, chưa được phản biện lại. Bước B của 9.8 và lượt 1, 2 của Hỏi đã thử bằng tiếng Việt trên bộ nhỏ (`ai-eval/`); bước A, C, lượt 3 và Giải nghĩa thì chưa.

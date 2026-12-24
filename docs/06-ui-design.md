@@ -17,7 +17,7 @@ Cập nhật 24/12/2026. Dành cho phiên code và người sửa canvas. **Phi�
 | `pdf` | Đọc PDF | `pdf/` | Xong. PDF. Ghi chú: `docs/ui/pdf.md` |
 | `search` | Tìm kiếm | `search/` | Xong. SEA, PDF-05. Ghi chú: `docs/ui/search.md` |
 | `note` | Ghi chú | `note/` | Xong. NOTE. Ghi chú: `docs/ui/note.md` |
-| `ai` | AI học tập | `ai/` | Đang vẽ lại theo spec v0.4 (3 thao tác). Ghi chú: `docs/ui/ai.md` |
+| `ai` | AI học tập | `ai/` | Xong, theo spec v0.4. Ghi chú: `docs/ui/ai.md` |
 | `system` | Tiến độ, việc nền, cài đặt | `system/` | Xong. PRO, APP. Ghi chú: `docs/ui/system.md` |
 
 Bản chạy thử (bấm Play trên canvas): `frame/Prototype`, `library/Prototype`, `pdf/Prototype`, `search/Prototype`, `note/Prototype`, `ai/Prototype`, `kit/Motion`.
@@ -49,7 +49,7 @@ Rồi: `python3 design/src/<page>.py`, `node design/shot.cjs pdf/Reading`, xem `
 | Khung | `app(side, [pane, pane], overlay)`, `titlebar`, `sidebar`, `pane`, `tab`, `divider`, `pdf_status`, `read_btn`, `ask_btn`, `note_status`, `pane_msg` |
 | Điều khiển | `btn`, `ibtn`, `field`, `seg`, `check`, `switch`, `kbd`, `chip`, `tag`, `progress`, `ring`, `icon` |
 | Lớp nổi | `selbar`, `selbar(compact=True)`, `hlbar`, `toast`, `banner`, class `z-menu`, `z-dialog`, `z-tip` |
-| AI | `ai_card(title, body, acts, ic, right)`, `steps(1..3)`, `verdict('match' / 'off' / 'none' / 'miss' / 'unsure')`, `bracket` |
+| AI | `ai_card(title, body, acts, ic, right)`, `verdict('match' / 'off' / 'none' / 'miss' / 'unsure')`, `bracket` |
 | Kéo thả | `ghost`, `pointer`, `drop`, class `z-dropzone` |
 | Nội dung mẫu | `paper_expectation(paper, marks, zoom)`, `paper_exercise`, `scan_page`, `ocr_low`, `page_tag`, `quote_mark`, `note_expectation`, `well`; dữ liệu `PDFS`, `NOTES`, `READ`, `TOTAL` |
 
@@ -71,7 +71,7 @@ Mọi thread của Keishi đều sửa được canvas này. Máy chủ từ ch�
 4. Bị 409: làm lại từ bước 1. Nếu danh sách `changed` có file của chính mình kèm `wouldOverwrite`, nghĩa là Keishi vừa sửa tay: đọc bản đó và giữ sửa đổi của Keishi.
 
 - Chỉ sửa artboard đã có thì bỏ `canvas.json` ra khỏi lần gửi, khả năng đụng nhau thấp hơn.
-- Không gửi `design/canvas/project/canvas.json`, file đó là bản cũ. Không dùng `mode: "replace"`, vì nó xóa file của các tab khác.
+- Không gửi `design/canvas/project/canvas.json`: đó là bản chép lúc 15:41 UTC 24/12, có thể đã cũ. Không dùng `mode: "replace"`, vì nó xóa file của các tab khác.
 - Link tới một artboard: `<link canvas>#artboard-frame-TwoPane`. Link tới tab: `<link canvas>#page-search`.
 
 ## 4. Chỗ thiết kế khác với `02`, và lý do
@@ -91,9 +91,9 @@ Spec v0.4 là gốc cho hành vi. Khi hình ở hai tab khác nhau một chi ti�
 
 **Thanh dưới của pane PDF.** Trái: Mục lục, Đã đọc (hoặc Chưa đọc, Bỏ qua, theo trang đang xem), Hỏi, rồi trạng thái nhận dạng chữ nếu có. Giữa: số trang. Phải: zoom. Pane dưới 480 thì các nút trái chỉ còn icon có tooltip. Bản chạy thử chỉ vẽ nút bấm được, nên thanh dưới ở đó có thể ít nút hơn.
 
-**Ba thao tác AI.** Hỏi (`messages-square`), Kiểm tra ý hiểu (`message-square-check`), Giải nghĩa (`book-a`). Trên canvas không còn tên "Gỡ khó" và "Hỏi nhanh". Nhãn: Khớp, Chưa khớp, Không có trong đoạn này, Chưa chắc, và mục Còn thiếu. Màu và icon: `VERDICT` trong `zb.py`, `kit/AiCards`.
+**Ba thao tác AI.** Hỏi (`messages-square`), Kiểm tra ý hiểu (`message-square-check`), Giải nghĩa (`book-a`). Trên canvas không còn tên "Gỡ khó" và "Hỏi nhanh". Nhãn: Khớp, Chưa khớp, Không có trong đoạn này, Chưa chắc, và mục Còn thiếu. Màu và icon: `VERDICT` trong `zb.py`. `kit/AiCards` lấy thẳng từ các hàm trong `ai.py`, nên sửa thẻ ở `ai.py` rồi chạy lại `ds.py`. Không có chấm đếm lượt trên thẻ.
 
-**Vị trí thẻ AI cạnh PDF.** Lề phải của trang, nếu đủ chỗ. Không đủ thì ngay dưới đoạn nguồn. Vẫn tràn thì dính đáy pane. Trang hai cột: neo theo cột chứa đoạn chọn, thẻ rộng bằng cột. `pdf/Prototype` có cả ba vị trí đầu; đã bấm thử lề phải và dưới đoạn. Trang hai cột chưa thử với PDF thật.
+**Vị trí thẻ AI cạnh PDF.** Lề phải của trang, nếu đủ chỗ. Không đủ thì ngay dưới đoạn nguồn. Vẫn tràn thì dính đáy pane. Trang hai cột (`ai/TwoCol`): neo theo cột chứa đoạn chọn, nằm dưới đoạn, rộng bằng cột; cột hẹp hơn 280 trên màn hình thì thẻ giữ 280 và không vượt mép pane. Câu tự gõ (`Ctrl+J` hoặc nút Hỏi) luôn mở từ nút Hỏi ở góc dưới trái; đang chọn đoạn nào thì thẻ kèm đoạn đó (`ai/Q0`). `pdf/Prototype` có cả ba vị trí đầu; đã bấm thử lề phải và dưới đoạn. Trang hai cột chưa thử với PDF thật.
 
 **Lề trang.** Dấu trích ở dòng đầu của đoạn, chấm AI đã thu gọn ở dòng thứ hai. Cả hai giữ 24×24 dù trang phóng to hay nhỏ.
 
@@ -126,7 +126,7 @@ Trên macOS thay Ctrl bằng Cmd, trừ `Ctrl+Tab`. Cột cuối: phím chỉ c�
 | `Enter`, `Shift+Enter` | Chỗ khớp sau, trước | Thanh tìm trong file |
 | `Esc` | Đóng lớp trên cùng, hủy kéo | Mọi nơi |
 
-Khi bộ gõ đang ghép dấu, `Enter`, `Esc` và mũi tên thuộc về bộ gõ.
+Khi bộ gõ đang ghép dấu, `Enter`, `Esc` và mũi tên thuộc về bộ gõ. Không gán `Ctrl+Space` (phím bật bộ gõ của fcitx5) và `Ctrl+Shift+U` (nhập mã Unicode trên Linux).
 
 ### Lựa chọn của bản vẽ mà spec chưa nêu
 
@@ -141,6 +141,7 @@ Keishi chưa duyệt các mục này. Cứ làm theo, và giữ cho dễ đổi.
 | Trích không tự tạo highlight | `ui/note.md` |
 | Sửa công thức và liên kết ở ô nổi, chữ không nhảy | `ui/note.md`; chưa thử trên `zorite-editor` |
 | Nút Đã đọc và Hỏi ở thanh dưới pane PDF | Mục này |
+| Sau lượt 2 của Hỏi, thẻ dừng ở "Khớp" hoặc "Chưa khớp" thay vì hỏi tiếp | `ui/ai.md` mục 3 |
 | Tìm nhiều từ mà có đúng cụm thì hiện chỗ khớp cụm trước | `ui/search.md` mục 3 |
 
 ## 6. Ghi chú cho người code
@@ -155,4 +156,4 @@ Keishi chưa duyệt các mục này. Cứ làm theo, và giữ cho dễ đổi.
 - **Tương phản:** đã tính lại bằng `src/ds.py`. Mọi màu chữ, nhấn, loại file, trạng thái đạt ít nhất 4,5:1 trên cả 4 nền. Trên `bg-selected` chỉ dùng `text-primary` và `text-secondary`.
 - **Icon:** Lucide 1.96.0, giấy phép ISC, ở `design/icons/`. File gốc có khối metadata khoảng 8 KB, nên cắt khi đóng gói.
 
-**Chưa kiểm chứng:** bản chạy thử là HTML, không chứng minh được framework Rust nào sẽ đạt cùng độ mượt. Windows được giả định cho nút cửa sổ (Q1 của spec).
+**Chưa kiểm chứng:** bản chạy thử là HTML, không chứng minh được framework Rust nào sẽ đạt cùng độ mượt. Hình vẽ nút cửa sổ kiểu Windows. Trên GNOME, app tự vẽ thanh tiêu đề, còn nút nào hiện và nằm bên nào thì theo thiết lập của desktop (`07` mục 10.2b): mặc định chỉ có nút đóng.

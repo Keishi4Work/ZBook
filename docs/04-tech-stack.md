@@ -1,7 +1,7 @@
 # 04. Stack kĩ thuật (ngoài phần AI)
 
 Cập nhật 2026-12-24. Phiên bản lấy từ crates.io cùng ngày. Phần model và harness AI nằm ở `03-ai-harness.md`.
-Máy chuẩn: Legion 2020, GTX 1650 Ti (AI đã dùng khoảng 3,2-3,3 GB VRAM), Ryzen 5 4600H, 32 GB RAM. Dung lượng VRAM 4 GB là suy ra từ dòng card, và hệ điều hành Windows là giả định; Keishi chưa xác nhận cả hai.
+Máy chuẩn: Legion 2020, GTX 1650 Ti (AI đã dùng khoảng 3,2-3,3 GB VRAM), Ryzen 5 4600H, 32 GB RAM. **Môi trường chính: Fedora, GNOME, fcitx5-unikey** (Keishi, 24/12 15:46 và 15:51 UTC); Windows vẫn hỗ trợ. Dung lượng VRAM 4 GB là suy ra từ dòng card.
 
 ## 1. Khuyến nghị
 
@@ -9,21 +9,21 @@ Máy chuẩn: Legion 2020, GTX 1650 Ti (AI đã dùng khoảng 3,2-3,3 GB VRAM),
 |---|---|---|
 | UI | **GPUI 0.3.0 qua `gpui-kit` 1.1.0** (Apache-2.0) | Tauri 2 + CodeMirror 6 + pdf.js |
 | Editor markdown | **Fork `zorite-editor` 0.11.17** (MIT), đưa vào repo và đổi sang `gpui` 0.3.0 | Editor của `gpui-kit` ở chế độ hiện mã markdown có tô màu, kèm khung xem trước |
-| PDF | **PDFium qua `pdfium-render` 0.9.8** (MIT/Apache), kèm `pdfium.dll` | `hayro` 0.10.0 (thuần Rust) cho phần render |
+| PDF | **PDFium qua `pdfium-render` 0.9.8** (MIT/Apache), kèm `libpdfium.so` (Windows: `pdfium.dll`) | `hayro` 0.10.0 (thuần Rust) cho phần render |
 | OCR | **Tesseract 5 với `vie+eng`**, chạy CPU trong tiến trình riêng (Apache-2.0) | PP-OCRv6 small qua `oar-ocr` 0.12.0, chỉ cho tài liệu tiếng Anh |
 | Search | **SQLite FTS5 qua `rusqlite` 0.44**, có cột bỏ dấu tự làm | Tantivy 0.27.0 (MIT) sau cùng một trait |
 | Semantic search | **Chưa làm ở bản đầu** | Lưu vector trong SQLite, quét thẳng |
 | Lưu trữ | **Note là file `.md` thường; SQLite cho index, tiến độ, metadata** | |
-| Toolchain | **Rust stable mới (đã thử 1.101), MSVC trên Windows** | |
+| Toolchain | **Rust 1.101; Linux là đích build chính, MSVC trên Windows** | |
 
-Stack này giữ đúng ưu tiên Rust và native, không cần webview. Rủi ro lớn nhất còn lại là gõ tiếng Việt bằng Unikey trên Windows thật, vì ở đây chỉ kiểm tra được qua mã nguồn (mục 7).
+Stack này giữ đúng ưu tiên Rust và native, không cần webview. Gõ tiếng Việt, rủi ro lớn nhất, đã chạy đúng tự động trên GNOME Wayland với fcitx5-unikey sau hai bản vá (mục 2). Còn phải thử trên máy Fedora thật, và trên Windows.
 
 ## 2. UI
 
 ### Vì sao GPUI
 - Đã chín hơn nhiều trong tháng 12/2026: GPUI tách thành [repo riêng](https://github.com/zed-industries/gpui) với bản 0.3.0 (09/12), [`gpui-kit`](https://github.com/longbridge/gpui-kit) lên 1.0 (14/12) và 1.1.0 (21/12).
 - `gpui-kit` có sẵn phần lớn thứ Zbook cần: tab kéo thả, chia pane, danh sách ảo hóa, cây file, command palette, theme, animation, hiển thị markdown, test UI không cần cửa sổ.
-- Trên Windows, GPUI vẽ bằng DirectX 11 và dùng DirectWrite cho chữ.
+- Trên Linux, GPUI vẽ bằng Vulkan qua `wgpu` và dùng `cosmic-text` cho chữ; trên Windows là DirectX 11 và DirectWrite.
 - Có sẵn app cùng loại để tham khảo: [MarkVerse](https://github.com/markverse-app/markverse) là editor markdown WYSIWYG trên `gpui-kit` 1.1.0, có bản Windows khoảng 33 MB, giấy phép MIT (riêng kernel editor là Apache-2.0).
 
 ### So sánh
@@ -39,7 +39,17 @@ Stack này giữ đúng ưu tiên Rust và native, không cần webview. Rủi r
 Rune, framework mới hơn, chưa có bản phát hành nào nên không xét ([so sánh 20/12](https://www.bitdoze.com/gpui-vs-rune/)).
 
 ### Gõ tiếng Việt
-Có hai cơ chế khác nhau và phải thử cả hai:
+**Linux (chính).** Đã gõ thật vào một cửa sổ GPUI 0.3.0 trong GNOME Shell 46 không màn hình, bằng fcitx5-unikey:
+
+| Đường | Kết quả |
+|---|---|
+| Wayland, GNOME, fcitx5-unikey | Đúng dấu. Cần hai bản vá: chữ chốt tới sau khi cửa sổ mất focus bị GPUI bỏ; Ctrl+Z kẹt ở từ đầu tiên |
+| X11 hoặc XWayland, fcitx5 | Hỏng: "Can't read xim message", chỉ ra chữ không dấu |
+| X11 hoặc XWayland, ibus-unikey | Hỏng: mất chữ cuối của mỗi từ, trùng [gpui#220](https://github.com/zed-industries/gpui/issues/220) |
+
+Nên chạy Wayland thuần. fcitx5 trước 5.1.20 làm mất từ đang gõ khi bấm chuột; Fedora 43 và 44 có [5.1.21](https://packages.fedoraproject.org/pkgs/fcitx5/fcitx5-libs/fedora-44.html). Bản vá, script và kết quả đầy đủ: `prototypes/linux-ime-gpui/README.md`; cách dùng trong app: `07` mục 8.1, 11.4, 13.
+
+**Windows.** Có hai cơ chế khác nhau và phải thử cả hai:
 - **Unikey/EVKey** gửi phím Backspace rồi chèn ký tự Unicode.
 - **Telex có sẵn của Windows** dùng composition của IME.
 
@@ -59,7 +69,8 @@ Với lỗi của Zalux, họ có thêm manifest `asInvoker` hai ngày sau khi i
 
 - **Vướng mắc:** bản trên crates.io dùng `gpui-pre`, còn `gpui-kit` 1.1.0 dùng `gpui` 0.3.0. Hai kiểu dữ liệu không ghép được với nhau.
 - **Đã kiểm chứng:** đổi dependency của `zorite-editor`, `zorite-markdown` và `gpui-bidi` sang `gpui` 0.3.0 thì một app nhỏ gồm `gpui-kit` và editor này qua được `cargo check` cho Windows (target GNU), không phải sửa dòng code nào của editor.
-- **Chưa kiểm chứng:** chưa chạy bộ test của editor sau khi đổi, chưa link hay chạy trên Windows, chưa build bằng MSVC.
+- **Trên Linux:** 95/95 test gốc đạt với `gpui` 0.3.0, và editor chạy trong cửa sổ thật cạnh ô nhập của `gpui-kit`.
+- **Chưa kiểm chứng:** chưa chạy trên Windows, chưa build bằng MSVC.
 - **Lưu ý:** thư viện này gần như do một người làm và ít người dùng. Vì vậy phải fork vào repo và coi là code của mình.
 
 ## 3. PDF
@@ -93,7 +104,7 @@ PP-OCRv6 bỏ hẳn nhiều chữ có dấu ("hợp" thành "hp", "thực vật"
 Giới hạn: ảnh thử là chữ in giả lập. Theo Nôm, Tesseract sai khoảng 30% trên bản quét kém và 69% trên chữ viết tay. Bản đầu nên báo "OCR chất lượng thấp" cho các trang này.
 
 Cách chạy:
-- Đóng gói `tesseract.exe` với `vie` và `eng`, gọi như tiến trình con và lấy đầu ra TSV, có sẵn tọa độ từng từ và độ tin cậy. Tiến trình con hỏng không kéo theo app, và cách này tránh phải build Tesseract trong Cargo.
+- Linux dùng gói của bản phân phối (Fedora: `tesseract`, `tesseract-langpack-vie`); Windows đóng gói `tesseract.exe`. Cả hai cần `vie` và `eng`, gọi như tiến trình con và lấy đầu ra TSV, có sẵn tọa độ từng từ và độ tin cậy. Tiến trình con hỏng không kéo theo app, và cách này tránh phải build Tesseract trong Cargo.
 - Không dùng GPU. Mặc định **1 worker** ưu tiên thấp, tối đa 3 khi máy rảnh, và **tạm dừng khi AI đang trả lời**.
 - OCR theo trang, trang đang xem trước. Lưu từng trang để tắt app rồi mở lại vẫn chạy tiếp.
 - Chỉ OCR trang không có text layer dùng được. Ước tính 300 trang mất khoảng 6-7 phút với 1 worker, cần đo lại trên máy của Keishi.
@@ -146,8 +157,8 @@ Làm mục 1 và 2 **trước khi viết tính năng**.
 
 | # | Rủi ro | Cách thử | Nếu hỏng |
 |---|---|---|---|
-| 1 | Unikey, EVKey, Telex Windows sai trong editor | App nhỏ trên máy Keishi: gõ "tiếng Việt", "đường", "nghiêng" nhanh, ở giữa dòng, trong heading, chữ đậm và ô tìm kiếm; đổi focus khi đang ghép dấu | Sửa ở fork; sau đó thử editor của gpui-kit; cuối cùng mới sang Tauri |
-| 2 | Fork `zorite-editor` lỗi khi chạy với `gpui` 0.3.0 | Chạy bộ test của nó, build MSVC, mở note 5.000 dòng | Editor của gpui-kit |
+| 1 | Bộ gõ sai trong editor: fcitx5-unikey trên Fedora (đã đạt phần tự động); Unikey, EVKey, Telex trên Windows (chưa thử) | App nhỏ trên máy Keishi: gõ "tiếng Việt", "đường", "nghiêng" nhanh, ở giữa dòng, trong heading, chữ đậm và ô tìm kiếm; đổi focus khi đang ghép dấu | Sửa ở fork; sau đó thử editor của gpui-kit; cuối cùng mới sang Tauri |
+| 2 | Fork `zorite-editor` lỗi khi chạy với `gpui` 0.3.0 | Bộ test đã đạt trên Linux. Còn: mở note 5.000 dòng, build MSVC | Editor của gpui-kit |
 | 3 | UI thiếu VRAM khi AI đang chạy | Mở 2 PDF, cuộn nhanh trong lúc AI trả lời, theo dõi VRAM | Giảm cache trang; cho app dùng GPU tích hợp nếu máy có |
 | 4 | OCR làm AI chậm | Đo token/giây khi có và không có OCR nền | Giữ 1 worker, tạm dừng khi AI chạy |
 | 5 | PDF tiếng Việt cũ dùng font TCVN3/VNI cho text layer rác | Thử vài giáo trình cũ; đo tỉ lệ âm tiết hợp lệ | Bỏ text layer, OCR lại trang đó |
@@ -157,6 +168,8 @@ Làm mục 1 và 2 **trước khi viết tính năng**.
 
 - `gpui-macros` 0.3.0 **không biên dịch được với Rust 1.97**; 1.101 thì được. Ghim toolchain bằng `rust-toolchain.toml`.
 - Khóa `gpui-kit = "=1.1.0"`; nó tự kéo `gpui` 0.3.0. Không thêm crate nào phụ thuộc `gpui-pre`.
+- `gpui-kit` chỉ bật sẵn feature `x11`: phải tự bật `wayland` cho `gpui` và `gpui_platform`.
+- Linux cần khi build (tên gói Ubuntu): `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libxcb1-dev`, `libfontconfig-dev`, `clang`, `pkg-config`. Khi chạy cần Vulkan.
 - Windows cần Visual Studio Build Tools (Desktop development with C++) và Windows SDK.
 - Lần build đầu lâu: `cargo check` cho Windows mất khoảng 1,5 phút trên máy cloud 4 nhân, build đầy đủ sẽ lâu hơn. Thư mục target khoảng 2,5 GB.
 - Mã thử nghiệm nằm ở `prototypes/pdf-search-ocr/`. Đây là mã đo tạm, đường dẫn viết cứng, không dùng làm nền cho app.

@@ -1,13 +1,13 @@
 # Zbook
 
-App desktop native bằng Rust để học quanh PDF, chạy local hoàn toàn. Người dùng: Keishi, viết tiếng Việt. Trả lời tiếng Việt, ngắn, nói kết quả trước. Giao diện app bằng tiếng Việt.
+App desktop native bằng Rust để học quanh PDF, chạy local hoàn toàn. **Linux là môi trường chính, Windows vẫn hỗ trợ**; mỗi mốc xong trên Linux trước. Người dùng: Keishi, viết tiếng Việt. Trả lời tiếng Việt, ngắn, nói kết quả trước. Giao diện app bằng tiếng Việt.
 
 ## Đọc gì, khi nào
 Đừng đọc hết `docs/`. Bắt đầu ở `docs/README.md`, nó chỉ đúng mục cho từng việc. Kế hoạch và tiêu chí nghiệm thu: `docs/09-build-plan.md`. Tiến độ hiện tại: `docs/STATUS.md` (cập nhật cuối mỗi mốc).
 
 Khi tài liệu lệch nhau: lời Keishi, rồi `docs/05-product-spec.md`, rồi `docs/08-handoff.md` mục 4, rồi `docs/07-architecture.md`, rồi phần còn lại.
 
-**Phần AI đang cập nhật** (24/12/2026): `docs/ui/ai.md`, hình `ai/` và một phần `docs/03-ai-harness.md` sẽ tới bằng PR riêng. Chúng chỉ cần từ M6; M0 đến M5 không phụ thuộc. Trước M6, kéo `main` mới nhất. Chưa có thì hỏi, đừng tự vẽ giao diện AI.
+**`docs/03-ai-harness.md` đang cập nhật** (24/12/2026): bản trong repo còn 4 thao tác cũ và model cũ, bản mới sẽ tới bằng PR riêng. Chỉ cần từ M6; trước M6 kéo `main` mới nhất. Chỗ nào lệch thì theo `05` mục 4.5 và `07` mục 9. Giao diện AI (`docs/ui/ai.md`, hình `ai/`) đã đủ.
 
 ## Không được phá
 - Không mất chữ người dùng đã gõ. Mọi thay đổi ở đường lưu note phải qua D1 đến D13 (`07` mục 8.5).
@@ -15,7 +15,7 @@ Khi tài liệu lệch nhau: lời Keishi, rồi `docs/05-product-spec.md`, rồ
 - Không quá 2 pane, không khung chat tự do, không streak, không điểm số.
 - Không kết nối mạng ngoài tải model và kiểm tra cập nhật do người dùng bấm.
 - Luồng UI không đọc đĩa, không gọi SQLite hay PDFium (`07` mục 4.1).
-- `zbook-core`, `store`, `pdf`, `ingest`, `ai` không phụ thuộc `gpui`.
+- `zbook-core`, `platform`, `store`, `pdf`, `ingest`, `ai` không phụ thuộc `gpui`.
 - Cổng đọc, lượt dẫn đường và kiểm trích dẫn nằm trong code Rust, không chỉ trong prompt.
 
 ## Cạm bẫy đã biết
@@ -23,7 +23,11 @@ Khi tài liệu lệch nhau: lời Keishi, rồi `docs/05-product-spec.md`, rồ
 - FTS5 không tự đổi `đ` thành `d`: dùng `core::text::normalize`.
 - Trang trong DB và code đếm từ 0; trên giao diện và trong link `zbook://` đếm từ 1.
 - Bonsai cần llama.cpp từ b11556; bản cũ hơn nạp được nhưng ra chữ vô nghĩa. Ghim b12939.
-- App và cửa sổ thử không chạy quyền admin, nếu không Unikey không gõ được.
+- Trên Linux, chữ có dấu tới dạng đang ghép (marked text) rồi mới chốt; trên Windows, Unikey gửi Backspace rồi chèn. Mọi thay đổi ở editor phải test cả hai kiểu.
+- **Hai bản vá trong `prototypes/linux-ime-gpui/` là bắt buộc** (`gpui_platform_linux` và `zorite-editor`). Thiếu bản đầu thì đổi cửa sổ giữa lúc gõ làm mất chữ. Nâng GPUI thì phải bê theo và chạy lại phép thử gõ.
+- Linux chạy Wayland thuần. Không ép sang X11 hay XWayland: gõ tiếng Việt ở đó hỏng. `gpui-kit` chỉ bật sẵn `x11`, phải tự bật `wayland`.
+- Tiến trình con trên Linux phải tạo từ luồng `proc-spawn` (`07` mục 2). `cfg(target_os)` chỉ được nằm trong `zbook-platform` (`07` mục 2.3).
+- Trên Windows, app không chạy quyền admin, nếu không Unikey không gõ được.
 - Không ghi màu hay kích thước trong view: sinh từ `design/tokens.json`.
 
 ## Cách làm

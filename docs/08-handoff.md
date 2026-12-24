@@ -6,7 +6,7 @@ Cập nhật 24/12/2026. Mở đầu ở đây. Repo: `Keishi4Work/ZBook`.
 
 App desktop Rust chạy local để học quanh PDF: mở nhiều PDF theo project như VSCode, tìm một từ trong mọi file kể cả bản scan, ghi note markdown cạnh trang đang đọc. AI chạy trên máy, với hai việc chính: **hỏi thì chỉ dẫn đường, không trả lời trọn**, và **"mình hiểu thế này, đúng không?"** thì trả lời thẳng như người thầy, kèm câu gốc.
 
-Hiện có: nghiên cứu, spec, kiến trúc, thiết kế giao diện. **Chưa có dòng code nào của app**, và chưa có gì chạy trên máy Windows của Keishi.
+Hiện có: nghiên cứu, spec, kiến trúc, thiết kế giao diện. **Chưa có dòng code nào của app**, và chưa có gì chạy trên máy của Keishi. **Linux là môi trường chính, Windows vẫn hỗ trợ** (Keishi chốt 24/12). Máy Keishi chạy Fedora, GNOME, fcitx5-unikey.
 
 | Thành phần | Ở đâu |
 |---|---|
@@ -19,14 +19,14 @@ Hiện có: nghiên cứu, spec, kiến trúc, thiết kế giao diện. **Chưa
 
 ## 2. Việc của Keishi trước khi chạy
 
-Gói này đã nằm trên `main`. Phần giao diện AI tới sau bằng PR riêng, chỉ cần từ M6.
+Gói này đã nằm trên `main`. Giao diện AI đã có; bản mới của `03-ai-harness.md` tới sau bằng PR riêng, chỉ cần từ M6.
 
-1. Trên máy Legion, chạy phiên build trong Windows (PowerShell), **không dùng WSL**, vì app và bộ gõ phải là Windows thật.
-2. Cài sẵn: Git, [rustup](https://rustup.rs), Visual Studio Build Tools với mục "Desktop development with C++", 7-Zip, Claude Code. Chừa khoảng 15 GB đĩa trống.
+1. Chạy phiên build ngay trong Linux đang dùng hằng ngày, có desktop và bộ gõ thật.
+2. Cài sẵn: Git, [rustup](https://rustup.rs), Claude Code, driver NVIDIA có Vulkan (gói `akmod-nvidia` từ RPM Fusion; `vulkaninfo --summary` phải thấy GTX 1650 Ti), Tesseract kèm tiếng Việt (`sudo dnf install tesseract tesseract-langpack-vie vulkan-tools`). Thư viện để build GPUI do phiên build liệt kê ở M0. Chừa khoảng 15 GB đĩa trống.
 3. Ghi lại đường dẫn hai file model đã có: Bonsai 2 9B `Q2_0` và Bolt E4B `Q4_K_M`.
 4. Trong Claude Code gõ `/effort ultracode`. Chế độ này cho Claude tự chia việc cho nhiều agent, nên tốn hạn mức nhanh hơn hẳn. Một lượt chạy không hỏi được giữa chừng, vì vậy kế hoạch chia mỗi mốc thành một lượt riêng ([tài liệu](https://code.claude.com/docs/en/workflows)).
 
-**Chạy trên cloud cũng được**, để bắt đầu sớm. Máy cloud là Linux không có GPU, nên: build và test bản Windows bằng GitHub Actions `windows-latest`; `spikes.exe` và `xtask` được đưa ra dạng artifact để Keishi tải về; S1 đến S4 và mọi số đo hiệu năng ở trạng thái "chờ đo". Làm được M0 phần chuẩn bị, M1, và phần lõi của M2, M3. Từ `NoteView` trở đi phải có kết quả S1. Repo riêng tư nên phút chạy Actions trên Windows bị tính vào hạn mức GitHub; chỉ chạy job Windows khi mở hoặc cập nhật PR.
+**Chạy trên cloud cũng được**, để bắt đầu sớm. Máy cloud là Ubuntu không có GPU và không có desktop. Build, test và gõ tự động qua fcitx5 làm được ngay trên đó (`prototypes/ime-linux/`). `spikes` và `xtask` bản Linux đưa ra dạng artifact để Keishi tải về; phần gõ tay của S1, S2 đến S4 và mọi số đo hiệu năng ở trạng thái "chờ đo". Làm được M0 phần chuẩn bị, M1, và phần lõi của M2, M3. `NoteView` được làm sau khi áp hai bản vá bộ gõ và phép thử gõ chạy xanh. Bản Windows build bằng GitHub Actions; repo riêng tư nên phút chạy bị tính vào hạn mức, chỉ chạy job đó khi mở hoặc cập nhật PR.
 
 ## 3. Prompt khởi động
 
@@ -36,10 +36,10 @@ Dán vào phiên mới, sửa hai đường dẫn:
 Bạn build Zbook từ repo này. Đọc CLAUDE.md, docs/08-handoff.md, docs/05-product-spec.md mục 1 đến 3, rồi docs/09-build-plan.md. Các tài liệu khác chỉ đọc đúng mục mà kế hoạch chỉ ra cho mốc đang làm.
 
 [Nếu chạy trên cloud: xóa 3 dòng dưới, thay bằng "Bạn chạy trên cloud, theo đoạn 'Chạy trên cloud' ở docs/08-handoff.md mục 2."]
-Máy này: Windows, Legion 2020, Ryzen 5 4600H, 32 GB RAM, GTX 1650 Ti.
+Máy này: Fedora, GNOME, fcitx5-unikey, Legion 2020, Ryzen 5 4600H, 32 GB RAM, GTX 1650 Ti.
 Bonsai: <đường dẫn file .gguf>
 Bolt: <đường dẫn file .gguf>
-Nếu bạn không ở trên máy Windows có GPU này thì nói ngay ở câu trả lời đầu tiên, và để các phép đo ở trạng thái "chờ đo".
+Nếu bạn không ở trên máy Linux có GPU này thì nói ngay ở câu trả lời đầu tiên, và để các phép đo ở trạng thái "chờ đo".
 
 Làm lần lượt từ M0. Mỗi mốc là một workflow riêng, một nhánh, một PR. Trong một mốc:
 1. Chốt chữ ký giữa các crate, rồi mới chia việc cho nhiều agent, mỗi agent một crate.
@@ -48,12 +48,12 @@ Làm lần lượt từ M0. Mỗi mốc là một workflow riêng, một nhánh,
 4. Chạy test, cập nhật docs/STATUS.md với số đo thật, mở PR kèm ảnh chụp app, báo tôi trong vài dòng.
 
 DỪNG và chờ tôi ở ba chỗ:
-- G1, cuối M0: chuẩn bị xong theo docs/m0-checklist.md rồi gọi tôi gõ thử Unikey. Trong lúc chờ, làm M1 và phần lõi của M2, M3. Không viết NoteView trước khi S1 đạt.
+- G1, cuối M0: chuẩn bị xong theo docs/m0-checklist.md rồi gọi tôi gõ thử tiếng Việt trên Linux. Trong lúc chờ cứ làm tiếp các mốc sau. NoteView chỉ viết khi phép thử gõ tự động đã xanh với hai bản vá.
 - G2, cuối M4: tôi dùng thử với PDF thật.
 - G3, cuối M7: tôi dùng thử phần AI.
 Ngoài ra chỉ hỏi tôi khi phải bỏ hoặc hạ một tính năng MVP, khi gõ tiếng Việt vẫn hỏng sau 3 vòng sửa, hoặc trước một việc không hoàn tác được. Còn lại thì tự chọn, ghi vào docs/STATUS.md và đi tiếp.
 
-Không ghi "đạt" cho thứ chưa đo. Bạn được tự merge PR của mình khi CI xanh và đã có agent khác soát. Phần giao diện AI trong repo đang cập nhật, chỉ cần từ M6.
+Không ghi "đạt" cho thứ chưa đo. Bạn được tự merge PR của mình khi CI xanh và đã có agent khác soát. docs/03-ai-harness.md đang cập nhật, chỉ cần từ M6.
 
 Bắt đầu với M0.
 ```
@@ -101,7 +101,6 @@ Phiên build đi theo cột "Tạm chọn", đổi lúc nào cũng được.
 
 | Câu hỏi | Tạm chọn | Đổi muộn thì tốn |
 |---|---|---|
-| Làm bản Windows trước? | Có | Nhiều: bộ gõ, đóng gói, đo máy đều theo Windows |
 | PDF để nguyên chỗ cũ, không chép vào project? | Để nguyên | Vừa: đổi cách nhập file, dữ liệu cũ vẫn dùng được |
 | Bài tập: AI giải thích từng bước, không giải trọn? | Từng bước | Ít |
 | Gộp Gỡ khó và Hỏi nhanh thành một nút Hỏi? | Gộp | Ít trước M6 |
@@ -109,7 +108,9 @@ Phiên build đi theo cột "Tạm chọn", đổi lúc nào cũng được.
 
 ## 7. Chưa ai kiểm chứng
 
-- Gõ Unikey trong GPUI trên Windows. Đây là rủi ro lớn nhất, nên M0 làm trước.
+- Gõ tiếng Việt trong GPUI: phần tự động đã đạt trên GNOME 46, Wayland, fcitx5-unikey (200/200 câu, sau hai bản vá, `prototypes/linux-ime-gpui/`). Chưa thử trên máy Fedora của Keishi, và chưa thử Unikey trên Windows.
+- Trên Linux, giao diện và model chia nhau hai card đồ họa thế nào (AMD tích hợp và GTX 1650 Ti).
+- Số Keishi đo với hai model (41 và 27 token/giây) là trên hệ nào thì chưa rõ.
 - Tốc độ đọc prompt trên GTX 1650 Ti, quyết định câu đầu của AI có kịp 8 giây hay không.
 - Bonsai và Bolt có xác nhận đúng cách hiểu tiếng Việt hay không (N13). Không đạt thì tính năng lùi về đặt hai câu cạnh nhau, không đưa nhận định.
 - VRAM 4 GB là suy từ dòng card, Keishi chưa xác nhận.

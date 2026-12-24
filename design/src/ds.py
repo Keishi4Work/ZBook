@@ -71,26 +71,19 @@ def comp():
     dlg = f'<div class="z-float z-dialog" role="dialog" aria-label="Gỡ project" style="width:100%"><span class="t-title">Gỡ “Giải tích 1” khỏi Zbook?</span><span class="sec">Thư mục ghi chú và các PDF vẫn nằm trên máy. Tiến độ và highlight được giữ lại, bạn có thể mở lại thư mục này bất cứ lúc nào.</span><div class="acts">{btn("Giữ lại")}{btn("Gỡ khỏi Zbook","primary")}</div></div>'
     cs = 'flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:28px'
     return f'<div style="padding:40px;display:flex;gap:40px"><div style="{cs}">{c1}</div><div style="{cs};flex-grow:1.1">{c2}</div><div style="{cs}">{c3}{grp("Hộp thoại", dlg)}</div></div>'
-def p_(k, t, c=''): return f'<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">{verdict(k)}<span>{t}</span>{c}</div>'
-def ai_states():
-    src = chip('Giáo trình · 142')
-    q = lambda t: f'<span class="sec">{t}</span>'
-    rd = lambda t: f'<span style="font:400 14px/22px var(--font-read);color:var(--text-secondary)">“{t}”</span>'
-    area = lambda ph: f'<textarea class="z-area" rows="2" aria-label="Câu trả lời của bạn" placeholder="{ph}"></textarea>'
-    N = '<i class="v">N</i>'; half = f'{frac(1,2)} · E[{N}]'; more = ibtn('ellipsis', 'Thêm: Giải thích bước này'); sp_ = '<span style="flex:1"></span>'
-    line = lambda t: f'<span style="font-weight:600">{t}</span>'
-    a = (ai_card('Hỏi', rd(f'Xét kết quả lần tung đầu tiên, ta có E[{N}] = 1 + {half}') + f'<span>{src}</span><span>Số hạng {half} ứng với trường hợp nào của lần tung đầu?</span>' + area('Thử trả lời một câu'), btn('Gửi') + sp_ + more, right=steps(1))
-         + ai_card('Hỏi', '<span>Đúng là lần tung đầu ra sấp. Bạn chưa nói đã mất bao nhiêu lượt. Lúc này bài toán khác gì lúc chưa tung?</span>' + area('Thử trả lời một câu'), btn('Gửi') + btn('Giải thích bước này','ghost'), right=steps(2))
-         + ai_card('Hỏi', f'<span>Các lần tung độc lập, nên sau một lần sấp bạn đứng trước đúng bài toán ban đầu: còn trung bình E[{N}] lần tung nữa. Trường hợp này có xác suất {frac(1,2)}, nên đóng góp {half}.</span><span>{src}</span>', btn('Viết lại một câu','','pen-line') + sp_ + btn('Còn vướng','ghost','flag'), right=steps(3)))
-    b = (ai_card('Kiểm tra ý hiểu', line('Có 1 chỗ chưa khớp với tài liệu.') + p_('match','“lấy trung bình của X khi đã biết Y”',src) + p_('off','“một con số cố định”. Đoạn gốc viết “là một biến ngẫu nhiên”: giá trị còn đổi theo Y.',src) + p_('miss','Điều gì xảy ra khi <i class="v">y</i> thay đổi.',src)
-                 + '<div style="border-top:1px solid var(--border-subtle);padding-top:10px">Vì sao E[X | Y = 1] là một con số, còn E[X | Y] thì không?</div>', btn('Sửa và kiểm lại') + btn('Tôi không đồng ý','ghost'), ic='message-square-check')
-         + ai_card('Kiểm tra ý hiểu', line('Mình chắc 1 ý, còn 1 ý chưa chắc.') + p_('match','“nó thay đổi theo Y”',src) + p_('none','“dùng để dự đoán X”. Có thể vẫn đúng, đoạn này không nói tới.') + p_('unsure','“nó là trung bình của các trung bình”. Bạn tự so với câu gốc nhé.',src), btn('Sửa và kiểm lại'), ic='message-square-check'))
-    c = (ai_card('Giải nghĩa', f'<span><strong style="font-weight:600">Biến ngẫu nhiên:</strong> đại lượng có giá trị tùy theo kết quả phép thử. Ở đây E[X | Y] có giá trị tùy vào Y.</span><span>{src}</span>', ic='book-a')
-         + ai_card('Hỏi', q('Kỳ vọng có điều kiện dùng để dự đoán thế nào?') + '<span>Bạn chưa đọc phần này. Đọc trước hoặc thử đoán sẽ dễ nhớ hơn.</span>', '<div style="display:flex;flex-direction:column;gap:8px;align-items:flex-start"><div style="display:flex;gap:8px">' + btn('Mở trang 171') + btn('Viết phỏng đoán') + btn('Vẫn hỏi') + '</div><a href="#" class="t-label">Tôi đã học phần này rồi</a></div>')
-         + ai_card('Hỏi', f'<label class="z-field"><input aria-label="Câu hỏi" placeholder="Hỏi về phần bạn đã đọc"></label>')
-         + ai_card('Hỏi', f'<div style="display:flex;align-items:center;gap:8px" class="sec">{icon("loader-circle",16,"z-spin")}<span>Đang tìm trong trang đã đọc…</span></div>', btn('Dừng')))
+def ai_states():   # thẻ mẫu lấy thẳng từ các hàm của tab AI, để hai nơi không bao giờ lệch nhau
+    src = open(os.path.join(ROOT, 'src', 'ai.py'), encoding='utf-8').read()
+    A = {'__file__': os.path.join(ROOT, 'src', 'ai.py')}; exec(src[:src.index('# ---------- phản hồi nằm ngay trong ghi chú')], A)
+    q, pg, v = A['quote'], A['pg'], A['v']; ck = dict(ic='message-square-check')
+    a = A['h1']() + A['h2'](f'Còn phải tung thêm {frac(1,2)} lần nữa') + A['h3']()
+    b = (ai_card('Kiểm tra ý hiểu', A['said'](A['L_OFF']) + A['I_AVG'](stack=True) + A['I_OFF'](stack=True) + A['MISS'], A['FIX'] + A['DIS'], **ck)
+         + ai_card('Kiểm tra ý hiểu', A['said']('Mình chắc 1 ý, còn 1 ý chưa chắc.') + A['I_AVG'](stack=True)
+                   + A['idea']('unsure', f'{A["EXY"]} gom {v("X")} lại theo từng nhóm của {v("Y")}', q(A['SRC1'], pg(142)), 'Mình chưa phân định được ý này. Bạn so hai câu trên nhé.', stack=True)
+                   + A['idea']('none', f'Nó luôn nằm giữa giá trị nhỏ nhất và lớn nhất của {v("X")}', '<span class="sec">Có thể vẫn đúng, chỉ là đoạn này không nói.</span>', stack=True), A['FIX'], **ck))
+    c = (A['de']() + A['ask'](A['askline'](A['Q2']) + A['GATE'], A['GATEA'])
+         + A['ask']('<label class="z-field"><input aria-label="Câu hỏi" placeholder="Hỏi về tài liệu trong project"></label>') + A['ask'](A['askline'](A['Q1'], False) + A['wait']('Đang tìm trong trang đã đọc…'), btn('Dừng')))
     cs = 'flex:1 1 0;display:flex;flex-direction:column;gap:20px;align-items:flex-start'
-    return f'<div style="padding:40px;display:flex;gap:48px;width:fit-content"><div style="{cs}">{a}</div><div style="{cs}">{b}</div><div style="{cs}">{c}</div></div>'
+    return f'<div style="padding:36px 40px;display:flex;gap:48px;width:fit-content"><div style="{cs}">{a}</div><div style="{cs}">{b}</div><div style="{cs}">{c}</div></div>'
 write('kit/AiCards', 'Thẻ AI: Hỏi ba lượt, Kiểm tra ý hiểu, Giải nghĩa, sáng', 1256, 920, ai_states())
 write('kit/AiCardsDark', 'Thẻ AI, tối', 1256, 920, ai_states(), theme='dark')
 write('kit/Components', 'Component, sáng', 1440, 900, comp())

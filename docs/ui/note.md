@@ -33,7 +33,7 @@ Mục đánh dấu **[đề xuất]** là quyết định của bản vẽ, spec
 
 Quy tắc 2 và 3 chưa thử trên `zorite-editor`. Nếu fork chỉ hỗ trợ hiện tại chỗ, bản đầu có thể nhận hành vi sẵn có của nó cho công thức và liên kết, nhưng quy tắc 1 và 5 nên giữ.
 
-**Bộ gõ tiếng Việt (NOTE-11, N20):** đang ghép dấu thì không ẩn hay hiện ký hiệu, không mở menu, không tự sửa, không định dạng lại cụm. Làm các việc đó khi ghép xong. Gạch chân chữ đang ghép chỉ có với IME (Telex của Windows); Unikey gửi Backspace rồi chèn ký tự nên không có gạch chân, và chuỗi Backspace + chèn đó phải được coi là một lần sửa khi hoàn tác.
+**Bộ gõ tiếng Việt (NOTE-11, N20):** đang ghép dấu thì không ẩn hay hiện ký hiệu, không mở menu, không tự sửa, không định dạng lại cụm. Làm các việc đó khi ghép xong. Có hai kiểu gõ và cả hai phải đúng. **Ghép có gạch chân**: đường chính trên Linux (fcitx5-unikey trên GNOME), và Telex có sẵn của Windows. **Backspace rồi chèn, không gạch chân**: Unikey trên Windows, và chế độ Uinput của fcitx5-lotus; chuỗi đó phải được coi là một lần sửa khi hoàn tác. Chữ đang ghép vẫn là chữ người dùng đã gõ: mất focus hay đóng tab lúc đang ghép thì giữ lại, không bỏ.
 
 ## Menu `/` và phím
 
