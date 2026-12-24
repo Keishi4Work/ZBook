@@ -49,40 +49,205 @@ pub fn commands(state: State) -> Vec<Command> {
         },
     );
     let State {
-        project, reading, row, ..
+        project,
+        reading,
+        row,
+        ..
     } = state;
     let split_open = reading && state.split;
     use IconName as I;
-    add(reading, I::Columns2, split, Some(keys::SPLIT), Box::new(ToggleSplit));
-    add(project, I::NotebookPen, s::NEW_NOTE, Some(keys::NEW_NOTE), Box::new(NewNote));
-    add(project, I::FilePlus, s::CMD_ADD_PDF, None, Box::new(AddPdfs));
-    add(project, I::PanelLeft, sidebar, Some(keys::SIDEBAR), Box::new(ToggleSidebar));
+    add(
+        reading,
+        I::Columns2,
+        split,
+        Some(keys::SPLIT),
+        Box::new(ToggleSplit),
+    );
+    add(
+        project,
+        I::NotebookPen,
+        s::NEW_NOTE,
+        Some(keys::NEW_NOTE),
+        Box::new(NewNote),
+    );
+    add(
+        project,
+        I::FilePlus,
+        s::CMD_ADD_PDF,
+        None,
+        Box::new(AddPdfs),
+    );
+    add(
+        project,
+        I::PanelLeft,
+        sidebar,
+        Some(keys::SIDEBAR),
+        Box::new(ToggleSidebar),
+    );
     add(project, I::House, s::CMD_HOME, None, Box::new(GoHome));
-    add(true, I::Library, s::CHANGE_PROJECT, None, Box::new(SwitchProject));
+    add(
+        true,
+        I::Library,
+        s::CHANGE_PROJECT,
+        None,
+        Box::new(SwitchProject),
+    );
     add(true, I::Moon, s::CMD_THEME, None, Box::new(ToggleTheme));
-    add(true, I::Settings, s::CMD_SETTINGS, None, Box::new(OpenSettings));
+    add(
+        true,
+        I::Settings,
+        s::CMD_SETTINGS,
+        None,
+        Box::new(OpenSettings),
+    );
     // Từ đây là lệnh thêm, hình chỉ vẽ tám lệnh trên
-    add(reading, I::ArrowLeft, s::CMD_TAB_LEFT, None, Box::new(OpenTabLeft));
-    add(reading, I::ArrowRight, s::CMD_TAB_RIGHT, None, Box::new(OpenTabRight));
-    add(reading, I::ChevronLeft, s::CMD_TAB_BACK, None, Box::new(TabBack));
-    add(reading, I::ChevronRight, s::CMD_TAB_FORWARD, None, Box::new(TabForward));
+    add(
+        reading,
+        I::ArrowLeft,
+        s::CMD_TAB_LEFT,
+        None,
+        Box::new(OpenTabLeft),
+    );
+    add(
+        reading,
+        I::ArrowRight,
+        s::CMD_TAB_RIGHT,
+        None,
+        Box::new(OpenTabRight),
+    );
+    add(
+        reading,
+        I::ChevronLeft,
+        s::CMD_TAB_BACK,
+        None,
+        Box::new(TabBack),
+    );
+    add(
+        reading,
+        I::ChevronRight,
+        s::CMD_TAB_FORWARD,
+        None,
+        Box::new(TabForward),
+    );
     add(reading, I::Check, s::CMD_KEEP_TAB, None, Box::new(KeepTab));
-    add(reading, I::History, s::CMD_NEXT_TAB, Some(keys::NEXT_TAB), Box::new(NextRecentTab));
-    add(reading, I::X, s::CMD_CLOSE_TAB, Some(keys::CLOSE_TAB), Box::new(CloseTab));
-    add(reading, I::CircleMinus, s::CLOSE_OTHER_TABS, None, Box::new(CloseOtherTabs));
-    add(split_open, I::Columns2, s::CMD_SPLIT_EVEN, None, Box::new(SplitEven));
-    add(split_open, I::MoveHorizontal, s::CMD_SPLIT_LEFT, None, Box::new(SplitLeft));
-    add(split_open, I::MoveHorizontal, s::CMD_SPLIT_RIGHT, None, Box::new(SplitRight));
-    add(reading, I::ArrowLeft, s::CMD_FOCUS_LEFT, Some(keys::LEFT_PANE), Box::new(FocusLeftPane));
-    add(split_open, I::ArrowRight, s::CMD_FOCUS_RIGHT, Some(keys::RIGHT_PANE), Box::new(FocusRightPane));
-    add(project, I::List, s::CMD_FOCUS_SIDEBAR, None, Box::new(FocusSidebar));
-    add(row, I::Columns2, s::CMD_OPEN_BESIDE, Some(keys::OPEN_BESIDE), Box::new(RowOpenBeside));
-    add(row, I::ArrowUp, s::CMD_MOVE_UP, Some(keys::MOVE_UP), Box::new(RowMoveUp));
-    add(row, I::ArrowDown, s::CMD_MOVE_DOWN, Some(keys::MOVE_DOWN), Box::new(RowMoveDown));
-    add(row, I::PenLine, s::CMD_RENAME, Some(keys::RENAME), Box::new(RowRename));
-    add(row, I::X, s::CMD_REMOVE, Some(keys::REMOVE), Box::new(RowRemove));
-    add(project, I::Gauge, s::SEE_PROGRESS, None, Box::new(OpenProgress));
-    add(true, I::Plus, s::CMD_CREATE_PROJECT, None, Box::new(CreateProject));
-    add(true, I::FolderOpen, s::CMD_OPEN_FOLDER, None, Box::new(OpenProjectFolder));
+    add(
+        reading,
+        I::History,
+        s::CMD_NEXT_TAB,
+        Some(keys::NEXT_TAB),
+        Box::new(NextRecentTab),
+    );
+    add(
+        reading,
+        I::X,
+        s::CMD_CLOSE_TAB,
+        Some(keys::CLOSE_TAB),
+        Box::new(CloseTab),
+    );
+    add(
+        reading,
+        I::CircleMinus,
+        s::CLOSE_OTHER_TABS,
+        None,
+        Box::new(CloseOtherTabs),
+    );
+    add(
+        split_open,
+        I::Columns2,
+        s::CMD_SPLIT_EVEN,
+        None,
+        Box::new(SplitEven),
+    );
+    add(
+        split_open,
+        I::MoveHorizontal,
+        s::CMD_SPLIT_LEFT,
+        None,
+        Box::new(SplitLeft),
+    );
+    add(
+        split_open,
+        I::MoveHorizontal,
+        s::CMD_SPLIT_RIGHT,
+        None,
+        Box::new(SplitRight),
+    );
+    add(
+        reading,
+        I::ArrowLeft,
+        s::CMD_FOCUS_LEFT,
+        Some(keys::LEFT_PANE),
+        Box::new(FocusLeftPane),
+    );
+    add(
+        split_open,
+        I::ArrowRight,
+        s::CMD_FOCUS_RIGHT,
+        Some(keys::RIGHT_PANE),
+        Box::new(FocusRightPane),
+    );
+    add(
+        project,
+        I::List,
+        s::CMD_FOCUS_SIDEBAR,
+        None,
+        Box::new(FocusSidebar),
+    );
+    add(
+        row,
+        I::Columns2,
+        s::CMD_OPEN_BESIDE,
+        Some(keys::OPEN_BESIDE),
+        Box::new(RowOpenBeside),
+    );
+    add(
+        row,
+        I::ArrowUp,
+        s::CMD_MOVE_UP,
+        Some(keys::MOVE_UP),
+        Box::new(RowMoveUp),
+    );
+    add(
+        row,
+        I::ArrowDown,
+        s::CMD_MOVE_DOWN,
+        Some(keys::MOVE_DOWN),
+        Box::new(RowMoveDown),
+    );
+    add(
+        row,
+        I::PenLine,
+        s::CMD_RENAME,
+        Some(keys::RENAME),
+        Box::new(RowRename),
+    );
+    add(
+        row,
+        I::X,
+        s::CMD_REMOVE,
+        Some(keys::REMOVE),
+        Box::new(RowRemove),
+    );
+    add(
+        project,
+        I::Gauge,
+        s::SEE_PROGRESS,
+        None,
+        Box::new(OpenProgress),
+    );
+    add(
+        true,
+        I::Plus,
+        s::CMD_CREATE_PROJECT,
+        None,
+        Box::new(CreateProject),
+    );
+    add(
+        true,
+        I::FolderOpen,
+        s::CMD_OPEN_FOLDER,
+        None,
+        Box::new(OpenProjectFolder),
+    );
     list
 }

@@ -5,8 +5,10 @@ use crate::theme::tokens::space;
 use crate::ui::menu::{MenuEntry, float, menu_action, menu_len, menu_list};
 use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, Styled, Window, accesskit::Role, div, px,
+    IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Window,
+    accesskit::Role, div, px,
 };
+use gpui_kit::TestSupportExt;
 
 /// Menu ngữ cảnh. Đóng rồi mới gửi action, để focus đã về chỗ cũ.
 pub struct ContextMenu {
@@ -46,7 +48,9 @@ impl ContextMenu {
         if len == 0 {
             return;
         }
-        let from = self.selected.map_or(if by > 0 { -1 } else { len }, |i| i as isize);
+        let from = self
+            .selected
+            .map_or(if by > 0 { -1 } else { len }, |i| i as isize);
         self.selected = Some((from + by).rem_euclid(len) as usize);
         cx.notify();
     }
@@ -85,6 +89,8 @@ impl Render for ContextMenu {
         div()
             .track_focus(&self.focus)
             .key_context(LIST)
+            .id("menu")
+            .test_support()
             .role(Role::Menu)
             .on_action(cx.listener(|this, _: &ListUp, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &ListDown, _, cx| this.step(1, cx)))

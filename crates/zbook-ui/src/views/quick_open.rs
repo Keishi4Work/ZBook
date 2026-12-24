@@ -14,6 +14,7 @@ use gpui::{
     Focusable, InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, accesskit::Role, div, prelude::FluentBuilder, px,
 };
+use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{InputEvent, InputState};
 use std::ops::Range;
 
@@ -251,6 +252,7 @@ impl QuickOpen {
         };
         div()
             .id(("result", index))
+            .test_support()
             .role(Role::ListBoxOption)
             .aria_label(row.title.clone())
             .aria_selected(on)
@@ -264,26 +266,34 @@ impl QuickOpen {
             .rounded(px(radius::ROW))
             .when(on, |d| d.bg(t.bg_selected))
             .when(!on, |d| d.hover(move |d| d.bg(hover)))
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                this.selected = index;
-                let beside = event.modifiers().secondary() || event.modifiers().alt;
-                let place = if beside { Place::Beside } else { Place::Focused };
-                this.confirm(place, window, cx);
-            }))
-            .child(lead)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(marked(row.title.clone(), &row.ranges, cx)),
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.selected = index;
+                    let beside = event.modifiers().secondary(cx) || event.modifiers().alt;
+                    let place = if beside {
+                        Place::Beside
+                    } else {
+                        Place::Focused
+                    };
+                    this.confirm(place, window, cx);
+                }),
             )
+            .child(lead)
+            .child(div().flex_1().min_w_0().truncate().child(marked(
+                row.title.clone(),
+                &row.ranges,
+                cx,
+            )))
             .child(
                 div()
                     .flex_none()
                     .text(text::SMALL)
                     .tabular()
-                    .text_color(if on { t.text_secondary } else { t.text_tertiary })
+                    .text_color(if on {
+                        t.text_secondary
+                    } else {
+                        t.text_tertiary
+                    })
                     .child(row.meta.clone()),
             )
             .into_any_element()
@@ -309,8 +319,11 @@ impl Render for QuickOpen {
             .text(text::SMALL)
             .text_color(t.text_tertiary);
         let foot = if command {
-            foot.child(hint(keys::CONFIRM, s::HINT_RUN, cx))
-                .child(hint(keys::CANCEL, s::HINT_CLOSE, cx))
+            foot.child(hint(keys::CONFIRM, s::HINT_RUN, cx)).child(hint(
+                keys::CANCEL,
+                s::HINT_CLOSE,
+                cx,
+            ))
         } else if self.none.is_some() {
             foot.child(hint(keys::CONFIRM, s::HINT_CHOOSE, cx))
                 .child(hint(keys::CANCEL, s::HINT_CLOSE, cx))
@@ -327,9 +340,11 @@ impl Render for QuickOpen {
                 .text_color(t.text_secondary)
                 .child(line)
         });
-        let step = metrics::QUICK_ROW + 1.0;
+        let step = metrics::QUICK_ROW + metrics::HAIRLINE;
         float(cx)
             .key_context(LIST)
+            .id("quick-open")
+            .test_support()
             .role(Role::Dialog)
             .aria_label(s::OMNI)
             .occlude()
@@ -347,26 +362,30 @@ impl Render for QuickOpen {
                 this.confirm(Place::Beside, window, cx)
             }))
             .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DismissEvent)))
-            .child(field(&self.input, s::OMNI, Some(IconName::Search), window, cx))
+            .child(field(
+                &self.input,
+                s::OMNI,
+                Some(IconName::Search),
+                window,
+                cx,
+            ))
             .child(
-                div()
-                    .children(none)
-                    .child(
-                        div()
-                            .id("results")
-                            .role(Role::ListBox)
-                            .v_stack()
-                            .gap(px(size::DIVIDER))
-                            .max_h(px(step * metrics::QUICK_VISIBLE as f32))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .children(
-                                self.rows
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, row)| self.row(i, row, cx)),
-                            ),
-                    ),
+                div().children(none).child(
+                    div()
+                        .id("results")
+                        .role(Role::ListBox)
+                        .v_stack()
+                        .gap(px(size::DIVIDER))
+                        .max_h(px(step * metrics::QUICK_VISIBLE as f32))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .children(
+                            self.rows
+                                .iter()
+                                .enumerate()
+                                .map(|(i, row)| self.row(i, row, cx)),
+                        ),
+                ),
             )
             .child(foot)
     }

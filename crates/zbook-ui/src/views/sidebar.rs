@@ -10,12 +10,14 @@ use crate::theme::{IconName, StyledExt, inset, metrics, still, theme};
 use crate::ui::field::bare_input;
 use crate::ui::{Button, IconButton, icon, kind_icon, link, progress, ring, spinner};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
-    Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
+    Point, Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement, Styled,
     Subscription, UniformListScrollHandle, Window, accesskit::Role, canvas, div,
     prelude::FluentBuilder, px, uniform_list,
 };
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::ObservedElement;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
 use std::collections::HashMap;
@@ -144,6 +146,17 @@ impl Sidebar {
             .collect()
     }
 
+    /// Góc dưới trái của một hàng, để đặt menu khi mở bằng bàn phím.
+    pub fn row_corner(&self, item: ItemId) -> Point<Pixels> {
+        let group = Group::of(item).index();
+        let at = self.items[group].iter().position(|i| *i == item);
+        let geometry = self.models.geometry.borrow();
+        let list = &geometry.lists[group];
+        let x = list.view.map_or(px(0.), |v| v.left()) + px(space::S32);
+        let row = (at.unwrap_or(0) + 1) as f32 * metrics::ROW_STEP;
+        gpui::point(x, list.top + px(row))
+    }
+
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         let rows = self.visible(cx);
         if rows.is_empty() {
@@ -212,13 +225,7 @@ impl Sidebar {
     }
 
     /// Đổi tên tại chỗ.
-    pub fn edit(
-        &mut self,
-        item: ItemId,
-        fresh: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn edit(&mut self, item: ItemId, fresh: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(title) = self.models.library.read(cx).title(item) else {
             return;
         };
@@ -285,6 +292,7 @@ impl Sidebar {
         div().p(px(space::S8)).child(
             div()
                 .id("search-project")
+                .test_support()
                 .role(Role::Button)
                 .aria_label(s::FIND_IN_PROJECT)
                 .tab_index(0)
@@ -304,7 +312,13 @@ impl Sidebar {
                     this.models.dispatch(SearchProject, window, cx)
                 }))
                 .child(icon(IconName::Search, size::ICON, t.text_secondary))
-                .child(div().flex_1().min_w_0().truncate().child(s::FIND_IN_PROJECT))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(s::FIND_IN_PROJECT),
+                )
                 .child(
                     div()
                         .flex_none()
@@ -314,7 +328,7 @@ impl Sidebar {
         )
     }
 
-    fn summary(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    fn summary(&self, cx: &Context<Self>) -> Option<ObservedElement<Stateful<Div>>> {
         let (read, total) = self.models.library.read(cx).totals();
         if total == 0 {
             return None;
@@ -332,6 +346,7 @@ impl Sidebar {
         Some(
             div()
                 .id("project-progress")
+                .test_support()
                 .role(Role::Button)
                 .aria_label(s::SEE_PROGRESS)
                 .tab_index(0)
@@ -341,9 +356,11 @@ impl Sidebar {
                 .pt(px(space::S4))
                 .px(px(space::S12 + space::S2))
                 .focus_visible(move |d| d.shadow(ring))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.models.dispatch(OpenProgress, window, cx)
-                }))
+                .on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.models.dispatch(OpenProgress, window, cx)
+                    }),
+                )
                 .child(
                     div()
                         .flex()
@@ -375,6 +392,7 @@ impl Sidebar {
             .child(
                 div()
                     .id(("fold", group.index()))
+                    .test_support()
                     .role(Role::Button)
                     .aria_label(label)
                     .aria_expanded(!folded)
@@ -407,12 +425,14 @@ impl Sidebar {
                             .child(self.items[group.index()].len().to_string()),
                     ),
             )
-            .child(IconButton::new(id, IconName::Plus, add).small().on_click(
-                cx.listener(move |this, _, window, cx| match group {
-                    Group::Pdf => this.models.dispatch(AddPdfs, window, cx),
-                    Group::Note => this.models.dispatch(NewNoteInline, window, cx),
-                }),
-            ))
+            .child(
+                IconButton::new(id, IconName::Plus, add)
+                    .small()
+                    .on_click(cx.listener(move |this, _, window, cx| match group {
+                        Group::Pdf => this.models.dispatch(AddPdfs, window, cx),
+                        Group::Note => this.models.dispatch(NewNoteInline, window, cx),
+                    })),
+            )
     }
 
     fn row(&self, item: ItemId, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -427,8 +447,11 @@ impl Sidebar {
         }
         let selected = layout.active_item() == Some(item);
         let open = !layout.shows_home()
-            && (0..layout.panes().len())
-                .any(|i| layout.active_in(i).is_some_and(|tab| tab.kind == item.into()));
+            && (0..layout.panes().len()).any(|i| {
+                layout
+                    .active_in(i)
+                    .is_some_and(|tab| tab.kind == item.into())
+            });
         let hovered = self.menu_for == Some(item) || self.hovered == Some(item);
         let dragging = self.models.drag.read(cx).item() == Some(item);
         let flagged = library.flagged == Some(item);
@@ -476,6 +499,7 @@ impl Sidebar {
         let press_label = title.clone();
         let row = div()
             .id((if item.is_pdf() { "pdf" } else { "note" }, index))
+            .test_support()
             .role(Role::TreeItem)
             .aria_label(title)
             .aria_selected(selected)
@@ -490,7 +514,7 @@ impl Sidebar {
             .rounded(px(radius::ROW))
             .when(hovered && !selected, |d| d.bg(hover))
             .when(selected, |d| d.bg(t.bg_selected))
-            .when(dragging, |d| d.opacity(0.5))
+            .when(dragging, |d| d.opacity(metrics::LIFTED))
             .when(flagged || cursor, |d| {
                 d.shadow(inset(t.accent, metrics::FOCUS_LINE))
             })
@@ -553,7 +577,7 @@ impl Sidebar {
             div()
                 .h_row()
                 .flex_none()
-                .gap(px(space::S4 + 1.0))
+                .gap(px(metrics::GAP_TIGHT))
                 .text(text::SMALL)
                 .tabular()
                 .text_color(color)
@@ -565,11 +589,7 @@ impl Sidebar {
         };
         Some(match &pdf.status {
             DocStatus::Missing => line(t.warning)
-                .child(icon(
-                    IconName::TriangleAlert,
-                    metrics::ICON_SM,
-                    t.warning,
-                ))
+                .child(icon(IconName::TriangleAlert, metrics::ICON_SM, t.warning))
                 .child(link(
                     ("locate", id.0 as usize),
                     s::FIND_AGAIN,
@@ -701,20 +721,16 @@ impl Sidebar {
                         .border_color(t.border_control)
                         .text_color(t.text_secondary)
                         .child(icon(IconName::Upload, size::ICON, t.text_secondary))
-                        .child(
-                            div()
-                                .v_stack()
-                                .items_center()
-                                .child(s::DROP_HERE)
-                                .child(div().h_row().child(s::OR).child(link(
-                                    "pick-files",
-                                    s::PICK_FILES,
-                                    cx,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.models.dispatch(AddPdfs, window, cx)
-                                    }),
-                                ))),
-                        ),
+                        .child(div().v_stack().items_center().child(s::DROP_HERE).child(
+                            div().h_row().child(s::OR).child(link(
+                                "pick-files",
+                                s::PICK_FILES,
+                                cx,
+                                cx.listener(|this, _, window, cx| {
+                                    this.models.dispatch(AddPdfs, window, cx)
+                                }),
+                            )),
+                        )),
                 ),
             Group::Note => {
                 let no_files = self.items[Group::Pdf.index()].is_empty();
@@ -750,11 +766,14 @@ impl Sidebar {
             .border_color(t.border_subtle)
             .text(text::SMALL)
             .text_color(t.text_tertiary)
-            .children(
-                jobs.progress
-                    .map(|part| ring(part, metrics::ICON_SM, cx)),
+            .children(jobs.progress.map(|part| ring(part, metrics::ICON_SM, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(jobs.label.clone()),
             )
-            .child(div().flex_1().min_w_0().truncate().child(jobs.label.clone()))
             .child(
                 IconButton::new("settings", IconName::Settings, s::SETTINGS)
                     .small()
@@ -775,14 +794,21 @@ impl Sidebar {
         } else {
             notes.min((room * metrics::NOTES_MAX_FRAC).max(metrics::ROW_STEP))
         };
-        [pdfs.min((room - notes * folded[1]).max(metrics::ROW_STEP)), notes]
+        [
+            pdfs.min((room - notes * folded[1]).max(metrics::ROW_STEP)),
+            notes,
+        ]
     }
 }
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = cx.background_executor().now();
-        if self.slide.as_ref().is_some_and(|slide| slide.part.done(now)) {
+        if self
+            .slide
+            .as_ref()
+            .is_some_and(|slide| slide.part.done(now))
+        {
             self.slide = None;
         }
         let folded = self.models.layout.read(cx).folded;
@@ -829,7 +855,8 @@ impl Render for Sidebar {
                     div().into_any_element()
                 }
             } else {
-                self.list(group, heights[i], parts[i], cx).into_any_element()
+                self.list(group, heights[i], parts[i], cx)
+                    .into_any_element()
             };
             let line = squeezed && group == Group::Note;
             div()

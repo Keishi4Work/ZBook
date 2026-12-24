@@ -1,7 +1,9 @@
 //! Dải tab 34 px của một pane.
 
 use super::panes::{PaneArea, PanesEvent};
-use crate::actions::{ActivateTab, CloseOtherTabs, CloseTab, KeepTab, OpenTabLeft, OpenTabRight, keys};
+use crate::actions::{
+    ActivateTab, CloseOtherTabs, CloseTab, KeepTab, OpenTabLeft, OpenTabRight, keys,
+};
 use crate::model::drag::Source;
 use crate::strings as s;
 use crate::theme::tokens::{size, space, text};
@@ -10,9 +12,10 @@ use crate::ui::menu::{MenuEntry, MenuItem};
 use crate::ui::{IconButton, kind_icon};
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, StatefulInteractiveElement, Styled, Window, accesskit::Role, div,
+    ParentElement, StatefulInteractiveElement, Styled, accesskit::Role, div,
     prelude::FluentBuilder, px,
 };
+use gpui_kit::TestSupportExt;
 use zbook_core::workspace::{Pane, Tab};
 
 impl PaneArea {
@@ -99,13 +102,14 @@ impl PaneArea {
         let group = gpui::SharedString::from(format!("tab-{}", id.0));
         div()
             .id(("tab", id.0 as usize))
+            .test_support()
             .group(group.clone())
             .role(Role::Tab)
             .aria_label(title.clone())
             .aria_selected(active)
             .relative()
             .h_row()
-            .flex_shrink()
+            .flex_shrink_1()
             .min_w(px(metrics::TAB_MIN))
             .max_w(px(metrics::TAB_MAX))
             .h_full()
@@ -117,7 +121,7 @@ impl PaneArea {
             .text(text::LABEL)
             .text_color(t.text_secondary)
             .when(tab.preview, |d| d.italic())
-            .when(dragging, |d| d.opacity(0.5))
+            .when(dragging, |d| d.opacity(metrics::LIFTED))
             .when(active, |d| {
                 d.bg(t.bg_surface)
                     .text_color(t.text_primary)
@@ -149,7 +153,7 @@ impl PaneArea {
                 )
                 .on_mouse_down(
                     MouseButton::Middle,
-                    cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
+                    cx.listener(move |this, _, _, cx| this.close_tab(id, cx)),
                 )
                 .on_mouse_down(
                     MouseButton::Right,
@@ -158,22 +162,20 @@ impl PaneArea {
                             .layout
                             .update(cx, |layout, cx| layout.activate(id, cx));
                         cx.emit(PanesEvent::Menu {
-                            entries: tab_menu(tab),
+                            entries: tab_menu(tab).into(),
                             at: event.position,
                         });
                     }),
                 )
-                .on_click(cx.listener(
-                    move |this, event: &ClickEvent, window, cx| {
-                        this.models.layout.update(cx, |layout, cx| {
-                            layout.activate(id, cx);
-                            if event.click_count() > 1 {
-                                layout.keep(id, cx);
-                            }
-                        });
-                        this.focus_active(window, cx);
-                    },
-                ))
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    this.models.layout.update(cx, |layout, cx| {
+                        layout.activate(id, cx);
+                        if event.click_count() > 1 {
+                            layout.keep(id, cx);
+                        }
+                    });
+                    cx.emit(PanesEvent::Focus);
+                }))
             })
             .child(kind_icon(tab.kind, metrics::ICON_SM, cx))
             .child(div().flex_1().min_w_0().truncate().child(title.clone()))
@@ -192,9 +194,7 @@ impl PaneArea {
                         .small()
                         .no_tip()
                         .icon_size(metrics::ICON_XS)
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
-                        ),
+                        .on_click(cx.listener(move |this, _, _, cx| this.close_tab(id, cx))),
                     ),
             )
             .into_any_element()
@@ -203,7 +203,7 @@ impl PaneArea {
     fn tab_list(&self, pane: usize, event: &ClickEvent, cx: &mut Context<Self>) {
         let layout = self.models.layout.read(cx);
         let library = self.models.library.read(cx);
-        let entries = layout.panes()[pane]
+        let entries: Vec<MenuEntry> = layout.panes()[pane]
             .tabs
             .iter()
             .map(|tab| {
@@ -216,21 +216,16 @@ impl PaneArea {
             })
             .collect();
         cx.emit(PanesEvent::Menu {
-            entries,
+            entries: entries.into(),
             at: event.position(),
         });
     }
 
-    fn close_tab(
-        &mut self,
-        id: zbook_core::workspace::TabId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn close_tab(&mut self, id: zbook_core::workspace::TabId, cx: &mut Context<Self>) {
         self.models
             .layout
             .update(cx, |layout, cx| layout.close(id, cx));
-        self.focus_active(window, cx);
+        cx.emit(PanesEvent::Focus);
     }
 }
 

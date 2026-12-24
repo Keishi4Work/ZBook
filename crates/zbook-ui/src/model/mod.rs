@@ -28,8 +28,12 @@ pub struct Models {
 }
 
 impl Models {
-    /// Gửi action tới khung, không phụ thuộc focus đang ở đâu.
+    /// Gửi action tới khung, không phụ thuộc focus đang ở đâu. Chạy sau khi view đang gọi xong việc,
+    /// vì khung có thể cần đọc hoặc sửa chính view đó.
     pub fn dispatch(&self, action: impl Action, window: &mut Window, cx: &mut App) {
-        self.root.dispatch_action(&action, window, cx);
+        let root = self.root.clone();
+        window.defer(cx, move |window, cx| {
+            root.dispatch_action(&action, window, cx)
+        });
     }
 }

@@ -1,0 +1,836 @@
+//! Khung cửa sổ: thanh tiêu đề, sidebar, vùng pane, lớp nổi. Mọi action có tên đi qua `shell_actions`.
+
+use super::context_menu::ContextMenu;
+use super::dialogs::Confirmed;
+use super::drag_layer::DragLayer;
+use super::home::Home;
+use super::panes::{PaneArea, PanesEvent};
+use super::placeholder::{ContentProvider, Placeholders};
+use super::popup::{Place, Popup};
+use super::sidebar::{Sidebar, SidebarEvent};
+use super::titlebar::TitleBar;
+use super::toast::{Toast, ToastView};
+use super::welcome::{Welcome, empty_project};
+use crate::actions::SHELL;
+use crate::model::drag::{Dropped, SharedGeometry};
+use crate::model::layout::Layout;
+use crate::model::library::{Library, RemovedPdf};
+use crate::model::prefs::{Prefs, SaveFailed};
+use crate::model::{Drag, Models};
+use crate::service::{JobStatus, LibraryService, ProjectData, SavedLayout, Settings};
+use crate::strings as s;
+use crate::theme::tokens::{font, motion, size, space, text};
+use crate::theme::tween::Tween;
+use crate::theme::{StyledExt, metrics, still, theme, tokens};
+use anyhow::Result;
+use gpui::{
+    AnyView, App, AppContext, Bounds, Context, CursorStyle, DismissEvent, Entity, EntityId,
+    EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
+    StyleRefinement, Styled, Subscription, Task, Window, anchored, canvas, deferred, div, point,
+    prelude::FluentBuilder, px, rgba,
+};
+use gpui_kit::TestSupportExt;
+use std::rc::Rc;
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopupKind {
+    Menu,
+    Projects,
+    QuickOpen,
+    Dialog,
+    Settings,
+}
+
+pub(super) struct Open {
+    pub view: AnyView,
+    pub kind: PopupKind,
+    place: Place,
+    /// Chỗ bàn phím đứng trước khi mở lớp này.
+    back: Option<FocusHandle>,
+    _events: Vec<Subscription>,
+}
+
+/// PDF vừa gỡ, giữ 8 giây để Hoàn tác.
+pub(super) struct Undo {
+    pub removed: RemovedPdf,
+    pub before: SavedLayout,
+    pub after: SavedLayout,
+    pub home: bool,
+}
+
+pub struct Options {
+    /// App tự vẽ nút cửa sổ.
+    pub window_controls: bool,
+    pub content: Rc<dyn ContentProvider>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            window_controls: true,
+            content: Rc::new(Placeholders),
+        }
+    }
+}
+
+pub struct Shell {
+    pub models: Models,
+    pub sidebar: Entity<Sidebar>,
+    pub panes: Entity<PaneArea>,
+    pub drag_layer: Entity<DragLayer>,
+    pub toast: Entity<ToastView>,
+    titlebar: Entity<TitleBar>,
+    home: Entity<Home>,
+    welcome: Entity<Welcome>,
+    pub(super) popup: Option<Open>,
+    pub(super) undo: Option<Undo>,
+    /// Sidebar hiện nổi trên các pane khi cửa sổ không đủ chỗ.
+    pub(super) peek: bool,
+    pub(super) side_width: f32,
+    resizing_side: bool,
+    /// Bề rộng đang thấy của sidebar.
+    side: Tween<f32>,
+    loaded: bool,
+    layout_save: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for Shell {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.models.root.clone()
+    }
+}
+
+impl Shell {
+    pub fn new(
+        service: Rc<dyn LibraryService>,
+        options: Options,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let settings = Settings::default();
+        let side_width = settings.sidebar_width;
+        let appearance = window.appearance();
+        let library = cx.new(|_| Library {
+            projects: Vec::new(),
+            current: None,
+            jobs: JobStatus {
+                label: s::JOB_IDLE.into(),
+                progress: None,
+            },
+            flagged: None,
+            service: service.clone(),
+        });
+        let layout = cx.new(|_| Layout::load(SavedLayout::default(), true, |_| true));
+        let prefs = cx.new(|cx| Prefs::new(settings, appearance, service.clone(), cx));
+        let models = Models {
+            library,
+            layout,
+            prefs,
+            drag: cx.new(|_| Drag::default()),
+            geometry: SharedGeometry::default(),
+            service,
+            root: cx.focus_handle(),
+        };
+        let sidebar = cx.new(|cx| Sidebar::new(models.clone(), cx));
+        let panes = cx.new(|cx| PaneArea::new(models.clone(), options.content, cx));
+        let subscriptions = vec![
+            cx.observe(&models.library, |_, _, cx| cx.notify()),
+            cx.observe_in(&models.layout, window, |this, _, _, cx| {
+                this.save_layout_soon(cx);
+                cx.notify();
+            }),
+            cx.observe(&models.prefs, |_, _, cx| cx.notify()),
+            cx.subscribe(&models.prefs, |this, _, failed: &SaveFailed, cx| {
+                this.say(Toast::error(s::failed(&failed.0)), cx)
+            }),
+            cx.subscribe_in(
+                &models.drag,
+                window,
+                |this, _, dropped: &Dropped, window, cx| this.dropped(dropped, window, cx),
+            ),
+            cx.subscribe_in(&sidebar, window, |this, _, event, window, cx| {
+                this.sidebar_event(event, window, cx)
+            }),
+            cx.subscribe_in(&panes, window, |this, _, event, window, cx| match event {
+                PanesEvent::Menu { entries, at } => {
+                    this.menu(std::mem::take(&mut *entries.borrow_mut()), *at, window, cx)
+                }
+                PanesEvent::Focus => this.focus_main(window, cx),
+            }),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                let appearance = window.appearance();
+                this.models
+                    .prefs
+                    .update(cx, |prefs, cx| prefs.set_appearance(appearance, cx));
+            }),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    crate::platform::follow_reduced_motion(cx);
+                }
+            }),
+            cx.on_focus_lost(window, |this, window, cx| {
+                if this.popup.is_none() {
+                    window.focus(&this.models.root, cx);
+                }
+            }),
+            cx.on_app_quit(|this, cx| {
+                let save = this.save_layout_now(cx);
+                async move {
+                    if let Some(save) = save {
+                        save.await.ok();
+                    }
+                }
+            }),
+        ];
+        crate::platform::follow_reduced_motion(cx);
+        // App một cửa sổ: đóng là thoát. Thoát khi cửa sổ còn sống thì `on_app_quit` mới kịp ghi bố cục
+        window.on_window_should_close(cx, |_, cx| {
+            cx.quit();
+            false
+        });
+        let now = cx.background_executor().now();
+        let mut this = Self {
+            titlebar: cx.new(|cx| TitleBar::new(models.clone(), options.window_controls, cx)),
+            home: cx.new(|cx| Home::new(models.clone(), cx)),
+            welcome: cx.new(|cx| Welcome::new(models.clone(), cx)),
+            drag_layer: cx.new(|cx| DragLayer::new(models.clone(), cx)),
+            toast: cx.new(|_| ToastView::new(models.clone())),
+            sidebar,
+            panes,
+            models,
+            popup: None,
+            undo: None,
+            peek: false,
+            side_width,
+            resizing_side: false,
+            side: Tween::new(0.0, 0.0, motion::LAYOUT, now),
+            loaded: false,
+            layout_save: None,
+            _subscriptions: subscriptions,
+        };
+        this.start(window, cx);
+        this
+    }
+
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self.models.service.startup(cx);
+        self.run(task, window, cx, |this, startup, window, cx| {
+            this.side_width = startup
+                .settings
+                .sidebar_width
+                .clamp(size::SIDEBAR_MIN, size::SIDEBAR_MAX);
+            this.models.prefs.update(cx, |prefs, cx| {
+                prefs.settings = startup.settings;
+                crate::theme::apply(prefs.settings.theme, prefs.appearance, cx);
+                cx.notify();
+            });
+            this.models.library.update(cx, |library, cx| {
+                library.projects = startup.projects;
+                library.jobs = startup.jobs;
+                cx.notify();
+            });
+            this.loaded = true;
+            // Mở app: vào trang tổng quan, bố cục lần trước chờ sẵn bên dưới
+            this.show_project(startup.current, true, window, cx);
+            let now = cx.background_executor().now();
+            let width = this.docked(window, cx);
+            this.side = Tween::new(width, width, motion::LAYOUT, now);
+        });
+        let Some(events) = self.models.service.events() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            while let Ok(first) = events.recv_async().await {
+                // Gộp theo khung hình: OCR và lập chỉ mục có thể báo hàng trăm lần mỗi giây
+                cx.background_executor()
+                    .timer(Duration::from_millis(metrics::FRAME_MS))
+                    .await;
+                let batch: Vec<_> = std::iter::once(first).chain(events.try_iter()).collect();
+                let alive = this.update(cx, |this, cx| {
+                    this.models.library.update(cx, |library, cx| {
+                        let mut changed = false;
+                        for event in batch {
+                            changed |= library.apply(event);
+                        }
+                        if changed {
+                            cx.notify();
+                        }
+                    });
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Chờ dịch vụ rồi làm tiếp trên luồng giao diện; lỗi thì báo.
+    pub(super) fn run<T: 'static>(
+        &mut self,
+        task: Task<Result<T>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(value) => then(this, value, window, cx),
+                Err(error) => {
+                    this.say(Toast::error(s::failed(&error.to_string())), cx);
+                    this.reload(window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Nạp lại project sau khi một thao tác không ghi được: màn hình phải đúng với thứ đã lưu.
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.models.library.read(cx).project_id() else {
+            return;
+        };
+        let task = self.models.service.open_project(id, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(project) = task.await {
+                this.update(cx, |this, cx| {
+                    this.models.library.update(cx, |library, cx| {
+                        if library.project_id() == Some(id) {
+                            library.current = Some(project);
+                            library.sync_summary();
+                            cx.notify();
+                        }
+                    });
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn show_project(
+        &mut self,
+        project: Option<ProjectData>,
+        home: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.undo = None;
+        let saved = project
+            .as_ref()
+            .map(|p| p.layout.clone())
+            .unwrap_or_default();
+        self.models.library.update(cx, |library, cx| {
+            library.current = project;
+            library.flagged = None;
+            library.sync_summary();
+            cx.notify();
+        });
+        let library = self.models.library.read(cx);
+        let next = Layout::load(saved, home, |item| library.has(item));
+        self.models
+            .layout
+            .update(cx, |layout, cx| layout.replace(next, cx));
+        self.focus_main(window, cx);
+    }
+
+    /// Đưa bàn phím về phần chính: nút Đọc tiếp, nội dung đang mở, hoặc nút Tạo project.
+    pub(super) fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = if self.models.library.read(cx).current.is_none() {
+            self.welcome.focus_handle(cx)
+        } else if self.models.layout.read(cx).shows_home() {
+            if self.models.library.read(cx).is_empty_project() {
+                self.models.root.clone()
+            } else {
+                self.home.focus_handle(cx)
+            }
+        } else {
+            self.panes
+                .update(cx, |panes, cx| panes.focus_active(window, cx));
+            return;
+        };
+        window.focus(&focus, cx);
+    }
+
+    pub fn say(&mut self, toast: Toast, cx: &mut Context<Self>) {
+        self.toast.update(cx, |view, cx| view.show(toast, cx));
+    }
+
+    fn save_layout_soon(&mut self, cx: &mut Context<Self>) {
+        if self.models.library.read(cx).current.is_none() {
+            return;
+        }
+        self.layout_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(metrics::LAYOUT_SAVE_MS))
+                .await;
+            let Ok(Some(save)) = this.update(cx, |this, cx| this.save_layout_now(cx)) else {
+                return;
+            };
+            if let Err(error) = save.await {
+                this.update(cx, |this, cx| {
+                    this.say(Toast::error(s::failed(&error.to_string())), cx)
+                })
+                .ok();
+            }
+        }));
+    }
+
+    /// Ghi bố cục nếu có thay đổi đang chờ.
+    pub(super) fn save_layout_now(&mut self, cx: &mut Context<Self>) -> Option<Task<Result<()>>> {
+        self.layout_save.as_ref()?;
+        let id = self.models.library.read(cx).project_id()?;
+        let layout = self.models.layout.read(cx).save();
+        // Không thả tác vụ đang chờ ở đây: hàm này có thể đang chạy bên trong chính nó
+        Some(self.models.service.save_layout(id, layout, cx))
+    }
+
+    // Lớp nổi
+
+    pub(super) fn show<V: Popup>(
+        &mut self,
+        view: Entity<V>,
+        kind: PopupKind,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let back = match self.popup.take() {
+            Some(open) => open.back,
+            None => window.focused(cx),
+        };
+        let id = view.entity_id();
+        let events = cx.subscribe_in(
+            &view,
+            window,
+            move |this, _, _: &DismissEvent, window, cx| this.dismiss(id, window, cx),
+        );
+        window.focus(&view.focus_handle(cx), cx);
+        self.popup = Some(Open {
+            view: view.into(),
+            kind,
+            place,
+            back,
+            _events: vec![events],
+        });
+        cx.notify();
+    }
+
+    pub(super) fn show_dialog<V: Popup + EventEmitter<Confirmed>>(
+        &mut self,
+        view: Entity<V>,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let events = cx.subscribe_in(&view, window, |this, _, event: &Confirmed, window, cx| {
+            this.confirmed(event, window, cx)
+        });
+        self.show(view, PopupKind::Dialog, place, window, cx);
+        if let Some(open) = &mut self.popup {
+            open._events.push(events);
+        }
+    }
+
+    pub(super) fn menu(
+        &mut self,
+        entries: Vec<crate::ui::MenuEntry>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let models = self.models.clone();
+        let view = cx.new(|cx| ContextMenu::new(models, entries, metrics::MENU_W, cx));
+        self.show(view, PopupKind::Menu, Place::At(at), window, cx);
+    }
+
+    fn dismiss(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .popup
+            .as_ref()
+            .is_some_and(|p| p.view.entity_id() == id)
+        {
+            self.close_popup(window, cx);
+        }
+    }
+
+    pub(super) fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.popup.take() else {
+            return false;
+        };
+        self.sidebar.update(cx, |sidebar, cx| {
+            if sidebar.menu_for.take().is_some() {
+                cx.notify();
+            }
+        });
+        match open.back {
+            Some(back) => window.focus(&back, cx),
+            None => window.focus(&self.models.root, cx),
+        }
+        cx.notify();
+        true
+    }
+
+    pub fn popup_kind(&self) -> Option<PopupKind> {
+        self.popup.as_ref().map(|p| p.kind)
+    }
+
+    pub fn popup_view<V: 'static>(&self) -> Option<Entity<V>> {
+        self.popup.as_ref()?.view.clone().downcast().ok()
+    }
+
+    fn sidebar_event(&mut self, event: &SidebarEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            SidebarEvent::Menu { item, at } => {
+                let entries = super::shell_actions::item_menu(*item);
+                self.menu(entries, *at, window, cx);
+            }
+            SidebarEvent::Rename {
+                item,
+                name,
+                then_open,
+            } => self.rename(*item, name, *then_open, window, cx),
+            SidebarEvent::Done => window.focus(&self.sidebar.focus_handle(cx), cx),
+        }
+    }
+
+    // Bố cục
+
+    fn wants_sidebar(&self, cx: &App) -> bool {
+        self.models.library.read(cx).current.is_some()
+            && self.models.prefs.read(cx).settings.sidebar_open
+    }
+
+    /// Hai pane cần ít nhất 721 px; không đủ thì sidebar nhường chỗ.
+    pub(super) fn squeezed(&self, window: &Window, cx: &App) -> bool {
+        let layout = self.models.layout.read(cx);
+        let room = f32::from(window.viewport_size().width) - self.side_width;
+        layout.is_split() && !layout.shows_home() && room < metrics::TWO_PANES_MIN
+    }
+
+    /// Bề rộng sidebar đứng cạnh các pane.
+    fn docked(&self, window: &Window, cx: &App) -> f32 {
+        if self.wants_sidebar(cx) && !self.squeezed(window, cx) {
+            self.side_width
+        } else {
+            0.0
+        }
+    }
+
+    fn side_handle(&self, x: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = theme(cx);
+        let hit = size::DIVIDER_HIT;
+        let (accent, on) = (t.accent, self.resizing_side);
+        div()
+            .id("side-handle")
+            .test_support()
+            .group("side-handle")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(x - (hit + size::DIVIDER) / 2.0))
+            .w(px(hit))
+            .occlude()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if event.click_count == 2 {
+                        this.set_side_width(size::SIDEBAR, true, cx);
+                    } else {
+                        this.resizing_side = true;
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px((hit - metrics::TAB_LINE) / 2.0))
+                    .w(px(metrics::TAB_LINE))
+                    .when(on, |d| d.bg(accent))
+                    .group_hover("side-handle", move |d| d.bg(accent)),
+            )
+    }
+
+    fn set_side_width(&mut self, width: f32, save: bool, cx: &mut Context<Self>) {
+        self.side_width = width.clamp(size::SIDEBAR_MIN, size::SIDEBAR_MAX).round();
+        let now = cx.background_executor().now();
+        self.side = Tween::new(self.side_width, self.side_width, motion::LAYOUT, now);
+        if save {
+            let width = self.side_width;
+            self.models.prefs.update(cx, |p, cx| {
+                p.update_settings(cx, |s| s.sidebar_width = width)
+            });
+        }
+        cx.notify();
+    }
+
+    fn resize_side(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        let moved = view.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase.capture() {
+                                moved.update(cx, |this, cx| {
+                                    let held = event.pressed_button == Some(MouseButton::Left);
+                                    this.resizing_side &= held;
+                                    this.set_side_width(f32::from(event.position.x), !held, cx);
+                                });
+                            }
+                        });
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase.capture() {
+                                view.update(cx, |this, cx| {
+                                    this.resizing_side = false;
+                                    this.set_side_width(f32::from(event.position.x), true, cx);
+                                });
+                            }
+                        });
+                    },
+                )
+                .size_full(),
+            )
+    }
+
+    /// Thả kéo hoặc nới dở khi bấm Esc.
+    pub(super) fn stop_resizing(&mut self, cx: &mut Context<Self>) -> bool {
+        let side = std::mem::take(&mut self.resizing_side);
+        if side {
+            cx.notify();
+        }
+        side || self.panes.update(cx, |panes, cx| panes.stop_dividing(cx))
+    }
+
+    fn popup_layer(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let open = self.popup.as_ref()?;
+        let modal = matches!(open.place, Place::Modal { .. });
+        let view = open.view.clone();
+        let placed = match open.place {
+            Place::At(at) => anchored()
+                .position(at)
+                .snap_to_window_with_margin(px(space::S8))
+                .child(view)
+                .into_any_element(),
+            Place::TitleLeft => div()
+                .absolute()
+                .left(px(space::S8))
+                .top(px(size::TITLEBAR + space::S2))
+                .child(view)
+                .into_any_element(),
+            Place::Top => div()
+                .absolute()
+                .top(px(metrics::QUICK_OPEN_TOP))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(view)
+                .into_any_element(),
+            Place::Modal { top } => div()
+                .size_full()
+                .flex()
+                .justify_center()
+                .map(|d| match top {
+                    Some(top) => d.items_start().pt(px(top)),
+                    None => d.items_center(),
+                })
+                .child(view)
+                .into_any_element(),
+        };
+        Some(
+            deferred(
+                div()
+                    .id("backdrop")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .when(modal, |d| d.bg(rgba(metrics::SCRIM)))
+                    .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                        this.close_popup(window, cx);
+                    }))
+                    .child(div().size_full().relative().child(placed)),
+            )
+            .with_priority(1),
+        )
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        let view = window.viewport_size();
+        let (width, height) = (f32::from(view.width), f32::from(view.height));
+        let docked = self.docked(window, cx);
+        if (self.side.to - docked).abs() > f32::EPSILON {
+            let from = self.side.value(now);
+            let instant = still(cx) || !self.loaded;
+            self.side = Tween::new(
+                if instant { docked } else { from },
+                docked,
+                motion::LAYOUT,
+                now,
+            );
+        }
+        let side = self.side.value(now).round();
+        if !self.side.done(now) && self.side.from != self.side.to {
+            window.request_animation_frame();
+        }
+        let squeezed = self.squeezed(window, cx);
+        let floating = self.peek && squeezed;
+        let has_project = self.models.library.read(cx).current.is_some();
+        let area = width - side;
+        self.models
+            .layout
+            .update(cx, |layout, _| layout.area = area);
+        let home = self.models.layout.read(cx).shows_home();
+        let empty = self.models.library.read(cx).is_empty_project();
+        let menu_open = self.popup_kind() == Some(PopupKind::Projects);
+        self.titlebar.update(cx, |bar, _| {
+            bar.side_shown = docked > 0.0 || floating;
+            bar.project_menu_open = menu_open;
+        });
+        {
+            let top = px(size::TITLEBAR);
+            let tall = px(height) - top;
+            let mut geometry = self.models.geometry.borrow_mut();
+            let shown = if floating { self.side_width } else { side };
+            geometry.sidebar =
+                (shown > 0.0).then(|| Bounds::new(point(px(0.), top), gpui::size(px(shown), tall)));
+            geometry.main = Some(Bounds::new(
+                point(px(side), top),
+                gpui::size(px(area), tall),
+            ));
+            geometry.has_project = has_project;
+            geometry.home = home;
+            if home {
+                geometry.panes.clear();
+            }
+        }
+
+        let t = theme(cx);
+        let full = || StyleRefinement::default().size_full();
+        let edge = t.border_subtle;
+        let sidebar = |shown: f32| {
+            div()
+                .relative()
+                .flex_none()
+                .h_full()
+                .w(px(shown))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h_full()
+                        .w(px(self.side_width))
+                        .border_r_1()
+                        .border_color(edge)
+                        .child(self.sidebar.clone().cached(full())),
+                )
+        };
+        let main = if !self.loaded {
+            div().into_any_element()
+        } else if !has_project {
+            self.welcome.clone().into_any_element()
+        } else if home && empty {
+            empty_project(&self.models, cx).into_any_element()
+        } else if home {
+            self.home.clone().cached(full()).into_any_element()
+        } else {
+            self.panes.clone().cached(full()).into_any_element()
+        };
+        let has_toast = self.toast.read(cx).toast.is_some();
+        let popup = self.popup_layer(cx);
+        let actions = super::shell_actions::listeners(div().id("shell"), cx);
+        let t = theme(cx);
+        actions
+            .track_focus(&self.models.root)
+            .key_context(SHELL)
+            .size_full()
+            .relative()
+            .v_stack()
+            .overflow_hidden()
+            .bg(t.bg_surface)
+            .text_color(t.text_primary)
+            .font_family(font::UI)
+            .text(text::UI)
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(size::TITLEBAR))
+                    .child(self.titlebar.clone()),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(side > 0.0 && !floating, |d| d.child(sidebar(side)))
+                    .child(div().flex_1().min_w_0().h_full().child(main))
+                    .when(side > 0.0 && side >= self.side_width && !floating, |d| {
+                        d.child(self.side_handle(side, cx))
+                    })
+                    .when(floating, |d| {
+                        d.child(
+                            div()
+                                .id("side-backdrop")
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                                    this.peek = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left_0()
+                                .occlude()
+                                .shadow(t.float_shadow())
+                                .child(sidebar(self.side_width)),
+                        )
+                    }),
+            )
+            .when(has_toast, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom(px(metrics::TOAST_BOTTOM))
+                        .left(px(side))
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .px(px(space::S16))
+                        .child(self.toast.clone()),
+                )
+            })
+            .children(popup)
+            .when(self.resizing_side, |d| d.child(self.resize_side(cx)))
+            .child(self.drag_layer.clone())
+    }
+}
+
+/// Cỡ nhỏ nhất của cửa sổ, từ token.
+pub fn window_min() -> gpui::Size<Pixels> {
+    let (w, h) = tokens::size::WINDOW_MIN;
+    gpui::size(px(w), px(h))
+}

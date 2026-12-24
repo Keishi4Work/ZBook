@@ -183,12 +183,7 @@ impl Placeholder {
                 .px(px(metrics::NOTE_PAD_X))
                 .py(px(metrics::NOTE_PAD_Y))
                 .font_family(family)
-                .child(
-                    div()
-                        .text(text::NOTE_H1)
-                        .mb(px(space::S16))
-                        .child(title),
-                )
+                .child(div().text(text::NOTE_H1).mb(px(space::S16)).child(title))
                 .child(
                     div()
                         .text(body)
@@ -209,12 +204,11 @@ impl Placeholder {
                 .px(px(metrics::NOTE_PAD_X))
                 .py(px(metrics::NOTE_PAD_Y))
                 .child(div().text(text::NOTE_H2).child(s::PROGRESS_TAB))
-                .child(
-                    div()
-                        .tabular()
-                        .text_color(t.text_secondary)
-                        .child(format!("{}. {}", s::read_of(read, total), s::PROGRESS_LATER)),
-                ),
+                .child(div().tabular().text_color(t.text_secondary).child(format!(
+                    "{}. {}",
+                    s::read_of(read, total),
+                    s::PROGRESS_LATER
+                ))),
         )
     }
 }
@@ -239,6 +233,7 @@ impl Render for Placeholder {
         div()
             .size_full()
             .track_focus(&self.focus)
+            .id("content")
             .role(role)
             .aria_label(self.models.library.read(cx).tab_title(self.tab.kind))
             .map(|d| match self.tab.kind {
@@ -307,19 +302,18 @@ impl Render for Status {
                             .role(Role::Button)
                             .aria_label(read_label)
                             .h_row()
-                            .gap(px(space::S4 + 1.0))
+                            .gap(px(metrics::GAP_TIGHT))
                             .h(px(size::HIT_MIN))
                             .px(px(space::S6))
                             .rounded(px(radius::CONTROL))
-                            .text_color(t.text_primary)
                             .hover(move |d| d.bg(hover))
-                            .child(icon(read_icon, metrics::ICON_SM, t.text_primary))
+                            .child(icon(read_icon, metrics::ICON_SM, t.text_secondary))
                             .when(!compact, |d| d.child(read_label)),
                     )
                     .children(ocr.map(|(done, total)| {
                         div()
                             .h_row()
-                            .gap(px(space::S4 + 1.0))
+                            .gap(px(metrics::GAP_TIGHT))
                             .px(px(space::S6))
                             .child(ring(
                                 done as f32 / total.max(1) as f32,

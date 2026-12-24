@@ -4,8 +4,10 @@ use crate::ui::{Button, IconButton, icon, menu::float};
 use crate::{model::Models, strings as s};
 use gpui::{
     Action, Animation, AnimationExt, AnyElement, Context, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, Task, Window, accesskit::Role, div, px,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, Window,
+    accesskit::Role, div, px,
 };
+use gpui_kit::TestSupportExt;
 use std::time::Duration;
 
 /// Một thông báo ở đáy cửa sổ. Thông báo mới thay cái cũ.
@@ -106,6 +108,7 @@ impl Render for ToastView {
         };
         let body = float(cx)
             .id("toast")
+            .test_support()
             .role(Role::Status)
             .aria_label(toast.text.clone())
             .occlude()

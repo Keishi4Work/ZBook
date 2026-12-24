@@ -1,0 +1,1215 @@
+//! Việc của từng action. Phím, menu, bảng lệnh, kéo thả và test đều tới đây.
+
+use super::commands::State;
+use super::dialogs::{Ask, AskDialog, Confirmed, NameDialog};
+use super::popup::Place as Spot;
+use super::project_menu::ProjectMenu;
+use super::quick_open::QuickOpen as QuickOpenView;
+use super::settings::SettingsView;
+use super::shell::{PopupKind, Shell, Undo};
+use super::toast::Toast;
+use crate::actions::*;
+use crate::model::drag::{Drop, Dropped, Source};
+use crate::model::library::Group;
+use crate::service::{AddReport, ItemId, NoteItem};
+use crate::strings as s;
+use crate::theme::{IconName, metrics};
+use crate::ui::menu::{MenuEntry, MenuItem};
+use gpui::{
+    AppContext, Context, Div, Focusable, InteractiveElement, PathPromptOptions, Stateful, Window,
+};
+use std::path::PathBuf;
+use zbook_core::workspace::{Side, TabKind, Target};
+use zbook_core::{DocId, NoteId, ProjectId};
+
+/// Gắn mọi action vào gốc cửa sổ.
+pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful<Div> {
+    macro_rules! on {
+        ($root:expr; $($action:ty => $method:ident),* $(,)?) => {
+            $root$(.on_action(cx.listener(|this: &mut Shell, action: &$action, window, cx| {
+                this.$method(action, window, cx)
+            })))*
+        };
+    }
+    let root = on!(root;
+        QuickOpen => quick_open,
+        CommandPalette => command_palette,
+        SearchProject => search_project,
+        SearchContent => search_content,
+        ToggleSplit => toggle_split,
+        FocusLeftPane => focus_left,
+        FocusRightPane => focus_right,
+        FocusSidebar => focus_sidebar,
+        NextRecentTab => next_recent,
+        CloseTab => close_tab,
+        CloseTabById => close_tab_by_id,
+        CloseOtherTabs => close_others,
+        ActivateTab => activate_tab,
+        KeepTab => keep_tab,
+        OpenTabLeft => tab_left,
+        OpenTabRight => tab_right,
+        TabBack => tab_back,
+        TabForward => tab_forward,
+        ToggleSidebar => toggle_sidebar,
+        SplitEven => split_even,
+        SplitLeft => split_left,
+        SplitRight => split_right,
+        GoHome => go_home,
+        ContinueReading => continue_reading,
+        OpenProgress => open_progress,
+        ToggleTheme => toggle_theme,
+        OpenSettings => open_settings,
+        UndoLast => undo_last,
+        Cancel => cancel,
+    );
+    on!(root;
+        SwitchProject => switch_project,
+        CreateProject => create_project,
+        OpenProjectFolder => open_folder,
+        OpenProject => open_project,
+        RenameProject => rename_project,
+        RemoveProject => remove_project,
+        RevealProject => reveal_project,
+        AddPdfs => pick_pdfs,
+        NewNote => new_note,
+        NewNoteInline => new_note_inline,
+        CreateNoteNamed => create_note_named,
+        OpenItem => open_item,
+        RenameItem => rename_item,
+        RemoveItem => remove_item,
+        RevealItem => reveal_item,
+        OpenCompanion => open_companion,
+        MarkRead => mark_read,
+        MarkFinished => mark_finished,
+        LocatePdf => locate_pdf,
+        ShowSkipped => show_skipped,
+        RowOpenBeside => row_beside,
+        RowRename => row_rename,
+        RowRemove => row_remove,
+        RowMoveUp => row_up,
+        RowMoveDown => row_down,
+        RowMenu => row_menu,
+    )
+}
+
+/// Menu của một hàng: nút "…" hoặc chuột phải.
+pub(super) fn item_menu(item: ItemId) -> Vec<MenuEntry> {
+    let beside = MenuItem::new(
+        IconName::Columns2,
+        s::OPEN_BESIDE,
+        OpenItem {
+            item,
+            place: Place::Beside,
+            keep: true,
+        },
+    )
+    .meta(s::ALT_CLICK);
+    let rename =
+        |label| MenuItem::new(IconName::PenLine, label, RenameItem(item)).key(keys::RENAME);
+    let reveal = MenuItem::new(IconName::Folder, s::REVEAL, RevealItem(item));
+    match item {
+        ItemId::Pdf(id) => vec![
+            beside.into(),
+            MenuItem::new(IconName::NotebookPen, s::OPEN_COMPANION, OpenCompanion(id)).into(),
+            MenuEntry::Line,
+            MenuItem::new(IconName::BookOpenCheck, s::MARK_READ, MarkRead(id)).into(),
+            rename(s::RENAME_DISPLAY).into(),
+            reveal.into(),
+            MenuEntry::Line,
+            MenuItem::new(IconName::X, s::REMOVE_PDF, RemoveItem(item))
+                .key(keys::REMOVE)
+                .into(),
+        ],
+        ItemId::Note(_) => vec![
+            beside.into(),
+            rename(s::RENAME).into(),
+            reveal.into(),
+            MenuEntry::Line,
+            MenuItem::new(IconName::Trash2, s::TRASH_NOTE, RemoveItem(item))
+                .key(keys::REMOVE)
+                .danger()
+                .into(),
+        ],
+    }
+}
+
+impl Shell {
+    fn project(&self, cx: &Context<Self>) -> Option<ProjectId> {
+        self.models.library.read(cx).project_id()
+    }
+
+    fn cursor(&self, cx: &Context<Self>) -> Option<ItemId> {
+        self.sidebar.read(cx).cursor
+    }
+
+    // Mở nhanh và bảng lệnh
+
+    fn open_quick(&mut self, query: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let layout = self.models.layout.read(cx);
+        let state = State {
+            project: self.project(cx).is_some(),
+            split: layout.is_split(),
+            reading: !layout.shows_home(),
+            sidebar: self.models.prefs.read(cx).settings.sidebar_open,
+            row: self.cursor(cx).is_some(),
+        };
+        let models = self.models.clone();
+        let view = cx.new(|cx| QuickOpenView::new(models, query, state, window, cx));
+        self.show(view, PopupKind::QuickOpen, Spot::Top, window, cx);
+    }
+
+    fn quick_open(&mut self, _: &QuickOpen, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup_kind() == Some(PopupKind::QuickOpen) {
+            self.close_popup(window, cx);
+        } else if self.project(cx).is_some() {
+            self.open_quick("", window, cx);
+        } else {
+            self.open_quick("> ", window, cx);
+        }
+    }
+
+    fn command_palette(&mut self, _: &CommandPalette, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_quick("> ", window, cx);
+    }
+
+    /// Tìm trong nội dung tới ở M4; trước đó mở bảng tìm theo tên.
+    fn search_project(&mut self, _: &SearchProject, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project(cx).is_some() {
+            self.open_quick("", window, cx);
+        }
+    }
+
+    fn search_content(&mut self, _: &SearchContent, _: &mut Window, cx: &mut Context<Self>) {
+        self.say(Toast::new(s::SEARCH_LATER), cx);
+    }
+
+    // Pane và tab
+
+    fn toggle_split(&mut self, _: &ToggleSplit, window: &mut Window, cx: &mut Context<Self>) {
+        self.models
+            .layout
+            .update(cx, |layout, cx| layout.toggle_split(cx));
+        self.focus_main(window, cx);
+    }
+
+    fn focus_pane(&mut self, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.models.layout.update(cx, |layout, cx| {
+            if layout.home && !layout.panes().is_empty() {
+                layout.leave_home(cx);
+            }
+            layout.focus(pane, cx)
+        });
+        self.focus_main(window, cx);
+    }
+
+    fn focus_left(&mut self, _: &FocusLeftPane, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_pane(0, window, cx);
+    }
+
+    fn focus_right(&mut self, _: &FocusRightPane, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_pane(1, window, cx);
+    }
+
+    fn focus_sidebar(&mut self, _: &FocusSidebar, window: &mut Window, cx: &mut Context<Self>) {
+        if self.squeezed(window, cx) {
+            self.peek = true;
+        }
+        self.models
+            .prefs
+            .update(cx, |p, cx| p.update_settings(cx, |s| s.sidebar_open = true));
+        window.focus(&self.sidebar.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    fn next_recent(&mut self, _: &NextRecentTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.models
+            .layout
+            .update(cx, |layout, cx| layout.cycle_recent(cx));
+        self.focus_main(window, cx);
+    }
+
+    fn with_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(
+            &mut crate::model::Layout,
+            zbook_core::workspace::TabId,
+            &mut Context<crate::model::Layout>,
+        ),
+    ) {
+        let layout = self.models.layout.read(cx);
+        if layout.shows_home() {
+            return;
+        }
+        if let Some(tab) = layout.workspace.active_tab() {
+            self.models
+                .layout
+                .update(cx, |layout, cx| f(layout, tab.id, cx));
+            self.focus_main(window, cx);
+        }
+    }
+
+    fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_tab(window, cx, |layout, tab, cx| layout.close(tab, cx));
+    }
+
+    fn close_tab_by_id(
+        &mut self,
+        action: &CloseTabById,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = action.0;
+        self.models
+            .layout
+            .update(cx, |layout, cx| layout.close(id, cx));
+        self.focus_main(window, cx);
+    }
+
+    fn close_others(&mut self, _: &CloseOtherTabs, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_tab(window, cx, |layout, tab, cx| layout.close_others(tab, cx));
+    }
+
+    fn activate_tab(&mut self, action: &ActivateTab, window: &mut Window, cx: &mut Context<Self>) {
+        let id = action.0;
+        self.models
+            .layout
+            .update(cx, |layout, cx| layout.activate(id, cx));
+        self.focus_main(window, cx);
+    }
+
+    fn keep_tab(&mut self, _: &KeepTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_tab(window, cx, |layout, tab, cx| layout.keep(tab, cx));
+    }
+
+    fn tab_left(&mut self, _: &OpenTabLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_tab(window, cx, |layout, tab, cx| {
+            layout.move_tab(tab, Target::Side(Side::Left), cx)
+        });
+    }
+
+    fn tab_right(&mut self, _: &OpenTabRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_tab(window, cx, |layout, tab, cx| {
+            layout.move_tab(tab, Target::Side(Side::Right), cx)
+        });
+    }
+
+    fn shift_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_tab(window, cx, |layout, tab, cx| {
+            let Some((index, at)) = layout.workspace.find(tab) else {
+                return;
+            };
+            // `at` là chỗ chèn tính khi tab còn ở chỗ cũ, nên sang phải phải vượt qua cả hàng xóm
+            let to = if by < 0 {
+                at.checked_sub(1)
+            } else {
+                Some(at + 2)
+            };
+            if to.is_some_and(|to| to <= layout.panes()[index].tabs.len()) {
+                layout.move_tab(tab, Target::Pane { index, at: to }, cx);
+            }
+        });
+    }
+
+    fn tab_back(&mut self, _: &TabBack, window: &mut Window, cx: &mut Context<Self>) {
+        self.shift_tab(-1, window, cx);
+    }
+
+    fn tab_forward(&mut self, _: &TabForward, window: &mut Window, cx: &mut Context<Self>) {
+        self.shift_tab(1, window, cx);
+    }
+
+    fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project(cx).is_none() {
+            return;
+        }
+        if self.squeezed(window, cx) {
+            self.peek = !self.peek;
+            cx.notify();
+            return;
+        }
+        self.peek = false;
+        self.models.prefs.update(cx, |p, cx| {
+            p.update_settings(cx, |s| s.sidebar_open = !s.sidebar_open)
+        });
+        if self.sidebar.focus_handle(cx).contains_focused(window, cx) {
+            self.focus_main(window, cx);
+        }
+    }
+
+    fn split_even(&mut self, _: &SplitEven, _: &mut Window, cx: &mut Context<Self>) {
+        self.models
+            .layout
+            .update(cx, |l, cx| l.set_split(0.5, l.area, cx));
+    }
+
+    fn nudge(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.models
+            .layout
+            .update(cx, |l, cx| l.set_split(l.split + by, l.area, cx));
+    }
+
+    fn split_left(&mut self, _: &SplitLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.nudge(-metrics::SPLIT_STEP, cx);
+    }
+
+    fn split_right(&mut self, _: &SplitRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.nudge(metrics::SPLIT_STEP, cx);
+    }
+
+    fn go_home(&mut self, _: &GoHome, window: &mut Window, cx: &mut Context<Self>) {
+        self.models
+            .layout
+            .update(cx, |layout, cx| layout.go_home(cx));
+        self.focus_main(window, cx);
+    }
+
+    /// Dựng lại bố cục lần trước; project mới thì mở PDF đầu tiên.
+    fn continue_reading(
+        &mut self,
+        _: &ContinueReading,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.models.layout.read(cx).panes().is_empty() {
+            self.models
+                .layout
+                .update(cx, |layout, cx| layout.leave_home(cx));
+            self.focus_main(window, cx);
+        } else if let Some(item) = (self.models.library.read(cx).items(Group::Pdf))
+            .first()
+            .copied()
+        {
+            self.open_at(item, Target::Focused, true, window, cx);
+        }
+    }
+
+    fn open_progress(&mut self, _: &OpenProgress, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project(cx).is_some() {
+            self.models.layout.update(cx, |layout, cx| {
+                layout.open(TabKind::Progress, Target::Focused, false, cx);
+            });
+            self.focus_main(window, cx);
+        }
+    }
+
+    fn toggle_theme(&mut self, _: &ToggleTheme, _: &mut Window, cx: &mut Context<Self>) {
+        self.models.prefs.update(cx, |p, cx| p.toggle_theme(cx));
+    }
+
+    fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        let models = self.models.clone();
+        let view = cx.new(|cx| SettingsView::new(models, cx));
+        self.show(
+            view,
+            PopupKind::Settings,
+            Spot::Modal { top: None },
+            window,
+            cx,
+        );
+    }
+
+    /// Esc đóng lớp trên cùng: kéo, nới, bảng nổi, ô sửa tên, sidebar nổi, thông báo.
+    fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        let drag = self.models.drag.update(cx, |drag, cx| drag.cancel(cx));
+        let closed = drag
+            || self.stop_resizing(cx)
+            || self.close_popup(window, cx)
+            || self.sidebar.update(cx, |side, cx| side.cancel_edit(cx))
+            || std::mem::take(&mut self.peek);
+        if closed {
+            cx.notify();
+        } else {
+            self.toast.update(cx, |toast, cx| toast.dismiss(cx));
+        }
+    }
+
+    // Project
+
+    fn switch_project(&mut self, _: &SwitchProject, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup_kind() == Some(PopupKind::Projects) {
+            self.close_popup(window, cx);
+            return;
+        }
+        let models = self.models.clone();
+        let view = cx.new(|cx| ProjectMenu::new(models, cx));
+        self.show(view, PopupKind::Projects, Spot::TitleLeft, window, cx);
+    }
+
+    fn create_project(&mut self, _: &CreateProject, window: &mut Window, cx: &mut Context<Self>) {
+        self.name_project(Vec::new(), window, cx);
+    }
+
+    fn name_project(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self.models.service.preview_import(paths, cx);
+        self.run(task, window, cx, |this, preview, window, cx| {
+            let models = this.models.clone();
+            let view = cx.new(|cx| NameDialog::create(models, preview, window, cx));
+            let top = Some(metrics::DIALOG_TOP);
+            this.show_dialog(view, Spot::Modal { top }, window, cx);
+        });
+    }
+
+    fn open_folder(&mut self, _: &OpenProjectFolder, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick(
+            false,
+            s::OPEN_FOLDER,
+            window,
+            cx,
+            |this, mut paths, window, cx| {
+                if let Some(folder) = paths.pop() {
+                    let task = this.models.service.adopt_project(folder, cx);
+                    this.run(task, window, cx, |this, project, window, cx| {
+                        let summary = project.summary.clone();
+                        this.leave_project(cx);
+                        this.models.library.update(cx, |library, _| {
+                            library.projects.retain(|p| p.id != summary.id);
+                            library.projects.insert(0, summary);
+                        });
+                        this.show_project(Some(project), true, window, cx);
+                    });
+                }
+            },
+        );
+    }
+
+    /// Hộp chọn của hệ điều hành.
+    fn pick(
+        &mut self,
+        files: bool,
+        prompt: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Vec<PathBuf>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files,
+            directories: !files,
+            multiple: files,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = match picked.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Err(error)) => {
+                    this.update(cx, |this, cx| {
+                        this.say(Toast::error(s::failed(&error.to_string())), cx)
+                    })
+                    .ok();
+                    return;
+                }
+                _ => return,
+            };
+            this.update_in(cx, |this, window, cx| then(this, paths, window, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Ghi nốt bố cục của project sắp rời đi.
+    fn leave_project(&mut self, cx: &mut Context<Self>) {
+        if let Some(save) = self.save_layout_now(cx) {
+            cx.spawn(async move |this, cx| {
+                if let Err(error) = save.await {
+                    this.update(cx, |this, cx| {
+                        this.say(Toast::error(s::failed(&error.to_string())), cx)
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        }
+    }
+
+    fn open_project(&mut self, action: &OpenProject, window: &mut Window, cx: &mut Context<Self>) {
+        let id = action.0;
+        if self.project(cx) == Some(id) {
+            return;
+        }
+        self.leave_project(cx);
+        let task = self.models.service.open_project(id, cx);
+        self.run(task, window, cx, |this, project, window, cx| {
+            // Đang dùng dở mà đổi project thì vào thẳng bố cục đã lưu, không qua trang tổng quan
+            this.show_project(Some(project), false, window, cx);
+        });
+    }
+
+    fn rename_project(
+        &mut self,
+        action: &RenameProject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let library = self.models.library.read(cx);
+        let Some(project) = library.projects.iter().find(|p| p.id == action.0).cloned() else {
+            return;
+        };
+        let models = self.models.clone();
+        let view = cx.new(|cx| NameDialog::rename(models, &project, window, cx));
+        let top = Some(metrics::ASK_TOP);
+        self.show_dialog(view, Spot::Modal { top }, window, cx);
+    }
+
+    fn remove_project(
+        &mut self,
+        action: &RemoveProject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let library = self.models.library.read(cx);
+        let Some(project) = library.projects.iter().find(|p| p.id == action.0) else {
+            return;
+        };
+        let ask = Ask::Remove(project.id, project.name.clone());
+        self.ask(ask, window, cx);
+    }
+
+    fn ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| AskDialog::new(ask, cx));
+        let top = Some(metrics::ASK_TOP);
+        self.show_dialog(view, Spot::Modal { top }, window, cx);
+    }
+
+    fn reveal_project(&mut self, action: &RevealProject, _: &mut Window, cx: &mut Context<Self>) {
+        let library = self.models.library.read(cx);
+        if let Some(project) = library.projects.iter().find(|p| p.id == action.0) {
+            cx.reveal_path(&project.folder);
+        }
+    }
+
+    pub(super) fn confirmed(
+        &mut self,
+        event: &Confirmed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            Confirmed::Create(new) => {
+                let task = self.models.service.create_project(new.clone(), cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    let created = task.await;
+                    this.update_in(cx, |this, window, cx| match created {
+                        Ok(project) => {
+                            this.close_popup(window, cx);
+                            this.leave_project(cx);
+                            let summary = project.summary.clone();
+                            this.models.library.update(cx, |library, _| {
+                                library.projects.insert(0, summary);
+                            });
+                            this.show_project(Some(project), true, window, cx);
+                        }
+                        Err(error) => this.name_failed(&error, cx),
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            Confirmed::Rename(id, name) => {
+                let (id, name) = (*id, name.clone());
+                let task = self.models.service.rename_project(id, name.clone(), cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    let renamed = task.await;
+                    this.update_in(cx, |this, window, cx| match renamed {
+                        Ok(()) => {
+                            this.close_popup(window, cx);
+                            this.models.library.update(cx, |library, cx| {
+                                library.rename_project(id, &name);
+                                cx.notify();
+                            });
+                        }
+                        Err(error) => this.name_failed(&error, cx),
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            Confirmed::Remove(id) => {
+                let id = *id;
+                let task = self.models.service.remove_project(id, cx);
+                self.run(task, window, cx, move |this, (), window, cx| {
+                    let next = this.models.library.update(cx, |library, cx| {
+                        library.projects.retain(|p| p.id != id);
+                        cx.notify();
+                        let gone = library.project_id() == Some(id);
+                        gone.then(|| {
+                            library
+                                .projects
+                                .iter()
+                                .find(|p| !p.folder_missing)
+                                .map(|p| p.id)
+                        })
+                    });
+                    match next {
+                        Some(Some(next)) => {
+                            let task = this.models.service.open_project(next, cx);
+                            this.run(task, window, cx, |this, project, window, cx| {
+                                this.show_project(Some(project), true, window, cx)
+                            });
+                        }
+                        Some(None) => this.show_project(None, true, window, cx),
+                        None => {}
+                    }
+                });
+            }
+        }
+    }
+
+    /// Giữ hộp thoại mở với chữ đã gõ, báo lỗi ngay trong hộp.
+    fn name_failed(&mut self, error: &anyhow::Error, cx: &mut Context<Self>) {
+        let message = s::failed(&error.to_string());
+        match self.popup_view::<NameDialog>() {
+            Some(dialog) => dialog.update(cx, |dialog, cx| {
+                dialog.busy = false;
+                dialog.error = Some(message.into());
+                cx.notify();
+            }),
+            None => self.say(Toast::error(message), cx),
+        }
+    }
+
+    // File
+
+    pub(super) fn open_at(
+        &mut self,
+        item: ItemId,
+        target: Target,
+        keep: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.models.library.read(cx).has(item) {
+            return;
+        }
+        self.peek = false;
+        self.models.layout.update(cx, |layout, cx| {
+            let opened = layout.open(item.into(), target, !keep, cx);
+            if keep {
+                layout.keep(opened.tab, cx);
+            }
+        });
+        // Bấm một lần là xem trước: bàn phím ở lại danh sách để đi tiếp bằng mũi tên
+        if keep || !self.sidebar.focus_handle(cx).contains_focused(window, cx) {
+            self.focus_main(window, cx);
+        }
+    }
+
+    fn open_item(&mut self, action: &OpenItem, window: &mut Window, cx: &mut Context<Self>) {
+        let target = match action.place {
+            Place::Focused => Target::Focused,
+            Place::Beside => Target::Other,
+            Place::Left => Target::Side(Side::Left),
+            Place::Right => Target::Side(Side::Right),
+        };
+        self.models.library.update(cx, |library, cx| {
+            if library.flagged.take().is_some() {
+                cx.notify();
+            }
+        });
+        self.open_at(action.item, target, action.keep, window, cx);
+    }
+
+    fn pick_pdfs(&mut self, _: &AddPdfs, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project(cx).is_none() {
+            return;
+        }
+        self.pick(true, s::ADD_PDF, window, cx, |this, paths, window, cx| {
+            this.add_files(paths, None, window, cx)
+        });
+    }
+
+    /// Thêm PDF vào project. `open` là chỗ mở file đầu tiên khi thả vào pane.
+    fn add_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        open: Option<Target>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let task = self.models.service.add_pdfs(project, paths, cx);
+        self.run(task, window, cx, move |this, report, window, cx| {
+            if this.project(cx) != Some(project) {
+                return;
+            }
+            let first = report
+                .added
+                .first()
+                .map(|p| p.id)
+                .or(report.duplicates.first().copied());
+            this.report_added(report, cx);
+            if let (Some(target), Some(id)) = (open, first) {
+                this.open_at(ItemId::Pdf(id), target, true, window, cx);
+            }
+        });
+    }
+
+    fn report_added(&mut self, report: AddReport, cx: &mut Context<Self>) {
+        let AddReport {
+            added,
+            duplicates,
+            skipped,
+        } = report;
+        let count = added.len();
+        let same = duplicates.first().copied();
+        let toast = self.models.library.update(cx, |library, cx| {
+            if let Some(project) = &mut library.current {
+                project.pdfs.extend(added);
+            }
+            library.flagged = same.map(ItemId::Pdf);
+            library.sync_summary();
+            cx.notify();
+            let item = same.map(ItemId::Pdf)?;
+            let text = match (count, duplicates.len()) {
+                (0, 1) => s::duplicate(&library.title(item)?),
+                (_, n) => s::duplicates(n),
+            };
+            let open = OpenItem {
+                item,
+                place: Place::Focused,
+                keep: true,
+            };
+            Some(Toast::new(text).action(s::HINT_OPEN, open))
+        });
+        if let Some(item) = same {
+            self.sidebar
+                .update(cx, |side, cx| side.select(ItemId::Pdf(item), cx));
+        }
+        if let Some(toast) = toast {
+            self.say(toast, cx);
+        } else if let Some(text) = s::added(count, skipped.len()) {
+            let mut toast = Toast::new(text);
+            if !skipped.is_empty() {
+                toast = toast.action(s::VIEW, ShowSkipped(skipped));
+            }
+            self.say(toast, cx);
+        }
+    }
+
+    fn show_skipped(&mut self, action: &ShowSkipped, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(Ask::Skipped(action.0.clone()), window, cx);
+    }
+
+    fn rename_item(&mut self, action: &RenameItem, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_sidebar(window, cx);
+        self.sidebar
+            .update(cx, |side, cx| side.edit(action.0, false, window, cx));
+    }
+
+    /// Đổi tên cần thấy hàng trong sidebar.
+    fn show_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.squeezed(window, cx) {
+            self.peek = true;
+            cx.notify();
+        } else {
+            self.models
+                .prefs
+                .update(cx, |p, cx| p.update_settings(cx, |s| s.sidebar_open = true));
+        }
+    }
+
+    pub(super) fn rename(
+        &mut self,
+        item: ItemId,
+        name: &str,
+        then_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let library = self.models.library.read(cx);
+        let (Some(project), Some(old)) = (library.project_id(), library.title(item)) else {
+            return;
+        };
+        if !name.is_empty() && name != old.as_ref() {
+            self.models.library.update(cx, |library, cx| {
+                library.set_title(item, name);
+                cx.notify();
+            });
+            let task = self
+                .models
+                .service
+                .rename_item(project, item, name.to_owned(), cx);
+            self.run(task, window, cx, |_, (), _, _| {});
+        }
+        if then_open {
+            self.open_at(item, Target::Focused, true, window, cx);
+        } else if self.popup.is_none() {
+            window.focus(&self.sidebar.focus_handle(cx), cx);
+        }
+    }
+
+    fn remove_item(&mut self, action: &RemoveItem, window: &mut Window, cx: &mut Context<Self>) {
+        match action.0 {
+            ItemId::Pdf(id) => self.remove_pdf(id, window, cx),
+            ItemId::Note(id) => self.trash_note(id, window, cx),
+        }
+    }
+
+    /// Gỡ ngay, có Hoàn tác. File gốc không bị đụng tới.
+    fn remove_pdf(&mut self, id: DocId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let item = ItemId::Pdf(id);
+        let beside = self.neighbour(item, cx);
+        let removed = self.models.library.update(cx, |library, cx| {
+            let removed = library.take_pdf(id)?;
+            library.sync_summary();
+            cx.notify();
+            Some(removed)
+        });
+        let Some(removed) = removed else { return };
+        let layout = self.models.layout.read(cx);
+        let (before, home) = (layout.save(), layout.home);
+        self.models
+            .layout
+            .update(cx, |layout, cx| layout.close_kind(item, cx));
+        let after = self.models.layout.read(cx).save();
+        let text = s::removed_pdf(&removed.item.title);
+        self.undo = Some(Undo {
+            removed,
+            before,
+            after,
+            home,
+        });
+        self.keep_row(beside, window, cx);
+        let task = self.models.service.remove_pdf(project, id, cx);
+        self.run(task, window, cx, |_, (), _, _| {});
+        self.say(Toast::new(text).action(s::UNDO, UndoLast), cx);
+    }
+
+    fn undo_last(&mut self, _: &UndoLast, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(project), Some(undo)) = (self.project(cx), self.undo.take()) else {
+            return;
+        };
+        let id = undo.removed.item.id;
+        self.toast.update(cx, |toast, cx| toast.dismiss(cx));
+        self.models.library.update(cx, |library, cx| {
+            library.put_pdf(undo.removed);
+            library.sync_summary();
+            cx.notify();
+        });
+        self.models.layout.update(cx, |layout, cx| {
+            layout.reopen(ItemId::Pdf(id), undo.before, &undo.after, undo.home, cx)
+        });
+        self.focus_main(window, cx);
+        self.sidebar
+            .update(cx, |side, cx| side.select(ItemId::Pdf(id), cx));
+        let task = self.models.service.restore_pdf(project, id, cx);
+        self.run(task, window, cx, |_, (), _, _| {});
+    }
+
+    /// Chỉ bỏ khỏi danh sách khi hệ điều hành đã nhận file vào Thùng rác.
+    fn trash_note(&mut self, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let item = ItemId::Note(id);
+        let task = self.models.service.trash_note(project, id, cx);
+        self.run(task, window, cx, move |this, (), window, cx| {
+            let beside = this.neighbour(item, cx);
+            let gone = this.models.library.update(cx, |library, cx| {
+                let gone = library.take_note(id);
+                library.sync_summary();
+                cx.notify();
+                gone
+            });
+            this.models
+                .layout
+                .update(cx, |layout, cx| layout.close_kind(item, cx));
+            if let Some((_, note)) = gone {
+                this.keep_row(beside, window, cx);
+                this.say(Toast::new(s::trashed_note(&note.title)), cx);
+            }
+        });
+    }
+
+    /// Hàng sẽ được chọn sau khi `item` biến mất.
+    fn neighbour(&self, item: ItemId, cx: &Context<Self>) -> Option<ItemId> {
+        let rows = self.models.library.read(cx).items(Group::of(item));
+        let at = rows.iter().position(|i| *i == item)?;
+        rows.get(at + 1)
+            .or_else(|| rows.get(at.checked_sub(1)?))
+            .copied()
+    }
+
+    fn keep_row(&mut self, item: Option<ItemId>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar.focus_handle(cx).contains_focused(window, cx) {
+            if let Some(item) = item {
+                self.sidebar.update(cx, |side, cx| side.select(item, cx));
+            }
+        } else {
+            self.focus_main(window, cx);
+        }
+    }
+
+    fn reveal_item(&mut self, action: &RevealItem, _: &mut Window, cx: &mut Context<Self>) {
+        let library = self.models.library.read(cx);
+        let path = match action.0 {
+            ItemId::Pdf(id) => library.pdf(id).map(|p| &p.path),
+            ItemId::Note(id) => library.note(id).map(|n| &n.path),
+        };
+        if let Some(path) = path {
+            cx.reveal_path(path);
+        }
+    }
+
+    fn mark_read(&mut self, action: &MarkRead, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self.models.service.mark_read(action.0, cx);
+        self.run(task, window, cx, |this, item, _, cx| {
+            this.models.library.update(cx, |library, cx| {
+                library.replace_pdf(item);
+                cx.notify();
+            });
+        });
+    }
+
+    fn mark_finished(
+        &mut self,
+        action: &MarkFinished,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = action.0;
+        let task = self.models.service.mark_finished(id, true, cx);
+        self.run(task, window, cx, move |this, (), _, cx| {
+            this.models.library.update(cx, |library, cx| {
+                if let Some(mut item) = library.pdf(id).cloned() {
+                    item.finished = true;
+                    library.replace_pdf(item);
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    fn locate_pdf(&mut self, action: &LocatePdf, window: &mut Window, cx: &mut Context<Self>) {
+        let id = action.0;
+        self.pick(
+            true,
+            s::FIND_AGAIN,
+            window,
+            cx,
+            move |this, paths, window, cx| {
+                let (Some(project), Some(path)) = (this.project(cx), paths.into_iter().next())
+                else {
+                    return;
+                };
+                let task = this.models.service.relocate_pdf(project, id, path, cx);
+                this.run(task, window, cx, |this, item, _, cx| {
+                    this.models.library.update(cx, |library, cx| {
+                        library.replace_pdf(item);
+                        cx.notify();
+                    });
+                });
+            },
+        );
+    }
+
+    // Ghi chú
+
+    fn add_note(&mut self, note: NoteItem, cx: &mut Context<Self>) -> ItemId {
+        let item = ItemId::Note(note.id);
+        self.models.library.update(cx, |library, cx| {
+            if !library.has(item)
+                && let Some(project) = &mut library.current
+            {
+                project.notes.push(note);
+            }
+            library.sync_summary();
+            cx.notify();
+        });
+        item
+    }
+
+    fn make_note(
+        &mut self,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, ItemId, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let task = self
+            .models
+            .service
+            .create_note(project, title.to_owned(), cx);
+        self.run(task, window, cx, |this, note, window, cx| {
+            let item = this.add_note(note, cx);
+            then(this, item, window, cx);
+        });
+    }
+
+    fn new_note(&mut self, _: &NewNote, window: &mut Window, cx: &mut Context<Self>) {
+        self.make_note(s::NEW_NOTE, window, cx, |this, item, window, cx| {
+            this.open_at(item, Target::Focused, true, window, cx)
+        });
+    }
+
+    fn new_note_inline(&mut self, _: &NewNoteInline, window: &mut Window, cx: &mut Context<Self>) {
+        self.make_note(s::NEW_NOTE, window, cx, |this, item, window, cx| {
+            this.sidebar
+                .update(cx, |side, cx| side.edit(item, true, window, cx))
+        });
+    }
+
+    fn create_note_named(
+        &mut self,
+        action: &CreateNoteNamed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.make_note(&action.0, window, cx, |this, item, window, cx| {
+            this.open_at(item, Target::Focused, true, window, cx)
+        });
+    }
+
+    fn open_companion(
+        &mut self,
+        action: &OpenCompanion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let doc = action.0;
+        let task = self.models.service.companion_note(project, doc, cx);
+        self.run(task, window, cx, move |this, note, window, cx| {
+            let item = this.add_note(note, cx);
+            // PDF phải ở cạnh ghi chú của nó, không thì "ghi chú kèm" không có gì để kèm
+            if this
+                .models
+                .layout
+                .read(cx)
+                .locate(ItemId::Pdf(doc))
+                .is_none()
+            {
+                this.open_at(ItemId::Pdf(doc), Target::Focused, true, window, cx);
+            }
+            this.open_at(item, Target::Other, true, window, cx);
+        });
+    }
+
+    // Hàng đang chọn trong sidebar
+
+    fn row_beside(&mut self, _: &RowOpenBeside, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(item) = self.cursor(cx) {
+            self.open_at(item, Target::Other, true, window, cx);
+        }
+    }
+
+    fn row_rename(&mut self, _: &RowRename, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(item) = self.cursor(cx) {
+            self.rename_item(&RenameItem(item), window, cx);
+        }
+    }
+
+    fn row_remove(&mut self, _: &RowRemove, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(item) = self.cursor(cx) {
+            self.remove_item(&RemoveItem(item), window, cx);
+        }
+    }
+
+    fn row_up(&mut self, _: &RowMoveUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_row(-1, window, cx);
+    }
+
+    fn row_down(&mut self, _: &RowMoveDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_row(1, window, cx);
+    }
+
+    fn move_row(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.cursor(cx) else { return };
+        let library = self.models.library.read(cx);
+        let len = library.items(Group::of(item)).len();
+        let to = library
+            .index_of(item)
+            .and_then(|at| at.checked_add_signed(by))
+            .filter(|to| *to < len);
+        if let Some(to) = to {
+            self.reorder(item, to, window, cx);
+        }
+    }
+
+    fn row_menu(&mut self, _: &RowMenu, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(item) = self.cursor(cx) {
+            let at = self.sidebar.read(cx).row_corner(item);
+            self.menu(item_menu(item), at, window, cx);
+        }
+    }
+
+    /// `to` là vị trí mới trong danh sách.
+    fn reorder(&mut self, item: ItemId, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let group = Group::of(item);
+        let before = self.models.library.read(cx).items(group);
+        let key = self.models.library.update(cx, |library, cx| {
+            let key = library.move_item(item, to);
+            cx.notify();
+            key
+        });
+        let Some(key) = key else { return };
+        self.sidebar.update(cx, |side, cx| {
+            side.slide(&before, group, cx);
+            side.select(item, cx);
+        });
+        let task = self.models.service.set_sort_key(project, item, key, cx);
+        self.run(task, window, cx, |_, (), _, _| {});
+    }
+
+    // Thả
+
+    pub(super) fn dropped(&mut self, event: &Dropped, window: &mut Window, cx: &mut Context<Self>) {
+        match (&event.source, event.drop) {
+            (Source::Row { item, .. }, Drop::Reorder { index, .. }) => {
+                let from = self.models.library.read(cx).index_of(*item);
+                // Chèn trước hàng `index` khi hàng đang kéo vẫn còn trong danh sách
+                let to = if from.is_some_and(|from| from < index) {
+                    index - 1
+                } else {
+                    index
+                };
+                self.reorder(*item, to, window, cx);
+            }
+            (Source::Files(paths), Drop::Create) => self.name_project(paths.clone(), window, cx),
+            (Source::Files(paths), Drop::Add) => self.add_files(paths.clone(), None, window, cx),
+            (Source::Files(paths), drop) => {
+                let target = self.landing(drop, cx);
+                self.add_files(paths.clone(), target, window, cx);
+            }
+            (Source::Row { item, .. }, drop) => {
+                if let Some(target) = self.landing(drop, cx) {
+                    let item = *item;
+                    self.models
+                        .layout
+                        .update(cx, |layout, cx| layout.drop_item(item, target, cx));
+                    self.focus_main(window, cx);
+                }
+            }
+            (Source::Tab { id, .. }, drop) => {
+                if let Some(target) = self.landing(drop, cx) {
+                    let id = *id;
+                    self.models
+                        .layout
+                        .update(cx, |layout, cx| layout.move_tab(id, target, cx));
+                    self.focus_main(window, cx);
+                }
+            }
+        }
+    }
+
+    /// Thả lên trang tổng quan là mở ở pane đang focus.
+    fn landing(&self, drop: Drop, cx: &Context<Self>) -> Option<Target> {
+        if self.models.layout.read(cx).shows_home() {
+            return Some(Target::Focused);
+        }
+        drop.target()
+    }
+}

@@ -66,17 +66,9 @@ impl Welcome {
                 .text_color(t.text_primary)
                 .child(icon(IconName::FolderPlus, metrics::ICON_LG, t.accent))
                 .child(div().text(text::DIALOG_TITLE).child(s::DROP_CREATE))
-                .child(
-                    div()
-                        .text_color(t.text_secondary)
-                        .child(s::pdf_count(n)),
-                ),
+                .child(div().text_color(t.text_secondary).child(s::pdf_count(n))),
             None => zone
-                .child(icon(
-                    IconName::Upload,
-                    metrics::ICON_LG,
-                    t.text_secondary,
-                ))
+                .child(icon(IconName::Upload, metrics::ICON_LG, t.text_secondary))
                 .child(s::WELCOME_DROP),
         }
     }
@@ -146,11 +138,7 @@ impl Render for Welcome {
                             .gap(px(space::S6))
                             .text(text::LABEL)
                             .text_color(t.text_tertiary)
-                            .child(icon(
-                                IconName::HardDrive,
-                                metrics::ICON_SM,
-                                t.text_tertiary,
-                            ))
+                            .child(icon(IconName::HardDrive, metrics::ICON_SM, t.text_tertiary))
                             .child(s::LOCAL_ONLY),
                     ),
             )
@@ -184,16 +172,8 @@ pub fn empty_project(models: &Models, cx: &App) -> impl IntoElement + use<> {
                 .gap(px(space::S12))
                 .w(px(metrics::EMPTY_W))
                 .mt(px(-metrics::EMPTY_LIFT))
-                .child(icon(
-                    IconName::Library,
-                    metrics::ICON_LG,
-                    t.text_secondary,
-                ))
+                .child(icon(IconName::Library, metrics::ICON_LG, t.text_secondary))
                 .child(div().text(title).child(s::empty_title(&name)))
-                .child(
-                    div()
-                        .text_color(t.text_secondary)
-                        .child(s::EMPTY_BODY),
-                )
+                .child(div().text_color(t.text_secondary).child(s::EMPTY_BODY)),
         )
 }

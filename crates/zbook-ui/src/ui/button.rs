@@ -7,6 +7,7 @@ use gpui::{
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, accesskit::Role, div,
     prelude::FluentBuilder, px,
 };
+use gpui_kit::TestSupportExt;
 use std::rc::Rc;
 
 type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -140,6 +141,7 @@ impl RenderOnce for Button {
         };
         let button = div()
             .id(self.id)
+            .test_support()
             .role(Role::Button)
             .aria_label(self.label.clone())
             .h_row()
@@ -158,7 +160,7 @@ impl RenderOnce for Button {
             .when(self.kind == Kind::Plain, |d| {
                 d.border_1().border_color(t.border_control)
             })
-            .when(self.disabled, |d| d.opacity(0.45))
+            .when(self.disabled, |d| d.opacity(metrics::DISABLED))
             .when(!self.disabled, |d| {
                 d.hover(move |s| s.bg(hover))
                     .active(move |s| s.bg(pressed))
@@ -168,7 +170,7 @@ impl RenderOnce for Button {
             .child(self.label)
             .children(self.key.map(|key| {
                 div()
-                    .opacity(0.75)
+                    .opacity(metrics::KEY_DIM)
                     .text(text::SMALL)
                     .child(crate::actions::key_label(key))
             }));
@@ -285,6 +287,7 @@ impl RenderOnce for IconButton {
         };
         div()
             .id(self.id)
+            .test_support()
             .role(Role::Button)
             .aria_label(self.label.clone())
             .tab_index(0)
@@ -299,7 +302,7 @@ impl RenderOnce for IconButton {
             }))
             .when(self.on && !self.quiet, |d| d.bg(t.accent_soft))
             .when(self.pressed, |d| d.bg(hover))
-            .when(self.disabled, |d| d.opacity(0.45))
+            .when(self.disabled, |d| d.opacity(metrics::DISABLED))
             .when(!self.disabled, |d| {
                 d.hover(move |s| s.bg(hover))
                     .active(move |s| s.bg(press))

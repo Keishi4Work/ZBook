@@ -3,6 +3,7 @@
 
 use crate::service::ItemId;
 use gpui::{Action, App, KeyBinding, actions};
+use std::path::PathBuf;
 use zbook_core::workspace::TabId;
 use zbook_core::{DocId, ProjectId};
 
@@ -115,6 +116,8 @@ item_actions! {
     CloseTabById(TabId);
     CreateNoteNamed(String);
     SearchContent(String);
+    /// Danh sách file không phải PDF vừa bị bỏ qua.
+    ShowSkipped(Vec<PathBuf>);
 }
 
 pub const SHELL: &str = "Zbook";
@@ -124,22 +127,22 @@ pub const LIST: &str = "List";
 
 /// Phím dùng ở cả bảng phím lẫn nhãn trên menu.
 pub mod keys {
-    pub const QUICK_OPEN: &str = "secondary-p";
-    pub const SEARCH_PROJECT: &str = "secondary-shift-f";
-    pub const SPLIT: &str = "secondary-\\";
-    pub const LEFT_PANE: &str = "secondary-1";
-    pub const RIGHT_PANE: &str = "secondary-2";
+    pub const QUICK_OPEN: &str = "ctrl-p";
+    pub const SEARCH_PROJECT: &str = "ctrl-shift-f";
+    pub const SPLIT: &str = "ctrl-\\";
+    pub const LEFT_PANE: &str = "ctrl-1";
+    pub const RIGHT_PANE: &str = "ctrl-2";
     pub const NEXT_TAB: &str = "ctrl-tab";
-    pub const CLOSE_TAB: &str = "secondary-w";
-    pub const SIDEBAR: &str = "secondary-shift-b";
-    pub const NEW_NOTE: &str = "secondary-n";
+    pub const CLOSE_TAB: &str = "ctrl-w";
+    pub const SIDEBAR: &str = "ctrl-shift-b";
+    pub const NEW_NOTE: &str = "ctrl-n";
     pub const RENAME: &str = "f2";
     pub const REMOVE: &str = "delete";
     pub const MOVE_UP: &str = "alt-up";
     pub const MOVE_DOWN: &str = "alt-down";
     pub const OPEN_BESIDE: &str = "alt-enter";
     pub const CONFIRM: &str = "enter";
-    pub const CONFIRM_BESIDE: &str = "secondary-enter";
+    pub const CONFIRM_BESIDE: &str = "ctrl-enter";
     pub const CANCEL: &str = "escape";
 }
 
@@ -153,8 +156,7 @@ pub fn key_parts(binding: &str) -> Vec<String> {
     binding
         .split('-')
         .map(|part| match part {
-            "secondary" if cfg!(target_os = "macos") => "Cmd".to_owned(),
-            "secondary" | "ctrl" => "Ctrl".to_owned(),
+            "ctrl" => "Ctrl".to_owned(),
             "alt" => "Alt".to_owned(),
             "shift" => "Shift".to_owned(),
             "up" => "↑".to_owned(),
@@ -218,9 +220,6 @@ mod tests {
 
     #[test]
     fn labels_match_the_menus() {
-        if cfg!(target_os = "macos") {
-            return;
-        }
         assert_eq!(key_label(keys::SIDEBAR), "Ctrl Shift B");
         assert_eq!(key_label(keys::SPLIT), "Ctrl \\");
         assert_eq!(key_label(keys::MOVE_UP), "Alt ↑");

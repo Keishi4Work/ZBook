@@ -72,11 +72,12 @@ impl Prefs {
         self.update_settings(cx, |s| s.theme = next);
     }
 
-    /// Màu trang cho PDF mở lần đầu. Theme tối thì mặc định trang Tối, trừ khi người dùng đã chọn khác.
+    /// Màu trang cho PDF mở lần đầu. Chưa chọn gì thì theo theme.
     pub fn paper(&self, dark: bool) -> PaperTheme {
-        match self.settings.paper {
-            PaperTheme::Original if dark => PaperTheme::Dark,
-            other => other,
-        }
+        self.settings.paper.unwrap_or(if dark {
+            PaperTheme::Dark
+        } else {
+            PaperTheme::Original
+        })
     }
 }

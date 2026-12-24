@@ -149,6 +149,30 @@ impl Library {
         }
     }
 
+    pub fn rename_project(&mut self, id: ProjectId, name: &str) {
+        let current = self.current.as_mut().map(|p| &mut p.summary);
+        for summary in self.projects.iter_mut().chain(current) {
+            if summary.id == id {
+                summary.name = name.to_owned().into();
+            }
+        }
+    }
+
+    /// Thay một hàng đã có bằng bản mới từ dịch vụ. Hàng đã bị gỡ thì thôi.
+    pub fn replace_pdf(&mut self, item: PdfItem) -> bool {
+        let Some(old) = self
+            .current
+            .as_mut()
+            .and_then(|p| p.pdfs.iter_mut().find(|d| d.id == item.id))
+        else {
+            return false;
+        };
+        let changed = *old != item;
+        *old = item;
+        self.sync_summary();
+        changed
+    }
+
     pub fn take_pdf(&mut self, id: DocId) -> Option<RemovedPdf> {
         let pdfs = &mut self.current.as_mut()?.pdfs;
         let index = pdfs.iter().position(|d| d.id == id)?;
@@ -191,16 +215,8 @@ impl Library {
         let current = self.project_id();
         match event {
             AppEvent::Pdf { project, item } => {
-                let Some(p) = self.current.as_mut().filter(|_| current == Some(project)) else {
-                    return false;
-                };
-                match p.pdfs.iter_mut().find(|d| d.id == item.id) {
-                    Some(old) if *old == item => return false,
-                    Some(old) => *old = item,
-                    // Hàng vừa bị gỡ: sự kiện tới muộn không được làm nó sống lại.
-                    None => return false,
-                }
-                self.sync_summary();
+                // Hàng vừa bị gỡ: sự kiện tới muộn không được làm nó sống lại
+                return current == Some(project) && self.replace_pdf(item);
             }
             AppEvent::Note { project, item } => {
                 let Some(p) = self.current.as_mut().filter(|_| current == Some(project)) else {

@@ -12,6 +12,7 @@ pub mod project_menu;
 pub mod quick_open;
 pub mod settings;
 pub mod shell;
+pub mod shell_actions;
 pub mod sidebar;
 pub mod tabs;
 pub mod titlebar;

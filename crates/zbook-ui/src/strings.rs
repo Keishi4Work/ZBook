@@ -291,6 +291,11 @@ pub fn remove_project_title(name: &str) -> String {
     format!("Gỡ “{name}” khỏi Zbook?")
 }
 
+/// `place`: một trong các nhãn `DROP_OPEN_*`.
+pub fn drop_add_open(project: &str, place: &str) -> String {
+    format!("Thêm vào {project} và {}", place.to_lowercase())
+}
+
 pub fn drop_add(n: usize, project: &str) -> String {
     format!("Thêm {n} PDF vào {project}")
 }

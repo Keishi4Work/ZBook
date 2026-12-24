@@ -27,7 +27,8 @@ impl AssetSource for Assets {
             return Ok(None);
         };
         let px: f32 = px.parse()?;
-        let stroke = size::ICON_STROKE * 24.0 / px.min(24.0);
+        // Dưới 12 px nét 1.5 px sẽ bít hết hình, nên thu theo tỉ lệ (hình xem trước bố cục)
+        let stroke = size::ICON_STROKE * 24.0 / px.clamp(12.0, 24.0);
         let svg = icon.svg().replacen(
             "stroke-width=\"2\"",
             &format!("stroke-width=\"{stroke}\""),

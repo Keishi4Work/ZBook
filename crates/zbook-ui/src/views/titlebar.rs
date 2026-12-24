@@ -9,6 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, WindowControlArea, accesskit::Role, div,
     prelude::FluentBuilder, px,
 };
+use gpui_kit::TestSupportExt;
 
 /// Thanh tiêu đề 36 px, tự vẽ trên mọi hệ điều hành.
 pub struct TitleBar {
@@ -16,6 +17,8 @@ pub struct TitleBar {
     /// Vẽ nút cửa sổ; tắt khi hệ điều hành đã tự vẽ.
     controls: bool,
     pub project_menu_open: bool,
+    /// Sidebar đang thấy, kể cả khi hiện nổi.
+    pub side_shown: bool,
 }
 
 impl TitleBar {
@@ -27,6 +30,7 @@ impl TitleBar {
             models,
             controls,
             project_menu_open: false,
+            side_shown: true,
         }
     }
 
@@ -54,9 +58,9 @@ impl TitleBar {
             .hover(move |d| d.bg(if close { danger } else { hover }))
             .when(cfg!(windows), |d| d.window_control_area(area))
             .when(!cfg!(windows), |d| {
-                d.on_click(move |_, window, _| match area {
+                d.on_click(move |_, window, cx| match area {
                     WindowControlArea::Min => window.minimize_window(),
-                    WindowControlArea::Close => window.remove_window(),
+                    WindowControlArea::Close => cx.quit(),
                     _ => window.zoom_window(),
                 })
             })
@@ -71,9 +75,12 @@ impl Render for TitleBar {
         let project = library.current.as_ref().map(|p| p.summary.name.clone());
         let (split, home) = {
             let layout = self.models.layout.read(cx);
-            (layout.is_split() && !layout.shows_home(), layout.shows_home())
+            (
+                layout.is_split() && !layout.shows_home(),
+                layout.shows_home(),
+            )
         };
-        let side = self.models.prefs.read(cx).settings.sidebar_open;
+        let side = self.side_shown;
         let has_project = project.is_some();
         let maximized = window.is_maximized();
 
@@ -90,6 +97,7 @@ impl Render for TitleBar {
             let ring = t.focus_ring();
             div()
                 .id("project")
+                .test_support()
                 .role(Role::Button)
                 .aria_label(s::CHANGE_PROJECT)
                 .aria_expanded(self.project_menu_open)
@@ -123,6 +131,7 @@ impl Render for TitleBar {
             let border = t.border_subtle;
             div()
                 .id("omni")
+                .test_support()
                 .role(Role::Button)
                 .aria_label(s::OMNI)
                 .occlude()
@@ -143,11 +152,7 @@ impl Render for TitleBar {
                 .hover(move |d| d.border_color(border))
                 .focus_visible(move |d| d.shadow(ring))
                 .on_click(go(&self.models, |m, w, cx| m.dispatch(QuickOpen, w, cx)))
-                .child(icon(
-                    IconName::Search,
-                    metrics::ICON_SM,
-                    t.text_secondary,
-                ))
+                .child(icon(IconName::Search, metrics::ICON_SM, t.text_secondary))
                 .child(div().min_w_0().truncate().child(s::OMNI))
                 .child(
                     div()

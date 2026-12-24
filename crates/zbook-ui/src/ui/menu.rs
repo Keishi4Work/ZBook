@@ -5,6 +5,8 @@ use gpui::{
     Action, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, accesskit::Role, div, prelude::FluentBuilder, px,
 };
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::ObservedElement;
 use std::rc::Rc;
 
 /// Một dòng trong menu. Chọn là gửi action có tên, nên bàn phím và chuột đi cùng một đường.
@@ -63,10 +65,16 @@ pub fn menu_line(cx: &App) -> Div {
 }
 
 /// Khung chung của một dòng menu.
-pub fn menu_row(id: usize, label: SharedString, on: bool, cx: &App) -> Stateful<Div> {
+pub fn menu_row(
+    id: usize,
+    label: SharedString,
+    on: bool,
+    cx: &App,
+) -> ObservedElement<Stateful<Div>> {
     let hover = theme(cx).bg_hover;
     div()
         .id(("menu", id))
+        .test_support()
         .role(Role::MenuItem)
         .aria_label(label)
         .h_row()

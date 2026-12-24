@@ -46,7 +46,7 @@ pub struct PaneBox {
 
 impl Layout {
     pub fn load(saved: SavedLayout, home: bool, exists: impl Fn(ItemId) -> bool) -> Self {
-        let mut workspace = saved.workspace.repair();
+        let mut workspace = saved.workspace;
         let gone: Vec<TabKind> = workspace
             .panes()
             .iter()
@@ -65,6 +65,15 @@ impl Layout {
             recent: saved.recent.into_iter().filter(|i| exists(*i)).collect(),
             ..Self::default()
         }
+    }
+
+    /// Đổi sang bố cục khác. Bề rộng vùng pane là của cửa sổ nên giữ nguyên.
+    pub fn replace(&mut self, next: Self, cx: &mut Context<Self>) {
+        *self = Self {
+            area: self.area,
+            ..next
+        };
+        cx.notify();
     }
 
     pub fn save(&self) -> SavedLayout {
@@ -138,6 +147,7 @@ impl Layout {
         };
         let opened = self.workspace.open(kind, target, preview);
         self.home = false;
+        // Pane đầu tiên thì không có gì để đẩy ra, hiện luôn
         if opened.new_pane && self.is_split() {
             self.start_opening(opened.pane, cx);
         }
@@ -162,22 +172,12 @@ impl Layout {
         let Some((from, _)) = self.workspace.find(id) else {
             return;
         };
-        let Some(tab) = self.tab(id) else { return };
         let before = self.panes().to_vec();
-        let alone = before.len() == 1 && before[0].tabs.len() == 1;
-        if alone && matches!(target, Target::Side(_) | Target::Other) {
-            // Tab duy nhất: cùng một PDF được mở ở cả hai bên, ghi chú thì không có gì để chia.
-            if matches!(tab.kind, TabKind::Pdf(_)) {
-                self.open(tab.kind, target, false, cx);
-            }
-            return;
-        }
         let Some(opened) = self.workspace.move_tab(id, target) else {
             return;
         };
-        self.workspace.keep(opened.tab);
         self.home = false;
-        if opened.new_pane && before.len() == 1 && self.is_split() {
+        if opened.new_pane {
             self.start_opening(opened.pane, cx);
         } else if before.len() == 2 && !self.is_split() {
             self.start_closing(from, before, cx);
@@ -253,22 +253,56 @@ impl Layout {
         cx.notify();
     }
 
-    /// `Ctrl+\`. Chỉ có một tab thì mở file dùng gần nhất chưa mở.
+    /// Hoàn tác gỡ file: trả lại cả bố cục nếu từ đó chưa đổi gì, không thì mở lại các tab của nó đúng chỗ cũ.
+    pub fn reopen(
+        &mut self,
+        item: ItemId,
+        before: SavedLayout,
+        after: &SavedLayout,
+        home: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.save() == *after {
+            self.replace(Self::load(before, home, |_| true), cx);
+        } else {
+            let (home, focused) = (self.home, self.workspace.active_tab());
+            let kind = TabKind::from(item);
+            for (index, pane) in before.workspace.panes().iter().enumerate() {
+                let Some(at) = pane.tabs.iter().position(|t| t.kind == kind) else {
+                    continue;
+                };
+                // Pane cũ có thể đã đóng: mở vào pane còn lại, không tự chia
+                let index = index.min(self.panes().len().saturating_sub(1));
+                let target = if self.panes().is_empty() {
+                    Target::Focused
+                } else {
+                    Target::Pane {
+                        index,
+                        at: Some(at),
+                    }
+                };
+                self.workspace.open(kind, target, pane.tabs[at].preview);
+            }
+            if let Some(tab) = focused {
+                self.workspace.activate(tab.id);
+            }
+            self.home = home;
+        }
+        cx.notify();
+    }
+
+    /// `Ctrl+\`. Chỉ có một ghi chú thì mở file dùng gần nhất chưa mở ở bên cạnh.
     pub fn toggle_split(&mut self, cx: &mut Context<Self>) {
         if self.shows_home() {
             return;
         }
         let before = self.panes().to_vec();
         let focused = self.workspace.focused();
+        let opened = self.workspace.toggle_split();
         if before.len() == 2 {
-            self.workspace.toggle_split();
             self.start_closing(1 - focused, before, cx);
-        } else if before[0].tabs.len() > 1 {
-            if let Some(opened) = self.workspace.toggle_split()
-                && self.is_split()
-            {
-                self.start_opening(opened.pane, cx);
-            }
+        } else if let Some(opened) = opened {
+            self.start_opening(opened.pane, cx);
         } else if let Some(item) = self
             .recent
             .iter()

@@ -15,15 +15,20 @@ use gpui::{
     Point, Render, ScrollHandle, StatefulInteractiveElement, StyleRefinement, Styled, Window,
     accesskit::Role, canvas, div, prelude::FluentBuilder, px,
 };
+use gpui_kit::TestSupportExt;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use zbook_core::workspace::{Pane, Side, Tab, TabId, TabKind};
 
 pub enum PanesEvent {
     Menu {
-        entries: Vec<MenuEntry>,
+        /// Người nhận lấy ra dùng: action không chép được.
+        entries: RefCell<Vec<MenuEntry>>,
         at: Point<Pixels>,
     },
+    /// Vừa đổi hoặc đóng tab: đưa bàn phím vào nội dung đang mở.
+    Focus,
 }
 
 /// Tối đa hai pane, vạch chia, dải tab và thanh dưới.
@@ -73,10 +78,7 @@ impl PaneArea {
 
     /// Đưa bàn phím vào nội dung đang mở.
     pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let layout = self.models.layout.read(cx);
-        if layout.shows_home() {
-            window.focus(&self.models.root, cx);
-        } else if let Some(tab) = layout.workspace.active_tab() {
+        if let Some(tab) = self.models.layout.read(cx).workspace.active_tab() {
             self.ensure(tab, window, cx);
             let focus = self.contents[&tab.id].focus.clone();
             window.focus(&focus, cx);
@@ -120,9 +122,8 @@ impl PaneArea {
         let blocked = message.is_some();
         let content = active.and_then(|tab| self.contents.get(&tab.id));
         let full = StyleRefinement::default().size_full();
-        let body: Option<AnyElement> = message.or_else(|| {
-            content.map(|c| c.body.clone().cached(full).into_any_element())
-        });
+        let body: Option<AnyElement> =
+            message.or_else(|| content.map(|c| c.body.clone().cached(full).into_any_element()));
         let status = content
             .filter(|_| !blocked)
             .map(|c| c.status.clone().into_any_element());
@@ -159,13 +160,7 @@ impl PaneArea {
                             .flex()
                             .justify_center()
                             .overflow_hidden()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(at.content))
-                                    .h_full()
-                                    .children(body),
-                            ),
+                            .child(div().flex_none().w(px(at.content)).h_full().children(body)),
                     )
                     .child(
                         div()
@@ -201,11 +196,18 @@ impl PaneArea {
             _ => return None,
         };
         let missing = pdf.status == DocStatus::Missing;
-        let locate = Button::new("locate", if missing { s::FIND_AGAIN } else { s::FIND_ELSEWHERE })
-            .icon(IconName::FolderOpen)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.models.dispatch(LocatePdf(id), window, cx)
-            }));
+        let locate = Button::new(
+            "locate",
+            if missing {
+                s::FIND_AGAIN
+            } else {
+                s::FIND_ELSEWHERE
+            },
+        )
+        .icon(IconName::FolderOpen)
+        .on_click(
+            cx.listener(move |this, _, window, cx| this.models.dispatch(LocatePdf(id), window, cx)),
+        );
         Some(
             div()
                 .size_full()
@@ -260,6 +262,7 @@ impl PaneArea {
         let hit = size::DIVIDER_HIT;
         div()
             .id("divider")
+            .test_support()
             .role(Role::Splitter)
             .absolute()
             .top_0()
@@ -332,9 +335,9 @@ impl PaneArea {
                                     return;
                                 }
                                 let x = f32::from(event.position.x - bounds.left());
-                                this.models.layout.update(cx, |layout, cx| {
-                                    layout.set_split(x / area, area, cx)
-                                });
+                                this.models
+                                    .layout
+                                    .update(cx, |layout, cx| layout.set_split(x / area, area, cx));
                             });
                         });
                         window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
@@ -420,7 +423,9 @@ impl Render for PaneArea {
             .collect();
 
         // Pane đang khép nằm trong ảnh chụp, không còn trong workspace
-        let closing = motion.as_ref().and_then(|m| Some((m.side, m.closing.clone()?)));
+        let closing = motion
+            .as_ref()
+            .and_then(|m| Some((m.side, m.closing.clone()?)));
         let mut slots: Vec<(Pane, Option<usize>, bool)> = panes
             .into_iter()
             .enumerate()

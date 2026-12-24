@@ -1,12 +1,14 @@
 use crate::actions::key_parts;
 use crate::theme::tokens::{radius, size, space, text};
-use crate::theme::{StyledExt, theme};
+use crate::theme::{StyledExt, metrics, theme};
 use gpui::{
     AnyView, App, AppContext, ClickEvent, Context, Div, ElementId, FontWeight, HighlightStyle,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
     StatefulInteractiveElement, Styled, StyledText, Window, accesskit::Role, div,
     prelude::FluentBuilder, px,
 };
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::ObservedElement;
 use std::ops::Range;
 
 /// Phím trên nền chữ, như trong chân bảng mở nhanh.
@@ -45,11 +47,12 @@ pub fn link(
     label: impl Into<SharedString>,
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> ObservedElement<Stateful<Div>> {
     let label = label.into();
     let ring = theme(cx).focus_ring();
     div()
         .id(id)
+        .test_support()
         .role(Role::Link)
         .aria_label(label.clone())
         .flex_none()
@@ -102,6 +105,7 @@ pub fn segmented<T: PartialEq + Copy + 'static>(
             let ring = t.focus_ring();
             div()
                 .id((id, i))
+                .test_support()
                 .role(Role::RadioButton)
                 .aria_label(*label)
                 .aria_selected(active)
@@ -170,7 +174,11 @@ impl Render for Tip {
                     .font_family(crate::theme::tokens::font::UI)
                     .text(text::LABEL)
                     .child(self.label.clone())
-                    .children(self.key.clone().map(|k| div().opacity(0.75).child(k))),
+                    .children(
+                        self.key
+                            .clone()
+                            .map(|k| div().opacity(metrics::KEY_DIM).child(k)),
+                    ),
             )
     }
 }

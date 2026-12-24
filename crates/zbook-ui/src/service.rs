@@ -216,8 +216,8 @@ pub struct Settings {
     pub theme: ThemeMode,
     pub note_size: u32,
     pub note_serif: bool,
-    /// Màu trang cho PDF mở lần đầu.
-    pub paper: PaperTheme,
+    /// Màu trang cho PDF mở lần đầu. `None`: theo theme, app tối thì trang Tối.
+    pub paper: Option<PaperTheme>,
     pub sidebar_open: bool,
     pub sidebar_width: f32,
 }
@@ -228,7 +228,7 @@ impl Default for Settings {
             theme: ThemeMode::System,
             note_size: crate::theme::tokens::text::NOTE_BODY.size as u32,
             note_serif: false,
-            paper: PaperTheme::Original,
+            paper: None,
             sidebar_open: true,
             sidebar_width: crate::theme::tokens::size::SIDEBAR,
         }
@@ -275,7 +275,13 @@ pub trait LibraryService: 'static {
     fn events(&self) -> Option<flume::Receiver<AppEvent>>;
 
     fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>>;
-    fn note_folder(&self, project_name: &str, cx: &App) -> Task<Result<NoteFolder>>;
+    /// Thư mục ghi chú sẽ dùng. `chosen` là thư mục người dùng tự chọn, `None` thì theo tên project.
+    fn note_folder(
+        &self,
+        project_name: &str,
+        chosen: Option<PathBuf>,
+        cx: &App,
+    ) -> Task<Result<NoteFolder>>;
     fn preview_import(&self, paths: Vec<PathBuf>, cx: &App) -> Task<Result<ImportPreview>>;
     fn create_project(&self, new: NewProject, cx: &App) -> Task<Result<ProjectData>>;
     /// Mở thư mục đã từng là project.

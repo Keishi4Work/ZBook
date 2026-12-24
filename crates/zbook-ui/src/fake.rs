@@ -398,16 +398,25 @@ impl LibraryService for MemoryLibrary {
         Task::ready(self.state.borrow_mut().project(id).map(|p| p.data()))
     }
 
-    fn note_folder(&self, project_name: &str, _: &App) -> Task<Result<NoteFolder>> {
+    fn note_folder(
+        &self,
+        project_name: &str,
+        chosen: Option<PathBuf>,
+        _: &App,
+    ) -> Task<Result<NoteFolder>> {
         let state = self.state.borrow();
-        let path = Path::new("Documents/Zbook").join(project_name);
+        let display = chosen.as_ref().map_or_else(
+            || format!("Documents\\Zbook\\{project_name}"),
+            |p| p.display().to_string(),
+        );
+        let path = chosen.unwrap_or_else(|| Path::new("Documents/Zbook").join(project_name));
         let existing_notes = state
             .projects
             .iter()
             .find(|p| p.data.summary.folder == path)
             .map_or(0, |p| p.data.notes.len());
         Task::ready(Ok(NoteFolder {
-            display: format!("Documents\\Zbook\\{project_name}").into(),
+            display: display.into(),
             path,
             existing_notes,
         }))

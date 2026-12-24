@@ -11,6 +11,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, accesskit::Role, div, prelude::FluentBuilder, px,
     relative,
 };
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::ObservedElement;
 use zbook_core::workspace::TabKind;
 
 /// Số ghi chú hiện trên trang tổng quan.
@@ -76,11 +78,7 @@ impl Home {
                             .truncate()
                             .child(project.summary.name.clone()),
                     )
-                    .child(
-                        sub.mt(px(space::S4))
-                            .tabular()
-                            .text_color(t.text_secondary),
-                    ),
+                    .child(sub.mt(px(space::S4)).tabular().text_color(t.text_secondary)),
             )
             .when(fresh && !project.pdfs.is_empty(), |d| {
                 d.child(
@@ -94,10 +92,7 @@ impl Home {
             })
     }
 
-    fn go_on(
-        &self,
-        cx: &Context<Self>,
-    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static + use<> {
+    fn go_on(&self, cx: &Context<Self>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(|this, _, window, cx| this.models.dispatch(ContinueReading, window, cx))
     }
 
@@ -236,7 +231,7 @@ impl Home {
                     .pt(px(metrics::PAPER_GAP * z))
                     .child(
                         sheet
-                            .w(relative(0.9))
+                            .w(relative(metrics::PREVIEW_PAGE_W))
                             .h_full()
                             .px(px(metrics::PAPER_PAD_X * z))
                             .py(px(metrics::PAPER_PAD_Y * z))
@@ -272,7 +267,11 @@ impl Home {
                                 .left_0()
                                 .right_0()
                                 .h(px(metrics::TAB_LINE * 0.6))
-                                .bg(if i == focused { t.accent } else { t.border_control }),
+                                .bg(if i == focused {
+                                    t.accent
+                                } else {
+                                    t.border_control
+                                }),
                         )
                         .child(kind_icon(*kind, metrics::ICON_SM * z, cx))
                         .child(div().truncate().child(library.tab_title(*kind))),
@@ -295,7 +294,7 @@ impl Home {
         middle: Option<AnyElement>,
         trailing: AnyElement,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> ObservedElement<Stateful<Div>> {
         let t = theme(cx);
         let hover = t.bg_hover;
         let ring = t.focus_ring();
@@ -310,6 +309,7 @@ impl Home {
         };
         div()
             .id(id)
+            .test_support()
             .role(Role::Button)
             .aria_label(title.clone())
             .tab_index(0)
@@ -361,7 +361,7 @@ impl Home {
             )
     }
 
-    fn pdf_row(&self, pdf: &PdfItem, cx: &Context<Self>) -> Stateful<Div> {
+    fn pdf_row(&self, pdf: &PdfItem, cx: &Context<Self>) -> ObservedElement<Stateful<Div>> {
         let t = theme(cx);
         let total = pdf.page_count;
         let all_read = total.is_some_and(|n| n > 0 && pdf.read_pages() >= n);

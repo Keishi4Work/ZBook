@@ -14,15 +14,15 @@ pub const ICON_LG: f32 = 24.0;
 // Thanh tiêu đề
 pub const OMNI_W: f32 = 360.0;
 pub const OMNI_H: f32 = 26.0;
-pub const WINDOW_BUTTON_W: f32 = 44.0;
+pub const WINDOW_BUTTON_W: f32 = 46.0;
 /// Chỗ cho ba nút của macOS.
 pub const TRAFFIC_LIGHTS: f32 = 72.0;
 
 // Sidebar
 pub const SIDE_SEARCH_H: f32 = 44.0;
-pub const SIDE_PROGRESS_H: f32 = 36.0;
+pub const SIDE_PROGRESS_H: f32 = 40.0;
 pub const GROUP_H: f32 = 28.0;
-pub const GROUP_GAP: f32 = 12.0;
+pub const GROUP_GAP: f32 = 11.0;
 /// Bước hàng: 28 cộng khe 1.
 pub const ROW_STEP: f32 = 29.0;
 /// Ghi chú cao tối đa bao nhiêu phần khi hai nhóm không vừa.
@@ -106,7 +106,7 @@ pub const EMPTY_LIFT: f32 = 60.0;
 pub const QUICK_OPEN_W: f32 = 560.0;
 pub const QUICK_OPEN_TOP: f32 = 40.0;
 pub const QUICK_ROW: f32 = 32.0;
-pub const QUICK_VISIBLE: usize = 10;
+pub const QUICK_VISIBLE: usize = 8;
 pub const MENU_W: f32 = 240.0;
 pub const PROJECT_MENU_W: f32 = 320.0;
 pub const PROJECT_ROW: f32 = 44.0;
@@ -115,15 +115,38 @@ pub const TAB_LIST_W: f32 = 280.0;
 pub const DIALOG_W: f32 = 420.0;
 pub const DIALOG_WIDE_W: f32 = 460.0;
 pub const DIALOG_TOP: f32 = 140.0;
+/// Hộp hỏi ngắn.
+pub const ASK_TOP: f32 = 250.0;
 pub const TOAST_BOTTOM: f32 = 42.0;
 pub const SETTINGS_W: f32 = 802.0;
 pub const SETTINGS_H: f32 = 602.0;
 pub const SETTINGS_NAV_W: f32 = 184.0;
+pub const THEME_CARD_H: f32 = 74.0;
+pub const SKETCH_LINE: f32 = 3.0;
+pub const SKETCH_TITLE: f32 = 5.0;
 
 /// Hoàn tác và thông báo giữ 8 giây.
 pub const TOAST_MS: u64 = 8_000;
+/// Gộp sự kiện nền theo khung hình 60 Hz.
+pub const FRAME_MS: u64 = 16;
+/// Chờ người dùng thao tác xong rồi mới ghi bố cục.
+pub const LAYOUT_SAVE_MS: u64 = 300;
 pub const TOOLTIP_MS: u64 = 500;
 /// Nền tối sau hộp thoại (`design/src/library.py`, `scrim`).
 pub const SCRIM: u32 = 0x0000_0038;
 
 pub const NOTE_SIZE: (u32, u32) = (14, 20);
+
+/// Khoảng giữa icon nhỏ và chữ đi liền nó.
+pub const GAP_TIGHT: f32 = 5.0;
+/// Hộp cài đặt không cao quá phần này của cửa sổ.
+pub const DIALOG_MAX_FRAC: f32 = 0.94;
+/// Bề rộng trang giấy trong hình xem trước của thẻ Đọc tiếp.
+pub const PREVIEW_PAGE_W: f32 = 0.9;
+/// Phần sidebar trong thẻ chọn theme.
+pub const SKETCH_SIDE: f32 = 0.26;
+
+/// Độ mờ của nút không dùng được, của hàng đang bị kéo đi, của phím tắt trên nút đặc.
+pub const DISABLED: f32 = 0.45;
+pub const LIFTED: f32 = 0.5;
+pub const KEY_DIM: f32 = 0.75;

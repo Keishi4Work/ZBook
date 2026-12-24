@@ -11,9 +11,10 @@ use crate::ui::{icon, kind_icon};
 use gpui::{
     AnyElement, App, Bounds, Context, DragMoveEvent, ExternalPaths, InteractiveElement,
     IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    Styled, Window, canvas, div, prelude::FluentBuilder, px,
+    SharedString, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 use std::path::Path;
+use zbook_core::workspace::Side;
 
 pub struct DragLayer {
     models: Models,
@@ -113,10 +114,19 @@ impl DragLayer {
         let t = theme(cx);
         let area = self.zone.as_ref()?.value(now);
         let drop = self.drop?;
-        let (label, split) = match drop {
-            Drop::Edge(zbook_core::workspace::Side::Left) => (s::DROP_OPEN_LEFT, true),
-            Drop::Edge(zbook_core::workspace::Side::Right) => (s::DROP_OPEN_RIGHT, true),
-            _ => (s::DROP_OPEN_HERE, false),
+        let (label, name) = match drop {
+            Drop::Edge(Side::Left) => (s::DROP_OPEN_LEFT, IconName::Columns2),
+            Drop::Edge(Side::Right) => (s::DROP_OPEN_RIGHT, IconName::Columns2),
+            _ => (s::DROP_OPEN_HERE, IconName::BookOpen),
+        };
+        let active = self.models.drag.read(cx).active.as_ref()?;
+        let project = &self.models.library.read(cx).current;
+        let (label, name): (SharedString, _) = match (&active.source, project) {
+            (Source::Files(_), Some(project)) => (
+                s::drop_add_open(&project.summary.name, label).into(),
+                IconName::FilePlus,
+            ),
+            _ => (label.into(), name),
         };
         Some(
             div()
@@ -144,9 +154,7 @@ impl DragLayer {
                         .text(text::UI)
                         .medium()
                         .text_color(t.accent_on)
-                        .when(split, |d| {
-                            d.child(icon(IconName::Columns2, size::ICON, t.accent_on))
-                        })
+                        .child(icon(name, size::ICON, t.accent_on))
                         .child(label),
                 )
                 .into_any_element(),
@@ -206,14 +214,21 @@ impl DragLayer {
             }
             Drop::Add => {
                 let side = geometry.sidebar?;
-                let head = px(metrics::SIDE_SEARCH_H);
+                // Khung ôm nhóm PDF, nơi file sẽ hiện ra; nhóm đang gập thì ôm cả sidebar
+                let (top, bottom) = match geometry.lists[0].view {
+                    Some(list) => (list.top() - px(metrics::GROUP_H), list.bottom()),
+                    None => (
+                        side.top() + px(metrics::SIDE_SEARCH_H),
+                        side.bottom() - px(size::STATUSBAR + space::S4),
+                    ),
+                };
                 Some(
                     div()
                         .absolute()
                         .left(side.left() + px(space::S4))
-                        .top(side.top() + head)
+                        .top(top)
                         .w(side.size.width - px(space::S8))
-                        .h(side.size.height - head - px(size::STATUSBAR + space::S4))
+                        .h(bottom - top)
                         .rounded(px(radius::CONTROL))
                         .bg(t.accent_soft)
                         .border_2()
@@ -266,7 +281,7 @@ impl DragLayer {
                     .justify_center()
                     .min_w(px(space::S20))
                     .h(px(space::S16 + space::S2))
-                    .px(px(space::S4 + 1.0))
+                    .px(px(metrics::GAP_TIGHT))
                     .rounded(px((space::S16 + space::S2) / 2.0))
                     .bg(t.accent)
                     .text(text::SMALL)
@@ -274,26 +289,28 @@ impl DragLayer {
                     .text_color(t.accent_on)
                     .child(n.to_string())
             }));
-        let tip = files.filter(|_| self.drop == Some(Drop::Add)).and_then(|n| {
-            let library = self.models.library.read(cx);
-            let project = library.current.as_ref()?.summary.name.clone();
-            Some(
-                div()
-                    .absolute()
-                    .left(left)
-                    .top(top + px(size::INPUT + space::S8))
-                    .h_row()
-                    .h(px(size::BUTTON - space::S2))
-                    .px(px(space::S8))
-                    .rounded(px(radius::CONTROL))
-                    .bg(t.accent)
-                    .text(text::LABEL)
-                    .medium()
-                    .whitespace_nowrap()
-                    .text_color(t.accent_on)
-                    .child(s::drop_add(n, &project)),
-            )
-        });
+        let tip = files
+            .filter(|_| self.drop == Some(Drop::Add))
+            .and_then(|n| {
+                let library = self.models.library.read(cx);
+                let project = library.current.as_ref()?.summary.name.clone();
+                Some(
+                    div()
+                        .absolute()
+                        .left(left)
+                        .top(top + px(size::INPUT + space::S8))
+                        .h_row()
+                        .h(px(size::BUTTON - space::S2))
+                        .px(px(space::S8))
+                        .rounded(px(radius::CONTROL))
+                        .bg(t.accent)
+                        .text(text::LABEL)
+                        .medium()
+                        .whitespace_nowrap()
+                        .text_color(t.accent_on)
+                        .child(s::drop_add(n, &project)),
+                )
+            });
         Some(
             div()
                 .absolute()
@@ -358,12 +375,12 @@ impl Render for DragLayer {
             .absolute()
             .inset_0()
             .font_family(crate::theme::tokens::font::UI)
-            .on_drag_move(cx.listener(
-                |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
                     let paths = event.drag(cx).clone();
                     this.files(&paths, event.event.position, cx);
-                },
-            ))
+                }),
+            )
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.files(paths, window.mouse_position(), cx);
                 let drop = this.drop;
