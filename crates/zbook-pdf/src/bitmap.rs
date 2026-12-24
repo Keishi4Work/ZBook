@@ -184,7 +184,7 @@ mod tests {
                 [255, 0, 0],
                 [10, 200, 90],
                 [0xD0, 0xD1, 0xD4],
-                paper.map(|v| v.saturating_sub(3)),
+                paper.map(|v: u8| v.saturating_sub(3)),
             ] {
                 let [r, g, b] = rgb;
                 let mut bmp = Bitmap {

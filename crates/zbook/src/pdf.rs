@@ -1,6 +1,5 @@
 //! Nối [`PdfView`](zbook_ui::views::pdf::PdfView) với luồng `pdf-render`.
 
-use anyhow::Context;
 use gpui::{App, AppContext, RenderImage, Task};
 use image::{Frame, RgbaImage};
 use std::collections::HashMap;
@@ -21,24 +20,19 @@ use zbook_ui::views::pdf::{
 /// Trang vẽ bằng PDFium, chữ và highlight lấy từ kho.
 pub struct Pdfium {
     thread: RenderThread,
-    /// `None` khi app còn chạy bằng dữ liệu mẫu: đọc được, chưa chọn chữ được.
-    store: Option<Store>,
+    store: Store,
     /// Highlight đã xóa trong phiên này, để hoàn tác đúng nguyên trạng.
     removed: Arc<Mutex<HashMap<String, Mark>>>,
 }
 
 impl Pdfium {
     /// `marker`: xem [`RenderThread::start`].
-    pub fn start(marker: &Path, store: Option<Store>) -> std::io::Result<Self> {
+    pub fn start(marker: &Path, store: Store) -> std::io::Result<Self> {
         Ok(Self {
             thread: RenderThread::start(marker)?,
             store,
             removed: Arc::default(),
         })
-    }
-
-    fn store(&self) -> anyhow::Result<Store> {
-        self.store.clone().context("chưa mở kho dữ liệu")
     }
 
     /// Chạy một việc trên kho, ngoài luồng giao diện.
@@ -51,10 +45,8 @@ impl Pdfium {
         T: Send + 'static,
         F: Future<Output = zbook_store::Result<T>> + Send,
     {
-        match self.store() {
-            Ok(store) => cx.background_spawn(async move { Ok(work(store).await?) }),
-            Err(error) => Task::ready(Err(error)),
-        }
+        let store = self.store.clone();
+        cx.background_spawn(async move { Ok(work(store).await?) })
     }
 }
 
@@ -147,9 +139,6 @@ impl PdfSource for Pdfium {
     }
 
     fn highlights(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<Highlight>>> {
-        if self.store.is_none() {
-            return Task::ready(Ok(Vec::new()));
-        }
         self.with_store(cx, move |store| async move {
             store
                 .read(move |conn| {

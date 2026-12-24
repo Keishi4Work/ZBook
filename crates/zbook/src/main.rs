@@ -1,6 +1,7 @@
 //! Zbook: khởi động, nối dịch vụ với giao diện rồi mở cửa sổ.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[allow(dead_code, reason = "nối vào cửa sổ khi app dùng kho thật")]
 mod pdf;
 
 use gpui::{
@@ -9,7 +10,6 @@ use gpui::{
 use gpui::{px, size};
 use std::rc::Rc;
 use zbook_ui::fake::MemoryLibrary;
-use zbook_ui::views::pdf::PdfContent;
 use zbook_ui::views::shell::{Options, Shell, window_min};
 use zbook_ui::{actions, assets, strings};
 
@@ -58,15 +58,10 @@ fn open_main(cx: &mut App) {
                 window.window_decorations(),
                 gpui::Decorations::Client { .. }
             );
-        let mut options = Options {
+        let options = Options {
             window_controls,
             ..Options::default()
         };
-        // Không dựng được luồng vẽ thì vẫn mở app với khung chờ.
-        match pdf::Pdfium::start(&std::env::temp_dir().join("zbook-pdf-render.mark"), None) {
-            Ok(source) => options.content = Rc::new(PdfContent::new(Rc::new(source))),
-            Err(error) => eprintln!("zbook: không mở được luồng vẽ PDF: {error}"),
-        }
         cx.new(|cx| Shell::new(Rc::new(library), options, window, cx))
     });
     cx.spawn(async move |cx| {

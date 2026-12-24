@@ -72,7 +72,7 @@ fn fixture(cx: &mut TestAppContext) -> Option<Fixture> {
         })
         .recv()
         .expect("ghi chữ");
-    let source = Pdfium::start(&dir.path().join("mark"), Some(store.clone())).expect("luồng vẽ");
+    let source = Pdfium::start(&dir.path().join("mark"), store.clone()).expect("luồng vẽ");
     Some(Fixture {
         _dir: dir,
         store,
