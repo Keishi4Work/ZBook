@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use unicode_normalization::UnicodeNormalization;
 
 /// Mili giây Unix, đơn vị giờ của mọi bảng.
 pub fn now_ms() -> i64 {
@@ -116,9 +117,9 @@ pub(crate) fn path_key_for(path: &str, windows: bool) -> String {
 }
 
 /// `note.path_key`: `rel_path` viết thường theo Unicode, dấu phân cách là `/`. Như nhau trên mọi hệ,
-/// để thư mục note chép sang Windows không sinh hai note trùng tên.
+/// để thư mục note chép sang Windows không sinh hai note trùng tên. NFC, vì tên từ macOS thường là NFD.
 pub fn note_key(rel_path: &str) -> String {
-    rel_path.replace('\\', "/").to_lowercase()
+    rel_path.replace('\\', "/").to_lowercase().nfc().collect()
 }
 
 /// Ghi file qua file tạm cùng thư mục rồi đổi tên: người đọc thấy bản cũ hoặc bản mới, không thấy bản dở.
@@ -169,6 +170,7 @@ mod tests {
     fn note_keys_are_the_same_everywhere() {
         assert_eq!(note_key(r"Con\Ghi Chú.MD"), "con/ghi chú.md");
         assert_eq!(note_key("ĐẠO HÀM.md"), "đạo hàm.md");
+        assert_eq!(note_key("Ghi chu\u{301}.md"), "ghi chú.md");
     }
 
     #[test]

@@ -39,9 +39,10 @@ pub enum UserDb {
         /// File hỏng được giữ lại ở đây; `None` khi file cũ đã biến mất.
         kept: Option<PathBuf>,
     },
-    /// File cũ hỏng và không có bản sao lưu nào dùng được: đang là kho trống. Phải báo người dùng.
+    /// File cũ hỏng hoặc mất, và không bản sao lưu nào dùng được: đang là kho trống. Phải báo người dùng.
     Lost {
-        kept: PathBuf,
+        /// `None` khi file cũ đã biến mất.
+        kept: Option<PathBuf>,
     },
 }
 
@@ -124,7 +125,9 @@ fn open_user(paths: &Paths, now: i64) -> Result<(Connection, UserDb)> {
             schema::migrate(&conn, USER_DB, USER_MIGRATIONS)?;
             return Ok((conn, UserDb::Created));
         }
-        had_file.then(|| set_aside(db, now)).transpose()?
+        // Luôn dời, kể cả khi file chính không còn: `-wal` sót lại sẽ bị SQLite áp lên bản sao lưu vừa chép.
+        let kept = set_aside(db, now)?;
+        had_file.then_some(kept)
     } else {
         match try_open_user(paths, now) {
             Ok(conn) => return Ok((conn, UserDb::Opened)),
@@ -144,8 +147,7 @@ fn open_user(paths: &Paths, now: i64) -> Result<(Connection, UserDb)> {
             backup: b.path,
             kept,
         },
-        (None, Some(kept)) => UserDb::Lost { kept },
-        (None, None) => UserDb::Created,
+        (None, kept) => UserDb::Lost { kept },
     };
     Ok((conn, state))
 }

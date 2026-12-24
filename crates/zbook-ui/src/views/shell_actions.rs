@@ -528,8 +528,14 @@ impl Shell {
             return;
         }
         self.leave_project(cx);
+        self.opening += 1;
+        let opening = self.opening;
         let task = self.models.service.open_project(id, cx);
-        self.run(task, window, cx, |this, project, window, cx| {
+        self.run(task, window, cx, move |this, project, window, cx| {
+            // Đã bấm sang project khác trong lúc chờ
+            if this.opening != opening {
+                return;
+            }
             // Đang dùng dở mà đổi project thì vào thẳng bố cục đã lưu, không qua trang tổng quan
             this.show_project(Some(project), false, window, cx);
         });
@@ -1040,7 +1046,10 @@ impl Shell {
             .models
             .service
             .create_note(project, title.to_owned(), cx);
-        self.run(task, window, cx, |this, note, window, cx| {
+        self.run(task, window, cx, move |this, note, window, cx| {
+            if this.project(cx) != Some(project) {
+                return;
+            }
             let item = this.add_note(note, cx);
             then(this, item, window, cx);
         });
@@ -1082,6 +1091,9 @@ impl Shell {
         let doc = action.0;
         let task = self.models.service.companion_note(project, doc, cx);
         self.run(task, window, cx, move |this, note, window, cx| {
+            if this.project(cx) != Some(project) {
+                return;
+            }
             let item = this.add_note(note, cx);
             // PDF phải ở cạnh ghi chú của nó, không thì "ghi chú kèm" không có gì để kèm
             if this
