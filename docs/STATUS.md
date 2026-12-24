@@ -2,7 +2,7 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 18:40 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, mở lại thấy đúng chỗ cũ. Nội dung tab ghi chú còn là khung giữ chỗ.
+**Đang ở (24/12/2026, 19:15 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ cũ. Nội dung tab ghi chú còn là khung giữ chỗ.
 
 **Làm tiếp theo thứ tự này:**
 
