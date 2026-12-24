@@ -71,17 +71,39 @@ pub fn open_connections(paths: &Paths, now: i64) -> Result<(Connection, Connecti
         fs::create_dir_all(dir).map_err(Error::io(dir))?;
     }
     let (user, user_state) = open_user(paths, now)?;
-    let (text, text_state) = open_text(&paths.text_db, now)?;
-    let reconciled = reconcile(&user, &text)?;
-    Ok((
-        user,
-        text,
-        OpenReport {
-            user: user_state,
-            text: text_state,
-            reconciled,
-        },
-    ))
+    let mut trust = Trust::Session;
+    loop {
+        let (text, text_state) = open_text(&paths.text_db, now, trust)?;
+        match reconcile(&user, &text) {
+            Ok(reconciled) => {
+                let report = OpenReport {
+                    user: user_state,
+                    text: text_state,
+                    reconciled,
+                };
+                return Ok((user, text, report));
+            }
+            // `zbook.db` vừa qua `quick_check`, nên chỗ hỏng nằm ở `text.db`.
+            Err(Error::Corrupt(_)) if trust != Trust::Nothing => {
+                trust = match trust {
+                    Trust::Session => Trust::AfterCheck,
+                    _ => Trust::Nothing,
+                };
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Tin `text.db` tới mức nào. File này có thể vài trăm MB và `quick_check` phải đọc hết, nên không chạy mọi lần.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trust {
+    /// Phiên trước đóng êm và mới kiểm trong [`CHECK_EVERY_MS`] thì khỏi kiểm.
+    Session,
+    /// Luôn chạy `quick_check`.
+    AfterCheck,
+    /// Đã kiểm mà vẫn lỗi: thay cả file.
+    Nothing,
 }
 
 fn is_missing_or_empty(path: &Path) -> Result<bool> {
@@ -142,18 +164,17 @@ fn try_open_user(paths: &Paths, now: i64) -> Result<Connection> {
     Ok(conn)
 }
 
-fn open_text(db: &Path, now: i64) -> Result<(Connection, TextDb)> {
+fn open_text(db: &Path, now: i64, trust: Trust) -> Result<(Connection, TextDb)> {
     let new = is_missing_or_empty(db)?;
-    let kept = match try_open_text(db) {
+    let opened = if trust == Trust::Nothing {
+        Err(Error::Corrupt("không đối chiếu được".into()))
+    } else {
+        try_open_text(db, now, trust)
+    };
+    let kept = match opened {
         Ok((conn, _)) if new => return Ok((conn, TextDb::Created)),
-        Ok((conn, rebuilding)) => {
-            let state = if rebuilding {
-                TextDb::RebuildingIndex
-            } else {
-                TextDb::Opened
-            };
-            return Ok((conn, state));
-        }
+        Ok((conn, true)) => return Ok((conn, TextDb::RebuildingIndex)),
+        Ok((conn, false)) => return Ok((conn, TextDb::Opened)),
         Err(Error::Corrupt(_)) => {
             // Dựng lại được nên chỉ giữ bản hỏng mới nhất, khỏi chiếm vài trăm MB mỗi lần.
             for old in set_aside_files(db)? {
@@ -163,7 +184,7 @@ fn open_text(db: &Path, now: i64) -> Result<(Connection, TextDb)> {
         }
         Err(e) => return Err(e),
     };
-    let (conn, _) = try_open_text(db)?;
+    let (conn, _) = try_open_text(db, now, Trust::Session)?;
     Ok((conn, TextDb::Recreated { kept }))
 }
 
@@ -177,37 +198,53 @@ const TEXT_TABLES: [&str; 6] = [
     "key_points",
 ];
 
-fn try_open_text(db: &Path) -> Result<(Connection, bool)> {
+/// Trả về kết nối và việc chỉ mục có đang phải dựng lại không.
+fn try_open_text(db: &Path, now: i64, trust: Trust) -> Result<(Connection, bool)> {
     let conn = schema::connect_text(db)?;
-    schema::migrate(&conn, TEXT_DB, TEXT_MIGRATIONS)?;
-    let rebuild = needs_check(&conn)? && {
-        let bad = match schema::quick_check(&conn, None) {
-            Ok(bad) => bad,
-            Err(Error::Corrupt(e)) => vec![e],
-            Err(e) => return Err(e),
-        };
-        if !bad.is_empty() {
-            for t in TEXT_TABLES {
-                if let Some(e) = schema::quick_check(&conn, Some(t))?.into_iter().next() {
-                    return Err(Error::Corrupt(e));
-                }
-            }
-            index::start_rebuild(&conn)?;
-        }
-        true
-    };
-    if rebuild {
-        meta::set(&conn, CHECK_NEXT_OPEN, None)?;
+    let (from, _) = schema::migrate(&conn, TEXT_DB, TEXT_MIGRATIONS)?;
+    if from == 0 {
+        meta::set(&conn, CHECKED_AT, Some(&now.to_string()))?;
+    } else if trust == Trust::AfterCheck || check_due(&conn, now)? {
+        check_text(&conn)?;
+        meta::set(&conn, CHECKED_AT, Some(&now.to_string()))?;
     }
-    // Từ đây tới lúc đóng êm, lần mở sau phải kiểm tra.
-    let pending = index::rebuild_pending(&conn)?;
-    Ok((conn, pending))
+    meta::set(&conn, IN_USE, Some("1"))?;
+    let rebuilding = index::rebuild_pending(&conn)?;
+    Ok((conn, rebuilding))
 }
 
-const CHECK_NEXT_OPEN: &str = "check_next_open";
+/// Có khóa này nghĩa là phiên trước không đóng êm, hoặc đã gặp dữ liệu hỏng.
+const IN_USE: &str = "in_use";
+const CHECKED_AT: &str = "checked_at";
+const CHECK_EVERY_MS: i64 = 7 * 24 * 3600 * 1000;
 
-fn needs_check(_conn: &Connection) -> Result<bool> {
-    Ok(true)
+/// Gọi khi đóng kho mà không gặp dữ liệu hỏng: lần mở sau khỏi `quick_check`.
+pub(crate) fn mark_closed(text: &Connection) -> Result<()> {
+    meta::set(text, IN_USE, None)
+}
+
+fn check_due(text: &Connection, now: i64) -> Result<bool> {
+    let last: Option<i64> = meta::get(text, CHECKED_AT)?.and_then(|v| v.parse().ok());
+    Ok(meta::get(text, IN_USE)?.is_some()
+        || last.is_none_or(|t| !(0..CHECK_EVERY_MS).contains(&(now - t))))
+}
+
+/// `quick_check` cả file. Chỉ chỉ mục hỏng thì ra lệnh dựng lại; bảng thường hỏng thì báo `Corrupt`.
+fn check_text(text: &Connection) -> Result<()> {
+    let healthy = match schema::quick_check(text, None) {
+        Ok(bad) => bad.is_empty(),
+        Err(Error::Corrupt(_)) => false,
+        Err(e) => return Err(e),
+    };
+    if healthy {
+        return Ok(());
+    }
+    for t in TEXT_TABLES {
+        if let Some(bad) = schema::quick_check(text, Some(t))?.into_iter().next() {
+            return Err(Error::Corrupt(bad));
+        }
+    }
+    index::start_rebuild(text)
 }
 
 fn set_aside_prefix(db: &Path) -> String {

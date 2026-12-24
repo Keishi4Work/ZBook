@@ -9,7 +9,7 @@
 //! | `db-files` | không giữ kết nối | ghi `project.json`, sao lưu hằng ngày |
 
 use crate::error::{Error, Result};
-use crate::open::{OpenReport, Paths, open_connections};
+use crate::open::{OpenReport, Paths, mark_closed, open_connections};
 use crate::project_file::{self, ProjectFile};
 use crate::util::{atomic, now_ms};
 use crate::{backup, index, schema};
@@ -165,7 +165,8 @@ impl Store {
         threads.push(spawn("db-user", move || {
             write_loop(&user_conn, &user_rx, USER_BATCH, chores);
         })?);
-        let chores = IndexRebuild::new(&text_conn, log.clone());
+        let repairing = Arc::new(AtomicBool::new(false));
+        let chores = IndexRebuild::new(&text_conn, repairing.clone(), log.clone());
         threads.push(spawn("db-text", move || {
             write_loop(&text_conn, &text_rx, TEXT_BATCH, chores);
         })?);
@@ -182,7 +183,7 @@ impl Store {
             files,
             latest,
             running,
-            repairing: Arc::new(AtomicBool::new(false)),
+            repairing,
             log,
             threads: Mutex::new(threads),
         }));
@@ -518,12 +519,17 @@ impl Chores for ProjectFiles {
 /// `db-text`: dựng lại chỉ mục từng ít một khi rảnh.
 struct IndexRebuild {
     due: Option<Instant>,
+    repairing: Arc<AtomicBool>,
     log: Log,
 }
 
 impl IndexRebuild {
-    fn new(conn: &Connection, log: Log) -> Self {
-        let mut me = Self { due: None, log };
+    fn new(conn: &Connection, repairing: Arc<AtomicBool>, log: Log) -> Self {
+        let mut me = Self {
+            due: None,
+            repairing,
+            log,
+        };
         me.after_batch(conn);
         me
     }
@@ -552,7 +558,14 @@ impl Chores for IndexRebuild {
         }
     }
 
-    fn finish(&mut self, _conn: &Connection) {}
+    fn finish(&mut self, conn: &Connection) {
+        // Phiên này từng gặp dữ liệu hỏng thì để lần mở sau kiểm cả file.
+        if !self.repairing.load(Ordering::Relaxed)
+            && let Err(e) = mark_closed(conn)
+        {
+            (self.log)(&format!("không ghi được dấu đóng êm: {e}"));
+        }
+    }
 }
 
 // --- Luồng file ---
