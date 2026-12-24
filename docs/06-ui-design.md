@@ -126,7 +126,7 @@ Trên macOS thay Ctrl bằng Cmd, trừ `Ctrl+Tab`. Cột cuối: phím chỉ c�
 | `Enter`, `Shift+Enter` | Chỗ khớp sau, trước | Thanh tìm trong file |
 | `Esc` | Đóng lớp trên cùng, hủy kéo | Mọi nơi |
 
-Khi bộ gõ đang ghép dấu, `Enter`, `Esc` và mũi tên thuộc về bộ gõ.
+Khi bộ gõ đang ghép dấu, `Enter`, `Esc` và mũi tên thuộc về bộ gõ. Không gán `Ctrl+Space` (phím bật bộ gõ của fcitx5) và `Ctrl+Shift+U` (nhập mã Unicode trên Linux).
 
 ### Lựa chọn của bản vẽ mà spec chưa nêu
 
@@ -156,4 +156,4 @@ Keishi chưa duyệt các mục này. Cứ làm theo, và giữ cho dễ đổi.
 - **Tương phản:** đã tính lại bằng `src/ds.py`. Mọi màu chữ, nhấn, loại file, trạng thái đạt ít nhất 4,5:1 trên cả 4 nền. Trên `bg-selected` chỉ dùng `text-primary` và `text-secondary`.
 - **Icon:** Lucide 1.96.0, giấy phép ISC, ở `design/icons/`. File gốc có khối metadata khoảng 8 KB, nên cắt khi đóng gói.
 
-**Chưa kiểm chứng:** bản chạy thử là HTML, không chứng minh được framework Rust nào sẽ đạt cùng độ mượt. Windows được giả định cho nút cửa sổ (Q1 của spec).
+**Chưa kiểm chứng:** bản chạy thử là HTML, không chứng minh được framework Rust nào sẽ đạt cùng độ mượt. Hình vẽ nút cửa sổ kiểu Windows. Trên Linux giữ ba nút ở bên phải như hình, app tự vẽ thanh tiêu đề; theo vị trí nút của desktop là việc làm sau.

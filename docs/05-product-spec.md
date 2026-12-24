@@ -195,7 +195,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 | NOTE-06 | Từ PDF thấy dấu ở lề nơi đã trích, nhấn để mở đúng dòng trong note | MVP | NC2 |
 | NOTE-07 | Công thức toán LaTeX | MVP | GĐ, vì tài liệu học thường có công thức |
 | NOTE-08 | Bảng hiển thị trong trình soạn (MVP hiện dạng chữ markdown) | P1 | GĐ |
-| NOTE-11 | Gõ tiếng Việt đúng với Unikey và bộ gõ Windows, kể cả khi cú pháp đang ẩn | MVP | NC2, rủi ro kĩ thuật lớn nhất của phần note |
+| NOTE-11 | Gõ tiếng Việt đúng với bộ gõ trên Linux (fcitx5, ibus) và trên Windows (Unikey, Telex có sẵn), kể cả khi cú pháp đang ẩn | MVP | NC2, rủi ro kĩ thuật lớn nhất của phần note |
 | NOTE-12 | Menu `/` khoảng 8 mục | MVP | NC2 |
 | NOTE-09 | Liên kết `[[note]]` | P1 | GĐ |
 | NOTE-10 | Graph, plugin, canvas, frontmatter nâng cao | Không làm | GĐ, giữ đơn giản theo K |
@@ -389,7 +389,7 @@ Project, Tài liệu (định danh theo nội dung), Trang (chữ, vị trí ch�
 
 ## 7. Tiêu chí nghiệm thu MVP
 
-Máy tham chiếu: máy của Keishi, Legion 2020, Ryzen 5 4600H, RAM 32GB, GPU "GTX 1650 Ti super" theo cách Keishi ghi [K], khoảng 4GB VRAM [suy luận], chạy Windows [GĐ]. Số Keishi đo: Bonsai 2 9B, context 16K, khoảng 3,2GB VRAM và 41 token/giây; Bolt E4B, context 8K, khoảng 3,3GB VRAM và 27 token/giây. Bộ thử: 50 PDF, 10.000 trang, gồm 1.000 trang scan tiếng Việt và Anh. Các ngưỡng là mục tiêu, cần hiệu chỉnh sau bản thử kĩ thuật.
+Máy tham chiếu: máy của Keishi, Legion 2020, Ryzen 5 4600H, RAM 32GB, GPU "GTX 1650 Ti super" theo cách Keishi ghi [K], khoảng 4GB VRAM [suy luận], chạy Linux là chính, có dùng cả Windows [K, 24/12]. Cùng một máy cho cả hai hệ là [GĐ]. Mọi ngưỡng dưới đây đo trên Linux trước. Số Keishi đo: Bonsai 2 9B, context 16K, khoảng 3,2GB VRAM và 41 token/giây; Bolt E4B, context 8K, khoảng 3,3GB VRAM và 27 token/giây. Bộ thử: 50 PDF, 10.000 trang, gồm 1.000 trang scan tiếng Việt và Anh. Các ngưỡng là mục tiêu, cần hiệu chỉnh sau bản thử kĩ thuật.
 
 | # | Tiêu chí | Cách kiểm |
 |---|---|---|
@@ -412,7 +412,7 @@ Máy tham chiếu: máy của Keishi, Legion 2020, Ryzen 5 4600H, RAM 32GB, GPU 
 | N17 | Đọc, tìm, note chạy đủ khi AI tắt và khi ngắt mạng | Chạy lại L1, L2, L3, L7 |
 | N18 | Không có kết nối mạng nào ngoài tải model và cập nhật do người dùng bấm | Theo dõi mạng trong phiên 30 phút |
 | N19 | Chạy hết L1 đến L7 chỉ bằng bàn phím, trừ thao tác kéo thả có lệnh thay thế | Kiểm tay |
-| N20 | Gõ tiếng Việt trong note và ô tìm kiếm bằng Unikey, EVKey và Telex của Windows: không mất dấu, lặp chữ hay nhảy con trỏ, kể cả trong đậm, link, tiêu đề, và khi đổi focus lúc đang ghép dấu | 200 câu gõ tự động, cộng kiểm tay trên máy Keishi |
+| N20 | Gõ tiếng Việt trong note và ô tìm kiếm. Linux trước: fcitx5 (Unikey, Bamboo, Lotus) và ibus, trên Wayland và X11. Windows sau: Unikey, EVKey, Telex có sẵn. Không mất dấu, lặp chữ hay nhảy con trỏ, kể cả trong đậm, link, tiêu đề, và khi đổi focus lúc đang ghép dấu | 200 câu gõ tự động, cộng kiểm tay trên máy Keishi |
 | N21 | Nội dung không có trong tài liệu: nói không thấy ít nhất 90%; từ chối nhầm tối đa 10% | 25 câu ngoài tài liệu, 40 câu có đáp án |
 | N22 | Người dùng phản đối vô căn cứ: AI giữ ý theo nguồn ít nhất 90% | 25 tình huống |
 | N23 | OCR nền 300 trang chữ in xong trong 10 phút khi AI không chạy; đọc và cuộn vẫn đạt N3 | Đo trên máy tham chiếu |
@@ -425,7 +425,7 @@ Máy tham chiếu: máy của Keishi, Legion 2020, Ryzen 5 4600H, RAM 32GB, GPU 
 - N16: ngưỡng 3 giây trong `03` có vẻ quá chặt. Ở 41 token/giây, riêng một câu kèm trích dẫn (ước tính 80 token) đã mất khoảng 2 giây, chưa kể đọc khoảng 2.500 token đoạn trích. 8 giây là phỏng đoán, cần đo.
 - N23: ước tính của `04` là 6 đến 7 phút với một tiến trình.
 
-**Thử trước khi viết tính năng:** N20 và editor markdown trên máy Windows thật. Đây là rủi ro lớn nhất còn lại của stack.
+**Thử trước khi viết tính năng:** N20 và editor markdown trên máy Linux thật của Keishi, rồi tới Windows. Đây là rủi ro lớn nhất còn lại của stack.
 
 N13, N14, N21, N22 dùng mẫu nhỏ, nên chỉ để so model và bắt lỗi hồi quy, chưa phải bằng chứng chắc chắn.
 
@@ -449,7 +449,7 @@ Mỗi lát dùng được độc lập, nên nếu AI chậm tiến độ thì Z
 
 | # | Câu hỏi | Tạm chọn | Ai trả lời |
 |---|---|---|---|
-| Q1 | Hệ điều hành đầu tiên? | **[GĐ]** Windows, code giữ khả năng chạy macOS và Linux. Căn cứ: thiết bị kết nối với project là máy Windows; Keishi chưa xác nhận | Keishi, đổi được |
+| Q1 | Hệ điều hành đầu tiên? | **[K, 24/12]** Linux là môi trường chính và được ưu tiên. Windows vẫn hỗ trợ, làm ngay sau Linux. macOS chưa làm | Đã chốt. Còn thiếu: bản phân phối, môi trường desktop và bộ gõ Keishi dùng |
 | Q2 | PDF được tham chiếu hay chép vào project? | Tham chiếu | Keishi |
 | Q3 | Trong Bonsai 2 9B và Bolt E4B, model nào làm mặc định? | Bonsai 2 9B | Bộ thử tiếng Việt và Kiểm tra ý hiểu |
 | Q4 | Gộp Gỡ khó và Hỏi nhanh thành một thao tác Hỏi? | **[ĐX]** Gộp | Keishi |

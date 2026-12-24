@@ -1,13 +1,13 @@
 # Zbook
 
-App desktop native bằng Rust để học quanh PDF, chạy local hoàn toàn. Người dùng: Keishi, viết tiếng Việt. Trả lời tiếng Việt, ngắn, nói kết quả trước. Giao diện app bằng tiếng Việt.
+App desktop native bằng Rust để học quanh PDF, chạy local hoàn toàn. **Linux là môi trường chính, Windows vẫn hỗ trợ**; mỗi mốc xong trên Linux trước. Người dùng: Keishi, viết tiếng Việt. Trả lời tiếng Việt, ngắn, nói kết quả trước. Giao diện app bằng tiếng Việt.
 
 ## Đọc gì, khi nào
 Đừng đọc hết `docs/`. Bắt đầu ở `docs/README.md`, nó chỉ đúng mục cho từng việc. Kế hoạch và tiêu chí nghiệm thu: `docs/09-build-plan.md`. Tiến độ hiện tại: `docs/STATUS.md` (cập nhật cuối mỗi mốc).
 
 Khi tài liệu lệch nhau: lời Keishi, rồi `docs/05-product-spec.md`, rồi `docs/08-handoff.md` mục 4, rồi `docs/07-architecture.md`, rồi phần còn lại.
 
-**`docs/03-ai-harness.md` đang cập nhật** (24/12/2026): bản trong repo còn 4 thao tác cũ và model cũ, bản mới sẽ tới bằng PR riêng. Chỉ cần từ M6; trước M6 kéo `main` mới nhất. Chỗ nào lệch thì theo `05` mục 4.5 và `07` mục 9. Giao diện AI (`docs/ui/ai.md`, hình `ai/`) đã đủ.
+**`docs/03-ai-harness.md` đang cập nhật** (24/12/2026): bản trong repo còn 4 thao tác cũ và model cũ, bản mới sẽ tới bằng PR riêng. Chỉ cần từ M6; trước M6 kéo `main` mới nhất. Chỗ nào lệch thì theo `05` mục 4.5 và `07` mục 9. **`04` và `07` đang đổi sang Linux trước**: chỗ nào chỉ nói Windows (Job Object, `ReplaceFileW`, DXGI, `SendInput`) thì kéo `main` mới nhất trước khi làm. Giao diện AI (`docs/ui/ai.md`, hình `ai/`) đã đủ.
 
 ## Không được phá
 - Không mất chữ người dùng đã gõ. Mọi thay đổi ở đường lưu note phải qua D1 đến D13 (`07` mục 8.5).
@@ -23,7 +23,9 @@ Khi tài liệu lệch nhau: lời Keishi, rồi `docs/05-product-spec.md`, rồ
 - FTS5 không tự đổi `đ` thành `d`: dùng `core::text::normalize`.
 - Trang trong DB và code đếm từ 0; trên giao diện và trong link `zbook://` đếm từ 1.
 - Bonsai cần llama.cpp từ b11556; bản cũ hơn nạp được nhưng ra chữ vô nghĩa. Ghim b12939.
-- App và cửa sổ thử không chạy quyền admin, nếu không Unikey không gõ được.
+- Trên Linux, chữ có dấu tới dạng đang ghép (marked text) rồi mới chốt; trên Windows, Unikey gửi Backspace rồi chèn. Mọi thay đổi ở editor phải test cả hai kiểu (`prototypes/ime-linux/`).
+- GPUI trên X11 xóa phần chữ đang ghép khi cửa sổ mất focus (`x11/client.rs`, nhánh `FocusOut`; đọc trong mã, chưa chạy thử). App phải tự giữ chữ đó.
+- Trên Windows, app không chạy quyền admin, nếu không Unikey không gõ được.
 - Không ghi màu hay kích thước trong view: sinh từ `design/tokens.json`.
 
 ## Cách làm
