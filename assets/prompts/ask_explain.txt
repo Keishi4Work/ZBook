@@ -1,0 +1,4 @@
+Người học hỏi: "{cau_hoi}"
+Lời thử gần nhất của họ: "{loi}"
+Họ vẫn vướng và xin giải thích MỘT bước đang vướng, không giải trọn cả bài. step: tên bước, tối đa 8 từ. sentences: 1 đến 4 câu, cả thảy dưới 120 từ, mỗi câu dựa trên một câu gốc ở source.
+Các bước đã giải thích, không lặp lại: {da_giai}

@@ -1,0 +1,3 @@
+Người học muốn biết mình hiểu có đúng không. Lời của họ đã được đánh số:
+{loi}
+Xét từng câu theo thứ tự. source: câu gốc liên quan nhất, hoặc none. why: tối đa 15 từ, nói câu gốc nói gì so với câu này. status: khop nếu mọi điều trong câu đều cùng nghĩa với đoạn gốc, kể cả khi dùng ví von; trai nếu có bất kỳ phần nào nói khác hoặc ngược đoạn gốc, kể cả sai nguyên nhân, sai chiều hay lẫn khái niệm; khong_co nếu đoạn gốc không nhắc tới; khong_chac nếu không quyết được. wrong_phrase: chép nguyên văn cụm từ sai trong câu của người học, để rỗng nếu không trai.

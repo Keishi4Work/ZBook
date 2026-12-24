@@ -1,0 +1,40 @@
+{"id": "q01", "passage": "xs-kyvong", "question": "Kỳ vọng của xúc xắc cân đối là bao nhiêu?", "sentence": 2}
+{"id": "q02", "passage": "xs-kyvong", "question": "Luật số lớn nói gì?", "sentence": 4}
+{"id": "q03", "passage": "xs-doclap", "question": "Khi nào thì hai biến cố được gọi là độc lập?", "sentence": 1}
+{"id": "q04", "passage": "xs-doclap", "question": "Vì sao xung khắc thì không độc lập?", "sentence": 4}
+{"id": "q05", "passage": "xs-tilenen", "question": "Xét nghiệm báo nhầm ở bao nhiêu phần trăm người khỏe?", "sentence": 2}
+{"id": "q06", "passage": "xs-tilenen", "question": "Người dương tính có bao nhiêu khả năng bị bệnh thật?", "sentence": 4}
+{"id": "q07", "passage": "xs-giatrip", "question": "Giá trị p được định nghĩa thế nào?", "sentence": 1}
+{"id": "q08", "passage": "xs-giatrip", "question": "p nhỏ có cho biết hiệu ứng lớn hay không?", "sentence": 3}
+{"id": "q09", "passage": "sinh-quanghop", "question": "Pha sáng diễn ra ở đâu?", "sentence": 2}
+{"id": "q10", "passage": "sinh-quanghop", "question": "Oxy trong quang hợp lấy từ đâu ra?", "sentence": 5}
+{"id": "q11", "passage": "sinh-enzyme", "question": "Enzyme làm phản ứng nhanh hơn bằng cách nào?", "sentence": 1}
+{"id": "q12", "passage": "sinh-enzyme", "question": "Điều gì xảy ra với enzyme khi nóng quá mức tối ưu?", "sentence": 4}
+{"id": "q13", "passage": "sinh-chonloc", "question": "Do mutations happen because an organism needs them?", "sentence": 2}
+{"id": "q14", "passage": "sinh-chonloc", "question": "Vì sao vi khuẩn kháng kháng sinh lan rộng?", "sentence": 5}
+{"id": "q15", "passage": "sinh-phanbao", "question": "How many chromosomes do cells made by meiosis have?", "sentence": 2}
+{"id": "q16", "passage": "sinh-phanbao", "question": "Trao đổi chéo xảy ra khi nào?", "sentence": 3}
+{"id": "q17", "passage": "ly-roi", "question": "Vì sao vật nặng không rơi với gia tốc lớn hơn?", "sentence": 2}
+{"id": "q18", "passage": "ly-roi", "question": "Vận tốc giới hạn là gì?", "sentence": 4}
+{"id": "q19", "passage": "ly-nhiet", "question": "Vì sao sờ kim loại thấy lạnh hơn gỗ?", "sentence": 5}
+{"id": "q20", "passage": "ly-nhiet", "question": "Nhiệt lượng là gì?", "sentence": 2}
+{"id": "q21", "passage": "ly-dien", "question": "Công suất tiêu thụ tính thế nào?", "sentence": 2}
+{"id": "q22", "passage": "ly-dien", "question": "Bóng đèn 100 watt bật 10 giờ dùng hết bao nhiêu điện?", "sentence": 4}
+{"id": "q23", "passage": "kt-cungcau", "question": "Những yếu tố nào làm đường cầu dịch chuyển?", "sentence": 3}
+{"id": "q24", "passage": "kt-cungcau", "question": "Vì sao giá trần gây thiếu hụt?", "sentence": 5}
+{"id": "q25", "passage": "kt-gdp", "question": "Why is flour sold to a bakery not counted separately?", "sentence": 4}
+{"id": "q26", "passage": "kt-gdp", "question": "GDP danh nghĩa khác GDP thực ở điểm nào?", "sentence": 1}
+{"id": "q27", "passage": "kt-cohoi", "question": "Chi phí cơ hội là gì?", "sentence": 1}
+{"id": "q28", "passage": "kt-cohoi", "question": "Chi phí chìm có nên ảnh hưởng tới quyết định không?", "sentence": 3}
+{"id": "q29", "passage": "kt-lamphat", "question": "Tăng lãi suất mất bao lâu mới có tác động?", "sentence": 3}
+{"id": "q30", "passage": "kt-lamphat", "question": "Vì sao tăng lãi suất lại làm lạm phát giảm?", "sentence": 2}
+{"id": "q31", "passage": "ls-mayin", "question": "Trước Gutenberg, chữ rời đã có ở đâu?", "sentence": 2}
+{"id": "q32", "passage": "ls-hoinuoc", "question": "Buồng ngưng tách riêng của Watt có lợi gì?", "sentence": 3}
+{"id": "q33", "passage": "ls-hoinuoc", "question": "Máy của Newcomen dùng để làm gì?", "sentence": 2}
+{"id": "q34", "passage": "ls-quocngu", "question": "Từ điển của Alexandre de Rhodes in năm nào?", "sentence": 2}
+{"id": "q35", "passage": "ls-quocngu", "question": "Chữ Quốc ngữ trở nên phổ biến nhờ đâu?", "sentence": 5}
+{"id": "q36", "passage": "lt-bangbam", "question": "Khi nào bảng băm phải băm lại các khóa?", "sentence": 4}
+{"id": "q37", "passage": "lt-nhiphan", "question": "How many comparisons are needed for one million elements?", "sentence": 3}
+{"id": "q38", "passage": "lt-thamchieu", "question": "Phương thức copy có sao chép danh sách lồng bên trong không?", "sentence": 4}
+{"id": "q39", "passage": "hoc-giancach", "question": "Khi nào thì học dồn cho kết quả tốt hơn?", "sentence": 2}
+{"id": "q40", "passage": "hoc-baimau", "question": "Vì sao bài giải mẫu giúp người mới học?", "sentence": 2}

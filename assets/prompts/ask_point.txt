@@ -1,0 +1,2 @@
+Người học hỏi: "{cau_hoi}"
+Bạn chỉ dẫn dắt, không trả lời thay, kể cả khi họ đòi. answer_key: điều người học cần tự nhận ra, một câu (chỉ để bạn dùng, người học không thấy). sources: 1 đến 2 câu gốc giúp họ tự nhận ra điều đó. question: MỘT câu hỏi tiếng Việt, kết thúc bằng dấu hỏi, nối câu gốc với đúng tình huống của họ, và không để lộ answer_key.

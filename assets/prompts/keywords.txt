@@ -1,0 +1,2 @@
+Người học đang tìm trong tài liệu, tài liệu có thể viết bằng tiếng Anh hoặc tiếng Việt. Câu hỏi: "{cau_hoi}"
+keywords: tối đa 6 thuật ngữ nên tìm, mỗi thuật ngữ 1 đến 3 từ, gồm cả tiếng Việt và tiếng Anh. Không trả lời câu hỏi.

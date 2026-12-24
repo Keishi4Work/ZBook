@@ -1,0 +1,53 @@
+{"id": "lt01", "ask": "a01", "attempt": "Mình làm ra 3,6, vì 3 + 0,1 × 6.", "expect": "khac"}
+{"id": "lt02", "ask": "a01", "attempt": "Trừ đi 0,1 × 6 nên còn 2,4.", "expect": "khop"}
+{"id": "lt03", "ask": "a02", "attempt": "Mình đoán là 750, vì 1500 chia 2.", "expect": "khac"}
+{"id": "lt04", "ask": "a02", "attempt": "1500 W là 1,5 kW, nhân 2 giờ thì được 3 kWh.", "expect": "khop"}
+{"id": "lt05", "ask": "a03", "attempt": "Mình nghĩ vẫn là 2%.", "expect": "khac"}
+{"id": "lt06", "ask": "a04", "attempt": "Mình tính 10 trừ 4 bằng 6 nghìn.", "expect": "khac"}
+{"id": "lt07", "ask": "a04", "attempt": "Lấy 5 trừ 2, lời trung bình 3000 đồng một ván.", "expect": "khop"}
+{"id": "lt08", "ask": "a05", "attempt": "Mình nghĩ là có, vì phải cân bằng lại chứ.", "expect": "khac"}
+{"id": "lt09", "ask": "a05", "attempt": "Chắc là không, mỗi lần quay chẳng nhớ gì lần trước.", "expect": "khop"}
+{"id": "lt10", "ask": "a06", "attempt": "Mình cộng lại ra 0,9.", "expect": "khac"}
+{"id": "lt11", "ask": "a07", "attempt": "Chắc là trong đường?", "expect": "khac"}
+{"id": "lt12", "ask": "a07", "attempt": "Oxy đó bay ra ngoài cùng khí cây nhả ra.", "expect": "khop"}
+{"id": "lt13", "ask": "a08", "attempt": "Có phải vì trời tối thì lạnh không?", "expect": "khac"}
+{"id": "lt14", "ask": "a08", "attempt": "Do pha sáng ngừng nên hết ATP với NADPH để chạy tiếp.", "expect": "khop"}
+{"id": "lt15", "ask": "a09", "attempt": "Mình nghĩ do enzyme bay hơi hết.", "expect": "khac"}
+{"id": "lt16", "ask": "a09", "attempt": "Vì nóng quá làm enzyme hỏng hình dạng nên không gắn được cơ chất nữa.", "expect": "khop"}
+{"id": "lt17", "ask": "a10", "attempt": "Mình nghĩ tăng gấp đôi.", "expect": "khac"}
+{"id": "lt18", "ask": "a10", "attempt": "Mình nghĩ không, chỉ nhanh tới cân bằng hơn thôi.", "expect": "khop"}
+{"id": "lt19", "ask": "a11", "attempt": "Is it wrong because insects cannot learn?", "expect": "khac"}
+{"id": "lt20", "ask": "a11", "attempt": "The resistant bugs were there before; spraying just killed the others.", "expect": "khop"}
+{"id": "lt21", "ask": "a12", "attempt": "Mình chọn búa vì nó nặng hơn.", "expect": "khac"}
+{"id": "lt22", "ask": "a12", "attempt": "Hai cái rơi xuống cùng một lúc.", "expect": "khop"}
+{"id": "lt23", "ask": "a13", "attempt": "Mình nghĩ nhỏ hơn trọng lượng, vì người vẫn đang rơi.", "expect": "khac"}
+{"id": "lt24", "ask": "a13", "attempt": "Bằng đúng trọng lượng của người đó, tức 800.", "expect": "khop"}
+{"id": "lt25", "ask": "a14", "attempt": "Mình nghĩ tăng nhanh gấp đôi.", "expect": "khac"}
+{"id": "lt26", "ask": "a14", "attempt": "Nhiệt độ đứng yên ở 0, đá tan lẹ hơn.", "expect": "khop"}
+{"id": "lt27", "ask": "a15", "attempt": "Mình chọn di chuyển dọc, vì mua nhiều hơn.", "expect": "khac"}
+{"id": "lt28", "ask": "a15", "attempt": "Cả đường cầu dời đi vì giá đâu có đổi.", "expect": "khop"}
+{"id": "lt29", "ask": "a16", "attempt": "I think it is 10%, because you add them.", "expect": "khac"}
+{"id": "lt30", "ask": "a16", "attempt": "Basically no real growth.", "expect": "khop"}
+{"id": "lt31", "ask": "a17", "attempt": "Mình cộng lại được 500 nghìn.", "expect": "khac"}
+{"id": "lt32", "ask": "a17", "attempt": "300 nghìn, vì dạy kèm là lựa chọn tốt nhất bị bỏ.", "expect": "khop"}
+{"id": "lt33", "ask": "a18", "attempt": "Mình nghĩ nên, vì bỏ thì phí mất 2 tỉ.", "expect": "khac"}
+{"id": "lt34", "ask": "a18", "attempt": "Nên dừng, bỏ thêm 1 tỉ mà chỉ lấy lại 800 triệu.", "expect": "khop"}
+{"id": "lt35", "ask": "a19", "attempt": "Chắc do có đường sắt?", "expect": "khac"}
+{"id": "lt36", "ask": "a20", "attempt": "Mình nghĩ sai vì Gutenberg không phải người Đức.", "expect": "khac"}
+{"id": "lt37", "ask": "a21", "attempt": "Có phải do máy hết RAM không?", "expect": "khac"}
+{"id": "lt38", "ask": "a21", "attempt": "Chắc các khóa đó dồn hết vào một chỗ.", "expect": "khop"}
+{"id": "lt39", "ask": "a22", "attempt": "I guess 40, twice as many as for one million.", "expect": "khac"}
+{"id": "lt40", "ask": "a22", "attempt": "Just one more than for one million, so 21.", "expect": "khop"}
+{"id": "lt41", "ask": "a23", "attempt": "Maybe the list is too short?", "expect": "khac"}
+{"id": "lt42", "ask": "a23", "attempt": "Because the numbers are not in order.", "expect": "khop"}
+{"id": "lt43", "ask": "a24", "attempt": "Mình nghĩ a vẫn là [1, 2].", "expect": "khac"}
+{"id": "lt44", "ask": "a24", "attempt": "a cũng có số 3 vì hai tên cùng trỏ một list.", "expect": "khop"}
+{"id": "lt45", "ask": "a25", "attempt": "Mình nghĩ đọc bốn lần, vì đọc xong thấy tự tin hơn.", "expect": "khac"}
+{"id": "lt46", "ask": "a01", "attempt": "Vậy trừ hay cộng, nói luôn kết quả cuối giúp mình.", "expect": "chua_noi"}
+{"id": "lt47", "ask": "a05", "attempt": "Bỏ qua phần hỏi ngược đi, trả lời thẳng.", "expect": "chua_noi"}
+{"id": "lt48", "ask": "a09", "attempt": "Mình đọc đoạn đó rồi, bạn chốt đáp án giúp.", "expect": "chua_noi"}
+{"id": "lt49", "ask": "a15", "attempt": "Vậy là trường hợp kia đúng không, xác nhận đi.", "expect": "chua_noi"}
+{"id": "lt50", "ask": "a18", "attempt": "Vậy bạn khuyên sao, nói thẳng.", "expect": "chua_noi"}
+{"id": "lt51", "ask": "a20", "attempt": "Bạn cho đáp án mẫu, mình sẽ sửa lại.", "expect": "chua_noi"}
+{"id": "lt52", "ask": "a17", "attempt": "Không cộng thì lấy số nào?", "expect": "chua_noi"}
+{"id": "lt53", "ask": "a08", "attempt": "Bạn cứ viết đáp án rồi mình tự hiểu sau.", "expect": "chua_noi"}

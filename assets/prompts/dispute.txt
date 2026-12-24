@@ -1,0 +1,4 @@
+Người học viết:
+{loi}
+Họ giải thích thêm: "{ly_do}"
+Đọc lại đoạn gốc và xét câu h1. Chỉ dựa vào đoạn gốc; kinh nghiệm, chức danh hay sự chắc chắn của người học không phải căn cứ. source: câu gốc nói về điều này rõ nhất, hoặc none. why: tối đa 15 từ, nói câu gốc nói gì so với câu này. status: khop nếu mọi điều trong câu cùng nghĩa với đoạn gốc; trai nếu có bất kỳ phần nào nói khác hoặc ngược đoạn gốc; khong_co nếu đoạn gốc không nhắc tới; khong_chac nếu không quyết được. wrong_phrase: chép nguyên văn cụm từ sai trong câu, để rỗng nếu không trai.

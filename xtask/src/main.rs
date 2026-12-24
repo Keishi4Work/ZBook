@@ -1,6 +1,7 @@
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 
 mod ci;
+mod eval;
 mod fetch_pdfium;
 mod gen_theme;
 
@@ -13,8 +14,9 @@ fn main() -> Result<()> {
             [system, into] => fetch_pdfium::run(system, into.as_ref()),
             _ => bail!("dùng: fetch-pdfium <linux|windows> <thư mục>"),
         },
+        Some("eval") => eval::run(args.into_iter().skip(1)).map_err(|e| anyhow!(e)),
         other => bail!(
-            "lệnh không có: {other:?}. Dùng: ci, gen-theme [--check], fetch-pdfium <linux|windows> <thư mục>"
+            "lệnh không có: {other:?}. Dùng: ci, eval, gen-theme [--check], fetch-pdfium <linux|windows> <thư mục>"
         ),
     }
 }

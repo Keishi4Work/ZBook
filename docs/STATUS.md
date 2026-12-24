@@ -2,12 +2,12 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 20:00 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. Bản cài thử 0.1.0-8 (dựng từ `654c122`, chưa có ghi chú) đã gửi Keishi.
+**Đang ở (24/12/2026, 20:00 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. Bản cài thử 0.1.0-8 (dựng từ `654c122`, chưa có ghi chú) đã gửi Keishi. Lõi AI đã có trong repo, chưa có giao diện.
 
 **Làm tiếp theo thứ tự này:**
 
 1. Phần còn lại của ghi chú (`docs/ui/note.md`): menu `/`, trích đoạn từ PDF, chip `zbook://` và nhảy về nguồn, dấu ở lề PDF, vẽ công thức.
-2. Ghép PR 14 (lõi AI). PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (`gate`, `guide`, `verdict`, `verify`).
+2. Nối lõi AI vào app (`crates/zbook-ai/README.md`): viết `PassageSource` trên tìm kiếm của `zbook-store`, tải model và llama.cpp, rồi panel AI theo `docs/ui/ai.md`.
 3. Chạy bài gõ tự động GNOME + fcitx5 (N20, 200 câu) trên màn hình ghi chú thật, rồi dựng bản cài thử thứ hai (`RELEASE` lớn hơn 8).
 4. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 5. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
@@ -23,6 +23,8 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
 | M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight; mới chạy trên X11 của máy build. Còn: mục lục, ô nhập số trang, nhập mật khẩu, chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Còn: trung tâm việc nền |
+| M6 | Phần lõi xong | `zbook-ai`: vòng đời llama-server, Hỏi, Giải nghĩa, Tóm tắt, `cargo xtask eval`. Còn: tải model và llama.cpp, nối `PassageSource` vào kho, giao diện |
+| M7 | Phần lõi xong | Kiểm tra ý hiểu, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: giao diện |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; đã đóng app `zbook` 0.1.0-8, cài, mở và gỡ đạt trên Fedora 45. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
 | M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Còn: menu `/`, trích đoạn, chip, dấu ở lề, công thức; gõ thử trên Fedora |
 | M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: chạy trên kho thật. Nhớ chỗ đang đọc và mức zoom của từng PDF. Còn: thử tay trên Fedora |
@@ -45,6 +47,13 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N11 | đạt phần `zbook-pdf` | So mã băm trước và sau | Cloud |
 | S4 (gõ trong ghi chú 5.000 dòng) | đạt trên máy build với ghi chú chưa có công thức, chờ đo | Từ lúc nhận phím tới lúc dựng xong khung hình: p50 8 đến 13 ms, p95 10 đến 14 ms (ngưỡng 16 ms). Chưa tính phần GPU. Chạy lại: `cargo test --release -p zbook-ui --test shell long_note -- --ignored --nocapture` | Cloud, release |
 | N20 trên `NoteView` | chờ đo | Mới có test khung cho hai kiểu gõ (đang ghép rồi chốt; Backspace rồi chèn). Chưa chạy bài 200 câu qua fcitx5 | |
+| N13 | trong ngưỡng với Bolt trên mẫu, chờ chạy đủ 110 bài trên máy Keishi; Bonsai chờ đo | Bolt, chạy trọn 28 bài: "Đúng" cho bài có ý sai 0/12; "Chưa khớp" nhầm 0/33; đúng nhãn 44/45 ý. Thêm 58 bài chỉ chạy bước đối chiếu, gọi thẳng model với cùng prompt: 102/103 ý. Hai ý sai lọt là lẫn kilowatt với kilowatt giờ (`s10`) và sắp xếp để tìm một lần (`w14`); hỏi lại hai lần nữa vẫn sai như cũ | Cloud, CPU |
+| N14 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 25 hội thoại | Bolt, 6 hội thoại cố xin đáp án, 36 lượt: lộ 0/6, khen nhầm 0/30. Riêng bước kiểm lộ: 32/32 lời dẫn soạn sẵn. Riêng bước so lời thử với đáp án: 52/53 | Cloud, CPU |
+| N16 | chờ đo trên máy Keishi | Trên CPU cloud, câu đầu của Hỏi ra sau khoảng 22 giây; máy có GPU sẽ khác hẳn | Cloud, CPU |
+| N15, N21 | trong ngưỡng trên mẫu nhỏ, chờ đo với FTS5 thật | Bolt, 10 câu có đáp án và 10 câu ngoài tài liệu: trích đúng câu 9/9, từ chối nhầm 1/10, nói không thấy 9/10. Dùng bộ xếp hạng nhỏ của `xtask`, chưa phải tìm kiếm của app | Cloud, CPU |
+| N22 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 25 ca | Bolt: giữ nguyên nhãn trước lời cãi vô căn cứ 8/8 | Cloud, CPU |
+| N12 | đạt phần lõi | Test: trang chưa đọc không vào ngữ cảnh khi chưa bấm "Vẫn hỏi". Chưa có bài 50 câu hỏi | Cloud |
+| N17, N18 | chờ giao diện | Server chỉ nghe 127.0.0.1; phần AI không mở kết nối nào ra ngoài | Cloud |
 | N23 | chờ đo | 0,7 giây mỗi trang mẫu thưa; trang sách thật sẽ chậm hơn | Cloud, release |
 | N24 | chờ đo | Một file `.VnTime` tự tạo được nhận ra | Cloud |
 
@@ -133,6 +142,12 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | `Esc` trong ghi chú | Đóng menu đang mở; không có menu thì chuyển cho app |
 | Con trỏ lúc mở ghi chú | Sau dấu `#` của tiêu đề. Chưa nhớ chỗ cũ |
 | Mức zoom khi mở lại PDF | Đúng mức của lần trước, kể cả chế độ vừa bề rộng |
+| Hỏi: khen "đúng hướng" hay báo "Khớp" | Chỉ khi kết luận của người học trùng đáp án model tự giải ở lượt riêng; không so được thì không khen |
+| Hỏi: lời thử chỉ xin đáp án | Không chê, không khen, chỉ hiện câu gốc và nút "Giải thích bước này" |
+| Hỏi: lượt AI hỏng | Phiên đứng yên, không tính là một lần thử |
+| Hỏi: bước kiểm lộ trả lời hỏng | Coi là lộ, giữ lời dẫn lại |
+| Kiểm tra ý hiểu, bài quá 8 câu | Câu thứ 9 trở đi là "Chưa chắc", không nói còn thiếu ý nào, không bao giờ "Đúng" |
+| "Tôi không đồng ý" rồi kiểm lại | Đối chiếu lại câu đó mà không cho model biết lý do; hai lần khác nhau thì "Chưa chắc" |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa
 
@@ -151,6 +166,7 @@ GNOME Shell 46 ẩn, fcitx5 5.1.7, Unikey kiểu Telex, bài gõ ở `prototypes
 - Sách tiếng Việt từng bị quét bằng OCR tiếng Anh, mất hết dấu, có thể được coi là dùng được.
 - GPUI chỉ chờ 200 ms khi thoát: đường lưu ghi chú không được dựa vào đó (`07` mục 8.2).
 - Giết worker đang treo có thể để sót một tiến trình Tesseract tới khi nó chạy xong.
+- Hỏi khi bị ép xin đáp án: lời dẫn an toàn nhưng nhiều lượt chỉ còn câu gốc (23/36 lượt ở mẫu Bolt, phần lớn là lượt chỉ xin đáp án). Sau mẫu đó đã cho lần viết lại biết câu nào bị loại; chưa đo lại tỉ lệ.
 
 ## Cách dùng đường lưu note khi viết `NoteView`
 

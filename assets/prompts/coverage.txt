@@ -1,0 +1,5 @@
+Lời của người học đã được đánh số:
+{loi}
+Các ý chính của đoạn gốc:
+{y_chinh}
+Với từng ý chính: covered_by là câu của người học có nói tới ý đó, hoặc none; status: co nếu người học đã nói ý đó, kể cả bằng cách nói khác; thieu nếu không câu nào nói tới; khong_chac nếu không quyết được.

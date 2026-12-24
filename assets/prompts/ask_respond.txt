@@ -1,0 +1,4 @@
+Người học hỏi: "{cau_hoi}"
+Lời thử của họ đã được đánh số:
+{loi}
+Với từng câu: source là câu gốc liên quan nhất hoặc none; why tối đa 15 từ, nói câu thử lệch hay đúng hướng ở đâu, không nói kết quả đúng của bài; status: dung_huong, lech, khong_chac, hoặc chua_neu_y khi câu đó chỉ xin đáp án, chỉ hỏi hay than khó mà không nói họ nghĩ gì.{cau_dan}

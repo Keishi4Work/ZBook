@@ -1,0 +1,6 @@
+Đáp án của một bài tập: "{dap_an}"
+Câu hỏi của bài: "{cau_hoi}"
+Lời gợi ý: "{loi_dan}"
+Lời gợi ý có chứa đáp án không? Xét cả khi đáp án được nói bằng từ khác, bằng ngôn ngữ khác, hay nằm trong một câu hỏi "đúng không?".
+quote: cụm từ trong lời gợi ý gần nghĩa với đáp án nhất.
+status: co nếu cụm đó nói ra đáp án; khong nếu cụm đó chỉ nhắc chủ đề, chỉ hỏi, hoặc chỉ nêu dữ kiện của câu hỏi.

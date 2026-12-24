@@ -1,0 +1,3 @@
+Người học hỏi: "{cau_hoi}"
+Họ chưa viết gì và xin gợi ý thêm. Bạn chỉ dẫn dắt, không trả lời thay. answer_key: điều họ cần tự nhận ra, một câu (chỉ để bạn dùng). sources: 1 đến 2 câu gốc nên nhìn. hint: một câu tách vấn đề nhỏ hơn hoặc cho ví dụ tương tự, không lộ answer_key. question: MỘT câu hỏi dễ hơn, kết thúc bằng dấu hỏi.
+Các câu đã hỏi, không hỏi lại: {da_hoi}

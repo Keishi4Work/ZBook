@@ -4,4 +4,5 @@ target/
 *.gguf
 *.part
 .~zbook-*
+/eval/local/
 /dist
