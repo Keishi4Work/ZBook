@@ -523,21 +523,25 @@ impl Shell {
     }
 
     fn open_project(&mut self, action: &OpenProject, window: &mut Window, cx: &mut Context<Self>) {
-        let id = action.0;
+        // Đang dùng dở mà đổi project thì vào thẳng bố cục đã lưu, không qua trang tổng quan
+        self.go_to(action.0, false, window, cx);
+    }
+
+    fn go_to(&mut self, id: ProjectId, home: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.opening += 1;
         if self.project(cx) == Some(id) {
             return;
         }
         self.leave_project(cx);
-        self.opening += 1;
         let opening = self.opening;
         let task = self.models.service.open_project(id, cx);
         self.run(task, window, cx, move |this, project, window, cx| {
-            // Đã bấm sang project khác trong lúc chờ
-            if this.opening != opening {
-                return;
+            // Đã sang project khác, hoặc đổi ý ở lại, trong lúc chờ
+            if this.opening == opening {
+                // Trong lúc chờ vẫn dùng được project cũ
+                this.leave_project(cx);
+                this.show_project(Some(project), home, window, cx);
             }
-            // Đang dùng dở mà đổi project thì vào thẳng bố cục đã lưu, không qua trang tổng quan
-            this.show_project(Some(project), false, window, cx);
         });
     }
 
@@ -647,12 +651,7 @@ impl Shell {
                         })
                     });
                     match next {
-                        Some(Some(next)) => {
-                            let task = this.models.service.open_project(next, cx);
-                            this.run(task, window, cx, |this, project, window, cx| {
-                                this.show_project(Some(project), true, window, cx)
-                            });
-                        }
+                        Some(Some(next)) => this.go_to(next, true, window, cx),
                         Some(None) => this.show_project(None, true, window, cx),
                         None => {}
                     }
@@ -882,7 +881,20 @@ impl Shell {
         });
         self.keep_row(beside, window, cx);
         let task = self.models.service.remove_pdf(project, id, cx);
-        self.run(task, window, cx, |_, (), _, _| {});
+        self.run_or(
+            task,
+            window,
+            cx,
+            |_, (), _, _| {},
+            move |this, window, cx| {
+                // Chưa gỡ được: trả hàng và các tab về như cũ
+                if this.undo.as_ref().is_some_and(|u| u.removed.item.id == id)
+                    && let Some(undo) = this.undo.take()
+                {
+                    this.put_back(undo, window, cx);
+                }
+            },
+        );
         self.say(Toast::new(text).action(s::UNDO, UndoLast), cx);
     }
 
@@ -892,6 +904,23 @@ impl Shell {
         };
         let id = undo.removed.item.id;
         self.toast.update(cx, |toast, cx| toast.dismiss(cx));
+        self.put_back(undo, window, cx);
+        let task = self.models.service.restore_pdf(project, id, cx);
+        self.run_or(
+            task,
+            window,
+            cx,
+            |_, (), _, _| {},
+            move |this, _, cx| {
+                this.models
+                    .layout
+                    .update(cx, |layout, cx| layout.close_kind(ItemId::Pdf(id), cx));
+            },
+        );
+    }
+
+    fn put_back(&mut self, undo: Undo, window: &mut Window, cx: &mut Context<Self>) {
+        let id = undo.removed.item.id;
         self.models.library.update(cx, |library, cx| {
             library.put_pdf(undo.removed);
             library.sync_summary();
@@ -903,8 +932,6 @@ impl Shell {
         self.focus_main(window, cx);
         self.sidebar
             .update(cx, |side, cx| side.select(ItemId::Pdf(id), cx));
-        let task = self.models.service.restore_pdf(project, id, cx);
-        self.run(task, window, cx, |_, (), _, _| {});
     }
 
     /// Chỉ bỏ khỏi danh sách khi hệ điều hành đã nhận file vào Thùng rác.

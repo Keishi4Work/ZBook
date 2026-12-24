@@ -75,6 +75,26 @@ fn switching_projects_keeps_each_layout(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_late_project_does_not_take_over(cx: &mut TestAppContext) {
+    let app = Zbook::reading(cx);
+    // Bấm nhầm project khác rồi bấm lại project đang mở
+    let go = app.service.slow_open();
+    app.act(OpenProject(ProjectId(2)), cx);
+    app.act(OpenProject(ProjectId(1)), cx);
+    go.send(()).unwrap();
+    app.settle(cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Xác suất"));
+
+    // Sang project thứ ba trong lúc chờ
+    let go = app.service.slow_open();
+    app.act(OpenProject(ProjectId(2)), cx);
+    app.act(OpenProject(ProjectId(3)), cx);
+    go.send(()).unwrap();
+    app.settle(cx);
+    assert_eq!(name(&app, cx).as_deref(), Some("Học máy"));
+}
+
+#[gpui::test]
 fn removing_a_project_asks_first(cx: &mut TestAppContext) {
     let app = Zbook::reading(cx);
     app.act(RemoveProject(ProjectId(1)), cx);

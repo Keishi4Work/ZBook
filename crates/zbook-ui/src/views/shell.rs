@@ -279,11 +279,24 @@ impl Shell {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.run_or(task, window, cx, then, |_, _, _| {});
+    }
+
+    /// Như [`Self::run`], thêm `failed` để trả lại phần màn hình đã đổi trước khi biết kết quả.
+    pub(super) fn run_or<T: 'static>(
+        &mut self,
+        task: Task<Result<T>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+        failed: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
                 Ok(value) => then(this, value, window, cx),
                 Err(error) => {
+                    failed(this, window, cx);
                     this.say(Toast::error(s::failed(&error.to_string())), cx);
                     this.reload(window, cx);
                 }
@@ -324,6 +337,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.undo = None;
+        // Màn hình vừa có project: kết quả của lần bấm trước đó tới sau thì bỏ
+        self.opening += 1;
         let saved = project
             .as_ref()
             .map(|p| p.layout.clone())
