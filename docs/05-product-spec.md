@@ -140,7 +140,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 `Đang kiểm tra` → `Có sẵn chữ` hoặc `Chờ OCR` → `Đang OCR x/y` → `Sẵn sàng` hoặc `Sẵn sàng, n trang lỗi`
 
 - Quyết định OCR theo **từng trang**, vì một file có thể trộn trang scan và trang chữ. Trang có lớp chữ hỏng được coi như trang scan. [NC4]
-- OCR chạy bằng CPU, một trang mỗi lúc, và **tạm dừng khi AI đang trả lời**. [NC4]
+- OCR chạy bằng CPU, mặc định 3 trang cùng lúc khi cắm điện và AI không chạy, 1 trang khi dùng pin, và **tạm dừng khi AI đang trả lời**. [NC4; số trang cùng lúc là GĐ, xem `07` mục 5.3 và `10-ocr.md` mục 4.2]
 - Thứ tự ưu tiên: trang đang xem, các trang kế tiếp, phần còn lại của file đang mở, rồi file khác.
 - Có thể tạm dừng, tiếp tục. Tắt app giữa chừng thì lần sau làm tiếp, không làm lại trang đã xong.
 - OCR hỗ trợ chữ in tiếng Việt và tiếng Anh. Bản quét kém và chữ viết tay sai nhiều, nên chỉ gắn nhãn "OCR mờ", không cam kết tìm được. [NC4]
@@ -423,7 +423,7 @@ Máy tham chiếu: máy của Keishi, Legion 2020, Ryzen 5 4600H, RAM 32GB, GPU 
 - N4: FTS5 tìm trên 30.000 trang mất 5 đến 16 ms. Riêng tiền tố có xếp hạng từng mất 550 ms, nên phải hiện trước, xếp hạng sau.
 - N5: Tesseract sai 0 đến 0,47% ký tự trên chữ in giả lập 200 dpi, nhưng khoảng 30% trên bản quét kém.
 - N16: ngưỡng 3 giây trong `03` có vẻ quá chặt. Ở 41 token/giây, riêng một câu kèm trích dẫn (ước tính 80 token) đã mất khoảng 2 giây, chưa kể đọc khoảng 2.500 token đoạn trích. 8 giây là phỏng đoán, cần đo.
-- N23: ước tính của `04` là 6 đến 7 phút với một tiến trình.
+- N23: áp cho lúc cắm điện. Theo `10-ocr.md`, đo trên máy cloud, 300 trang mất khoảng 12 phút nếu chạy 1 trang mỗi lúc và 6 phút nếu chạy 2, nên 1 trang mỗi lúc không đạt. Số này thay ước tính 6 đến 7 phút của `04`.
 
 **Thử trước khi viết tính năng:** N20 và editor markdown trên máy Linux thật của Keishi, rồi tới Windows. Đây là rủi ro lớn nhất còn lại của stack.
 
