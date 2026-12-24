@@ -2,6 +2,7 @@
 
 use crate::service::ItemId;
 use gpui::{Context, EventEmitter, SharedString};
+use std::collections::HashMap;
 use std::ops::Range;
 use zbook_core::query::{Hit, Query, snippet};
 use zbook_core::tuning::SNIPPET_CHARS;
@@ -236,7 +237,7 @@ pub struct Search {
     seq: u64,
     pub waiting: Option<Waiting>,
     /// Chữ đang chọn trong nội dung của một tab, để `Ctrl+Shift+F` điền sẵn. Nội dung tự cập nhật.
-    selection: Option<(TabId, SharedString)>,
+    selections: HashMap<TabId, SharedString>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,15 +263,14 @@ impl Search {
     /// Nội dung báo chữ đang chọn; `None` khi bỏ chọn.
     pub fn select(&mut self, tab: TabId, text: Option<SharedString>) {
         match text {
-            Some(text) => self.selection = Some((tab, text)),
-            None if self.selection.as_ref().is_some_and(|s| s.0 == tab) => self.selection = None,
-            None => {}
-        }
+            Some(text) => self.selections.insert(tab, text),
+            None => self.selections.remove(&tab),
+        };
     }
 
     pub fn selected_in(&self, tab: TabId) -> Option<&SharedString> {
-        let (of, text) = self.selection.as_ref()?;
-        (*of == tab && !text.trim().is_empty()).then_some(text)
+        let text = self.selections.get(&tab)?;
+        (!text.trim().is_empty()).then_some(text)
     }
 
     /// Nhảy tới một chỗ khớp và tô.
@@ -333,7 +333,7 @@ impl Search {
 
     /// Sang project khác: `TabId` đánh số lại từ đầu. `waiting` ở lại để tới đúng chỗ.
     pub fn leave_project(&mut self, cx: &mut Context<Self>) {
-        self.selection = None;
+        self.selections.clear();
         self.clear(cx);
     }
 

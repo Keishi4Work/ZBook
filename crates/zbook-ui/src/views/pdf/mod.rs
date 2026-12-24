@@ -197,7 +197,9 @@ pub struct PdfView {
     found: Option<Found>,
     /// Lượt nhảy gần nhất của tìm kiếm đã làm.
     followed: u64,
-    /// Chỗ vừa mở hoặc vừa nhảy tới, để biết khi nào người dùng đã đọc tiếp. `None`: đã giữ tab.
+    /// Vừa nhảy, chưa ghi lại chỗ tới vào `landed`.
+    jumped: bool,
+    /// Mép trên vùng nhìn lúc vừa mở hoặc vừa nhảy tới, để biết khi nào người dùng đã đọc tiếp. `None`: đã giữ tab.
     landed: Option<ViewAnchor>,
     /// Dời ngang so với chính giữa, khi trang rộng hơn pane.
     pan: f64,
@@ -293,6 +295,8 @@ impl PdfView {
                 .retain(|tab, (doc, _)| *tab != this.tab.id || *doc != this.doc);
             drop(views);
             this.report_views(cx);
+            let (search, tab) = (this.models.search.clone(), this.tab.id);
+            search.update(cx, |search, _| search.select(tab, None));
         })
         .detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
@@ -303,9 +307,11 @@ impl PdfView {
         })
         .detach();
         let item = models.library.read(cx).pdf(doc);
-        let first = item.map_or(ViewAnchor::START, |p| ViewAnchor {
-            page: p.last_page.unwrap_or(PageIx(0)),
-            y_frac: p.last_top.into(),
+        let place = models.reading.read(cx).place(doc).map(|p| (p.page, p.top));
+        let place = place.or_else(|| item.and_then(|p| Some((p.last_page?, p.last_top))));
+        let first = place.map_or(ViewAnchor::START, |(page, top)| ViewAnchor {
+            page,
+            y_frac: top.into(),
         });
         let status = item.map(|p| p.status.clone()).unwrap_or_default();
         let mut this = Self {
@@ -326,6 +332,7 @@ impl PdfView {
             before: None,
             found: None,
             followed: 0,
+            jumped: true,
             landed: Some(first),
             pan: 0.0,
             glide: 0.0,
@@ -411,6 +418,7 @@ impl PdfView {
         self.text_tasks.clear();
         if changed && status == DocStatus::Ready {
             self.stale.extend(self.texts.keys());
+            self.find_pages(cx);
             self.highlights
                 .update(cx, |marks, cx| marks.load(window, cx));
         }
@@ -534,24 +542,15 @@ impl PdfView {
         self.jump = Some(jump);
         self.seeking = None;
         self.glide = 0.0;
-        if self.landed.is_some() {
-            self.landed = Some(match jump {
-                Jump::Top(at) | Jump::Center(at) => at,
-                Jump::Char(at) => ViewAnchor {
-                    page: at.page,
-                    y_frac: 0.0,
-                },
-            });
-        }
+        self.jumped = true;
         cx.notify();
     }
 
     pub fn turn(&mut self, by: i32, cx: &mut Context<Self>) {
-        let landed = self.landed;
         self.stay(cx);
         self.go_to(PageIx(self.page().0.saturating_add_signed(by)), cx);
         // Lật trang là đọc tiếp, không phải một cú nhảy.
-        self.landed = landed;
+        self.jumped = false;
     }
 
     /// Đọc quá một trang hoặc đã tô thì tab xem trước thành tab giữ lại (ui/pdf.md mục 3).
@@ -706,6 +705,11 @@ impl PdfView {
         let before = self.page();
         self.scale = f64::from(window.scale_factor());
         self.lay_out(bounds, cx);
+        // Chỗ tới thật khác chỗ được hỏi khi chỗ đó đã nhìn thấy sẵn, hoặc ở cuối tài liệu.
+        if std::mem::take(&mut self.jumped) && self.landed.is_some() {
+            let top = self.pages.offset(self.center) - self.height() / 2.0;
+            self.landed = Some(self.pages.anchor(top));
+        }
         self.advance_glide(window, cx);
         self.follow_pointer(window, cx);
         if let Some(landed) = self.landed {
@@ -1015,6 +1019,7 @@ impl PdfView {
             && text.ready().is_some()
         {
             self.jump = Some(Jump::Char(at));
+            self.jumped = true;
         }
         match text.ready() {
             Some(text) => self.words.insert(page, words(text)),

@@ -1,5 +1,6 @@
 //! Theo dõi trang đang nhìn thấy: tính tiến độ đọc (07 mục 7.4) và nhớ chỗ để quay lại (07 mục 7.3).
 
+use crate::model::search::SearchEvent;
 use crate::model::{Layout, Library, Search};
 use crate::service::LibraryService;
 use gpui::{App, Context, Entity};
@@ -66,19 +67,13 @@ pub struct Reading {
     /// Theo `Layout::pane_id`: vị trí trái phải đổi khi gộp hoặc mở pane.
     back: HashMap<u64, Vec<Spot>>,
     landed: HashMap<u64, Landed>,
-    /// Chỗ đang đọc của từng PDF ở nhịp trước, và đã đưa đi ghi chưa.
-    places: HashMap<DocId, (ReadPlace, bool)>,
+    /// Chỗ đang đọc chưa ghi của từng PDF, và đã đứng yên qua một nhịp chưa.
+    moved: HashMap<DocId, (ReadPlace, bool)>,
+    saved: HashMap<DocId, ReadPlace>,
     layout: Entity<Layout>,
     library: Entity<Library>,
     search: Entity<Search>,
     service: Rc<dyn LibraryService>,
-}
-
-/// Tab đang hiện: tab khuất vẫn giữ báo cáo cũ.
-fn shown(layout: &Layout) -> impl Iterator<Item = Tab> + '_ {
-    (0..layout.panes().len())
-        .filter(|_| !layout.shows_home())
-        .filter_map(|i| layout.active_in(i))
 }
 
 impl Reading {
@@ -97,6 +92,15 @@ impl Reading {
             this.landed.retain(|pane, _| live.contains(pane));
         })
         .detach();
+        cx.subscribe(&search, |this, _, event, cx| {
+            // Ở lại chỗ đang xem trước: từ đây là đọc
+            if let SearchEvent::Commit(tab) = event
+                && let Some(tab) = this.layout.read(cx).tab(*tab)
+            {
+                this.note_place(tab, cx);
+            }
+        })
+        .detach();
         let now = cx.background_executor().now();
         Self {
             tracker: ReadTracker::default(),
@@ -106,7 +110,8 @@ impl Reading {
             last_input: now,
             back: HashMap::new(),
             landed: HashMap::new(),
-            places: HashMap::new(),
+            moved: HashMap::new(),
+            saved: HashMap::new(),
             layout,
             library,
             search,
@@ -136,6 +141,7 @@ impl Reading {
             return;
         }
         self.seen.insert(tab.id, pages);
+        self.note_place(tab, cx);
         let now = self.page(tab.id);
         let before = self.landed.len();
         self.landed.retain(|_, landed| {
@@ -187,8 +193,12 @@ impl Reading {
         let library = self.library.read(cx);
         let search = self.search.read(cx);
         let ms = |at: Instant| (at - self.started).as_millis() as u64;
+        // Chỉ tab đang hiện: tab khuất vẫn giữ báo cáo cũ
+        let shown = (0..layout.panes().len())
+            .filter(|_| !layout.shows_home())
+            .filter_map(|i| layout.active_in(i));
         let mut visible = Vec::new();
-        for tab in shown(layout) {
+        for tab in shown {
             let TabKind::Pdf(doc) = tab.kind else {
                 continue;
             };
@@ -221,43 +231,49 @@ impl Reading {
         self.tracker.flush()
     }
 
-    /// Chỗ đang đọc cần ghi: đã đứng yên từ nhịp trước, hoặc mọi chỗ vừa đổi nếu `now`.
-    pub fn places(&mut self, now: bool, cx: &App) -> Vec<ReadPlace> {
-        let layout = self.layout.read(cx);
-        let search = self.search.read(cx);
-        // Hai pane cùng một PDF thì lấy pane đang focus
-        let focused = layout.workspace.active_tab();
-        let mut out: Vec<ReadPlace> = Vec::new();
-        for tab in focused.into_iter().chain(shown(layout)) {
-            let TabKind::Pdf(doc) = tab.kind else {
-                continue;
-            };
-            let Some(main) = self.main(tab.id) else {
-                continue;
-            };
-            if layout.shows_home() || search.previewing(tab.id) || out.iter().any(|p| p.doc == doc)
-            {
-                continue;
-            }
-            out.push(ReadPlace {
-                doc,
-                page: main.page,
-                top: main.top,
-            });
+    /// Nhớ chỗ đang đọc ở một tab. Trang xem trước từ kết quả tìm không phải là đọc.
+    fn note_place(&mut self, tab: Tab, cx: &App) {
+        let TabKind::Pdf(doc) = tab.kind else { return };
+        let Some(main) = self.main(tab.id) else {
+            return;
+        };
+        let place = ReadPlace {
+            doc,
+            page: main.page,
+            top: main.top,
+        };
+        if self.search.read(cx).previewing(tab.id) {
+            return;
         }
-        out.retain(|place| {
-            let still = self.places.get(&place.doc).filter(|(old, _)| old == place);
-            let saved = still.is_some_and(|(_, saved)| *saved);
-            let save = !saved && (now || still.is_some());
-            self.places.insert(place.doc, (*place, saved || save));
-            save
-        });
+        if self.saved.get(&doc) == Some(&place) {
+            self.moved.remove(&doc);
+        } else if self.moved.get(&doc).is_none_or(|(old, _)| *old != place) {
+            self.moved.insert(doc, (place, false));
+        }
+    }
+
+    /// Chỗ đang đọc cần ghi: đã đứng yên từ nhịp trước, hoặc mọi chỗ vừa đổi nếu `now`. Gồm cả tab vừa bị
+    /// che hoặc vừa đóng.
+    pub fn places(&mut self, now: bool) -> Vec<ReadPlace> {
+        let still = self
+            .moved
+            .extract_if(|_, (_, still)| now || std::mem::replace(still, true));
+        let out: Vec<_> = still.map(|(_, (place, _))| place).collect();
+        self.saved
+            .extend(out.iter().map(|place| (place.doc, *place)));
         out
     }
 
-    /// Ghi hỏng: đưa đi ghi lại ở nhịp sau.
-    pub fn place_not_saved(&mut self, doc: DocId) {
-        self.places.remove(&doc);
+    /// Chỗ đọc gần nhất trong phiên này, có thể mới hơn chỗ trong danh sách PDF.
+    pub fn place(&self, doc: DocId) -> Option<ReadPlace> {
+        let moved = self.moved.get(&doc).map(|(place, _)| *place);
+        moved.or_else(|| self.saved.get(&doc).copied())
+    }
+
+    /// Ghi hỏng: đưa đi ghi lại ở nhịp sau, trừ khi đã đọc sang chỗ khác.
+    pub fn place_not_saved(&mut self, place: ReadPlace) {
+        self.saved.remove(&place.doc);
+        self.moved.entry(place.doc).or_insert((place, true));
     }
 
     /// Người dùng đánh dấu "chưa đọc": chỉ một lần xem mới đủ lâu mới tính lại.

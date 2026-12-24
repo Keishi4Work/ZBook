@@ -5,7 +5,7 @@ use super::source::PageText;
 use super::{Jump, PageChars, PdfView, Selection, ViewAnchor, selected_text};
 use crate::model::reading::SeenPage;
 use crate::model::search::{HitPos, Reveal, SearchEvent};
-use crate::service::{ItemId, PaperTheme};
+use crate::service::{DocStatus, ItemId, PaperTheme};
 use crate::theme::{Theme, metrics, tokens};
 use gpui::{Bounds, Context, Hsla, Pixels, Task, px};
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ pub(super) struct Found {
     pages: HashMap<PageIx, Vec<Range<u32>>>,
     /// Trang có chỗ khớp trong cả file, tăng dần, cho các vạch cạnh thanh cuộn.
     spread: Vec<PageIx>,
-    _spread: Task<()>,
+    finding: Option<Task<()>>,
 }
 
 impl Found {
@@ -87,19 +87,27 @@ impl PdfView {
             self.found = None;
             return;
         }
-        // Cùng một từ khóa thì các vạch không đổi.
         let old = self.found.take().filter(|f| f.reveal.query == reveal.query);
-        if let Some(old) = old {
-            self.found = Some(Found {
-                reveal,
-                pages: HashMap::new(),
-                ..old
-            });
-            return;
+        // Cùng từ khóa và file đã đọc hết chữ thì các vạch không đổi.
+        let done = old.is_some() && self.status == DocStatus::Ready;
+        let (spread, finding) = old.map_or_else(Default::default, |f| (f.spread, f.finding));
+        self.found = Some(Found {
+            reveal,
+            pages: HashMap::new(),
+            spread,
+            finding,
+        });
+        if !done {
+            self.find_pages(cx);
         }
-        let (item, query) = (ItemId::Pdf(self.doc), reveal.query.clone());
+    }
+
+    /// Tìm lại các trang có chỗ khớp trong cả file. Trong lúc chờ vẫn hiện các vạch cũ.
+    pub(super) fn find_pages(&mut self, cx: &mut Context<Self>) {
+        let Some(found) = &mut self.found else { return };
+        let (item, query) = (ItemId::Pdf(self.doc), found.reveal.query.clone());
         let hits = self.models.service.find_in_file(item, query, cx);
-        let spread = cx.spawn(async move |this, cx| {
+        found.finding = Some(cx.spawn(async move |this, cx| {
             // Hỏng thì chỉ thiếu các vạch: chỗ khớp trên trang vẫn tô.
             let Ok(hits) = hits.await else { return };
             this.update(cx, |this, cx| {
@@ -109,13 +117,7 @@ impl PdfView {
                 }
             })
             .ok();
-        });
-        self.found = Some(Found {
-            reveal,
-            pages: HashMap::new(),
-            spread: Vec::new(),
-            _spread: spread,
-        });
+        }));
     }
 
     /// Tìm chỗ khớp trên một trang sắp vẽ, một lần cho mỗi trang.
@@ -192,10 +194,13 @@ impl PdfView {
         let Some((row, height)) = self.pages.row(at.page) else {
             return;
         };
-        let unit = |v: u16| f64::from(v) / 65535.0;
-        let line = text.boxes.get(at.ch as usize).map_or([0.0; 2], |b| {
-            [row + height * unit(b[1]), row + height * unit(b[3])]
-        });
+        // Trang vừa được nhận dạng lại có thể ngắn hơn lúc tìm.
+        let Some(b) = text.boxes.get(at.ch as usize) else {
+            self.jump = Some(top);
+            return self.settle_jump();
+        };
+        let unit = |v: u16| row + height * f64::from(v) / 65535.0;
+        let line = [unit(b[1]), unit(b[3])];
         let view = self.pages.offset(self.center) - self.height() / 2.0;
         if line[0] >= view && line[1] <= view + self.height() {
             return;
@@ -230,7 +235,8 @@ impl PdfView {
                 let (row, tall) = self.pages.row(page)?;
                 let tall = tall.max(1.0);
                 let shown = (row + tall).min(top + height) - row.max(top);
-                Some(SeenPage {
+                // Hở chưa tới một pixel là sai số làm tròn.
+                (shown >= 1.0).then(|| SeenPage {
                     page,
                     page_frac: (shown / tall) as f32,
                     viewport_frac: (shown / height) as f32,

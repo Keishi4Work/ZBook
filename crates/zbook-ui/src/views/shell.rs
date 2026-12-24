@@ -17,6 +17,7 @@ use crate::model::layout::Layout;
 use crate::model::library::Library;
 use crate::model::menus::{Menus, OpenMenu};
 use crate::model::prefs::{Prefs, SaveFailed};
+use crate::model::reading::ReadPlace;
 use crate::model::{Drag, Models, Reading, Search};
 use crate::service::{AppEvent, LibraryService, PdfItem, ProjectData, SavedLayout, Settings};
 use crate::strings as s;
@@ -35,8 +36,8 @@ use gpui_kit::TestSupportExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+use zbook_core::ProjectId;
 use zbook_core::reading::ReadEvent;
-use zbook_core::{DocId, ProjectId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
@@ -83,7 +84,7 @@ impl Default for Options {
 type Recording = (ProjectId, Vec<ReadEvent>, Task<Result<Vec<PdfItem>>>);
 
 /// Lượt ghi chỗ đang đọc đang chờ.
-type SavingPlace = (ProjectId, DocId, Task<Result<Vec<PdfItem>>>);
+type SavingPlace = (ProjectId, ReadPlace, Task<Result<Vec<PdfItem>>>);
 
 pub struct Shell {
     pub models: Models,
@@ -319,22 +320,22 @@ impl Shell {
         let Some(project) = self.models.library.read(cx).project_id() else {
             return Vec::new();
         };
-        let places = self.models.reading.update(cx, |r, cx| r.places(now, cx));
+        let places = self.models.reading.update(cx, |r, _| r.places(now));
         (places.into_iter())
             .map(|place| {
                 let task = self.models.service.save_place(project, place, cx);
-                (project, place.doc, task)
+                (project, place, task)
             })
             .collect()
     }
 
     /// Hỏng thì thử lại ở nhịp sau, không báo: mất mát nhiều nhất là chỗ đọc của lần trước.
-    pub(super) fn watch_place(&self, (project, doc, task): SavingPlace, cx: &mut Context<Self>) {
+    pub(super) fn watch_place(&self, (project, place, task): SavingPlace, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
                 Ok(items) => this.show_pdfs(project, items, cx),
-                Err(_) => (this.models.reading).update(cx, |r, _| r.place_not_saved(doc)),
+                Err(_) => (this.models.reading).update(cx, |r, _| r.place_not_saved(place)),
             })
             .ok();
         })

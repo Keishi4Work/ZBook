@@ -709,3 +709,103 @@ fn the_read_button_marks_the_chapter(cx: &mut TestAppContext) {
     app.click(at, ClickOptions::default(), cx);
     assert!(app.service.calls().contains(&"mark_pages".to_owned()));
 }
+
+/// Cùng một chỗ, trừ sai số làm tròn.
+fn assert_same_place(now: &[(u32, f32, f32)], then: &[(u32, f32, f32)]) {
+    let same = now.len() == then.len()
+        && now
+            .iter()
+            .zip(then)
+            .all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 0.001);
+    assert!(same, "{now:?} {then:?}");
+}
+
+fn seconds(app: &Zbook, n: u32, cx: &mut TestAppContext) {
+    for _ in 0..n {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        app.settle(cx);
+    }
+}
+
+fn saved_page(app: &Zbook, project: i64, cx: &mut TestAppContext) -> Option<u32> {
+    app.settle(cx);
+    let pdfs = app.service.project(ProjectId(project)).expect("có").pdfs;
+    let ItemId::Pdf(id) = TEXTBOOK else {
+        unreachable!()
+    };
+    pdfs.iter().find(|p| p.id == id)?.last_page.map(|p| p.0)
+}
+
+#[gpui::test]
+fn leaving_during_a_preview_keeps_the_real_place(cx: &mut TestAppContext) {
+    for wait in [0, 3] {
+        let (app, _) = open(cx);
+        app.press("pagedown pagedown down", cx);
+        seconds(&app, wait, cx);
+        let start = seen(&app, cx);
+        app.press("ctrl-shift-f", cx);
+        app.typed("ky vong co dieu kien", cx);
+        app.press("down", cx);
+        assert_ne!(seen(&app, cx), start, "đang xem trước chỗ khác");
+        app.act(zbook_ui::actions::CreateProject, cx);
+        app.typed("Mon moi", cx);
+        app.press("enter", cx);
+        assert_eq!(saved_page(&app, 1, cx), Some(2));
+        app.act(zbook_ui::actions::OpenProject(ProjectId(1)), cx);
+        assert_same_place(&seen(&app, cx), &start);
+    }
+}
+
+#[gpui::test]
+fn a_tab_closed_at_once_still_remembers_its_place(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    seconds(&app, 3, cx);
+    reveal(&app, 300, HIT, false, cx);
+    let start = seen(&app, cx);
+    app.act(zbook_ui::actions::CloseTab, cx);
+    app.click(app.row(TEXTBOOK, cx), ClickOptions::default(), cx);
+    assert_same_place(&seen(&app, cx), &start);
+    seconds(&app, 3, cx);
+    assert_eq!(saved_page(&app, 1, cx), Some(300));
+}
+
+#[gpui::test]
+fn previewing_visible_slides_does_not_keep_the_tab(cx: &mut TestAppContext) {
+    let slide = PageSize {
+        width: 600.0,
+        height: 200.0,
+    };
+    let (app, _) = open_with(|s| s.paper.set(Some(slide)), cx);
+    app.click(app.row(SLIDES, cx), ClickOptions::default(), cx);
+    for page in [40, 41, 42, 43, 499] {
+        reveal(&app, page, HIT, true, cx);
+        assert!(app.panes(cx)[0].contains("*~"), "{:?}", app.panes(cx));
+        assert!(sees(&app, page, HIT, cx));
+    }
+}
+
+/// Trang nhận dạng lại có thể ngắn hơn lúc tìm.
+#[gpui::test]
+fn a_hit_past_the_end_of_the_text_stays_on_its_page(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    reveal(&app, 250, 5000, true, cx);
+    assert_eq!(seen(&app, cx)[0].0, 250);
+}
+
+#[gpui::test]
+fn each_tab_keeps_its_own_selection(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    sweep(&app, 0, 7, cx);
+    app.click(app.row(SLIDES, cx), ClickOptions::default(), cx);
+    app.act(zbook_ui::actions::FocusLeftPane, cx);
+    app.press("home", cx);
+    sweep(&app, 1, 2, cx);
+    app.click(app.tab(TEXTBOOK, cx), ClickOptions::default(), cx);
+    let text = app.on(cx, |_, cx| {
+        let models = &app.shell.read(cx).models;
+        let tab = models.layout.read(cx).active_in(0)?.id;
+        models.selected_text(tab, cx)
+    });
+    assert_eq!(text.as_deref(), Some("ky vong"));
+}
