@@ -282,3 +282,19 @@ fn disagreeing_never_types_into_the_note(cx: &mut TestAppContext) {
     r.app().press("escape", cx);
     assert!(!r.has("ai-card", cx) && typing_in_note(&r, cx));
 }
+
+/// Đo riêng, xem `typing_in_a_long_note_is_quick`.
+#[gpui::test]
+#[ignore = "đo tốc độ, chỉ có nghĩa với bản release"]
+fn typing_in_a_long_note_with_a_block_is_quick(cx: &mut TestAppContext) {
+    let text = format!("{}\n\n{}", note(), crate::note::long_note());
+    let r = reading_beside(&text, Ai::new(replies()), cx);
+    r.app().act(actions::FocusRightPane, cx);
+    r.w.put_caret(end_of(&text, SAID), cx);
+    r.app().press("ctrl-enter", cx);
+    assert!(r.has("fix", cx));
+    // Trong đoạn vừa kiểm tra, rồi ở chỗ khác
+    r.w.time_typing(cx);
+    r.w.put_caret(end_of(&text, "ba"), cx);
+    r.w.time_typing(cx);
+}
