@@ -771,6 +771,31 @@ fn a_tab_closed_at_once_still_remembers_its_place(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn reopening_keeps_the_zoom(cx: &mut TestAppContext) {
+    let saved = |app: &Zbook| {
+        let pdfs = app.service.project(ProjectId(1)).expect("có").pdfs;
+        let mut book = pdfs.iter().filter(|p| ItemId::Pdf(p.id) == TEXTBOOK);
+        book.next().expect("có").last_zoom
+    };
+    let (app, _) = open(cx);
+    app.press("ctrl-= ctrl-=", cx);
+    seconds(&app, 3, cx);
+    let zoom = saved(&app);
+    assert!(zoom.is_some());
+    let start = seen(&app, cx);
+    app.act(zbook_ui::actions::CloseTab, cx);
+    app.click(app.row(TEXTBOOK, cx), ClickOptions::default(), cx);
+    assert_same_place(&seen(&app, cx), &start);
+    seconds(&app, 3, cx);
+    assert_eq!(saved(&app), zoom, "mở lại không được ghi đè mức zoom");
+    // Về vừa bề rộng thì lần sau cũng vừa bề rộng
+    app.act(zbook_ui::actions::FocusLeftPane, cx);
+    app.press("ctrl-0", cx);
+    seconds(&app, 3, cx);
+    assert_eq!(saved(&app), None);
+}
+
+#[gpui::test]
 fn previewing_visible_slides_does_not_keep_the_tab(cx: &mut TestAppContext) {
     let slide = PageSize {
         width: 600.0,

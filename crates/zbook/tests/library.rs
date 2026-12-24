@@ -5,11 +5,11 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use zbook::library::{Backend, StoreLibrary};
+use zbook::library::{Backend, StoreLibrary, StoreNotes};
 use zbook::log::Log;
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
-use zbook_core::{DocId, PageIx};
+use zbook_core::{DocId, NoteId, PageIx};
 use zbook_ingest::WorkerCommand;
 use zbook_platform::dirs::Dirs;
 use zbook_store::index::Match;
@@ -18,6 +18,9 @@ use zbook_store::{Fts5, Scope, meta, page, search};
 use zbook_ui::model::reading::ReadPlace;
 use zbook_ui::model::search::{KindFilter, SearchRequest, SearchScope, SearchStep};
 use zbook_ui::service::*;
+use zbook_ui::views::note::{
+    Choice, DraftChoice, NoteChange, NoteSource, OpenError, OpenNote, SaveState,
+};
 
 struct Home {
     dir: tempfile::TempDir,
@@ -793,11 +796,201 @@ async fn marks_answer_for_the_project_on_screen(cx: &mut TestAppContext) {
         doc,
         page: PageIx(2),
         top: -0.25,
+        zoom: Some(1.5),
     };
     let items = ask!(cx, app, save_place(b.summary.id, place)).unwrap();
     assert_eq!(
-        (items[0].last_page, items[0].last_top),
-        (Some(PageIx(2)), -0.25)
+        (items[0].last_page, items[0].last_top, items[0].last_zoom),
+        (Some(PageIx(2)), -0.25, Some(1.5))
     );
+    let fitted = ReadPlace {
+        zoom: None,
+        ..place
+    };
+    let items = ask!(cx, app, save_place(b.summary.id, fitted)).unwrap();
+    assert_eq!(items[0].last_zoom, None);
     app.backend.close();
+}
+
+/// Chờ một tin của ghi chú đang mở.
+fn heard<T>(note: &OpenNote, what: &str, mut take: impl FnMut(NoteChange) -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        match note.changes.recv_deadline(end) {
+            Ok(change) => {
+                if let Some(v) = take(change) {
+                    return v;
+                }
+            }
+            Err(_) => panic!("chờ quá lâu: {what}"),
+        }
+    }
+}
+
+fn reaches(note: &OpenNote, state: SaveState) {
+    heard(note, &format!("{state:?}"), |c| {
+        matches!(c, NoteChange::State(s) if s == state).then_some(())
+    });
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < end, "chờ quá lâu: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Một project có một ghi chú, và đường mở ghi chú của app.
+async fn one_note(
+    app: &Zbook,
+    home: &Home,
+    text: &str,
+    cx: &mut TestAppContext,
+) -> (ProjectData, NoteItem, StoreNotes) {
+    let made = ask!(cx, app, create_project(home.project("Ghi", vec![]))).unwrap();
+    let project = made.summary.id;
+    let note = ask!(cx, app, create_note(project, "Kỳ vọng".into())).unwrap();
+    std::fs::write(&note.path, text).unwrap();
+    (made, note, StoreNotes::new(app.backend.clone()))
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+#[gpui::test]
+async fn an_open_note_is_saved_searchable_and_follows_the_file(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let (made, note, notes) = one_note(&app, &home, "cũ\r\n", cx).await;
+    let mut open = cx.update(|cx| notes.open(note.id, cx)).await.ok().unwrap();
+    assert_eq!(&*open.text, "cũ\n");
+    open.buffer.edit("phép chiếu trực giao\n".into());
+    wait_for("chữ vào file", || open.buffer.in_file());
+    // Giữ kiểu xuống dòng của file
+    assert_eq!(read(&note.path), "phép chiếu trực giao\r\n");
+    wait_for("tìm được", || app.notes_with("truc giao") == 1);
+
+    // Đổi tên trong app khi đang mở: chữ gõ sau đó vào đúng file mới
+    let item = ItemId::Note(note.id);
+    ask!(cx, app, rename_item(made.summary.id, item, "Chiếu".into())).unwrap();
+    open.buffer.edit("sau khi đổi tên\n".into());
+    wait_for("chữ vào file mới", || open.buffer.in_file());
+    let renamed = note.path.with_file_name("Chiếu.md");
+    assert_eq!(read(&renamed), "sau khi đổi tên\r\n");
+    assert!(!note.path.exists());
+
+    // App khác sửa: nhận bản mới, gõ tiếp thì lưu lên trên bản đó
+    std::fs::write(&renamed, "của app khác").unwrap();
+    let reload = heard(&open, "bản mới", |c| match c {
+        NoteChange::Reload(reload) => Some(reload),
+        _ => None,
+    });
+    assert_eq!(&*reload.text, "của app khác");
+    assert!(open.buffer.accept(&reload));
+    open.buffer.edit("của app khác, thêm".into());
+    wait_for("chữ vào file", || open.buffer.in_file());
+    assert_eq!(read(&renamed), "của app khác, thêm");
+    assert_eq!(cx.update(|cx| notes.settle(cx)).await, []);
+
+    // Đóng rồi mở lại ngay
+    drop(open);
+    let again = cx.update(|cx| notes.open(note.id, cx)).await.ok().unwrap();
+    assert_eq!(&*again.text, "của app khác, thêm");
+    assert!(again.drafts.is_empty());
+}
+
+#[gpui::test]
+async fn both_versions_of_a_conflict_survive(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let (_, note, notes) = one_note(&app, &home, "gốc", cx).await;
+    let mut open = cx.update(|cx| notes.open(note.id, cx)).await.ok().unwrap();
+    std::fs::write(&note.path, "của họ").unwrap();
+    open.buffer.edit("của tôi".into());
+    reaches(&open, SaveState::Conflict);
+    assert_eq!(read(&note.path), "của họ", "chưa chọn thì không ghi đè");
+    let other = cx.update(|cx| open.buffer.other(cx)).await.unwrap();
+    assert_eq!(&*other, "của họ");
+    (cx.update(|cx| open.buffer.choose(Choice::KeepBoth, cx))
+        .await)
+        .unwrap();
+    assert_eq!(read(&note.path), "của tôi");
+    let second = note.path.with_file_name("Kỳ vọng (2).md");
+    assert_eq!(read(&second), "của họ");
+    let shown = app.until("ghi chú thứ hai hiện ra", |e| match e {
+        AppEvent::Notes { items, .. } if items.len() == 2 => Some(items),
+        _ => None,
+    });
+    assert!(shown.iter().any(|n| n.title.as_ref() == "Kỳ vọng (2)"));
+}
+
+#[gpui::test]
+async fn a_note_whose_file_is_gone_stays_until_its_text_is_safe(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let (made, note, notes) = one_note(&app, &home, "gốc", cx).await;
+    // Còn một file khác, để thư mục không giống ổ đĩa đã tháo
+    let project = made.summary.id;
+    ask!(cx, app, create_note(project, "Khác".into())).unwrap();
+    let listed = |items: &[NoteItem], id: NoteId| items.iter().any(|n| n.id == id);
+    let rescanned = |what: &str| {
+        app.until(what, |e| match e {
+            AppEvent::Notes { items, .. } => Some(items),
+            _ => None,
+        })
+    };
+
+    let mut open = cx.update(|cx| notes.open(note.id, cx)).await.ok().unwrap();
+    while app.events.try_recv().is_ok() {}
+    std::fs::remove_file(&note.path).unwrap();
+    open.buffer.edit("chưa kịp lưu".into());
+    reaches(&open, SaveState::Missing);
+    assert!(
+        listed(&rescanned("quét lại"), note.id),
+        "đang mở thì không gỡ"
+    );
+    assert!(!note.path.exists(), "không tự tạo lại file");
+
+    // Đóng khi chưa chọn: chữ nằm trong nháp, và vẫn còn lối vào
+    drop(open);
+    let items = app.until("quét lại sau khi đóng", |e| match e {
+        AppEvent::Notes { items, .. } => Some(items),
+        _ => None,
+    });
+    assert!(listed(&items, note.id), "còn nháp thì không gỡ");
+    let open = cx.update(|cx| notes.open(note.id, cx)).await.ok().unwrap();
+    assert_eq!(&*open.text, "");
+    assert_eq!(&*open.drafts[0].text, "chưa kịp lưu");
+    let restore = |cx: &mut gpui::App| {
+        let draft = &open.drafts[0];
+        open.buffer.settle_draft(draft, DraftChoice::Restore, cx)
+    };
+    cx.update(restore).await.unwrap();
+    assert_eq!(read(&note.path), "chưa kịp lưu");
+    let text = heard(&open, "chữ vừa lấy lại", |c| match c {
+        NoteChange::Reload(reload) => Some(reload.text),
+        _ => None,
+    });
+    assert_eq!(&*text, "chưa kịp lưu");
+    drop(open);
+
+    // Không còn chữ nào ngoài file thì file mất là ghi chú mất
+    std::fs::remove_file(&note.path).unwrap();
+    app.until("gỡ khỏi danh sách", |e| match e {
+        AppEvent::Notes { items, .. } if !listed(&items, note.id) => Some(()),
+        _ => None,
+    });
+}
+
+#[gpui::test]
+async fn a_file_that_is_not_text_is_left_alone(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let (_, note, notes) = one_note(&app, &home, "", cx).await;
+    std::fs::write(&note.path, b"\xff\xfe\x00a").unwrap();
+    let opened = cx.update(|cx| notes.open(note.id, cx)).await;
+    assert_eq!(opened.err(), Some(OpenError::NotText));
+    assert_eq!(std::fs::read(&note.path).unwrap(), b"\xff\xfe\x00a");
 }

@@ -15,6 +15,10 @@ use zbook_store::{
 };
 use zbook_ui::service::*;
 
+/// Cột `doc_view.fit`: vừa bề rộng, hoặc theo đúng mức zoom.
+pub const FIT_WIDTH: &str = "width";
+pub const FIT_NONE: &str = "none";
+
 /// Gọi trước câu đọc đầu tiên: lệnh ghi nào xong sau đó sẽ báo lại bằng số lớn hơn.
 pub fn next_rev() -> u64 {
     static REV: AtomicU64 = AtomicU64::new(1);
@@ -101,6 +105,9 @@ fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<Pd
         read: having(|p| p.read),
         skipped: having(|p| p.skipped),
         last_page: last.as_ref().map(|v| v.page),
+        last_zoom: last
+            .as_ref()
+            .and_then(|v| (v.fit != FIT_WIDTH).then_some(v.zoom as f32)),
         last_top: last.map_or(0.0, |v| v.y_frac as f32),
         status: match d.doc.state {
             DocState::Checking => DocStatus::Checking,

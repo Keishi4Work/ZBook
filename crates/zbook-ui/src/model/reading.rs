@@ -40,6 +40,8 @@ pub struct ReadPlace {
     pub page: PageIx,
     /// Phần của trang đã trôi qua mép trên vùng nhìn; âm khi trang bắt đầu bên dưới mép đó.
     pub top: f32,
+    /// `None`: vừa bề rộng.
+    pub zoom: Option<f32>,
 }
 
 /// Chip "Quay lại" sau một cú nhảy.
@@ -70,6 +72,8 @@ pub struct Reading {
     /// Chỗ đang đọc chưa ghi của từng PDF, và đã đứng yên qua một nhịp chưa.
     moved: HashMap<DocId, (ReadPlace, bool)>,
     saved: HashMap<DocId, ReadPlace>,
+    /// Mức zoom của các PDF đã mở, xem [`ReadPlace::zoom`].
+    zooms: HashMap<DocId, Option<f32>>,
     layout: Entity<Layout>,
     library: Entity<Library>,
     search: Entity<Search>,
@@ -112,6 +116,7 @@ impl Reading {
             landed: HashMap::new(),
             moved: HashMap::new(),
             saved: HashMap::new(),
+            zooms: HashMap::new(),
             layout,
             library,
             search,
@@ -231,6 +236,14 @@ impl Reading {
         self.tracker.flush()
     }
 
+    /// Nội dung PDF gọi lúc mở, và mỗi khi người dùng đổi mức zoom.
+    pub fn zoomed(&mut self, tab: Tab, zoom: Option<f32>, cx: &App) {
+        if let TabKind::Pdf(doc) = tab.kind {
+            self.zooms.insert(doc, zoom);
+            self.note_place(tab, cx);
+        }
+    }
+
     /// Nhớ chỗ đang đọc ở một tab. Trang xem trước từ kết quả tìm không phải là đọc.
     fn note_place(&mut self, tab: Tab, cx: &App) {
         let TabKind::Pdf(doc) = tab.kind else { return };
@@ -241,6 +254,7 @@ impl Reading {
             doc,
             page: main.page,
             top: main.top,
+            zoom: self.zooms.get(&doc).copied().flatten(),
         };
         if self.search.read(cx).previewing(tab.id) {
             return;

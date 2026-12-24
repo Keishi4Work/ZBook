@@ -2,13 +2,13 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 19:15 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ cũ. Nội dung tab ghi chú còn là khung giữ chỗ.
+**Đang ở (24/12/2026, 20:00 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. Bản cài thử 0.1.0-8 (dựng từ `654c122`, chưa có ghi chú) đã gửi Keishi.
 
 **Làm tiếp theo thứ tự này:**
 
-1. Ghép PR 14 (lõi AI). PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (`gate`, `guide`, `verdict`, `verify`).
-2. Bản cài thử cho Fedora với app `zbook` thật.
-3. `NoteView` theo `docs/ui/note.md`, dùng `NoteService` đã chạy sẵn trong `Backend` (`crates/zbook/src/library.rs`). Xem mục "Cách dùng đường lưu note".
+1. Phần còn lại của ghi chú (`docs/ui/note.md`): menu `/`, trích đoạn từ PDF, chip `zbook://` và nhảy về nguồn, dấu ở lề PDF, vẽ công thức.
+2. Ghép PR 14 (lõi AI). PR này có bản tạm của `Cargo.toml` gốc, `Cargo.lock`, `vendor/`, `zbook-core/src/lib.rs`, `ids.rs`: lấy bản của `main`, rồi thêm lại dependency và các dòng `pub mod` của PR đó (`gate`, `guide`, `verdict`, `verify`).
+3. Chạy bài gõ tự động GNOME + fcitx5 (N20, 200 câu) trên màn hình ghi chú thật, rồi dựng bản cài thử thứ hai (`RELEASE` lớn hơn 8).
 4. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 5. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
 6. `xtask gen-corpus`, `bench`, tải llama.cpp.
@@ -23,9 +23,9 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
 | M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight; mới chạy trên X11 của máy build. Còn: mục lục, ô nhập số trang, nhập mật khẩu, chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Còn: trung tâm việc nền |
-| M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux". Còn: đóng app `zbook` thật, giấy phép bên thứ ba, Windows |
-| M5 | Đường lưu ghi chú xong | `crates/zbook-store/src/notes/`, đã nối DB. Chưa có `NoteView` |
-| M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: chạy trên kho thật. Nhớ chỗ đang đọc của từng PDF. Còn: nhớ mức zoom |
+| M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; đã đóng app `zbook` 0.1.0-8, cài, mở và gỡ đạt trên Fedora 45. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
+| M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Còn: menu `/`, trích đoạn, chip, dấu ở lề, công thức; gõ thử trên Fedora |
+| M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: chạy trên kho thật. Nhớ chỗ đang đọc và mức zoom của từng PDF. Còn: thử tay trên Fedora |
 
 ## Tiêu chí
 
@@ -43,6 +43,8 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N9 (≤ 2 giây) | đạt trên máy build, chờ đo trên Fedora | Giết tiến trình 50 lần khi đang gõ, nhịp thật: chữ cuối bị mất gõ trước lúc chết nhiều nhất 1,50 giây | Cloud, Ubuntu |
 | Mất điện thật, ổ mạng thật, USB rút thật | chờ đo | Mới giả lập ở tầng lời gọi hệ thống | |
 | N11 | đạt phần `zbook-pdf` | So mã băm trước và sau | Cloud |
+| S4 (gõ trong ghi chú 5.000 dòng) | đạt trên máy build với ghi chú chưa có công thức, chờ đo | Từ lúc nhận phím tới lúc dựng xong khung hình: p50 8 đến 13 ms, p95 10 đến 14 ms (ngưỡng 16 ms). Chưa tính phần GPU. Chạy lại: `cargo test --release -p zbook-ui --test shell long_note -- --ignored --nocapture` | Cloud, release |
+| N20 trên `NoteView` | chờ đo | Mới có test khung cho hai kiểu gõ (đang ghép rồi chốt; Backspace rồi chèn). Chưa chạy bài 200 câu qua fcitx5 | |
 | N23 | chờ đo | 0,7 giây mỗi trang mẫu thưa; trang sách thật sẽ chậm hơn | Cloud, release |
 | N24 | chờ đo | Một file `.VnTime` tự tạo được nhận ra | Cloud |
 
@@ -116,6 +118,21 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Tính thời gian đọc | Mỗi giây một lần, mọi pane đang hiện PDF, khi cửa sổ đang focus và có chuột hoặc phím trong 60 giây qua |
 | "Đã rõ" ở tab Tiến độ | Gỡ ngay, có "Hoàn tác" |
 | PDF bỏ qua hết mọi trang | Ghi "Bỏ qua", không tính vào tổng |
+| Tô chỗ khớp trên trang | Trang chỉ có vài từ rời thì không tô, trừ trang của kết quả đang chọn. Trang màu tối: chỗ hiện tại chỉ có viền vàng, vì nền vàng đậm nuốt chữ sáng |
+| Tới một kết quả | Đang thấy thì trang đứng yên; trang thấp hơn vùng nhìn thì đưa đầu trang lên mép trên; còn lại đưa chỗ khớp vào giữa |
+| Ghi chỗ đang đọc | Khi đứng yên một nhịp (1 giây), và ngay khi đổi project hoặc thoát. Trang xem trước từ kết quả tìm không ghi |
+| Dấu `#` của tiêu đề | Vẽ ở lề, chỉ ở dòng có con trỏ, để chữ không nhảy; con trỏ đi vào giữa dấu thì dấu mới hiện trong dòng |
+| Dấu `**`, `*`, `` ` `` quanh con trỏ | Chưa hiện ra khi đứng cạnh, như bản fork đang làm; muốn sửa dấu thì bôi đen đoạn đó |
+| Thứ không có trong Zbook | `[[trang]]`, `#thẻ`, `((id))`, bảng `khóa:: giá trị` và màu chữ của bản fork đều tắt; gõ vào thì chỉ là chữ thường |
+| Liên kết bấm được trong ghi chú | Chỉ `http` và `https`, bấm là mở trình duyệt; muốn sửa chữ của liên kết thì bấm bên cạnh rồi dùng mũi tên |
+| Tên file của ghi chú mới | Lấy theo tiêu đề một lần, khi con trỏ rời dòng đầu, khi rời ghi chú, đóng tab hoặc thoát. Trùng tên thì thêm "(2)". Người dùng đã tự đổi tên thì không đổi nữa |
+| Hai bên cùng sửa khi đang gõ dở | Chờ ngừng tay 1,5 giây mới hiện "Dùng bản nào?", để không giật màn hình lúc đang gõ |
+| "Đang lưu…" | Chỉ hiện khi chữ chưa vào file quá 800 ms sau khi ngừng gõ, hoặc 1,8 giây khi gõ liền |
+| Ghi chú đang mở mà file biến mất | Giữ ở sidebar và giữ nội dung, có nút tạo lại file hoặc lưu nơi khác. Ghi chú còn bản nháp chưa vào file cũng được giữ dòng |
+| Thoát app khi có chữ chưa nằm ở đâu trên đĩa | Hỏi lại trước khi thoát. Đã có bản nháp thì thoát luôn, lần mở sau hỏi có lấy lại không |
+| `Esc` trong ghi chú | Đóng menu đang mở; không có menu thì chuyển cho app |
+| Con trỏ lúc mở ghi chú | Sau dấu `#` của tiêu đề. Chưa nhớ chỗ cũ |
+| Mức zoom khi mở lại PDF | Đúng mức của lần trước, kể cả chế độ vừa bề rộng |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa
 
@@ -142,8 +159,3 @@ GNOME Shell 46 ẩn, fcitx5 5.1.7, Unikey kiểu Telex, bài gõ ở `prototypes
 - Đóng tab: bỏ `NoteEditor`. Thoát app: gọi `flush`; còn note nào `Nowhere` thì không được thoát.
 - `Restarted` hoặc `Interrupted`: gọi lại lệnh vừa rồi, không phải dựng lại gì.
 - Lệnh chèn trích dẫn trả `UseEditor` thì tự chèn vào editor đang mở.
-
-**Còn thiếu khi viết `NoteView`:** note đang mở mà file bị xóa ngoài app thì `sync_notes` gỡ dòng của nó khỏi kho; `NoteView` phải báo cho `Backend` note nào đang mở để giữ dòng đó.
-| Tô chỗ khớp trên trang | Trang chỉ có vài từ rời thì không tô, trừ trang của kết quả đang chọn. Trang màu tối: chỗ hiện tại chỉ có viền vàng, vì nền vàng đậm nuốt chữ sáng |
-| Tới một kết quả | Đang thấy thì trang đứng yên; trang thấp hơn vùng nhìn thì đưa đầu trang lên mép trên; còn lại đưa chỗ khớp vào giữa |
-| Ghi chỗ đang đọc | Khi đứng yên một nhịp (1 giây), và ngay khi đổi project hoặc thoát. Trang xem trước từ kết quả tìm không ghi |

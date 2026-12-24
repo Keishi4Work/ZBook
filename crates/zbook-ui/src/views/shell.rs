@@ -11,7 +11,7 @@ use super::sidebar::{Sidebar, SidebarEvent};
 use super::titlebar::TitleBar;
 use super::toast::{Toast, ToastView};
 use super::welcome::{Welcome, empty_project};
-use crate::actions::SHELL;
+use crate::actions::{Quit, SHELL};
 use crate::model::drag::{Dropped, SharedGeometry};
 use crate::model::layout::Layout;
 use crate::model::library::Library;
@@ -111,6 +111,8 @@ pub struct Shell {
     /// Đã gọi mở một project mà chưa hiện nó.
     pub(super) entering: bool,
     layout_save: Option<Task<()>>,
+    /// Đang chờ ghi nốt chữ để thoát.
+    pub(super) quitting: Option<Task<()>>,
     /// Thời gian đọc chưa ghi được, thử lại ở nhịp sau.
     pub(super) unsaved_reading: Vec<ReadEvent>,
     _subscriptions: Vec<Subscription>,
@@ -228,9 +230,11 @@ impl Shell {
         ];
         crate::platform::follow_reduced_motion(cx);
         // App một cửa sổ: đóng là thoát. Thoát khi cửa sổ còn sống thì `on_app_quit` mới kịp ghi bố cục
-        window.on_window_should_close(cx, |_, cx| {
-            cx.quit();
-            false
+        let shell = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            shell
+                .update(cx, |shell, cx| shell.quit(&Quit, window, cx))
+                .is_err()
         });
         let now = cx.background_executor().now();
         let mut this = Self {
@@ -253,6 +257,7 @@ impl Shell {
             opening: 0,
             entering: false,
             layout_save: None,
+            quitting: None,
             unsaved_reading: Vec::new(),
             _subscriptions: subscriptions,
         };

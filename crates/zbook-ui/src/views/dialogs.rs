@@ -29,6 +29,8 @@ pub enum Confirmed {
     Create(NewProject),
     Rename(ProjectId, String),
     Remove(ProjectId),
+    /// Thoát dù còn chữ chưa lưu.
+    Quit,
 }
 
 /// Khung chung của hộp thoại: tiêu đề, thân, hàng nút.
@@ -362,6 +364,8 @@ pub struct AskDialog {
 pub enum Ask {
     Remove(ProjectId, SharedString),
     Skipped(Vec<PathBuf>),
+    /// Ghi chú còn chữ chưa nằm ở đâu trên đĩa.
+    Unsaved(Vec<SharedString>),
 }
 
 impl EventEmitter<DismissEvent> for AskDialog {}
@@ -416,6 +420,31 @@ impl Render for AskDialog {
                         ),
                 )
             }
+            Ask::Unsaved(names) => (
+                s::UNSAVED_TITLE.into(),
+                metrics::DIALOG_W,
+                std::iter::once(
+                    div()
+                        .text_color(t.text_secondary)
+                        .child(s::UNSAVED_BODY)
+                        .into_any_element(),
+                )
+                .chain((names.iter()).map(|n| div().truncate().child(n.clone()).into_any_element()))
+                .collect(),
+                buttons()
+                    .child(Button::new("quit", s::UNSAVED_QUIT).on_click(cx.listener(
+                        |_, _, _, cx| {
+                            cx.emit(Confirmed::Quit);
+                            cx.emit(DismissEvent);
+                        },
+                    )))
+                    .child(
+                        Button::new("stay", s::UNSAVED_STAY)
+                            .primary()
+                            .track_focus(&self.focus)
+                            .on_click(close),
+                    ),
+            ),
             Ask::Skipped(paths) => (
                 s::SKIPPED_TITLE.into(),
                 metrics::DIALOG_W,

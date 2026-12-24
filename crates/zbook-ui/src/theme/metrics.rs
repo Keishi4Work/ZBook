@@ -110,6 +110,29 @@ pub const PAPER_MARGIN: f32 = 28.0;
 pub const PAPER_ZOOM: (f32, f32) = (0.4, 1.25);
 pub const NOTE_PAD_X: f32 = 32.0;
 pub const NOTE_PAD_Y: f32 = 28.0;
+/// Con trỏ cách mép trên và dưới của vùng nhìn ít nhất chừng này.
+pub const NOTE_CARET_PAD: f32 = 40.0;
+/// Chỗ trống dưới cuối ghi chú, để dòng đang gõ không dính mép dưới.
+pub const NOTE_BOTTOM: f32 = 160.0;
+/// Kết quả tìm nằm ở khoảng này của vùng nhìn, tính từ trên.
+pub const NOTE_FOUND_AT: f32 = 0.3;
+/// "Đang lưu…" chỉ hiện khi lần ghi trễ hơn nhịp thường 300 ms (ui/note.md, Thanh dưới): 500 ms từ chữ cuối,
+/// 1.500 ms từ chữ đầu tiên chưa lưu.
+pub const SAVE_LATE_IDLE_MS: u64 = 800;
+pub const SAVE_LATE_MAX_MS: u64 = 1800;
+pub const SAVE_LOOK_MS: u64 = 200;
+/// Hai bên cùng sửa thì đợi người dùng ngừng gõ chừng này rồi mới hỏi, để không giật bàn phím giữa câu.
+pub const CONFLICT_PAUSE_MS: u64 = 1500;
+/// Đổi tên file theo tiêu đề không được thì thử lại sau chừng này.
+pub const NAME_RETRY_MS: u64 = 700;
+pub const COMPARE_W: f32 = 896.0;
+/// Mỗi bản dài hơn mức này thì cuộn riêng, để các nút vẫn trong tầm nhìn.
+pub const COMPARE_H: f32 = 360.0;
+/// Hẹp hơn mức này thì hai bản xếp chồng nhau.
+pub const COMPARE_STACK: f32 = 600.0;
+pub const BANNER_H: f32 = 36.0;
+/// Hẹp hơn thì các nút của thanh báo xuống dòng dưới.
+pub const BANNER_TEXT_MIN: f32 = 160.0;
 pub const MESSAGE_W: f32 = 380.0;
 /// Các dòng của khung chờ: phần bề rộng của cột chữ, theo `design/screens/pdf/Loading.png`.
 pub const PAPER_LINES: [f32; 12] = [

@@ -14,13 +14,14 @@ use gpui::{
     AnyElement, App, AppContext, Bounds, Context, CursorStyle, Entity, EventEmitter,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, accesskit::Role, canvas, div, prelude::FluentBuilder, px,
-    relative,
+    StyleRefinement, Styled, Task, Window, accesskit::Role, canvas, div, prelude::FluentBuilder,
+    px, relative,
 };
 use gpui_kit::TestSupportExt;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use zbook_core::NoteId;
 use zbook_core::workspace::{Pane, Side, Tab, TabId, TabKind};
 
 pub enum PanesEvent {
@@ -91,6 +92,11 @@ impl PaneArea {
         self.finds.clear();
         self.shown = [None; 2];
         cx.notify();
+    }
+
+    /// Trước khi thoát, xem [`ContentProvider::settle`].
+    pub fn settle(&self, cx: &mut App) -> Task<Vec<NoteId>> {
+        self.provider.settle(cx)
     }
 
     /// Đưa bàn phím vào nội dung đang mở.

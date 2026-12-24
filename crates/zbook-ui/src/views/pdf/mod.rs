@@ -307,13 +307,16 @@ impl PdfView {
         })
         .detach();
         let item = models.library.read(cx).pdf(doc);
-        let place = models.reading.read(cx).place(doc).map(|p| (p.page, p.top));
+        let last = models.reading.read(cx).place(doc);
+        let place = last.map(|p| (p.page, p.top));
         let place = place.or_else(|| item.and_then(|p| Some((p.last_page?, p.last_top))));
         let first = place.map_or(ViewAnchor::START, |(page, top)| ViewAnchor {
             page,
             y_frac: top.into(),
         });
+        let zoom = last.map_or_else(|| item.and_then(|p| p.last_zoom), |p| p.zoom);
         let status = item.map(|p| p.status.clone()).unwrap_or_default();
+        (models.reading.clone()).update(cx, |reading, cx| reading.zoomed(tab, zoom, cx));
         let mut this = Self {
             tab,
             doc,
@@ -325,7 +328,7 @@ impl PdfView {
             status,
             load: Load::Loading,
             sizes: Vec::new(),
-            zoom: None,
+            zoom,
             center: ViewAnchor::START,
             jump: Some(Jump::Top(first)),
             seeking: None,
@@ -524,6 +527,8 @@ impl PdfView {
     pub fn set_zoom(&mut self, zoom: Option<f32>, cx: &mut Context<Self>) {
         let steps = &metrics::PDF_ZOOMS;
         self.zoom = zoom.map(|z| z.clamp(steps[0], steps[steps.len() - 1]));
+        let (reading, tab, zoom) = (self.models.reading.clone(), self.tab, self.zoom);
+        cx.defer(move |cx| reading.update(cx, |reading, cx| reading.zoomed(tab, zoom, cx)));
         cx.notify();
     }
 

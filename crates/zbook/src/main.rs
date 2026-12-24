@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
-use zbook::library::{Backend, StoreLibrary};
+use zbook::library::{Backend, StoreLibrary, StoreNotes};
 use zbook::log::Log;
 use zbook::pdf::Pdfium;
 use zbook_ingest::WorkerCommand;
@@ -22,6 +22,7 @@ use zbook_store::notes::trash_bin::OsTrash;
 use zbook_ui::fake::MemoryLibrary;
 use zbook_ui::service::LibraryService;
 use zbook_ui::views::fatal::Fatal;
+use zbook_ui::views::note::NoteContent;
 use zbook_ui::views::pdf::PdfContent;
 use zbook_ui::views::placeholder::{ContentProvider, Placeholders};
 use zbook_ui::views::shell::{Options, Shell, window_min};
@@ -94,7 +95,10 @@ fn main() -> ExitCode {
         &log,
         move |shown| views.set_views(shown),
     ));
-    let content = Rc::new(PdfContent::new(pdf.clone()));
+    let content = Rc::new(NoteContent::new(
+        Rc::new(StoreNotes::new(backend.clone())),
+        Rc::new(PdfContent::new(pdf.clone())),
+    ));
     let service = Rc::new(StoreLibrary::new(backend.clone(), events));
     // Khóa giữ tới khi kho đóng xong
     let instance = Rc::new(instance);

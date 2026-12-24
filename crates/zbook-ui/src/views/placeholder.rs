@@ -11,11 +11,11 @@ use crate::theme::{IconName, StyledExt, metrics, theme, tokens};
 use crate::ui::{IconButton, ring};
 use gpui::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window, accesskit::Role, div,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, accesskit::Role, div,
     prelude::FluentBuilder, px, relative,
 };
-use zbook_core::PageIx;
 use zbook_core::workspace::{Tab, TabKind};
+use zbook_core::{NoteId, PageIx};
 
 /// Nội dung của một tab: phần chính, thanh dưới, và chỗ nhận bàn phím.
 pub struct TabContent {
@@ -27,6 +27,11 @@ pub struct TabContent {
 /// Dựng nội dung cho tab vừa mở. Tab đóng thì view bị thả.
 pub trait ContentProvider: 'static {
     fn open(&self, tab: Tab, models: &Models, window: &mut Window, cx: &mut App) -> TabContent;
+
+    /// Trước khi thoát: đưa mọi chữ xuống đĩa. Trả về ghi chú còn chữ chưa nằm ở đâu, kể cả nháp.
+    fn settle(&self, _: &mut App) -> Task<Vec<NoteId>> {
+        Task::ready(Vec::new())
+    }
 }
 
 /// Khung chờ cho cả PDF lẫn ghi chú.
