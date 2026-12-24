@@ -210,8 +210,9 @@ impl Shell {
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| {
+                // Thứ đang giữ bàn phím vừa biến mất, như thẻ AI khi tắt AI
                 if this.popup.is_none() {
-                    window.focus(&this.models.root, cx);
+                    this.focus_main(window, cx);
                 }
             }),
             cx.on_app_quit(|this, cx| {

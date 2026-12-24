@@ -94,6 +94,15 @@ impl Card {
         (typed.stage == Stage::Writing).then_some(&typed.input)
     }
 
+    /// Có chữ chưa gửi, hoặc đang chờ AI.
+    pub fn is_busy(&self, cx: &App) -> bool {
+        let question = self.question().map(|q| q.read(cx).value());
+        let sent = self.typed.as_ref().and_then(|t| t.asked.clone());
+        let unsent =
+            question.is_some_and(|q| !q.trim().is_empty() && Some(q.trim()) != sent.as_deref());
+        unsent || !self.is_idle() || !self.words(cx).is_empty()
+    }
+
     /// Chưa hỏi gì và cũng chưa gõ gì.
     pub fn is_blank(&self, cx: &App) -> bool {
         (self.typed.as_ref())
@@ -116,7 +125,7 @@ impl Card {
             typed.stage = Stage::Open {
                 also_unread: Vec::new(),
             };
-            self.start_over(window, cx);
+            self.start_over(cx);
             self.run(Step::Ask(AskEvent::Start), window, cx);
         } else {
             self.find(None, window, cx);
@@ -135,7 +144,7 @@ impl Card {
             typed.stage = Stage::Searching;
         }
         if guess.is_none() {
-            self.start_over(window, cx);
+            self.start_over(cx);
         }
         self.run(Step::Find { guess }, window, cx);
     }
@@ -375,7 +384,7 @@ impl Card {
                 if let Some(typed) = card.typed.as_mut() {
                     typed.stage = Stage::Guessing(guess.clone());
                 }
-                card.start_over(window, cx);
+                card.start_over(cx);
                 card.enter(window, cx);
             },
         ));
@@ -413,7 +422,9 @@ impl Card {
         let typed = self.typed.as_ref().filter(|_| self.is_idle())?;
         match &typed.stage {
             Stage::Unread(pages) => {
-                let (view, pages) = (cx.entity(), pages.clone());
+                // Chỉ nhận là đã học những trang đang kể ra ở trên
+                let shown = pages.iter().take(PAGES_SHOWN).copied().collect::<Vec<_>>();
+                let (view, pages) = (cx.entity(), shown);
                 let learned = link("learned", s::I_LEARNED_THIS, cx, move |_, window, cx| {
                     view.update(cx, |card, cx| card.learned(&pages, window, cx))
                 });

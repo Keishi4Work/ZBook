@@ -54,6 +54,8 @@ struct Ai {
     retried: Cell<bool>,
     chosen: RefCell<Vec<PathBuf>>,
     shelf: Arc<Shelf>,
+    /// Đoạn bôi đen dài quá mức đọc một lần.
+    cut: Cell<bool>,
 }
 
 /// Các trang tìm được cho mọi câu hỏi.
@@ -111,6 +113,7 @@ impl Ai {
             retried: Cell::default(),
             chosen: RefCell::default(),
             shelf: Arc::default(),
+            cut: Cell::default(),
         })
     }
 
@@ -160,6 +163,7 @@ impl AiService for Shared {
             exact: passages.clone(),
             passages,
             term: "ky vong".into(),
+            cut: self.0.cut.get(),
         };
         let held = self.0.held.take();
         cx.background_executor().spawn(async move {
@@ -834,6 +838,8 @@ fn ctrl_j_works_from_the_note_and_about_a_selection(cx: &mut TestAppContext) {
     assert!(r.has("ai-card", cx));
     r.app().typed("nháp", cx);
     assert_eq!(r.w.text(cx), note, "chữ không được rơi vào ghi chú");
+    r.app().press("ctrl-a", cx);
+    r.app().press("backspace", cx);
     // Đang chọn một đoạn: câu hỏi là về đoạn đó, không tìm và không qua cổng
     sweep(r.app(), 0, 7, cx);
     r.ask("Ý này nghĩa là gì?", cx);
@@ -845,4 +851,166 @@ fn ctrl_j_works_from_the_note_and_about_a_selection(cx: &mut TestAppContext) {
     r.app().settle(cx);
     r.app().press("ctrl-j", cx);
     assert!(!r.has("ai-card", cx) && !r.has("ask-typed", cx));
+}
+
+fn value(r: &Reading, cx: &mut TestAppContext) -> String {
+    let words = r.card(cx, |c| c.input().clone()).unwrap();
+    r.app().on(cx, |_, cx| words.read(cx).value().to_string())
+}
+
+#[gpui::test]
+fn blank_lines_in_front_do_not_shift_the_fix(cx: &mut TestAppContext) {
+    let r = reading(
+        Ai::new(vec![
+            (Op::KeyPoints, POINTS),
+            (Op::CheckClaims, TWO),
+            (Op::CheckCoverage, COVERED),
+        ]),
+        cx,
+    );
+    r.open(0, "check", cx);
+    r.app().press("enter", cx);
+    r.app().press("enter", cx);
+    r.app().typed(SAID, cx);
+    r.app().press("ctrl-enter", cx);
+    r.w.press_button("fix", cx);
+    r.app().typed("đại lượng đổi theo Y", cx);
+    let fixed = SAID.replace("con số cố định", "đại lượng đổi theo Y");
+    assert_eq!(value(&r, cx).trim(), fixed);
+}
+
+#[gpui::test]
+fn saving_while_editing_takes_the_words_in_the_box(cx: &mut TestAppContext) {
+    let r = reading(
+        Ai::new(vec![
+            (Op::KeyPoints, POINTS),
+            (Op::CheckClaims, TWO),
+            (Op::CheckCoverage, COVERED),
+        ]),
+        cx,
+    );
+    r.open(0, "check", cx);
+    r.app().typed(SAID, cx);
+    r.app().press("ctrl-enter", cx);
+    r.w.press_button("fix", cx);
+    r.app().typed("đại lượng đổi theo Y", cx);
+    let shown = value(&r, cx);
+    r.w.press_button("more", cx);
+    r.app().press("enter", cx);
+    let text = r.w.text(cx);
+    assert!(text.contains(&shown), "ô đang có: {shown}\nghi chú: {text}");
+}
+
+#[gpui::test]
+fn asking_anyway_keeps_the_draft(cx: &mut TestAppContext) {
+    let mut replies = first_turn();
+    replies.extend(first_turn());
+    let r = reading(Ai::new(replies), cx);
+    r.ai.shelf.put(3, true, PAGE);
+    r.ai.shelf.put(299, false, PAGE);
+    r.ask(QUESTION, cx);
+    r.app().typed("câu trả lời dài đang viết dở", cx);
+    r.w.press_button("ask-anyway", cx);
+    assert_eq!(value(&r, cx), "câu trả lời dài đang viết dở");
+}
+
+#[gpui::test]
+fn writing_a_guess_starts_from_the_draft(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    r.ai.shelf.put(3, true, PAGE);
+    r.ai.shelf.put(299, false, PAGE);
+    r.ask(QUESTION, cx);
+    r.app().typed("câu trả lời dài đang viết dở", cx);
+    r.w.press_button("write-guess", cx);
+    assert_eq!(value(&r, cx), "câu trả lời dài đang viết dở");
+}
+
+#[gpui::test]
+fn ctrl_j_on_a_selection_keeps_an_unfinished_question(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    r.ai.shelf.put(3, true, PAGE);
+    r.ask(QUESTION, cx);
+    r.app().typed("câu trả lời dài đang viết dở", cx);
+    r.app().press("escape", cx);
+    sweep(r.app(), 0, 7, cx);
+    r.app().press("ctrl-j", cx);
+    r.app().press("escape", cx);
+    r.app().press("ctrl-j", cx);
+    assert_eq!(value(&r, cx), "câu trả lời dài đang viết dở");
+}
+
+#[gpui::test]
+fn a_draft_follows_the_explanation_into_the_note(cx: &mut TestAppContext) {
+    let mut replies = first_turn();
+    replies.extend([
+        (Op::AskSmaller, SMALLER),
+        (Op::LeakCheck, SAFE),
+        (Op::AskExplain, EXPLAIN),
+    ]);
+    let r = reading(Ai::new(replies), cx);
+    r.open(0, "ask", cx);
+    r.w.press_button("more-hint", cx);
+    r.app().typed("câu trả lời dài đang viết dở", cx);
+    r.w.press_button("explain", cx);
+    assert_eq!(value(&r, cx), "câu trả lời dài đang viết dở");
+    r.w.press_button("rewrite", cx);
+    assert!(r.w.text(cx).contains("câu trả lời dài đang viết dở"));
+}
+
+#[gpui::test]
+fn turning_ai_off_gives_the_keyboard_back_to_the_page(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    r.open(0, "ask", cx);
+    r.app().act(actions::OpenSettings, cx);
+    r.app().press("down", cx);
+    r.app().on(cx, |window, cx| window.click("use-ai", cx));
+    r.app().settle(cx);
+    r.app().press("escape", cx);
+    assert!(!r.has("ai-card", cx) && !r.has("use-ai", cx));
+    let page = |cx: &mut TestAppContext| {
+        let view = r.seen.borrow().as_ref().unwrap().upgrade().unwrap();
+        r.app().on(cx, |_, cx| view.read(cx).page())
+    };
+    let before = page(cx);
+    r.app().press("end", cx);
+    assert_ne!(page(cx), before);
+}
+
+#[gpui::test]
+fn learned_marks_only_the_pages_shown(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    for page in 290..302 {
+        r.ai.shelf.put(page, false, PAGE);
+    }
+    r.ask(QUESTION, cx);
+    let chips = (0..12usize)
+        .filter(|i| r.app().on(cx, |w, _| w.try_find(("unread", *i)).is_some()))
+        .count();
+    r.w.press_button("learned", cx);
+    let read = r.app().on(cx, |_, cx| {
+        let library = r.app().shell.read(cx).models.library.read(cx);
+        let read = &library.pdf(DocId(1)).unwrap().read;
+        (290..302u32)
+            .filter(|p| read.iter().any(|pages| pages.contains(p)))
+            .count()
+    });
+    assert_eq!(
+        read, chips,
+        "số trang bị đánh dấu so với số trang đã cho xem"
+    );
+}
+
+#[gpui::test]
+fn a_passage_read_only_in_part_is_never_checked(cx: &mut TestAppContext) {
+    let ai = Ai::new(first_turn());
+    ai.cut.set(true);
+    let r = reading(ai, cx);
+    r.open(0, "check", cx);
+    r.app().typed(SAID, cx);
+    r.app().press("ctrl-enter", cx);
+    assert_eq!((r.ai.calls(), value(&r, cx).as_str()), (0, SAID));
+    // Hỏi thì vẫn hỏi được phần đầu
+    r.app().press("escape", cx);
+    r.open(0, "ask", cx);
+    assert!(r.asks(cx).is_some());
 }

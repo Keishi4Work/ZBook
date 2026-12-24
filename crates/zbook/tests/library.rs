@@ -5,9 +5,13 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use zbook::ai::StoreAi;
 use zbook::library::{Backend, StoreLibrary, StoreNotes};
 use zbook::log::Log;
+use zbook_ai::scripted::Scripted;
+use zbook_ai::tutor::{Opened, Tutor};
 use zbook_core::anchor::{LinkTarget, TextPos, scan_note};
+use zbook_core::gate::{AskAnyway, ReadScope};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::{DocId, NoteId, PageIx};
@@ -16,6 +20,7 @@ use zbook_platform::dirs::Dirs;
 use zbook_store::index::Match;
 use zbook_store::notes::trash_bin::DirTrash;
 use zbook_store::{Fts5, Scope, meta, page, search};
+use zbook_ui::ai::AiService;
 use zbook_ui::model::reading::ReadPlace;
 use zbook_ui::model::search::{KindFilter, SearchRequest, SearchScope, SearchStep};
 use zbook_ui::service::*;
@@ -834,6 +839,75 @@ async fn search_and_progress_use_the_real_store(cx: &mut TestAppContext) {
     assert_eq!(only(&row(&current, "chu-viet").read), 1..2);
     assert_eq!(ask!(cx, app, dwell(viet)).unwrap(), [(page, 700)]);
     assert_eq!(ask!(cx, app, recent_searches()).unwrap(), ["ky vong"]);
+    app.backend.close();
+}
+
+/// 05 AI-03 và N12 trên kho thật: trang chưa đọc chỉ được kể tên cho tới khi người học bấm.
+#[gpui::test]
+async fn a_typed_question_only_reads_what_was_read(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    ask!(cx, app, startup()).unwrap();
+    let made = home.project("p", vec![home.pdf("chu-viet.pdf")]);
+    let made = ask!(cx, app, create_project(made)).unwrap();
+    let (project, viet) = (made.summary.id, row(&made, "chu-viet").id);
+    app.until_pdf(viet, &DocStatus::Ready);
+    let dirs = Dirs {
+        config: home.path("config"),
+        data: home.path("data"),
+        documents: home.path("Tài liệu"),
+    };
+    let log = Arc::new(Log::open(&dirs.data));
+    let ai = StoreAi::start(app.backend.clone(), &dirs, log).unwrap();
+    let source = ai.library(project);
+    // Không soạn sẵn câu trả lời nào: gọi model là hỏng
+    let tutor = Tutor::new(Arc::new(Scripted::new(Vec::new())), true);
+    let question = "Kỳ vọng có điều kiện là gì?";
+
+    let opened = tutor.open(&*source, question, ReadScope::ReadOnly).await;
+    let Ok(Opened::Unread(pages)) = opened else {
+        panic!("phải nhắc là chưa đọc");
+    };
+    assert_eq!((pages[0].doc, pages[0].page), (viet, PageIx(0)));
+    let clicked = ReadScope::AllForThisQuestion(AskAnyway::from_click());
+    let opened = tutor.open(&*source, question, clicked).await;
+    let Ok(Opened::Ready { passages, .. }) = opened else {
+        panic!("đã bấm thì phải đọc được");
+    };
+    assert!(!passages.passages()[0].source.is_read);
+
+    let read = ReadEvent::PageBecameRead {
+        doc: viet,
+        page: PageIx(0),
+    };
+    ask!(cx, app, record_reading(project, vec![read])).unwrap();
+    let opened = tutor.open(&*source, question, ReadScope::ReadOnly).await;
+    let Ok(Opened::Ready { passages, .. }) = opened else {
+        panic!("trang đã đọc thì hỏi được");
+    };
+    let found = &passages.passages()[0];
+    // Câu ngắt dòng trên trang tới model thành một câu liền
+    assert!(found.source.is_read, "{:?}", found.text);
+    eprintln!("{:?}", found.text);
+    assert!(
+        found
+            .text
+            .contains("Kỳ vọng có điều kiện là phép chiếu trực giao.")
+    );
+
+    let at = |ch| TextPos {
+        page: PageIx(0),
+        ch,
+    };
+    let selected = cx.update(|cx| ai.selected(viet, (at(3), at(7)), cx));
+    let selected = selected.await.unwrap();
+    assert!(found.text.contains(&selected.term) && !selected.cut);
+    let whole = &selected.exact.passages()[0].text;
+    assert!(whole.contains(&selected.term) && selected.exact.len() == 1);
+    ai.close();
     app.backend.close();
 }
 

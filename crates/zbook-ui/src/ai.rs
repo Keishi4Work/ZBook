@@ -84,6 +84,8 @@ pub struct Selected {
     pub exact: PassageSet,
     /// Đúng chữ người dùng bôi đen, gọn thành một dòng.
     pub term: String,
+    /// Bôi đen dài quá mức đọc một lần: hai phần trên chỉ có đoạn đầu.
+    pub cut: bool,
 }
 
 pub trait AiService: 'static {

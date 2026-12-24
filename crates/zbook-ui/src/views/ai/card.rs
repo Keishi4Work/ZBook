@@ -131,6 +131,10 @@ pub struct Card {
     /// Ý đang bị phản đối, tính bằng chỗ bắt đầu của nó.
     disputing: Option<usize>,
     reason: Entity<InputState>,
+    /// Ý mà lý do trong ô `reason` đang nói tới, chưa đọc lại xong.
+    reason_for: Option<usize>,
+    /// Xin giải thích lúc đang viết dở: ô viết vẫn hiện, chữ đó đi theo sang ghi chú.
+    drafting: bool,
     /// Dòng đang sáng trong menu "…".
     menu: Option<usize>,
     menu_focus: FocusHandle,
@@ -160,7 +164,7 @@ impl Card {
         match kind {
             Kind::Ask => this.run(Step::Ask(AskEvent::Start), window, cx),
             Kind::Define => this.run(Step::Define, window, cx),
-            Kind::Check => {}
+            Kind::Check => this.read_selected(cx),
         }
         this
     }
@@ -176,20 +180,26 @@ impl Card {
         let typed = Typed::new(window, &models, cx);
         let mut this = Self::blank(Kind::Ask, doc, span, models, window, cx);
         this.typed = Some(typed);
-        if let Some((service, span)) = this.models.ai.read(cx).service().zip(span) {
-            let selected = service.selected(doc, span, cx);
-            cx.spawn(async move |this, cx| {
-                let selected = selected.await;
-                this.update(cx, |this, cx| {
-                    // Đọc hỏng thì lượt hỏi sẽ đọc lại và báo
-                    this.selected = this.selected.take().or(selected.ok());
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
-        }
+        this.read_selected(cx);
         this
+    }
+
+    /// Đọc trước đoạn đang chọn, khi lượt đầu còn chờ người học gõ.
+    fn read_selected(&self, cx: &mut Context<Self>) {
+        let Some((service, span)) = self.models.ai.read(cx).service().zip(self.span) else {
+            return;
+        };
+        let selected = service.selected(self.doc, span, cx);
+        cx.spawn(async move |this, cx| {
+            let selected = selected.await;
+            this.update(cx, |this, cx| {
+                // Đọc hỏng thì lượt hỏi sẽ đọc lại và báo
+                this.selected = this.selected.take().or(selected.ok());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn blank(
@@ -222,8 +232,10 @@ impl Card {
                 }
                 cx.notify();
             }),
-            cx.subscribe_in(&reason, window, |this, _, event, window, cx| {
-                if let (InputEvent::PressEnter { .. }, Some(at)) = (event, this.disputing) {
+            cx.subscribe_in(&reason, window, |this, reason, event, window, cx| {
+                if let (InputEvent::PressEnter { .. }, Some(at)) = (event, this.disputing)
+                    && !reason.read(cx).is_composing()
+                {
                     this.run(Step::Dispute { at }, window, cx);
                 }
                 cx.notify();
@@ -262,6 +274,8 @@ impl Card {
             earlier: None,
             disputing: None,
             reason,
+            reason_for: None,
+            drafting: false,
             menu: None,
             menu_focus: cx.focus_handle(),
             _events: events,
@@ -292,7 +306,7 @@ impl Card {
         }
     }
 
-    fn words(&self, cx: &App) -> String {
+    pub(super) fn words(&self, cx: &App) -> String {
         self.input.read(cx).value().trim().to_owned()
     }
 
@@ -311,12 +325,11 @@ impl Card {
                 Kind::Ask if self.typed.as_ref().is_some_and(|t| !t.is_open()) => {
                     self.typed.as_ref().is_some_and(Typed::is_guessing)
                 }
-                Kind::Ask => {
-                    matches!(
-                        self.turn_of_guide(),
-                        guide::Turn::Point | guide::Turn::Respond
-                    )
-                }
+                Kind::Ask => match self.turn_of_guide() {
+                    guide::Turn::Point | guide::Turn::Respond => true,
+                    guide::Turn::Explain => self.drafting,
+                    _ => false,
+                },
                 Kind::Check => self.turn.outcome.is_none() || self.editing,
                 Kind::Define => false,
             }
@@ -331,6 +344,8 @@ impl Card {
             return self.send_guess(words, AskAnyway::from_click(), window, cx);
         }
         let step = match self.kind {
+            // Đang được giải thích thì không còn lượt thử nào để gửi
+            Kind::Ask if self.drafting => return,
             Kind::Ask => Step::Ask(AskEvent::Attempt(words)),
             Kind::Check => Step::Check { anyway: false },
             Kind::Define => return,
@@ -338,11 +353,10 @@ impl Card {
         self.run(step, window, cx);
     }
 
-    /// Câu hỏi mới: bỏ mọi thứ của câu trước.
-    pub(super) fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Câu hỏi mới: bỏ các lượt của câu trước. Chữ chưa gửi trong ô viết thì giữ.
+    pub(super) fn start_over(&mut self, cx: &mut Context<Self>) {
         (self.asking, self.before, self.trouble) = (None, None, None);
         self.turn = Turn::default();
-        self.clear_words(window, cx);
         cx.notify();
     }
 
@@ -356,6 +370,8 @@ impl Card {
         };
         self.waiting = None;
         self.last = Some(step.clone());
+        let explains = matches!(step, Step::Ask(AskEvent::ExplainStep | AskEvent::NextStep));
+        self.drafting = explains && !self.words(cx).is_empty();
         let turn = match &step {
             Step::Ask(AskEvent::Attempt(words) | AskEvent::Guess(words)) => {
                 Turn::new(Some(words.clone()))
@@ -388,6 +404,10 @@ impl Card {
                         this.stop_with(Trouble::Other(s::AI_FAILED), window, cx);
                         return None;
                     }
+                }
+                if matches!(step, Step::Check { .. }) && this.is_cut() {
+                    this.stop_with(Trouble::Stopped, window, cx);
+                    return None;
                 }
                 let stream = this.start(step, &service.tutor(), cx);
                 if stream.is_none() {
@@ -427,8 +447,11 @@ impl Card {
         let question = question.unwrap_or_default();
         let (tutor, library) = (service.tutor(), service.library(project));
         let scope = self.scope();
+        // Chấm điểm vài chục trang mất vài chục mili giây, nên không làm ở luồng giao diện
+        let opened = (cx.background_executor())
+            .spawn(async move { tutor.open(&*library, &question, scope).await });
         self.running = Some(cx.spawn_in(window, async move |this, cx| {
-            let opened = tutor.open(&*library, &question, scope).await;
+            let opened = opened.await;
             this.update_in(cx, |this, window, cx| this.found(opened, guess, window, cx))
                 .ok();
         }));
@@ -491,6 +514,7 @@ impl Card {
                         self.clear_words(window, cx);
                     }
                     Some(Step::Check { .. }) => self.earlier = before.and_then(|t| t.said),
+                    Some(Step::Dispute { .. }) => self.reason_for = None,
                     _ => {}
                 }
                 self.editing = false;
@@ -547,7 +571,10 @@ impl Card {
         self.editing = true;
         let wrong = self.turn.first_wrong();
         self.input.update(cx, |input, cx| {
-            let end = input.value().len();
+            // Lời gửi đi đã bỏ khoảng trắng hai đầu, còn trong ô thì chưa
+            let value = input.value();
+            let (end, lead) = (value.len(), value.len() - value.trim_start().len());
+            let wrong = wrong.map(|w| w.start + lead..w.end + lead);
             let range = wrong.filter(|w| w.end <= end).unwrap_or(end..end);
             input.focus(window, cx);
             input.set_selected_range(range, cx);
@@ -606,9 +633,17 @@ impl Card {
     }
 
     fn save_words(&self, cx: &mut Context<Self>) {
-        cx.emit(CardEvent::ToNote(
-            self.turn.said.clone().unwrap_or_default(),
-        ));
+        // Đang sửa thì lời của người học là chữ đang ở trong ô, không phải bản đã kiểm
+        let said = match self.editing {
+            true => self.words(cx),
+            false => self.turn.said.clone().unwrap_or_default(),
+        };
+        cx.emit(CardEvent::ToNote(said));
+    }
+
+    /// Đoạn đang chọn dài hơn mức AI đọc được một lần.
+    fn is_cut(&self) -> bool {
+        self.selected.as_ref().is_some_and(|s| s.cut)
     }
 
     fn move_in_menu(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -795,8 +830,11 @@ impl Card {
                     .on_click(move |_, window, cx| {
                         view.update(cx, |this, cx| {
                             this.disputing = Some(start);
+                            let same = this.reason_for.replace(start) == Some(start);
                             this.reason.update(cx, |reason, cx| {
-                                reason.set_value("", window, cx);
+                                if !same {
+                                    reason.set_value("", window, cx);
+                                }
                                 reason.focus(window, cx);
                             });
                             cx.notify();
@@ -937,6 +975,21 @@ impl Card {
             Some(Outcome::Stopped(Stop::Unjudged)) => Some(s::NOT_JUDGED),
             Some(Outcome::Kept) => Some(s::STILL_NOT_MATCHED),
             Some(Outcome::SideBySide) => Some(s::COMPARE_YOURSELF),
+            // Lời dẫn bị giữ lại, chỉ còn câu gốc: nói ra, để thẻ không như đang hỏng
+            Some(Outcome::Answered)
+                if self.kind == Kind::Ask
+                    && !self.turn.lines.is_empty()
+                    && self
+                        .turn
+                        .lines
+                        .iter()
+                        .all(|l| matches!(l, TurnEvent::Quote(_))) =>
+            {
+                Some(match self.turn.said {
+                    Some(_) => s::NO_REMARK,
+                    None => s::NO_LEAD,
+                })
+            }
             _ => None,
         };
         out.extend(verdict.map(|line| div().child(line).into_any_element()));
@@ -966,6 +1019,13 @@ impl Card {
             return self.not_ready(cx);
         }
         let mut out = self.typed_part(window, cx);
+        if self.is_cut() {
+            let line = match self.kind {
+                Kind::Check => s::TOO_LONG_TO_CHECK,
+                _ => s::READS_ONLY_THE_START,
+            };
+            out.push(look::small(line, cx).into_any_element());
+        }
         let words = self.writing().then(|| {
             let label = match self.kind {
                 Kind::Ask if self.typed.as_ref().is_some_and(Typed::is_guessing) => s::YOUR_GUESS,
@@ -1063,7 +1123,8 @@ impl Card {
     }
 
     pub(super) fn send_button(&self, label: &'static str, cx: &mut Context<Self>) -> Button {
-        let filled = !self.words(cx).is_empty();
+        let refused = self.kind == Kind::Check && self.is_cut();
+        let filled = !self.words(cx).is_empty() && !refused;
         let send = Button::new("send", label)
             .disabled(!filled)
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
@@ -1127,8 +1188,8 @@ impl Card {
         };
         let explain = || ask("explain", s::EXPLAIN_STEP, || AskEvent::ExplainStep);
         let rewrite = || {
-            button("rewrite", s::REWRITE, |_, _, cx| {
-                cx.emit(CardEvent::ToNote(String::new()))
+            button("rewrite", s::REWRITE, |this, _, cx| {
+                cx.emit(CardEvent::ToNote(this.words(cx)))
             })
             .icon(IconName::PenLine)
         };

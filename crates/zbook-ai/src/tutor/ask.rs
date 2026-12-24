@@ -185,6 +185,8 @@ impl Tutor {
             let mut was_off = false;
             // Lời khen chỉ được miễn bước kiểm lộ khi người học đã tự nói ra đáp án.
             let mut solved = false;
+            // Lời thử đầu đã đúng trọn thì dừng ở "Khớp": hỏi thêm chỉ làm người học tưởng mình sai.
+            let mut done = false;
             // Lần hai chỉ chạy khi lời dẫn lộ đáp án, lặp câu cũ hoặc không qua kiểm.
             let rounds = if action == Action::Nothing { 0 } else { 2 };
             let mut rejected: Option<String> = None;
@@ -239,7 +241,9 @@ impl Tutor {
                     // Hai lần nhận xét trái nhau thì không khen lời thử.
                     let contradicts = was_off && r.off_count == 0;
                     was_off |= r.off_count > 0;
-                    if action == Action::Judge {
+                    done = action == Action::Respond && solved
+                        && !was_off && !r.right.is_empty() && !r.doubt && !ask.has_unread_sentences();
+                    if action == Action::Judge || done {
                         let mut stop = guide::stop(r.right.len(), r.off_count);
                         if stop == Stop::Match && (r.doubt || ask.has_unread_sentences()) {
                             stop = Stop::Unjudged;
@@ -267,7 +271,7 @@ impl Tutor {
                     }
                     guidance.extend(ask.read(&v["hint"], Kind::Remark).map(TurnEvent::Hint));
                 }
-                if action != Action::Judge {
+                if action != Action::Judge && !done {
                     let question = ask.read(&v["question"], Kind::Question);
                     let fresh = question.filter(|q| !ask.asked.iter().any(|a| verify::similarity(a, q.text()) >= verify::REPEATED));
                     match fresh {
@@ -288,7 +292,7 @@ impl Tutor {
                     };
                 }
                 // Lần thử cuối không sinh lại: kết luận đã có, sinh lại chỉ dễ ra kết luận khác.
-                let last = seed == rounds || action == Action::Judge;
+                let last = seed == rounds || action == Action::Judge || done;
                 if withheld && !last {
                     // Chỉ đổi seed thì model nhỏ hay viết lại y câu cũ, nên cho nó biết câu nào đã bị loại.
                     rejected = Some(text_of(&guidance));

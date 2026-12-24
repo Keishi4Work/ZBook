@@ -180,6 +180,12 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | "Vẫn hỏi" | Có hiệu lực cho đúng câu hỏi đó, sửa câu hỏi thì nhắc lại |
 | "Viết lại một câu" của câu tự gõ | Trích câu nguồn đầu tiên thuộc PDF đang mở; không có thì chỉ mở ghi chú kèm |
 | AI chạy bằng CPU | Vẫn chạy, có dòng báo chậm trong thẻ |
+| Bôi đen quá 3.600 ký tự (khoảng một trang sách dày chữ) | Kiểm tra ý hiểu từ chối và mời chọn đoạn ngắn hơn, vì kết luận trên phần đọc dở dễ sai. Hỏi và Giải nghĩa đọc phần đầu, có dòng báo |
+| Hỏi: trả lời đúng trọn ngay lần đầu | Dừng ở "Khớp", không hỏi thêm |
+| Hỏi: lời dẫn bị giữ lại, chỉ còn câu gốc | Nói rõ "chưa có câu dẫn đủ chắc" hoặc "chưa đủ chắc để nhận xét" trên câu gốc |
+| Chữ đang viết dở trong thẻ | Chỉ mất khi đã gửi xong. Xin giải thích giữa chừng thì ô viết vẫn còn, và chữ đó theo sang ghi chú |
+| `Ctrl+J` về đoạn đang chọn khi câu hỏi trước còn dở | Mở lại câu hỏi trước, không thay bằng thẻ mới |
+| "Tôi đã học phần này rồi" | Chỉ đánh dấu những trang đang kể ra trên thẻ |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa
 

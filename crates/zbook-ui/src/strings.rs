@@ -932,6 +932,12 @@ pub const RUN_CHECK: &str = "Kiểm tra";
 pub const CHECK_AGAIN: &str = "Kiểm lại";
 pub const FIX_AND_CHECK: &str = "Sửa và kiểm lại";
 pub const CHECK_ANYWAY: &str = "Vẫn kiểm tra";
+pub const NO_LEAD: &str = "Mình chưa có câu dẫn đủ chắc. Bạn đọc thẳng câu gốc này:";
+pub const NO_REMARK: &str = "Mình chưa đủ chắc để nhận xét câu này. Bạn so thẳng với câu gốc:";
+pub const TOO_LONG_TO_CHECK: &str =
+    "Đoạn này dài quá để đối chiếu cho chắc. Bôi đen đoạn ngắn hơn, khoảng một trang sách.";
+pub const READS_ONLY_THE_START: &str = "Đoạn này dài, AI chỉ đọc phần đầu.";
+pub const QUESTION_UNFINISHED: &str = "Câu hỏi trước còn dở, mở lại cho bạn.";
 pub const TOO_CLOSE: &str = "Câu này gần giống nguyên văn. Thử nói bằng lời của bạn.";
 pub const DISAGREE: &str = "Tôi không đồng ý";
 pub const WHY_DISAGREE: &str = "Vì sao? Bỏ trống cũng được";

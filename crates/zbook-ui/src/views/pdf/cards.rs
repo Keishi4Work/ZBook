@@ -103,19 +103,17 @@ fn spot(passage: (f32, f32), column: (f32, f32), pane: (f32, f32)) -> Spot {
     }
 }
 
-/// Chỗ của một câu trích trên trang, bỏ qua khoảng trắng và chỗ xuống dòng. Câu lặp lại thì lấy lần đầu tiên từ `from`.
-fn find_quote(chars: &[char], quote: &str, from: u32) -> Option<Range<u32>> {
+/// Chỗ của một câu trích trên trang, bỏ qua khoảng trắng và chỗ xuống dòng. Câu lặp lại thì lấy lần gần `near` nhất.
+fn find_quote(chars: &[char], quote: &str, near: u32) -> Option<Range<u32>> {
     let want: Vec<char> = quote.chars().filter(|c| !c.is_whitespace()).collect();
     let solid = |(i, c): (usize, &char)| (!c.is_whitespace()).then_some(i);
     let solid: Vec<usize> = chars.iter().enumerate().filter_map(solid).collect();
     let last = solid.len().checked_sub(want.len())?;
     let here = |at: &usize| (want.iter().zip(&solid[*at..])).all(|(c, i)| chars[*i] == *c);
-    let start = solid.partition_point(|i| (*i as u32) < from);
-    let at = (start..=last)
-        .find(here)
-        .or_else(|| (0..=last).find(here))?;
     let end = want.len().checked_sub(1)?;
-    Some(solid[at] as u32..solid[at + end] as u32 + 1)
+    let range = |at: usize| solid[at] as u32..solid[at + end] as u32 + 1;
+    let away = |r: &Range<u32>| r.start.saturating_sub(near) + (near + 1).saturating_sub(r.end);
+    (0..=last).filter(here).map(range).min_by_key(away)
 }
 
 impl PdfView {
@@ -177,9 +175,15 @@ impl PdfView {
         if about.is_some_and(too_long) {
             return self.error(s::ask_too_long(ANCHOR_MAX_PAGES), window, cx);
         }
+        // Thẻ cũ còn chữ chưa gửi hoặc đang chạy thì mở lại nó, không thay bằng thẻ mới
+        let busy = |t: &TypedCard| t.card.read(cx).is_busy(cx);
+        let busy = about.is_some() && self.cards.typed.as_ref().is_some_and(busy);
+        if busy {
+            self.error(s::QUESTION_UNFINISHED.into(), window, cx);
+        }
         // Thẻ chưa gõ gì mà nói về một đoạn đã bỏ chọn thì không giữ
         let stale = |t: &TypedCard| t.about.is_some() && t.card.read(cx).is_blank(cx);
-        if about.is_some() || self.cards.typed.as_ref().is_none_or(stale) {
+        if !busy && (about.is_some() || self.cards.typed.as_ref().is_none_or(stale)) {
             let (doc, models) = (self.doc, self.models.clone());
             let span = about.map(|a| a.ordered());
             let card = cx.new(|cx| Card::typed(doc, span, models, window, cx));
@@ -310,8 +314,8 @@ impl PdfView {
     fn locate(&self, selection: Option<Selection>, source: &Cited) -> Option<Selection> {
         let page = source.source().page;
         let start = selection.map(|s| s.ordered().0).filter(|s| s.page == page);
-        let from = start.map_or(0, |s| s.ch);
-        let range = find_quote(&self.chars(page)?.chars, source.text(), from)?;
+        let near = start.map_or(0, |s| s.ch);
+        let range = find_quote(&self.chars(page)?.chars, source.text(), near)?;
         let at = |ch| TextPos { page, ch };
         Some(Selection {
             anchor: at(range.start),
@@ -549,11 +553,12 @@ mod tests {
     #[test]
     fn quotes_are_found_across_line_breaks() {
         let page: Vec<char> = "Một câu.\nHai  câu\nở đây. Một câu.".chars().collect();
-        let find = |quote, from| find_quote(&page, quote, from);
+        let find = |quote, near| find_quote(&page, quote, near);
         assert_eq!(find("Hai câu ở đây.", 0), Some(9..24));
         assert_eq!(find("Một câu.", 0), Some(0..8));
-        assert_eq!(find("Một câu.", 9), Some(25..33));
-        // Không còn lần nào phía sau thì lấy lần trước đó
+        // Bôi đen giữa câu thì vẫn là câu đó, không phải lần lặp phía sau
+        assert_eq!(find("Một câu.", 4), Some(0..8));
+        assert_eq!(find("Một câu.", 20), Some(25..33));
         assert_eq!(find("Hai câu", 20), Some(9..17));
         assert_eq!((find("Ba câu", 0), find("", 0)), (None, None));
         assert_eq!(find_quote(&[], "a", 0), None);

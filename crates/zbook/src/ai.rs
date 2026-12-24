@@ -325,7 +325,8 @@ impl AiService for StoreAi {
                 .map(|p| p.page)
                 .collect();
             let (mut passages, mut exact, mut term) = (Vec::new(), Vec::new(), Vec::new());
-            for ix in (start.page.0..=end.page.0).take(around::PAGES).map(PageIx) {
+            let (mut room, mut cut) = (around::MOST, false);
+            for ix in (start.page.0..=end.page.0).map(PageIx) {
                 let Some(page) = page::text(c, doc, ix)? else {
                     continue;
                 };
@@ -333,6 +334,13 @@ impl AiService for StoreAi {
                 let from = if ix == start.page { start.ch } else { 0 };
                 let to = if ix == end.page { end.ch } else { u32::MAX };
                 let chosen = around::bytes(&text, from, to);
+                if room == 0 {
+                    cut |= !text[chosen].trim().is_empty();
+                    if cut {
+                        break;
+                    }
+                    continue;
+                }
                 term.extend(text[chosen.clone()].split_whitespace().map(str::to_owned));
                 let source = SourceRef {
                     doc,
@@ -343,13 +351,20 @@ impl AiService for StoreAi {
                     source,
                     text: text[range].to_owned(),
                 };
-                exact.push(part(around::sentences(&text, chosen.clone())));
-                passages.push(part(around::context(&text, chosen)));
+                let whole = around::sentences(&text, chosen.clone(), room);
+                cut |= around::is_cut(&text, &chosen, &whole);
+                passages.push(part(around::context(&text, chosen, room)));
+                room = match cut {
+                    true => 0,
+                    false => room.saturating_sub(text[whole.clone()].chars().count()),
+                };
+                exact.push(part(whole));
             }
             Ok(Selected {
                 passages: PassageSet::from_selections(passages),
                 exact: PassageSet::from_selections(exact),
                 term: term.join(" "),
+                cut,
             })
         });
         cx.background_executor()
