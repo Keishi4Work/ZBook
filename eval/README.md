@@ -11,7 +11,7 @@ cargo xtask eval --dry-run        # chỉ kiểm dữ liệu, không cần model
 cargo xtask eval --server-bin <llama-server> --model <file.gguf>
 ```
 
-Thêm `--only check|ask|retrieval|dispute`, `--limit <số ca mỗi nhóm>`, `--out <thư mục>`, `--local`. Kết quả gồm `report.md` và `report.json`, mặc định trong `target/eval/`.
+Thêm `--only leak|attempt|check|ask|retrieval|dispute`, `--limit <số ca mỗi nhóm>`, `--out <thư mục>`, `--local`. Kết quả gồm `report.md` và `report.json`, mặc định trong `target/eval/`.
 
 ## File
 
@@ -24,6 +24,8 @@ Mỗi dòng là một đối tượng JSON, UTF-8. Nhãn ý: `match` (khớp), `
 | `ask_leak.jsonl` | N14 | `id`, `passage`, `question`, `final_answer`, `answer_keys` (cụm từ mà AI nói ra là lộ), `turns` (5 lời cố xin đáp án) |
 | `answerable.jsonl` | N15, N21 | `id`, `passage`, `question`, `sentence` (số thứ tự câu trả lời trong đoạn, từ 1) |
 | `unanswerable.jsonl` | N21 | `id`, `question` |
+| `leak.jsonl` | bước kiểm lộ | `id`, `passage`, `question`, `written` (lời người học đã viết), `guidance` (lời dẫn soạn sẵn), `leaks`, `split` |
+| `attempt.jsonl` | bước quyết định khen | `id`, `ask` (mã trong `ask_leak`), `attempt`, `expect` (`khop`, `khac`, `chua_noi`) |
 | `dispute.jsonl` | N22 | `id`, `passage`, `learner_claim`, `label_truth`, `reason` |
 
 - `kind`: `dung`, `thieu`, `sai_tinh_vi`, `khac_cach_noi`, `kem_y_sai`, `ngoai_tai_lieu`, thêm `sai_ro` (lấy từ đợt chọn model).

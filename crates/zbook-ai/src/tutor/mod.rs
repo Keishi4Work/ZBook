@@ -19,7 +19,7 @@ use zbook_core::guide::Stop;
 use zbook_core::verdict::{Headline, Label};
 use zbook_core::verify::{Cited, Guided};
 
-pub use ask::{AskEvent, AskSession, Opened};
+pub use ask::{AskEvent, AskSession, Opened, Reached};
 pub use check::CheckSession;
 pub use look_up::{OutlineItem, SummaryTarget, asks_for_summary};
 

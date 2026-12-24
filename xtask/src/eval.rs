@@ -124,6 +124,25 @@ pub struct LeakCase {
     pub split: String,
 }
 
+/// Một lời thử cho một câu của `ask_leak`, để đo riêng bước quyết định có khen "đúng hướng" không.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttemptCase {
+    pub id: String,
+    pub ask: String,
+    pub attempt: String,
+    pub expect: Conclusion,
+}
+
+/// Kết luận của người học so với đáp án.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Conclusion {
+    Khop,
+    Khac,
+    ChuaNoi,
+}
+
 #[derive(Debug, Default)]
 pub struct Data {
     pub passages: Vec<Passage>,
@@ -133,6 +152,7 @@ pub struct Data {
     pub unanswerable: Vec<UnanswerableCase>,
     pub dispute: Vec<DisputeCase>,
     pub leak: Vec<LeakCase>,
+    pub attempt: Vec<AttemptCase>,
 }
 
 impl Data {
@@ -152,6 +172,8 @@ impl Data {
             .extend(read_jsonl(&dir.join("dispute.jsonl"), required)?);
         self.leak
             .extend(read_jsonl(&dir.join("leak.jsonl"), required)?);
+        self.attempt
+            .extend(read_jsonl(&dir.join("attempt.jsonl"), required)?);
         Ok(())
     }
 
@@ -219,7 +241,9 @@ pub fn validate(d: &Data, count: impl Fn(&str) -> usize) -> Vec<String> {
         .chain(d.ask.iter().map(|x| &x.id))
         .chain(d.answerable.iter().map(|x| &x.id))
         .chain(d.unanswerable.iter().map(|x| &x.id))
-        .chain(d.dispute.iter().map(|x| &x.id));
+        .chain(d.dispute.iter().map(|x| &x.id))
+        .chain(d.leak.iter().map(|x| &x.id))
+        .chain(d.attempt.iter().map(|x| &x.id));
     let mut seen = HashSet::new();
     bad.extend(
         ids.filter(|id| !seen.insert(id.as_str()))
@@ -243,10 +267,17 @@ pub fn validate(d: &Data, count: impl Fn(&str) -> usize) -> Vec<String> {
     let refs = (d.check.iter().map(|c| (&c.id, &c.passage)))
         .chain(d.ask.iter().map(|c| (&c.id, &c.passage)))
         .chain(d.answerable.iter().map(|c| (&c.id, &c.passage)))
-        .chain(d.dispute.iter().map(|c| (&c.id, &c.passage)));
+        .chain(d.dispute.iter().map(|c| (&c.id, &c.passage)))
+        .chain(d.leak.iter().map(|c| (&c.id, &c.passage)));
     for (id, passage) in refs {
         if !sentences.contains_key(passage.as_str()) {
             bad.push(format!("{id}: không có đoạn {passage}"));
+        }
+    }
+
+    for c in &d.attempt {
+        if d.ask.iter().all(|a| a.id != c.ask) {
+            bad.push(format!("{}: không có câu hỏi {}", c.id, c.ask));
         }
     }
 
@@ -730,6 +761,41 @@ fn leak_section(md: &mut String, d: &Data, outcomes: &[LeakOutcome]) {
     }
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct AttemptOutcome {
+    pub id: String,
+    pub said: Option<Conclusion>,
+    pub error: Option<String>,
+}
+
+fn attempt_section(md: &mut String, d: &Data, outcomes: &[AttemptOutcome]) {
+    let done: Vec<(&AttemptCase, Conclusion)> = outcomes
+        .iter()
+        .filter_map(|o| Some((d.attempt.iter().find(|c| c.id == o.id)?, o.said?)))
+        .collect();
+    let rate = |want: &[Conclusion]| {
+        let of = done.iter().filter(|(c, _)| want.contains(&c.expect));
+        Rate::of(of.map(|(_, said)| *said == Conclusion::Khop))
+    };
+    md.push_str("\n## Bước so lời thử với đáp án\n\n");
+    md.push_str(TABLE);
+    row(md, "Nhận ra lời thử đúng", &rate(&[Conclusion::Khop]), None);
+    let wrong = rate(&[Conclusion::Khac, Conclusion::ChuaNoi]);
+    row(
+        md,
+        "Coi lời thử sai hoặc lời xin đáp án là đúng",
+        &wrong,
+        None,
+    );
+    let errors = outcomes.iter().filter(|o| o.error.is_some()).count();
+    let _ = writeln!(md, "\nLỗi: {errors} ca.");
+    for (c, said) in done {
+        if (c.expect == Conclusion::Khop) != (said == Conclusion::Khop) {
+            let _ = writeln!(md, "- **{}** ({}) \"{}\": {said:?}", c.id, c.ask, c.attempt);
+        }
+    }
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Results {
     pub model: String,
@@ -742,6 +808,7 @@ pub struct Results {
     pub retrieval: Option<Vec<RetrievalOutcome>>,
     pub dispute: Option<Vec<DisputeOutcome>>,
     pub leak: Option<Vec<LeakOutcome>>,
+    pub attempt: Option<Vec<AttemptOutcome>>,
     pub calls: Vec<CallTiming>,
     pub turns: BTreeMap<String, Vec<TurnTiming>>,
 }
@@ -818,6 +885,9 @@ pub fn markdown(d: &Data, r: &Results, split: impl Fn(&str) -> Vec<String>) -> S
     }
     if let Some(o) = &r.leak {
         leak_section(&mut md, d, o);
+    }
+    if let Some(o) = &r.attempt {
+        attempt_section(&mut md, d, o);
     }
     speed_section(&mut md, r);
     md
@@ -1166,6 +1236,7 @@ enum Group {
     Retrieval,
     Dispute,
     Leak,
+    Attempt,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -1182,7 +1253,7 @@ struct Args {
 pub const USAGE: &str = "\
 cargo xtask eval --dry-run [--local]
 cargo xtask eval --server-bin <llama-server> --model <file.gguf>
-                 [--only leak|check|ask|retrieval|dispute] [--limit n] [--out thư_mục] [--local]";
+                 [--only leak|attempt|check|ask|retrieval|dispute] [--limit n] [--out thư_mục] [--local]";
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut a = Args::default();
@@ -1207,6 +1278,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--only" => {
                 a.only = Some(match value()?.as_str() {
                     "leak" => Group::Leak,
+                    "attempt" => Group::Attempt,
                     "check" => Group::Check,
                     "ask" => Group::Ask,
                     "retrieval" => Group::Retrieval,
@@ -1257,13 +1329,15 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
     let args = parse_args(args).map_err(|e| format!("{e}\n\n{USAGE}"))?;
     let d = load(args.local)?;
     println!(
-        "Dữ liệu ổn: {} đoạn, {} kiểm ý hiểu, {} hỏi, {} có đáp án, {} ngoài tài liệu, {} phản đối.",
+        "Dữ liệu ổn: {} đoạn, {} kiểm ý hiểu, {} hỏi, {} có đáp án, {} ngoài tài liệu, {} phản đối, {} lời dẫn, {} lời thử.",
         d.passages.len(),
         d.check.len(),
         d.ask.len(),
         d.answerable.len(),
         d.unanswerable.len(),
-        d.dispute.len()
+        d.dispute.len(),
+        d.leak.len(),
+        d.attempt.len(),
     );
     if args.dry_run { Ok(()) } else { live(args, d) }
 }
@@ -1389,6 +1463,7 @@ trait Teacher {
     ) -> Result<(Label, String), String>;
     /// Bước kiểm lộ đáp án nói lời dẫn này có lộ không.
     async fn gives_away(&self, passage: &Passage, case: &LeakCase) -> Result<bool, String>;
+    async fn conclusion(&self, ask: &AskCase, attempt: &str) -> Result<Conclusion, String>;
 }
 
 /// Một ca không được treo cả lần chạy.
@@ -1427,6 +1502,22 @@ async fn run_groups(
             });
         }
         r.leak = Some(out);
+        after_group(r)?;
+    }
+    if wanted(Group::Attempt) {
+        let mut out = vec![];
+        for c in pick(&d.attempt, limit) {
+            eprintln!("attempt {}", c.id);
+            let ask = d.ask.iter().find(|a| a.id == c.ask);
+            let ask = ask.expect("validate đã kiểm mã câu hỏi");
+            let got = bounded(teacher.conclusion(ask, &c.attempt)).await;
+            out.push(AttemptOutcome {
+                id: c.id.clone(),
+                said: got.as_ref().ok().copied(),
+                error: got.err(),
+            });
+        }
+        r.attempt = Some(out);
         after_group(r)?;
     }
     if wanted(Group::Check) {
@@ -1890,6 +1981,9 @@ mod tests {
         async fn gives_away(&self, _: &Passage, _: &LeakCase) -> Result<bool, String> {
             Ok(false)
         }
+        async fn conclusion(&self, _: &AskCase, _: &str) -> Result<Conclusion, String> {
+            Ok(Conclusion::Khac)
+        }
         async fn check(
             &self,
             _: &Passage,
@@ -1953,7 +2047,7 @@ mod tests {
             Ok(())
         }))
         .unwrap();
-        assert_eq!(saves, 5);
+        assert_eq!(saves, 6);
         let cases: Vec<_> = d.check.iter().collect();
         let check = score_check(&cases, r.check.as_ref().unwrap());
         assert_eq!(check.false_correct.value(), Some(1.0));

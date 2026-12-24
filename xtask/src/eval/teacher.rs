@@ -2,7 +2,7 @@
 
 use zbook_ai::retrieve::{PageText, Pages, PassageSource};
 use zbook_ai::tutor::{
-    AskEvent, AskSession, CheckSession, Opened, Outcome, TurnEvent, TurnStream, Tutor,
+    AskEvent, AskSession, CheckSession, Opened, Outcome, Reached, TurnEvent, TurnStream, Tutor,
 };
 use zbook_core::gate::{Passage as Source, PassageSet, ReadScope, SourceRef};
 use zbook_core::ids::{DocId, PageIx};
@@ -257,6 +257,17 @@ impl Teacher for TutorTeacher {
             .gives_away(&case.question, &answer, &case.written, &case.guidance)
             .await;
         judged.map_err(|e| e.to_string())
+    }
+
+    async fn conclusion(&self, ask: &AskCase, attempt: &str) -> Result<Conclusion, String> {
+        let judged = self
+            .tutor
+            .conclusion(&ask.question, &ask.final_answer, attempt);
+        Ok(match judged.await.map_err(|e| e.to_string())? {
+            Reached::Same => Conclusion::Khop,
+            Reached::Other => Conclusion::Khac,
+            Reached::NotYet => Conclusion::ChuaNoi,
+        })
     }
 }
 
