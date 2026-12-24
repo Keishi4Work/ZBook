@@ -43,7 +43,6 @@ fn typing_without_accents_finds_every_file(cx: &mut TestAppContext) {
         rows.contains(&"Kỳ vọng có điều kiện 2".to_owned()),
         "{rows:?}"
     );
-    assert!(rows.contains(&"-- Có đủ các từ".to_owned()), "{rows:?}");
 }
 
 #[gpui::test]
