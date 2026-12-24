@@ -253,7 +253,12 @@ impl PdfView {
         })
         .detach();
         cx.on_release(|this, cx| {
-            this.views.borrow_mut().pages.remove(&this.tab.id);
+            let mut views = this.views.borrow_mut();
+            // Đổi project thì tab mới có thể đã dùng lại số này.
+            views
+                .pages
+                .retain(|tab, (doc, _)| *tab != this.tab.id || *doc != this.doc);
+            drop(views);
             this.report_views(cx);
         })
         .detach();

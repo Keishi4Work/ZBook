@@ -89,6 +89,7 @@ fn main() -> ExitCode {
     let pdf = Rc::new(Pdfium::start(
         &backend.draw_marker(),
         backend.store.clone(),
+        backend.blocked.clone(),
         &log,
         move |shown| views.set_views(shown),
     ));

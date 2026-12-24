@@ -23,14 +23,32 @@ use zbook_ui::views::pdf::{
 
 const _: () = assert!(MAX_REQUEST_PIXELS as u64 <= zbook_pdf::MAX_FULL_PIXELS);
 
+/// Trang đã làm PDFium sập nhiều lần, trong app hay trong worker: không vẽ tới khi người dùng bấm "Thử lại"
+/// (07 mục 5.1).
+#[derive(Clone, Default)]
+pub struct BlockedPages(Arc<Mutex<HashSet<(DocId, PageIx)>>>);
+
+impl BlockedPages {
+    pub fn add(&self, doc: DocId, pages: impl IntoIterator<Item = PageIx>) {
+        lock(&self.0).extend(pages.into_iter().map(|page| (doc, page)));
+    }
+
+    fn has(&self, doc: DocId, page: PageIx) -> bool {
+        lock(&self.0).contains(&(doc, page))
+    }
+
+    fn remove(&self, doc: DocId, page: PageIx) -> bool {
+        lock(&self.0).remove(&(doc, page))
+    }
+}
+
 /// Trang vẽ bằng PDFium, chữ và highlight lấy từ kho.
 pub struct Pdfium {
     /// `Err`: lý do không chạy được luồng vẽ, hoặc đã đóng.
     thread: RefCell<Result<RenderThread, SharedString>>,
     store: Store,
     on_views: Box<dyn Fn(Vec<View>)>,
-    /// Trang từng làm sập app, không vẽ tới khi người dùng bấm "Thử lại" (07 mục 5.1).
-    blocked: Arc<Mutex<HashSet<(DocId, PageIx)>>>,
+    blocked: BlockedPages,
     /// Highlight đã xóa trong phiên này, để hoàn tác đúng nguyên trạng.
     removed: Arc<Mutex<HashMap<String, Mark>>>,
 }
@@ -41,6 +59,7 @@ impl Pdfium {
     pub fn start(
         marker: &Path,
         store: Store,
+        blocked: BlockedPages,
         log: &Log,
         on_views: impl Fn(Vec<View>) + 'static,
     ) -> Self {
@@ -60,7 +79,7 @@ impl Pdfium {
             thread: RefCell::new(thread),
             store,
             on_views: Box::new(on_views),
-            blocked: Arc::default(),
+            blocked,
             removed: Arc::default(),
         }
     }
@@ -93,7 +112,7 @@ impl PdfSource for Pdfium {
         cx.background_spawn(async move {
             // Đọc hỏng thì cứ vẽ: dấu của luồng vẽ vẫn ghi lại nếu trang làm sập lần nữa.
             if let Ok(pages) = pages.await {
-                lock(&blocked).extend(pages.into_iter().map(|page| (doc, page)));
+                blocked.add(doc, pages);
             }
             let layout = ticket.recv().await.map_err(|e| match e {
                 zbook_pdf::Error::NotFound => OpenError::Missing,
@@ -125,7 +144,7 @@ impl PdfSource for Pdfium {
             strips,
             ..
         } = request;
-        if lock(&self.blocked).contains(&(doc, page)) {
+        if self.blocked.has(doc, page) {
             return Task::ready(Err(anyhow::anyhow!("trang từng làm sập app")));
         }
         let thread = self.thread.borrow();
@@ -174,7 +193,7 @@ impl PdfSource for Pdfium {
     }
 
     fn retry_page(&self, doc: DocId, page: PageIx) {
-        if lock(&self.blocked).remove(&(doc, page)) {
+        if self.blocked.remove(doc, page) {
             // Ghi hỏng thì lần mở app sau hỏi lại, không mất gì.
             drop(
                 self.store

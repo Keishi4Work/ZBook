@@ -128,7 +128,13 @@ async fn draws_strips_with_clear_paper(cx: &mut TestAppContext) {
 }
 
 fn start(dir: &Path, store: &Store) -> Pdfium {
-    Pdfium::start(&dir.join("mark"), store.clone(), &Log::open(dir), |_| {})
+    Pdfium::start(
+        &dir.join("mark"),
+        store.clone(),
+        BlockedPages::default(),
+        &Log::open(dir),
+        |_| {},
+    )
 }
 
 /// Dấu "đang vẽ trang đầu" mà lần chạy trước để lại khi sập.
@@ -174,6 +180,9 @@ async fn page_that_crashed_twice_waits_for_the_user(cx: &mut TestAppContext) {
     assert!(!draws(&source, cx).await);
     source.retry_page(f.doc, PageIx(0));
     assert!(draws(&source, cx).await, "bấm Thử lại thì vẽ");
+    // Worker sập ở trang này trong lúc file đang mở.
+    source.blocked.add(f.doc, [PageIx(0)]);
+    assert!(!draws(&source, cx).await);
 }
 
 #[gpui::test]

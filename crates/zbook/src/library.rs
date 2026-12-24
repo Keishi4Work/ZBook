@@ -8,6 +8,7 @@ mod rows;
 mod sink;
 
 use crate::log::Log;
+use crate::pdf::BlockedPages;
 use anyhow::{Context, Result, anyhow, bail};
 use gpui::{App, Task};
 use rows::Rows;
@@ -29,6 +30,7 @@ use zbook_ui::strings;
 
 pub struct Backend {
     pub store: Store,
+    pub blocked: BlockedPages,
     rows: Rows,
     notes: NoteService,
     /// `None` sau khi đã đóng app.
@@ -80,7 +82,14 @@ impl Backend {
         notes.install_panic_hook();
         let (events, events_rx) = flume::unbounded();
         let rows = Rows::new(store.clone());
-        let sink = StoreSink::new(store.clone(), rows.clone(), events.clone(), log.clone());
+        let blocked = BlockedPages::default();
+        let sink = StoreSink::new(
+            store.clone(),
+            rows.clone(),
+            events.clone(),
+            log.clone(),
+            blocked.clone(),
+        );
         let ingest = Ingest::start(IngestConfig::new(worker), Box::new(sink))?;
         if std::thread::available_parallelism().is_ok_and(|n| n.get() >= 8) {
             ingest.set_parallel(2);
@@ -88,6 +97,7 @@ impl Backend {
         let settings = files::read_settings(&dirs.config, &log);
         let backend = Arc::new(Self {
             store,
+            blocked,
             rows,
             notes,
             ingest: Mutex::new(Some(ingest)),

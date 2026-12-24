@@ -507,3 +507,38 @@ fn overlong_highlight_is_explained(cx: &mut TestAppContext) {
     assert!(said.contains("16 trang"), "{said}");
     assert_eq!(source.marks.borrow().len(), 0);
 }
+
+/// Hai project đánh số tab riêng, nên tab đầu của chúng trùng số.
+#[gpui::test]
+fn switching_project_shows_its_own_pdf(cx: &mut TestAppContext) {
+    let source = Fake::default();
+    let options = Options {
+        content: Rc::new(PdfContent::new(Rc::new(source.clone()))),
+        ..Options::default()
+    };
+    let app = Zbook::with_options(MemoryLibrary::sample(), options, (1440.0, 900.0), cx);
+    let mut shown = Vec::new();
+    for project in [ProjectId(2), ProjectId(3), ProjectId(2)] {
+        app.act(zbook_ui::actions::OpenProject(project), cx);
+        let pdfs = app.service.project(project).expect("project mẫu").pdfs;
+        app.click(
+            app.row(ItemId::Pdf(pdfs[0].id), cx),
+            ClickOptions::default(),
+            cx,
+        );
+        let views = source.0.views.borrow().clone();
+        assert_eq!(views.len(), 1, "{views:?}");
+        assert_eq!(views[0].0, pdfs[0].id, "tab hiện PDF của project khác");
+        shown.push(app.on(cx, |_, cx| {
+            app.shell
+                .read(cx)
+                .models
+                .layout
+                .read(cx)
+                .workspace
+                .active_tab()
+                .map(|t| t.id)
+        }));
+    }
+    assert_eq!(shown[0], shown[1], "phép thử cần hai tab trùng số");
+}

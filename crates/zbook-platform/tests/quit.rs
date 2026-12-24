@@ -8,7 +8,8 @@ fn main() {
 
     const CHILD: &str = "ZBOOK_TEST_QUIT_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        zbook_platform::quit::on_request(|| std::process::exit(7)).unwrap();
+        let (ask, asked) = std::sync::mpsc::channel();
+        zbook_platform::quit::on_request(move || ask.send(()).unwrap()).unwrap();
         std::thread::spawn(|| std::thread::sleep(Duration::from_secs(20)));
         let mut sleep = Command::new("sleep");
         sleep.arg("20");
@@ -23,7 +24,11 @@ fn main() {
         worker.kill().unwrap();
         worker.wait().unwrap();
         println!("sẵn sàng");
-        std::thread::sleep(Duration::from_secs(20));
+        if asked.recv_timeout(Duration::from_secs(20)).is_ok() {
+            // Lúc lưu dở thì tín hiệu tới sau không được giết app
+            std::thread::sleep(Duration::from_millis(300));
+            std::process::exit(7);
+        }
         return;
     }
     let mut child = Command::new(std::env::current_exe().unwrap())
@@ -35,8 +40,11 @@ fn main() {
     BufReader::new(child.stdout.take().unwrap())
         .read_line(&mut line)
         .unwrap();
-    let kill = Command::new("kill").arg(child.id().to_string()).status();
-    assert!(kill.unwrap().success());
+    for signal in ["-TERM", "-HUP", "-INT"] {
+        let id = child.id().to_string();
+        let kill = Command::new("kill").args([signal, &id]).status();
+        assert!(kill.unwrap().success());
+    }
     assert_eq!(
         child.wait().unwrap().code(),
         Some(7),

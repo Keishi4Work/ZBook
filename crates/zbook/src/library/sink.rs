@@ -2,9 +2,11 @@
 
 use super::rows::Rows;
 use crate::log::Log;
+use crate::pdf::BlockedPages;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use zbook_core::text::quality::Lang;
+use zbook_core::tuning::PAGE_MAX_CRASHES;
 use zbook_core::{DocId, PageIx};
 use zbook_ingest::{
     Activity, DocProgress, IngestSink, OcrReason, OpenProblem, PageContent, SinkError, SinkResult,
@@ -22,6 +24,7 @@ pub struct StoreSink {
     rows: Rows,
     events: flume::Sender<AppEvent>,
     log: Arc<Log>,
+    crashing: BlockedPages,
     last: Vec<DocProgress>,
     /// Lý do việc nền đang bị chặn, để chỉ ghi log một lần.
     blocked: Option<String>,
@@ -30,12 +33,19 @@ pub struct StoreSink {
 }
 
 impl StoreSink {
-    pub fn new(store: Store, rows: Rows, events: flume::Sender<AppEvent>, log: Arc<Log>) -> Self {
+    pub fn new(
+        store: Store,
+        rows: Rows,
+        events: flume::Sender<AppEvent>,
+        log: Arc<Log>,
+        crashing: BlockedPages,
+    ) -> Self {
         Self {
             store,
             rows,
             events,
             log,
+            crashing,
             last: Vec::new(),
             blocked: None,
             dirty: BTreeSet::new(),
@@ -161,7 +171,11 @@ impl IngestSink for StoreSink {
     }
 
     fn page_crashed(&mut self, doc: DocId, page: PageIx) -> SinkResult {
-        self.user(move |c| doc::add_crash(c, doc, page)).map(|_| ())
+        let times = self.user(move |c| doc::add_crash(c, doc, page))?;
+        if times >= PAGE_MAX_CRASHES {
+            self.crashing.add(doc, [page]);
+        }
+        Ok(())
     }
 
     fn language(&mut self, doc: DocId, lang: Lang) -> SinkResult {
