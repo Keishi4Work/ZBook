@@ -10,6 +10,7 @@ mod durability;
 pub mod engine;
 pub mod fs;
 mod leftovers;
+pub mod links;
 pub mod names;
 pub mod real_fs;
 mod resolve;
