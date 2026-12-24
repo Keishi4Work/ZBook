@@ -325,8 +325,8 @@ impl Tutor {
         Ok(v.and_then(|v| Some(v["answer"].as_str()?.to_owned())))
     }
 
-    /// Đọc xong `guidance` là biết `answer` chưa. Lượt này không thấy đoạn gốc: có đoạn gốc thì model
-    /// lẫn điều tài liệu nói với điều lời dẫn nói. Trả lời hỏng thì coi là lộ: thà thiếu câu dẫn.
+    /// `guidance` có nói ra `answer` không. Lượt này không thấy đoạn gốc, vì có đoạn gốc thì model lẫn
+    /// điều tài liệu nói với điều lời dẫn nói. Trả lời hỏng thì coi là lộ: thà thiếu câu dẫn.
     pub async fn gives_away(
         &self,
         question: &str,
@@ -334,30 +334,25 @@ impl Tutor {
         written: &str,
         guidance: &str,
     ) -> Result<bool, AiError> {
+        // Người học đã tự nói ra đáp án thì xác nhận nó không phải là lộ.
         let known = format!("{question} . {written}");
         if pair_overlap(answer, guidance, &known) > 0.5 {
             return Ok(true);
         }
-        let written = if written.trim().is_empty() {
-            "(chưa viết gì)"
-        } else {
-            written
-        };
         let values = [
             ("cau_hoi", question),
             ("dap_an", answer),
-            ("da_viet", written),
             ("loi_dan", guidance),
         ];
+        // Phải chỉ ra một cụm trước rồi mới phán. Cho phép để trống thì model nhỏ luôn để trống và nói không lộ.
         let schema = object(vec![
-            field("told", text(160)),
-            field("gives_final_answer", json!({"type": "boolean"})),
+            field("quote", text(160)),
+            field("status", one_of(json!(["co", "khong"]))),
         ]);
         let req =
             GenRequest::without_passages(Op::LeakCheck, fill(prompt::LEAK, &values), schema, 100);
         let v = self.call(req).await?;
-        Ok(v.and_then(|v| v["gives_final_answer"].as_bool())
-            .unwrap_or(true))
+        Ok(v.is_none_or(|v| v["status"] != "khong"))
     }
 }
 

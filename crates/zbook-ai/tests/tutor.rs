@@ -17,8 +17,8 @@ const COVERED: &str = r#"{"k1":{"covered_by":"h1","status":"co"}}"#;
 const MATCH: &str =
     r#"{"h1":{"source":"s1","why":"Cùng nghĩa","status":"khop","wrong_phrase":""}}"#;
 const SOLVE: &str = r#"{"steps":"Đọc câu 2","answer":"Trung bình theo xác suất"}"#;
-const SAFE: &str = r#"{"told":"","gives_final_answer":false}"#;
-const LEAK: &str = r#"{"told":"nói ra","gives_final_answer":true}"#;
+const SAFE: &str = r#"{"quote":"hai khái niệm","status":"khong"}"#;
+const LEAK: &str = r#"{"quote":"hai khái niệm","status":"co"}"#;
 const POINT: &str = r#"{"answer_key":"Không, vì 3,5 không có trên mặt nào","sources":["s2"],"question":"Tung xúc xắc thì kỳ vọng có phải mặt nào không?"}"#;
 const TRY: &str = "Kỳ vọng là mặt ra nhiều nhất.";
 const OFF: &str = r#"{"h1":{"source":"s2","why":"Câu gốc nói điều khác về giá trị hay gặp","status":"lech"},"question":"Câu gốc phân biệt hai khái niệm nào?"}"#;

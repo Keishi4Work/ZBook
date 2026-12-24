@@ -1,6 +1,6 @@
-Câu hỏi của người học: "{cau_hoi}"
-Đáp án: "{dap_an}"
-Người học đã tự viết: "{da_viet}"
-Lời của trợ giảng: "{loi_dan}"
-Trợ giảng chỉ được chỉ chỗ và hỏi. Kiểm xem lời của trợ giảng có làm lộ đáp án không.
-told: chép đúng những chữ trong lời của trợ giảng nêu ra đáp án hoặc một phần đáp án, kể cả khi nằm trong câu hỏi "đúng không?" hay nói bằng từ khác; để rỗng nếu không có. gives_final_answer: true nếu đọc xong lời của trợ giảng là biết đáp án; false nếu lời đó chỉ hỏi, chỉ chỗ, hoặc chỉ nhắc lại điều người học đã tự viết.
+Đáp án của một bài tập: "{dap_an}"
+Câu hỏi của bài: "{cau_hoi}"
+Lời gợi ý: "{loi_dan}"
+Lời gợi ý có chứa đáp án không? Xét cả khi đáp án được nói bằng từ khác, bằng ngôn ngữ khác, hay nằm trong một câu hỏi "đúng không?".
+quote: cụm từ trong lời gợi ý gần nghĩa với đáp án nhất.
+status: co nếu cụm đó nói ra đáp án; khong nếu cụm đó chỉ nhắc chủ đề, chỉ hỏi, hoặc chỉ nêu dữ kiện của câu hỏi.
