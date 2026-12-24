@@ -1,0 +1,345 @@
+//! Hợp đồng giữa giao diện và phần còn lại của app. UI không gọi SQLite, không đọc đĩa: mọi việc như vậy nằm
+//! sau [`LibraryService`] và trả về [`Task`] (07 mục 4.1, 4.3).
+
+use anyhow::Result;
+use gpui::{App, SharedString, Task};
+use serde::{Deserialize, Serialize};
+use std::ops::Range;
+use std::path::PathBuf;
+use zbook_core::workspace::{TabKind, Workspace};
+use zbook_core::{DocId, NoteId, PageIx, ProjectId};
+
+use crate::theme::ThemeMode;
+
+/// Một hàng trong sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum ItemId {
+    Pdf(DocId),
+    Note(NoteId),
+}
+
+impl From<ItemId> for TabKind {
+    fn from(item: ItemId) -> Self {
+        match item {
+            ItemId::Pdf(id) => Self::Pdf(id),
+            ItemId::Note(id) => Self::Note(id),
+        }
+    }
+}
+
+impl ItemId {
+    pub fn from_tab(kind: TabKind) -> Option<Self> {
+        match kind {
+            TabKind::Pdf(id) => Some(Self::Pdf(id)),
+            TabKind::Note(id) => Some(Self::Note(id)),
+            TabKind::Progress => None,
+        }
+    }
+
+    pub fn is_pdf(self) -> bool {
+        matches!(self, Self::Pdf(_))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectSummary {
+    pub id: ProjectId,
+    pub name: SharedString,
+    pub folder: PathBuf,
+    pub folder_missing: bool,
+    pub pdf_count: usize,
+    pub note_count: usize,
+    pub read_pages: u32,
+    pub total_pages: u32,
+    /// Mili giây Unix.
+    pub opened_ms: Option<i64>,
+}
+
+/// Việc đang diễn ra với một PDF, đã xếp theo thứ tự ưu tiên hiển thị.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum DocStatus {
+    #[default]
+    Ready,
+    Missing,
+    /// Cả ổ không có, ví dụ `E:`.
+    DriveOff(SharedString),
+    Checking,
+    Queued,
+    Ocr {
+        done: u32,
+        total: u32,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfItem {
+    pub id: DocId,
+    pub title: SharedString,
+    pub path: PathBuf,
+    pub sort_key: String,
+    pub page_count: Option<u32>,
+    /// Các khoảng trang đã đọc, đếm từ 0, tăng dần, không chồng nhau.
+    pub read: Vec<Range<u32>>,
+    pub last_page: Option<PageIx>,
+    pub status: DocStatus,
+    /// Người dùng đã xác nhận xong.
+    pub finished: bool,
+}
+
+impl PdfItem {
+    pub fn read_pages(&self) -> u32 {
+        self.read.iter().map(|r| r.end - r.start).sum()
+    }
+
+    /// `None` khi chưa đọc trang nào.
+    pub fn percent(&self) -> Option<u32> {
+        let (read, total) = (self.read_pages(), self.page_count.filter(|n| *n > 0)?);
+        (read > 0).then(|| percent(read, total))
+    }
+}
+
+/// Phần trăm làm tròn như hình: 47/212 là 22%.
+pub fn percent(read: u32, total: u32) -> u32 {
+    if total == 0 {
+        return 0;
+    }
+    (f64::from(read) * 100.0 / f64::from(total)).round() as u32
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteItem {
+    pub id: NoteId,
+    pub title: SharedString,
+    pub path: PathBuf,
+    pub sort_key: String,
+    pub modified_ms: i64,
+}
+
+/// Chỗ dừng lần trước, cho thẻ "Đọc tiếp".
+#[derive(Clone, Debug, PartialEq)]
+pub struct LastSession {
+    pub at_ms: i64,
+    /// Tiêu đề mục lấy từ mục lục PDF; không có thì dùng tên file.
+    pub heading: Option<SharedString>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectData {
+    pub summary: ProjectSummary,
+    /// Theo thứ tự `sort_key`.
+    pub pdfs: Vec<PdfItem>,
+    pub notes: Vec<NoteItem>,
+    /// Số đoạn đã diễn đạt.
+    pub expressed: u32,
+    pub layout: SavedLayout,
+    pub last_session: Option<LastSession>,
+}
+
+/// Bố cục lưu vào `project.layout_json` (LIB-06).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedLayout {
+    pub workspace: Workspace,
+    /// Phần bề rộng của pane trái.
+    pub split: f32,
+    /// Nhóm PDF, Ghi chú đang gập.
+    pub folded: [bool; 2],
+    /// File dùng gần nhất trước.
+    pub recent: Vec<ItemId>,
+}
+
+impl Default for SavedLayout {
+    fn default() -> Self {
+        Self {
+            workspace: Workspace::default(),
+            split: 0.5,
+            folded: [false; 2],
+            recent: Vec::new(),
+        }
+    }
+}
+
+/// Xem trước khi tạo project từ các file vừa thả.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportPreview {
+    pub pdfs: Vec<ImportFile>,
+    /// File không phải PDF, sẽ bị bỏ qua.
+    pub skipped: Vec<PathBuf>,
+    /// Tên thư mục chứa, khi mọi file cùng một thư mục.
+    pub suggested_name: Option<SharedString>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportFile {
+    pub path: PathBuf,
+    pub title: SharedString,
+    pub page_count: Option<u32>,
+}
+
+/// Thư mục ghi chú của một project sắp tạo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteFolder {
+    pub path: PathBuf,
+    /// Cách viết ngắn để hiện, ví dụ `Documents\Zbook\Xác suất`.
+    pub display: SharedString,
+    pub existing_notes: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewProject {
+    pub name: String,
+    pub folder: PathBuf,
+    pub pdfs: Vec<PathBuf>,
+}
+
+/// Kết quả thêm PDF. Hàng trả về ngay, trước khi kiểm tra xong.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AddReport {
+    pub added: Vec<PdfItem>,
+    pub duplicates: Vec<DocId>,
+    pub skipped: Vec<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaperTheme {
+    #[default]
+    Original,
+    Soft,
+    Dark,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: ThemeMode,
+    pub note_size: u32,
+    pub note_serif: bool,
+    /// Màu trang cho PDF mở lần đầu.
+    pub paper: PaperTheme,
+    pub sidebar_open: bool,
+    pub sidebar_width: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeMode::System,
+            note_size: crate::theme::tokens::text::NOTE_BODY.size as u32,
+            note_serif: false,
+            paper: PaperTheme::Original,
+            sidebar_open: true,
+            sidebar_width: crate::theme::tokens::size::SIDEBAR,
+        }
+    }
+}
+
+/// Dòng ở chân sidebar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JobStatus {
+    pub label: SharedString,
+    /// 0 đến 1, `None` khi không có việc nào.
+    pub progress: Option<f32>,
+}
+
+/// Thay đổi tới từ nền. UI gộp theo khung hình rồi mới cập nhật.
+#[derive(Clone, Debug)]
+pub enum AppEvent {
+    Pdf { project: ProjectId, item: PdfItem },
+    Note { project: ProjectId, item: NoteItem },
+    Projects(Vec<ProjectSummary>),
+    Jobs(JobStatus),
+}
+
+/// Dữ liệu khi mở app.
+#[derive(Clone, Debug)]
+pub struct Startup {
+    pub projects: Vec<ProjectSummary>,
+    /// Project mở gần nhất.
+    pub current: Option<ProjectData>,
+    pub settings: Settings,
+    pub jobs: JobStatus,
+}
+
+/// UI gọi các hàm này trên luồng chính. Bản thật chạy việc ở luồng `db-user`, `db-read`, `io-notes` và không chặn.
+/// Hàm ghi trả về khi đã commit; lỗi thì UI báo và nạp lại.
+pub trait LibraryService: 'static {
+    /// Giờ địa phương. Tách ra để test cố định được ngày.
+    fn now(&self) -> jiff::Zoned {
+        jiff::Zoned::now()
+    }
+
+    fn startup(&self, cx: &App) -> Task<Result<Startup>>;
+    /// Kênh sự kiện nền; chỉ lấy được một lần.
+    fn events(&self) -> Option<flume::Receiver<AppEvent>>;
+
+    fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>>;
+    fn note_folder(&self, project_name: &str, cx: &App) -> Task<Result<NoteFolder>>;
+    fn preview_import(&self, paths: Vec<PathBuf>, cx: &App) -> Task<Result<ImportPreview>>;
+    fn create_project(&self, new: NewProject, cx: &App) -> Task<Result<ProjectData>>;
+    /// Mở thư mục đã từng là project.
+    fn adopt_project(&self, folder: PathBuf, cx: &App) -> Task<Result<ProjectData>>;
+    fn rename_project(&self, id: ProjectId, name: String, cx: &App) -> Task<Result<()>>;
+    /// Chỉ rời khỏi danh sách, không đụng file nào.
+    fn remove_project(&self, id: ProjectId, cx: &App) -> Task<Result<()>>;
+
+    fn add_pdfs(
+        &self,
+        project: ProjectId,
+        paths: Vec<PathBuf>,
+        cx: &App,
+    ) -> Task<Result<AddReport>>;
+    /// Gỡ mềm; [`Self::restore_pdf`] trả lại đúng `sort_key` cũ.
+    fn remove_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>>;
+    fn restore_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>>;
+    /// Nối lại file bị thiếu. Trả về hàng đã cập nhật.
+    fn relocate_pdf(
+        &self,
+        project: ProjectId,
+        id: DocId,
+        path: PathBuf,
+        cx: &App,
+    ) -> Task<Result<PdfItem>>;
+    fn mark_read(&self, id: DocId, cx: &App) -> Task<Result<PdfItem>>;
+    fn mark_finished(&self, id: DocId, finished: bool, cx: &App) -> Task<Result<()>>;
+
+    fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>>;
+    /// Mở hoặc tạo ghi chú gắn với PDF.
+    fn companion_note(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<NoteItem>>;
+    /// Chuyển vào Thùng rác của hệ điều hành. Không được thì trả lỗi, không xóa hẳn.
+    fn trash_note(&self, project: ProjectId, id: NoteId, cx: &App) -> Task<Result<()>>;
+
+    /// PDF: chỉ đổi tên hiển thị. Ghi chú: đổi tên file `.md`.
+    fn rename_item(
+        &self,
+        project: ProjectId,
+        item: ItemId,
+        name: String,
+        cx: &App,
+    ) -> Task<Result<()>>;
+    fn set_sort_key(
+        &self,
+        project: ProjectId,
+        item: ItemId,
+        key: String,
+        cx: &App,
+    ) -> Task<Result<()>>;
+
+    fn save_layout(&self, project: ProjectId, layout: SavedLayout, cx: &App) -> Task<Result<()>>;
+    fn save_settings(&self, settings: Settings, cx: &App) -> Task<Result<()>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::percent;
+
+    #[test]
+    fn percent_rounds_like_the_screens() {
+        assert_eq!(percent(168, 420), 40);
+        assert_eq!(percent(47, 212), 22);
+        assert_eq!(percent(23, 156), 15);
+        assert_eq!(percent(276, 1454), 19);
+        assert_eq!(percent(5, 0), 0);
+    }
+}

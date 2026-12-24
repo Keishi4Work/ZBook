@@ -1,0 +1,437 @@
+//! Mọi chữ trên giao diện. Thêm tiếng Anh ở P1 bằng cách thay file này.
+
+use crate::service::ProjectSummary;
+use jiff::{Timestamp, Zoned};
+
+// Khung
+pub const APP: &str = "Zbook";
+pub const PICK_PROJECT: &str = "Chọn project";
+pub const CHANGE_PROJECT: &str = "Đổi project";
+pub const OMNI: &str = "Tìm hoặc mở file";
+pub const TOGGLE_SIDEBAR: &str = "Ẩn hoặc hiện sidebar";
+pub const TOGGLE_SPLIT: &str = "Chia hai pane";
+pub const MINIMIZE: &str = "Thu nhỏ";
+pub const MAXIMIZE: &str = "Phóng to";
+pub const RESTORE: &str = "Khôi phục";
+pub const CLOSE: &str = "Đóng";
+pub const CLOSE_TAB: &str = "Đóng tab";
+pub const ALL_TABS: &str = "Tất cả tab";
+pub const CLOSE_OTHER_TABS: &str = "Đóng các tab khác";
+
+// Sidebar
+pub const FIND_IN_PROJECT: &str = "Tìm trong project";
+pub const PDF: &str = "PDF";
+pub const NOTES: &str = "Ghi chú";
+pub const ADD_PDF: &str = "Thêm PDF";
+pub const NEW_NOTE: &str = "Ghi chú mới";
+pub const NOT_STARTED: &str = "Chưa bắt đầu";
+pub const QUEUED: &str = "Đang chờ";
+pub const CHECKING: &str = "Đang kiểm tra";
+pub const FIND_AGAIN: &str = "Tìm lại";
+pub const ROW_ACTIONS: &str = "Thao tác";
+pub const DROP_HERE: &str = "Thả PDF vào đây";
+pub const OR: &str = "hoặc ";
+pub const PICK_FILES: &str = "chọn file";
+pub const SETTINGS: &str = "Cài đặt";
+pub const JOB_OCR: &str = "Đang nhận dạng chữ";
+pub const JOB_IDLE: &str = "Sẵn sàng";
+
+// Menu ngữ cảnh
+pub const OPEN_BESIDE: &str = "Mở bên cạnh";
+pub const ALT_CLICK: &str = "Alt bấm";
+pub const OPEN_COMPANION: &str = "Mở ghi chú kèm";
+pub const MARK_READ: &str = "Đánh dấu đã đọc";
+pub const RENAME_DISPLAY: &str = "Đổi tên hiển thị";
+pub const RENAME: &str = "Đổi tên";
+pub const REVEAL: &str = "Hiện trong thư mục";
+pub const REMOVE_PDF: &str = "Gỡ khỏi project";
+pub const TRASH_NOTE: &str = "Chuyển vào Thùng rác";
+pub const REMOVE_FROM_ZBOOK: &str = "Gỡ khỏi Zbook";
+pub const CREATE_PROJECT: &str = "Tạo project";
+pub const OPEN_FOLDER: &str = "Mở thư mục project có sẵn";
+pub const FOLDER_MISSING: &str = "Không tìm thấy thư mục";
+
+// Kéo thả
+pub const DROP_OPEN_LEFT: &str = "Mở bên trái";
+pub const DROP_OPEN_RIGHT: &str = "Mở bên phải";
+pub const DROP_OPEN_HERE: &str = "Mở tại đây";
+pub const DROP_CREATE: &str = "Thả để tạo project mới";
+
+// Chưa có project
+pub const WELCOME_TITLE: &str = "Mỗi chủ đề là một project";
+pub const WELCOME_BODY: &str = "Gom PDF và ghi chú của một chủ đề vào một chỗ, tìm trong tất cả cùng lúc, rồi học tiếp đúng chỗ đang dở.";
+pub const WELCOME_DROP: &str = "Thả PDF vào đây để tạo project từ các file đó";
+pub const LOCAL_ONLY: &str = "Mọi thứ chạy trên máy này. PDF gốc không bị sửa hay sao chép.";
+pub const EMPTY_BODY: &str =
+    "Thả PDF vào bất kỳ đâu trong cửa sổ này. Bạn cũng có thể viết ghi chú trước rồi thêm PDF sau.";
+
+// Tạo và gỡ project
+pub const PROJECT_NAME: &str = "Tên project";
+pub const NAME_HINT: &str = "Gợi ý theo tên thư mục chứa các file này.";
+pub const NOTE_FOLDER: &str = "Nơi lưu ghi chú";
+pub const CHANGE: &str = "Đổi";
+pub const FILES_STAY: &str = "Các file vẫn nằm ở chỗ cũ.";
+pub const CANCEL: &str = "Hủy";
+pub const SAVE: &str = "Lưu";
+pub const KEEP: &str = "Giữ lại";
+pub const REMOVE_PROJECT_BODY: &str = "Thư mục ghi chú và các PDF vẫn nằm trên máy. Tiến độ và highlight được giữ lại, bạn có thể mở lại thư mục này bất cứ lúc nào.";
+pub const RENAME_PROJECT: &str = "Đổi tên project";
+pub const SKIPPED_TITLE: &str = "File bị bỏ qua";
+pub const SKIPPED_BODY: &str = "Các file này không phải PDF nên không được thêm.";
+
+// Trang tổng quan
+pub const SEE_PROGRESS: &str = "Xem tiến độ";
+pub const CONTINUE: &str = "Đọc tiếp";
+pub const START_READING: &str = "Bắt đầu đọc";
+pub const RECENT_NOTES: &str = "Ghi chú mới sửa";
+pub const ALL_READ: &str = "Đã đọc hết.";
+pub const MARK_DONE: &str = "Đánh dấu đã xong";
+pub const DONE: &str = "Đã xong";
+
+// Mở nhanh
+pub const QUICK_PLACEHOLDER: &str = "Tìm hoặc mở file";
+pub const QUICK_NONE: &str = "Không có file nào tên như vậy.";
+pub const QUICK_NO_COMMAND: &str = "Không có lệnh nào tên như vậy.";
+pub const HINT_OPEN: &str = "Mở";
+pub const HINT_BESIDE: &str = "Mở bên cạnh";
+pub const HINT_COMMANDS: &str = "Lệnh";
+pub const HINT_RUN: &str = "Chạy lệnh";
+pub const HINT_CHOOSE: &str = "Chọn";
+pub const HINT_CLOSE: &str = "Đóng";
+pub const OPEN_ON_LEFT: &str = "Đang mở bên trái";
+pub const OPEN_ON_RIGHT: &str = "Đang mở bên phải";
+pub const IS_OPEN: &str = "Đang mở";
+
+// Bảng lệnh
+pub const CMD_SPLIT: &str = "Chia hai pane";
+pub const CMD_UNSPLIT: &str = "Đóng pane thứ hai";
+pub const CMD_ADD_PDF: &str = "Thêm PDF vào project";
+pub const CMD_HIDE_SIDEBAR: &str = "Ẩn sidebar";
+pub const CMD_SHOW_SIDEBAR: &str = "Hiện sidebar";
+pub const CMD_HOME: &str = "Về trang tổng quan của project";
+pub const CMD_THEME: &str = "Đổi giao diện sáng hoặc tối";
+pub const CMD_SETTINGS: &str = "Mở cài đặt";
+pub const CMD_FOCUS_SIDEBAR: &str = "Tới danh sách file";
+pub const CMD_FOCUS_LEFT: &str = "Tới pane trái";
+pub const CMD_FOCUS_RIGHT: &str = "Tới pane phải";
+pub const CMD_TAB_LEFT: &str = "Mở tab này ở bên trái";
+pub const CMD_TAB_RIGHT: &str = "Mở tab này ở bên phải";
+pub const CMD_TAB_BACK: &str = "Dời tab sang trái trong dải";
+pub const CMD_TAB_FORWARD: &str = "Dời tab sang phải trong dải";
+pub const CMD_KEEP_TAB: &str = "Giữ tab xem trước";
+pub const CMD_CLOSE_TAB: &str = "Đóng tab";
+pub const CMD_NEXT_TAB: &str = "Tab dùng gần nhất";
+pub const CMD_SPLIT_EVEN: &str = "Chia đều hai pane";
+pub const CMD_SPLIT_LEFT: &str = "Đẩy vạch chia sang trái";
+pub const CMD_SPLIT_RIGHT: &str = "Đẩy vạch chia sang phải";
+pub const CMD_MOVE_UP: &str = "Đưa file đang chọn lên";
+pub const CMD_MOVE_DOWN: &str = "Đưa file đang chọn xuống";
+pub const CMD_OPEN_BESIDE: &str = "Mở file đang chọn bên cạnh";
+pub const CMD_RENAME: &str = "Đổi tên file đang chọn";
+pub const CMD_REMOVE: &str = "Gỡ hoặc xóa file đang chọn";
+pub const CMD_CREATE_PROJECT: &str = "Tạo project";
+pub const CMD_OPEN_FOLDER: &str = "Mở thư mục project có sẵn";
+
+// Pane
+pub const OUTLINE: &str = "Mục lục";
+pub const READ: &str = "Đã đọc";
+pub const UNREAD: &str = "Chưa đọc";
+pub const PREV_PAGE: &str = "Trang trước";
+pub const NEXT_PAGE: &str = "Trang sau";
+pub const ZOOM_OUT: &str = "Thu nhỏ";
+pub const ZOOM_IN: &str = "Phóng to";
+pub const SAVED: &str = "Đã lưu";
+pub const NOTE_HINT: &str = "Viết gì đó…";
+pub const PROGRESS_TAB: &str = "Tiến độ";
+pub const PROGRESS_LATER: &str = "Bảng tiến độ theo chương có ở bản sau.";
+pub const FILE_MISSING: &str = "Không tìm thấy file";
+
+// Cài đặt
+pub const LOOK: &str = "Giao diện";
+pub const THEME: &str = "Theme";
+pub const LIGHT: &str = "Sáng";
+pub const DARK: &str = "Tối";
+pub const PAPER_COLOR: &str = "Màu trang PDF";
+pub const PAPER_HINT: &str = "Dùng cho PDF mở lần đầu. Đổi riêng từng PDF ngay khi đọc.";
+pub const PAPER_ORIGINAL: &str = "Gốc";
+pub const PAPER_SOFT: &str = "Dịu";
+pub const PAPER_DARK: &str = "Tối";
+pub const NOTE_SIZE: &str = "Cỡ chữ";
+pub const NOTE_FONT: &str = "Kiểu chữ";
+pub const SANS: &str = "Không chân";
+pub const SERIF: &str = "Có chân";
+pub const SMALLER: &str = "Nhỏ hơn";
+pub const BIGGER: &str = "Lớn hơn";
+/// Câu mẫu; phần trong ngoặc nhọn là biến toán, in nghiêng có chân.
+pub const NOTE_SAMPLE: &[(&str, bool)] = &[
+    ("Biết thêm ", false),
+    ("Y", true),
+    (" thì mình đoán ", false),
+    ("X", true),
+    (" sát hơn, nhưng ", false),
+    ("Y", true),
+    (" vẫn ngẫu nhiên.", false),
+];
+
+// Thông báo
+pub const UNDO: &str = "Hoàn tác";
+pub const VIEW: &str = "Xem";
+pub const SEARCH_LATER: &str = "Tìm trong nội dung có ở bản sau.";
+
+pub fn follow_system() -> &'static str {
+    if cfg!(windows) {
+        "Theo Windows"
+    } else if cfg!(target_os = "macos") {
+        "Theo macOS"
+    } else {
+        "Theo hệ thống"
+    }
+}
+
+/// `1.454`
+pub fn number(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub fn read_of(read: u32, total: u32) -> String {
+    format!("Đã đọc {}/{} trang", number(read), number(total))
+}
+
+pub fn pages(n: u32) -> String {
+    format!("{} trang", number(n))
+}
+
+pub fn page(n: u32) -> String {
+    format!("tr. {n}")
+}
+
+pub fn page_of(n: u32, total: u32) -> String {
+    format!("tr. {n} / {total}")
+}
+
+pub fn not_started(total: Option<u32>) -> String {
+    match total {
+        Some(n) => format!("{NOT_STARTED}, {}", pages(n)),
+        None => NOT_STARTED.to_owned(),
+    }
+}
+
+pub fn expressed(n: u32) -> String {
+    format!("{n} đoạn đã diễn đạt.")
+}
+
+pub fn ocr(done: u32, total: u32) -> String {
+    format!("Nhận dạng chữ {done}/{total}")
+}
+
+pub fn drive(name: &str) -> String {
+    format!("Ổ {name}")
+}
+
+pub fn drive_off(name: &str) -> String {
+    format!("Ổ đĩa {name} chưa được kết nối")
+}
+
+pub fn drive_off_body(name: &str) -> String {
+    format!("File này nằm trên ổ {name}. Cắm ổ vào thì file tự mở lại.")
+}
+
+pub fn last_seen(path: &str) -> String {
+    format!("Lần cuối thấy ở {path}. Highlight, ghi chú và tiến độ vẫn còn.")
+}
+
+pub fn row_actions(name: &str) -> String {
+    format!("{ROW_ACTIONS} với {name}")
+}
+
+pub fn empty_title(project: &str) -> String {
+    format!("{project} chưa có tài liệu")
+}
+
+pub fn fresh_summary(pdfs: usize, total: u32) -> String {
+    format!("{pdfs} PDF, {}. {NOT_STARTED}.", pages(total))
+}
+
+pub fn ocr_note(name: &str) -> String {
+    format!(
+        "Bạn đọc được mọi file ngay bây giờ. {name} là bản quét, trang nào nhận dạng chữ xong thì tìm được trang đó."
+    )
+}
+
+pub fn overview_of(project: &str) -> String {
+    format!("Tổng quan của {project}")
+}
+
+pub fn create_from(n: usize) -> String {
+    if n == 0 {
+        CREATE_PROJECT.to_owned()
+    } else {
+        format!("{CREATE_PROJECT} từ {n} PDF")
+    }
+}
+
+pub fn more_files(n: usize) -> String {
+    format!("và {n} file nữa")
+}
+
+pub fn folder_has_notes(n: usize) -> String {
+    format!("Thư mục này đã có {n} ghi chú. Chúng sẽ hiện trong project.")
+}
+
+pub fn remove_project_title(name: &str) -> String {
+    format!("Gỡ “{name}” khỏi Zbook?")
+}
+
+pub fn drop_add(n: usize, project: &str) -> String {
+    format!("Thêm {n} PDF vào {project}")
+}
+
+pub fn pdf_count(n: usize) -> String {
+    format!("{n} PDF")
+}
+
+pub fn find_content(query: &str) -> String {
+    format!("Tìm “{query}” trong nội dung")
+}
+
+pub fn create_note(name: &str) -> String {
+    format!("Tạo ghi chú “{name}”")
+}
+
+pub fn removed_pdf(name: &str) -> String {
+    format!("Đã gỡ {name}. File gốc vẫn còn trên máy.")
+}
+
+pub fn trashed_note(name: &str) -> String {
+    format!("Đã chuyển {name} vào Thùng rác")
+}
+
+pub fn duplicate(name: &str) -> String {
+    format!("{name} đã có trong project")
+}
+
+pub fn duplicates(n: usize) -> String {
+    format!("{n} file đã có trong project")
+}
+
+/// Sau khi thêm PDF. `None` khi không có gì để nói.
+pub fn added(added: usize, skipped: usize) -> Option<String> {
+    let skip = format!("Bỏ qua {skipped} file không phải PDF.");
+    match (added, skipped) {
+        (0, 0) => None,
+        (0, _) => Some(skip),
+        (n, 0) => Some(format!("Đã thêm {n} PDF.")),
+        (n, _) => Some(format!("Đã thêm {n} PDF. {skip}")),
+    }
+}
+
+pub fn failed(what: &str) -> String {
+    format!("Chưa làm được: {what}")
+}
+
+pub fn px(n: u32) -> String {
+    format!("{n} px")
+}
+
+pub fn words(n: usize) -> String {
+    format!("{n} từ")
+}
+
+pub fn close_named(name: &str) -> String {
+    format!("Đóng {name}")
+}
+
+fn local(ms: i64, now: &Zoned) -> Zoned {
+    Timestamp::from_millisecond(ms)
+        .unwrap_or(Timestamp::UNIX_EPOCH)
+        .to_zoned(now.time_zone().clone())
+}
+
+fn days_ago(at: &Zoned, now: &Zoned) -> i32 {
+    now.date()
+        .since(at.date())
+        .map_or(0, |span| span.get_days())
+}
+
+/// `Hôm nay`, `Hôm qua`, `20 tháng 12`, `3 tháng 1, 2025`.
+pub fn day(ms: i64, now: &Zoned) -> String {
+    let at = local(ms, now);
+    match days_ago(&at, now) {
+        0 => "Hôm nay".to_owned(),
+        1 => "Hôm qua".to_owned(),
+        _ if at.year() == now.year() => format!("{} tháng {}", at.day(), at.month()),
+        _ => format!("{} tháng {}, {}", at.day(), at.month(), at.year()),
+    }
+}
+
+/// `Lần trước, hôm qua 22:40`
+pub fn last_time(ms: i64, now: &Zoned) -> String {
+    let at = local(ms, now);
+    let day = day(ms, now);
+    let day = match day.as_str() {
+        "Hôm nay" => "hôm nay",
+        "Hôm qua" => "hôm qua",
+        other => other,
+    };
+    format!("Lần trước, {day} {:02}:{:02}", at.hour(), at.minute())
+}
+
+/// Dòng phụ trong menu project.
+pub fn project_sub(p: &ProjectSummary, current: bool, now: &Zoned) -> String {
+    if p.folder_missing {
+        return FOLDER_MISSING.to_owned();
+    }
+    if current {
+        return format!("{} PDF, {} ghi chú", p.pdf_count, p.note_count);
+    }
+    let Some(ms) = p.opened_ms else {
+        return "Chưa mở lần nào".to_owned();
+    };
+    match days_ago(&local(ms, now), now) {
+        0 => "Mở hôm nay".to_owned(),
+        1 => "Mở hôm qua".to_owned(),
+        n @ 2..=6 => format!("Mở {n} ngày trước"),
+        _ => format!("Mở {}", day(ms, now)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now() -> Zoned {
+        "2026-12-24T09:00:00+00:00[UTC]".parse().unwrap()
+    }
+
+    fn ms(s: &str) -> i64 {
+        s.parse::<Timestamp>().unwrap().as_millisecond()
+    }
+
+    #[test]
+    fn days_read_like_the_screens() {
+        assert_eq!(day(ms("2026-12-24T00:10:00Z"), &now()), "Hôm nay");
+        assert_eq!(day(ms("2026-12-23T23:50:00Z"), &now()), "Hôm qua");
+        assert_eq!(day(ms("2026-12-20T08:00:00Z"), &now()), "20 tháng 12");
+        assert_eq!(day(ms("2025-01-03T08:00:00Z"), &now()), "3 tháng 1, 2025");
+        assert_eq!(
+            last_time(ms("2026-12-23T22:40:00Z"), &now()),
+            "Lần trước, hôm qua 22:40"
+        );
+    }
+
+    #[test]
+    fn numbers_use_dots() {
+        assert_eq!(number(276), "276");
+        assert_eq!(number(1454), "1.454");
+        assert_eq!(number(1234567), "1.234.567");
+        assert_eq!(read_of(276, 1454), "Đã đọc 276/1.454 trang");
+    }
+}

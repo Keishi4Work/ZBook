@@ -1,0 +1,224 @@
+use crate::service::*;
+use gpui::SharedString;
+use std::rc::Rc;
+use zbook_core::workspace::{TabKind, sort_key_between};
+use zbook_core::{DocId, NoteId, ProjectId};
+
+/// Hai nhóm cố định trong sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Group {
+    Pdf,
+    Note,
+}
+
+impl Group {
+    pub const ALL: [Self; 2] = [Self::Pdf, Self::Note];
+
+    pub fn of(item: ItemId) -> Self {
+        if item.is_pdf() { Self::Pdf } else { Self::Note }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Danh sách project, PDF và ghi chú đang có trong bộ nhớ.
+pub struct Library {
+    pub projects: Vec<ProjectSummary>,
+    pub current: Option<ProjectData>,
+    pub jobs: JobStatus,
+    /// Hàng vừa được báo là trùng.
+    pub flagged: Option<ItemId>,
+    pub service: Rc<dyn LibraryService>,
+}
+
+/// Một PDF vừa gỡ, đủ để trả lại chỗ cũ.
+#[derive(Clone, Debug)]
+pub struct RemovedPdf {
+    pub item: PdfItem,
+    pub index: usize,
+}
+
+impl Library {
+    pub fn project_id(&self) -> Option<ProjectId> {
+        self.current.as_ref().map(|p| p.summary.id)
+    }
+
+    pub fn pdf(&self, id: DocId) -> Option<&PdfItem> {
+        self.current.as_ref()?.pdfs.iter().find(|p| p.id == id)
+    }
+
+    pub fn note(&self, id: NoteId) -> Option<&NoteItem> {
+        self.current.as_ref()?.notes.iter().find(|n| n.id == id)
+    }
+
+    pub fn has(&self, item: ItemId) -> bool {
+        self.title(item).is_some()
+    }
+
+    pub fn title(&self, item: ItemId) -> Option<SharedString> {
+        match item {
+            ItemId::Pdf(id) => self.pdf(id).map(|p| p.title.clone()),
+            ItemId::Note(id) => self.note(id).map(|n| n.title.clone()),
+        }
+    }
+
+    pub fn tab_title(&self, kind: TabKind) -> SharedString {
+        ItemId::from_tab(kind)
+            .map_or(Some(crate::strings::PROGRESS_TAB.into()), |i| self.title(i))
+            .unwrap_or_default()
+    }
+
+    pub fn items(&self, group: Group) -> Vec<ItemId> {
+        let Some(p) = &self.current else {
+            return Vec::new();
+        };
+        match group {
+            Group::Pdf => p.pdfs.iter().map(|d| ItemId::Pdf(d.id)).collect(),
+            Group::Note => p.notes.iter().map(|n| ItemId::Note(n.id)).collect(),
+        }
+    }
+
+    /// Trang đã đọc và tổng số trang của project.
+    pub fn totals(&self) -> (u32, u32) {
+        let Some(p) = &self.current else {
+            return (0, 0);
+        };
+        p.pdfs.iter().fold((0, 0), |(r, t), d| {
+            (r + d.read_pages(), t + d.page_count.unwrap_or(0))
+        })
+    }
+
+    pub fn is_empty_project(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|p| p.pdfs.is_empty() && p.notes.is_empty())
+    }
+
+    /// Đưa hàng tới vị trí `to` trong danh sách khi chưa có hàng đó. Trả về khóa mới nếu có đổi.
+    pub fn move_item(&mut self, item: ItemId, to: usize) -> Option<String> {
+        fn shift<T>(
+            list: &mut Vec<T>,
+            from: usize,
+            to: usize,
+            key: impl Fn(&mut T) -> &mut String,
+        ) -> Option<String> {
+            let mut row = list.remove(from);
+            let to = to.min(list.len());
+            let before = to.checked_sub(1).map(|i| key(&mut list[i]).clone());
+            let after = list.get_mut(to).map(|r| key(r).clone());
+            if from != to {
+                *key(&mut row) = sort_key_between(before.as_deref(), after.as_deref());
+            }
+            let new = key(&mut row).clone();
+            list.insert(to, row);
+            (from != to).then_some(new)
+        }
+        let p = self.current.as_mut()?;
+        match item {
+            ItemId::Pdf(id) => {
+                let from = p.pdfs.iter().position(|d| d.id == id)?;
+                shift(&mut p.pdfs, from, to, |d| &mut d.sort_key)
+            }
+            ItemId::Note(id) => {
+                let from = p.notes.iter().position(|n| n.id == id)?;
+                shift(&mut p.notes, from, to, |n| &mut n.sort_key)
+            }
+        }
+    }
+
+    pub fn index_of(&self, item: ItemId) -> Option<usize> {
+        self.items(Group::of(item)).iter().position(|i| *i == item)
+    }
+
+    pub fn set_title(&mut self, item: ItemId, name: &str) {
+        let Some(p) = &mut self.current else { return };
+        let name: SharedString = name.to_owned().into();
+        match item {
+            ItemId::Pdf(id) => {
+                if let Some(d) = p.pdfs.iter_mut().find(|d| d.id == id) {
+                    d.title = name;
+                }
+            }
+            ItemId::Note(id) => {
+                if let Some(n) = p.notes.iter_mut().find(|n| n.id == id) {
+                    n.title = name;
+                }
+            }
+        }
+    }
+
+    pub fn take_pdf(&mut self, id: DocId) -> Option<RemovedPdf> {
+        let pdfs = &mut self.current.as_mut()?.pdfs;
+        let index = pdfs.iter().position(|d| d.id == id)?;
+        Some(RemovedPdf {
+            item: pdfs.remove(index),
+            index,
+        })
+    }
+
+    pub fn put_pdf(&mut self, removed: RemovedPdf) {
+        if let Some(p) = &mut self.current {
+            // `sort_key` giữ nguyên nên chỗ cũ là chỗ đúng thứ tự, kể cả khi vừa có file mới.
+            let key = &removed.item.sort_key;
+            let at = p.pdfs.partition_point(|d| d.sort_key < *key);
+            p.pdfs.insert(at, removed.item);
+        }
+    }
+
+    pub fn take_note(&mut self, id: NoteId) -> Option<(usize, NoteItem)> {
+        let notes = &mut self.current.as_mut()?.notes;
+        let index = notes.iter().position(|n| n.id == id)?;
+        Some((index, notes.remove(index)))
+    }
+
+    /// Cập nhật danh sách project trong menu từ project đang mở.
+    pub fn sync_summary(&mut self) {
+        let (read, total) = self.totals();
+        let Some(p) = &mut self.current else { return };
+        p.summary.pdf_count = p.pdfs.len();
+        p.summary.note_count = p.notes.len();
+        p.summary.read_pages = read;
+        p.summary.total_pages = total;
+        if let Some(s) = self.projects.iter_mut().find(|s| s.id == p.summary.id) {
+            *s = p.summary.clone();
+        }
+    }
+
+    /// Áp một sự kiện nền. `false` khi không có gì đổi.
+    pub fn apply(&mut self, event: AppEvent) -> bool {
+        let current = self.project_id();
+        match event {
+            AppEvent::Pdf { project, item } => {
+                let Some(p) = self.current.as_mut().filter(|_| current == Some(project)) else {
+                    return false;
+                };
+                match p.pdfs.iter_mut().find(|d| d.id == item.id) {
+                    Some(old) if *old == item => return false,
+                    Some(old) => *old = item,
+                    // Hàng vừa bị gỡ: sự kiện tới muộn không được làm nó sống lại.
+                    None => return false,
+                }
+                self.sync_summary();
+            }
+            AppEvent::Note { project, item } => {
+                let Some(p) = self.current.as_mut().filter(|_| current == Some(project)) else {
+                    return false;
+                };
+                match p.notes.iter_mut().find(|n| n.id == item.id) {
+                    Some(old) => *old = item,
+                    None => return false,
+                }
+            }
+            AppEvent::Projects(projects) => self.projects = projects,
+            AppEvent::Jobs(jobs) => {
+                if self.jobs == jobs {
+                    return false;
+                }
+                self.jobs = jobs;
+            }
+        }
+        true
+    }
+}
