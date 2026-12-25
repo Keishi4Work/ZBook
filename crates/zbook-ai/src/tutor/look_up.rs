@@ -62,7 +62,7 @@ impl Tutor {
                 return;
             }
             let user = fill(prompt::DEFINE, &[("tu", &term)]);
-            let req = GenRequest::new(Op::Define, &passages, user, sentences_schema(&passages, 3, true), 250);
+            let req = GenRequest::new(Op::Define, &passages, user, sentences_schema(&passages, 1, 3, true), 250);
             match tutor.call(req).await {
                 Err(e) => yield TurnEvent::Done(Outcome::Failed(e)),
                 Ok(v) => {
@@ -114,7 +114,7 @@ impl Tutor {
                 yield TurnEvent::Done(Outcome::Failed(e));
                 return;
             }
-            let schema = sentences_schema(&passages, 6, false);
+            let schema = sentences_schema(&passages, passages.len().min(3), 6, false);
             let req = GenRequest::new(Op::Summary, &passages, prompt::SUMMARY.trim().to_owned(), schema, 450);
             match tutor.call(req).await {
                 Err(e) => yield TurnEvent::Done(Outcome::Failed(e)),
@@ -166,18 +166,23 @@ fn first_lines(pages: &[Passage]) -> Vec<OutlineItem> {
     titles.collect()
 }
 
-pub(super) fn sentences_schema(p: &PassageSet, most: usize, general: bool) -> Value {
-    object(vec![sentences_field(p, most, general)])
+pub(super) fn sentences_schema(p: &PassageSet, least: usize, most: usize, general: bool) -> Value {
+    object(vec![sentences_field(p, least, most, general)])
 }
 
-pub(super) fn sentences_field(p: &PassageSet, most: usize, general: bool) -> (String, Value) {
+pub(super) fn sentences_field(
+    p: &PassageSet,
+    least: usize,
+    most: usize,
+    general: bool,
+) -> (String, Value) {
     let sentence = object(vec![
         field("source", one_of(ids('s', p.len(), general))),
         field("text", text(240)),
     ]);
     field(
         "sentences",
-        json!({ "type": "array", "minItems": 1, "maxItems": most, "items": sentence }),
+        json!({ "type": "array", "minItems": least, "maxItems": most, "items": sentence }),
     )
 }
 

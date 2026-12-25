@@ -1,1 +1,1 @@
-Tóm tắt đoạn gốc cho người học. sentences: 3 đến 6 câu, cả thảy dưới 120 từ, đi theo thứ tự của đoạn gốc. Mỗi câu nói một ý và dựa trên đúng một câu gốc ở source.
+Tóm tắt đoạn gốc cho người học, từ đầu tới cuối đoạn. sentences: 3 đến 6 câu, cả thảy dưới 120 từ, đi theo thứ tự của đoạn gốc. Mỗi câu gói một ý lớn, gọn hơn sách nhưng giữ đúng thuật ngữ và kí hiệu của sách. Không chép nguyên câu gốc, không lấy tên chương hay tên mục làm một câu, không dừng ở phần đầu. source là câu gốc nói rõ ý đó nhất.

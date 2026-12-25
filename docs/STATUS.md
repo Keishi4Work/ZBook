@@ -66,6 +66,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 |---|---|
 | Nhận ra câu nhờ tóm tắt | Trước "tóm tắt", "tóm lược", "summarize", "summary" chỉ có lời nhờ ("giúp tôi", "can you"…). "Kỳ vọng tóm tắt X thế nào?" và "Tóm tắt là gì?" vẫn là câu hỏi thường |
 | Phạm vi tóm tắt | Trang hoặc mục được gọi tên ("trang 4-6", "mục 1.2", "chương 2", nhắc trọn tên mục), "chương này", "cả file"; không gọi tên thì mục nhỏ nhất đang đọc. Không có mục lục thì trang đang đọc. Thẻ ghi rõ phạm vi. Mục bắt đầu giữa trang thì cắt phần chữ của mục khác khi thấy dòng tên mục |
+| Lời dặn cho Tóm tắt | Ít nhất 3 câu, đi hết phần được hỏi, giữ thuật ngữ và kí hiệu, không chép nguyên câu, không lấy tên mục làm câu. Lời dặn cũ làm Bonsai chép 4 dòng đầu trang; lời mới đã thử 3 lượt trên Bonsai (CPU), chưa thử trên Bolt |
 | "Gửi" ý chính ở thẻ Tóm tắt | Bản tóm tắt hiện dưới lời người học để tự so, không chấm đúng sai. "Lưu lời của bạn vào ghi chú" trích câu gốc đầu tiên thẻ đã dẫn |
 | Dòng đầu trang làm dàn ý | Bỏ dòng lặp lại ở đầu các trang khác (tên sách, tên chương) |
 | Nhật ký lượt AI | Ghi mọi lượt đã xong, bị dừng, bị cổng chặn hay không thấy; gồm những gì đã hiện, không gồm đáp án của model. Chép gần nguyên văn và lượt bị lượt mới thay thì không ghi. Ghi hỏng thì chỉ có một dòng trong file log |
