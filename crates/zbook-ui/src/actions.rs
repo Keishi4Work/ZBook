@@ -53,9 +53,8 @@ actions!(
         NewNote,
         /// Nút `+`: tạo ghi chú, đặt tên tại chỗ.
         NewNoteInline,
-        /// `Ctrl+K`, `Ctrl+M` trong ghi chú: bọc chữ đang chọn thành liên kết, công thức.
+        /// `Ctrl+K` trong ghi chú: bọc chữ đang chọn thành liên kết.
         NoteLink,
-        NoteMath,
         /// `Ctrl+Enter`: kiểm tra đoạn vừa viết dưới một trích dẫn.
         NoteCheck,
         ToggleTheme,
@@ -110,6 +109,21 @@ pub enum Place {
     Left,
     Right,
 }
+
+/// Kiểu chữ trong ghi chú.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextMark {
+    Bold,
+    Italic,
+    Strike,
+    Code,
+    Math,
+}
+
+/// Bật hoặc tắt một kiểu cho chữ đang chọn trong ghi chú.
+#[derive(Clone, Copy, Debug, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct NoteFormat(pub TextMark);
 
 /// Mở một file.
 #[derive(Clone, Debug, PartialEq, Action)]
@@ -246,6 +260,11 @@ pub mod keys {
     pub const CANCEL: &str = "escape";
     pub const QUOTE: &str = "ctrl-shift-e";
     pub const ASK: &str = "ctrl-j";
+    pub const BOLD: &str = "ctrl-b";
+    pub const ITALIC: &str = "ctrl-i";
+    pub const CODE: &str = "ctrl-e";
+    pub const LINK: &str = "ctrl-k";
+    pub const MATH: &str = "ctrl-m";
 }
 
 /// Nhãn phím như hình: `Ctrl Shift B`, `Alt ↑`.

@@ -6,6 +6,7 @@ mod carry;
 mod check;
 mod drag;
 mod files;
+mod format;
 mod harness;
 mod math;
 mod math_edits;

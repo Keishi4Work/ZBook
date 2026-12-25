@@ -7,12 +7,11 @@ use crate::service::PaperTheme;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
-use crate::ui::{Button, IconButton, menu::float};
+use crate::ui::{Button, IconButton, bar, menu::float};
 use crate::views::ai::Kind;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, Stateful, StatefulInteractiveElement, Styled, Window,
-    accesskit::Role, div, point, px,
+    AnyElement, App, Bounds, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Stateful, StatefulInteractiveElement, Styled, Window, accesskit::Role, div, px,
 };
 use gpui_kit::TestSupportExt;
 
@@ -191,20 +190,11 @@ impl PdfView {
             f32::from(self.view.size.width),
             f32::from(self.view.size.height),
         );
-        let at = place(ends, bar, pane);
-        float(cx)
-            .id("pdf-bar")
-            .role(Role::Toolbar)
-            .aria_label(label)
-            .absolute()
+        let at = bar::place(ends, bar, pane);
+        bar::bar("pdf-bar", label, cx)
             // Neo mép phải: bề rộng của nút có chữ chỉ là ước lượng
             .right(px(pane.0 - bar.0) - at.x)
             .top(at.y)
-            .p(px(metrics::BAR_PAD))
-            .h_row()
-            .gap(px(space::S2))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }
 }
 
@@ -236,51 +226,4 @@ fn notice(cx: &App) -> Div {
                 .text(text::SMALL)
                 .child(s::PAGE_NOT_READY),
         )
-}
-
-/// Trên dòng đầu, cách một khe; không đủ chỗ thì xuống dưới dòng cuối. Luôn nằm gọn trong pane.
-fn place(
-    [first, last]: [Bounds<Pixels>; 2],
-    (width, height): (f32, f32),
-    pane: (f32, f32),
-) -> Point<Pixels> {
-    let gap = metrics::BAR_GAP;
-    let inside = |v: f32, room: f32| v.min(room - gap).max(gap);
-    let above = f32::from(first.top()) - gap - height;
-    let below = f32::from(last.bottom()) + gap;
-    let top = if above >= gap { above } else { below };
-    let left = f32::from(first.right()) - width;
-    point(
-        px(inside(left, pane.0 - width)),
-        px(inside(top, pane.1 - height)),
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::size;
-
-    fn line_at(x: f32, y: f32) -> Bounds<Pixels> {
-        Bounds::new(point(px(x), px(y)), size(px(200.0), px(20.0)))
-    }
-
-    #[test]
-    fn bar_stays_inside_the_pane() {
-        let at = |first, last| place([first, last], (100.0, 36.0), (600.0, 400.0));
-        assert_eq!(
-            at(line_at(100.0, 200.0), line_at(100.0, 220.0)),
-            point(px(200.0), px(156.0))
-        );
-        // Sát mép trên: xuống dưới dòng cuối.
-        assert_eq!(
-            at(line_at(100.0, 10.0), line_at(100.0, 40.0)),
-            point(px(200.0), px(68.0))
-        );
-        // Đoạn dài hơn cả pane và tràn mép phải.
-        assert_eq!(
-            at(line_at(500.0, -50.0), line_at(500.0, 900.0)),
-            point(px(492.0), px(356.0))
-        );
-    }
 }

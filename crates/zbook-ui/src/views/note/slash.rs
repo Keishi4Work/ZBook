@@ -72,11 +72,11 @@ const KINDS: [Kind; 8] = [
         &["todo"],
     ),
     kind(Block::Quote, IconName::TextQuote, s::QUOTE, ">", &["quote"]),
-    kind(Block::Code, IconName::Code, s::CODE_BLOCK, "```", &[]),
+    kind(Block::Code, IconName::Code, s::CODE, "```", &[]),
     kind(
         Block::Math,
         IconName::Sigma,
-        s::MATH_BLOCK,
+        s::MATH,
         "$$",
         &["math", "latex"],
     ),
@@ -276,7 +276,7 @@ mod tests {
         assert_eq!(labels("Tiêu đề 2"), [s::HEADING_2]);
         assert_eq!(labels("de"), [s::HEADING_1, s::HEADING_2, s::HEADING_3]);
         assert_eq!(labels("viec"), [s::TODO]);
-        assert_eq!(labels("cong thuc"), [s::MATH_BLOCK]);
+        assert_eq!(labels("cong thuc"), [s::MATH]);
         assert_eq!(labels("todo"), [s::TODO]);
         assert_eq!(labels("h3"), [s::HEADING_3]);
         for none in [" ", " 4", "xyz", "rich"] {

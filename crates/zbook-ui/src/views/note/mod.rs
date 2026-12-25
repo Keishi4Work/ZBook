@@ -6,7 +6,9 @@ mod compare;
 mod drop;
 mod edits;
 mod flash;
+mod format;
 mod found;
+mod marks;
 mod math;
 mod quote;
 mod slash;
@@ -27,6 +29,7 @@ use crate::views::placeholder::{ContentProvider, QuoteAt, TabContent};
 use check::Check;
 use compare::{Compare, Subject};
 use flash::Flash;
+use format::Bar;
 use found::Found;
 use gpui::{
     AnyWindowHandle, App, AppContext, Context, Entity, FocusHandle, Focusable, FutureExt,
@@ -54,8 +57,11 @@ pub fn init(cx: &mut App) {
     style::init();
     zorite_editor::bind_keys(cx);
     cx.bind_keys([
-        KeyBinding::new("ctrl-k", NoteLink, EDITOR),
-        KeyBinding::new("ctrl-m", NoteMath, EDITOR),
+        KeyBinding::new(keys::LINK, NoteLink, EDITOR),
+        KeyBinding::new(keys::BOLD, NoteFormat(TextMark::Bold), EDITOR),
+        KeyBinding::new(keys::ITALIC, NoteFormat(TextMark::Italic), EDITOR),
+        KeyBinding::new(keys::CODE, NoteFormat(TextMark::Code), EDITOR),
+        KeyBinding::new(keys::MATH, NoteFormat(TextMark::Math), EDITOR),
         KeyBinding::new(keys::CONFIRM_BESIDE, NoteCheck, EDITOR),
         KeyBinding::new(keys::CONFIRM_BESIDE, NoteCheck, Some(CHECK_BLOCK)),
         KeyBinding::new("up", ListUp, SLASH),
@@ -190,6 +196,7 @@ pub struct NoteView {
     /// Người dùng đã đặt con trỏ hoặc gõ từ lúc mở.
     placed: bool,
     slash: Option<Slash>,
+    format: Option<Bar>,
     /// Đoạn trích tới lúc file còn đang đọc, hoặc đang ghép dấu.
     quotes: Vec<quote::Waiting>,
     /// Giữ view tới khi đọc xong file, để đóng tab ngay thì đoạn trích đang chờ vẫn vào ghi chú.
@@ -349,6 +356,7 @@ impl NoteView {
             caret: 0,
             placed: false,
             slash: None,
+            format: None,
             quotes: Vec::new(),
             held: None,
             window: window.window_handle(),
@@ -455,6 +463,7 @@ impl NoteView {
         if generation != self.sent || caret != self.caret {
             self.follow_slash(typed, cx);
         }
+        self.follow_format(cx);
         if generation != self.sent {
             self.sent = generation;
             self.text_changed(cx);
@@ -669,10 +678,6 @@ impl NoteView {
     fn insert_link(&mut self, _: &NoteLink, _: &mut Window, cx: &mut Context<Self>) {
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         self.wrap(|chosen| edits::wrap_link(chosen, copied.as_deref()), cx);
-    }
-
-    fn insert_math(&mut self, _: &NoteMath, _: &mut Window, cx: &mut Context<Self>) {
-        self.wrap(edits::wrap_math, cx);
     }
 
     fn wrap(&mut self, wrap: impl FnOnce(&str) -> (String, usize), cx: &mut Context<Self>) {

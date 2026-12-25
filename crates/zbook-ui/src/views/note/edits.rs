@@ -54,14 +54,8 @@ pub fn wrap_link(chosen: &str, copied: Option<&str>) -> (String, usize) {
     (text, at)
 }
 
-pub fn wrap_math(chosen: &str) -> (String, usize) {
-    let text = format!("${chosen}$");
-    let at = if chosen.is_empty() { 1 } else { text.len() };
-    (text, at)
-}
-
 /// Dấu markdown đầu dòng: tiêu đề, trích dẫn, danh sách, việc cần làm.
-fn body(line: &str) -> &str {
+pub(super) fn body(line: &str) -> &str {
     let mut rest = line.trim_start();
     loop {
         let next = rest
@@ -283,7 +277,7 @@ pub fn on_blank_line(text: &str, at: usize) -> bool {
 }
 
 /// Khối code hoặc công thức còn mở sau dòng này, theo dấu mở của nó.
-fn after_line<'a>(open: Option<&'a str>, line: &'a str) -> Option<&'a str> {
+pub(super) fn after_line<'a>(open: Option<&'a str>, line: &'a str) -> Option<&'a str> {
     match (open, fence_mark(line)) {
         (Some(open), Some(mark)) if mark.starts_with(open) && line.trim() == mark => None,
         (Some(open), _) => Some(open),
@@ -688,8 +682,6 @@ mod tests {
             ("[b](https://a.vn)".into(), 17)
         );
         assert_eq!(wrap_link("b", Some("file:///x")).0, "[b]()");
-        assert_eq!(wrap_math(""), ("$$".into(), 1));
-        assert_eq!(wrap_math("x^2"), ("$x^2$".into(), 5));
     }
 
     #[test]
