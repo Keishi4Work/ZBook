@@ -27,9 +27,11 @@ Khác bản gốc:
   - Vạch của khối trích chạy hết các dòng đã xuống, không chỉ dòng đầu.
   - Công thức, `set_math_as_text`: LaTeX là chữ thường của ghi chú, con trỏ đi vào thì hiện mã tại chỗ và bấm vào hình thì con trỏ ở cuối mã. Không phát `EditMath`, `MathMenu`. Khối `$$` đang mở hiện như khối code.
   - Công thức, `set_block_math_provider`: nơi dùng nhận cả "trong dòng hay thành khối", trả về `MathImage` có phần dưới chân chữ, để hình nằm đúng chân chữ và đúng điểm ảnh. Bỏ `block_math_em`. `drawn_math` cho biết chỗ của từng hình.
-  - Công thức trong dòng xuống dòng như một từ (khoảng trống giữ chỗ là U+00A0), co lại khi rộng hơn cột chữ, ẩn theo tiêu đề đang gập.
-  - Bên trong `$…$` và `$$` không đọc markdown: `\,`, `*`, `_` hiện đủ, `Enter` không tạo thêm dấu đầu dòng, xóa không gỡ dấu markdown. `$$` chưa có dấu đóng thì chưa là khối.
-  - `Backspace` và `Delete` ngay cạnh khối `$$` thì đi vào khối, không dính dấu `$$` vào dòng chữ. Mũi tên trái phải và lên xuống đi vào mã, không nhảy qua.
+  - Công thức trong dòng xuống dòng như một từ (khoảng trống giữ chỗ là U+00A0), co lại khi rộng hơn cột chữ (dưới 40% thì hiện mã), ẩn theo tiêu đề đang gập.
+  - Bấm vào hình thì chờ thả chuột mới hiện mã, vì mã đẩy các dòng khác đi; rê quá 4 px thì chọn trọn công thức. Chọn hay xóa cả từ bằng phím cũng lấy trọn, trừ khi mã đang hiện.
+  - Bên trong `$…$` và `$$` không đọc markdown: `\,`, `*`, `_` hiện đủ, `Enter` không tạo thêm dấu đầu dòng, xóa không gỡ dấu markdown, `Tab` không thụt cả dòng. `$` trong code và trong địa chỉ của liên kết là chữ thường.
+  - `math_fences`: `$$` chưa có dấu đóng thì chưa là khối, và không làm lệch cách ghép các khối khác.
+  - `Backspace` và `Delete` (cả với `Ctrl`) không nối dòng chữ vào dấu `$$`, chỉ đưa con trỏ qua. Mũi tên trái phải và lên xuống đi vào mã, không nhảy qua.
 - `gpui_platform_linux`: giữ chữ chốt khi cửa sổ mất focus lúc đang ghép dấu. Dùng qua `[patch.crates-io]`.
 
 Hai bản vá dạng file và phép thử nằm ở `prototypes/linux-ime-gpui/`. Mỗi lần sửa mã ở đây thì ghi thêm một dòng vào danh sách trên. Giữ nguyên file giấy phép.

@@ -2683,6 +2683,10 @@ fn line_pads(bg: Option<CodeBg>, table: Option<&TableRow>) -> (Pixels, Pixels) {
     (top, bot)
 }
 
+/// Zbook: a formula that has to shrink below this to fit shows its source, which
+/// can still be read.
+const MIN_FIT: f32 = 0.4;
+
 /// Splice inline `$…$` spacers into one line's shaped output. For each formula whose raster is
 /// ready (`block_math`) and that the caret isn't inside (left raw for editing), reserve a spacer
 /// of whole blanks about as wide as the raster and record where to paint it. Returns the
@@ -2698,7 +2702,7 @@ fn shape_inline_math(
     disp: String,
     runs: Vec<TextRun>,
     map: Vec<usize>,
-    caret_col: Option<usize>,
+    edges: [Option<usize>; 2],
     base_font: &Font,
     fs: Pixels,
     block_math: &BlockMathFn,
@@ -2717,7 +2721,10 @@ fn shape_inline_math(
         // into a formula opens its structural editor before the caret lands here). A caret AT a
         // boundary (just before/after the `$…$`, e.g. after exiting the editor) leaves it
         // rendered, so sitting beside a formula doesn't flip it to raw.
-        if caret_col.is_some_and(|c| span.start < c && c < span.end) {
+        //
+        // Zbook: so does either end of a selection. Over a drawn formula the
+        // highlight would cover all of it while a part is selected.
+        if (edges.iter().flatten()).any(|c| span.start < *c && *c < span.end) {
             continue;
         }
         let latex = markdown_syntax::inline_math_latex(line, &span);
@@ -2731,6 +2738,9 @@ fn shape_inline_math(
         let most = wrap.map_or(f32::INFINITY, |w| (f32::from(w) - space_w).max(1.));
         if img.width > most {
             let fit = most / img.width;
+            if fit < MIN_FIT {
+                continue;
+            }
             img.width = most;
             img.height *= fit;
             img.depth *= fit;
@@ -2991,6 +3001,9 @@ fn shape_document(
                     return None;
                 }
                 let w = lw.min(wrap_width.map_or(lw, f32::from)).max(1.);
+                if w < lw * MIN_FIT {
+                    return None;
+                }
                 // Math renders at its natural typeset size — no resize grip (nothing to
                 // persist a width to, and it goes inline eventually). It carries its
                 // horizontal alignment (centered by default) for the paint to honor.
@@ -3989,7 +4002,11 @@ fn shape_document(
                         disp.to_string(),
                         runs.as_ref().clone(),
                         m.as_ref().clone(),
-                        caret_col,
+                        [selection.0, selection.1].map(|at| {
+                            (line_start..=line_end)
+                                .contains(&at)
+                                .then(|| at - line_start)
+                        }),
                         base_font,
                         fs,
                         mathf,

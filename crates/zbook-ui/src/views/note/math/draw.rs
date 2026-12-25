@@ -26,6 +26,8 @@ use zorite_editor::MathImage;
 const EDGE: f32 = 1.0;
 /// Hình lớn hơn mức này thì để nguyên mã: không ai đọc được, mà tốn bộ nhớ.
 const MAX_PIXELS: f32 = 16_000_000.0;
+/// Card đồ họa không nhận ảnh có cạnh dài hơn mức này.
+const MAX_SIDE: f32 = 8192.0;
 /// Bề dày của nét vẽ không tô (gạch bỏ, khung cong), theo cỡ chữ.
 const STROKE: f32 = 0.08;
 
@@ -148,27 +150,48 @@ fn missing(latex: &str) -> HashMap<char, FallbackGlyphMetrics> {
 
 fn paint(list: &DisplayList, look: Look) -> Option<MathImage> {
     let em = look.size * look.scale;
-    let width = (list.width as f32 * em).ceil() + 2.0 * EDGE;
-    // Đường chân chữ nằm đúng trên một pixel
-    let above = (list.height as f32 * em).ceil() + EDGE;
-    let below = (list.depth as f32 * em).ceil() + EDGE;
-    let height = above + below;
-    // Viết theo chiều "hợp lệ" để số đo NaN cũng bị loại
-    let fits = width >= 1.0 && height >= 1.0 && width * height <= MAX_PIXELS;
-    if list.items.is_empty() || !fits {
+    // Bỏ sớm công thức quá dài, trước khi dựng nét cho từng chữ
+    if list.width as f32 * em > MAX_SIDE {
         return None;
     }
-    let mut canvas = Canvas {
-        pixels: Pixmap::new(width as u32, height as u32)?,
+    // Gốc tọa độ là đầu đường chân chữ, để nó nằm đúng trên một pixel
+    let mut marks = Marks {
+        list: Vec::new(),
         em,
-        x: EDGE,
-        y: above - list.height as f32 * em,
+        y: -list.height as f32 * em,
         faces: HashMap::new(),
     };
     for item in &list.items {
-        canvas.item(item)?;
+        marks.item(item)?;
     }
-    let mut pixels = canvas.pixels.take();
+    if marks.list.is_empty() {
+        return None;
+    }
+    // Khung xếp chữ, nới ra khi nét vẽ tràn khỏi nó (`\mathclap`, `\llap`, đuôi chữ nghiêng)
+    let mut left = 0.0_f32;
+    let mut right = (list.width as f32 * em).ceil();
+    let mut above = (list.height as f32 * em).ceil();
+    let mut below = (list.depth as f32 * em).ceil();
+    for ink in marks.list.iter().map(Mark::bounds) {
+        left = left.max(-ink.left().floor());
+        right = right.max(ink.right().ceil());
+        above = above.max(-ink.top().floor());
+        below = below.max(ink.bottom().ceil());
+    }
+    let (left, above, below) = (left + EDGE, above + EDGE, below + EDGE);
+    let (width, height) = (left + right + EDGE, above + below);
+    // Viết theo chiều "hợp lệ" để số đo NaN cũng bị loại
+    let sides = 1.0..=MAX_SIDE;
+    let fits = sides.contains(&width) && sides.contains(&height) && width * height <= MAX_PIXELS;
+    if !fits {
+        return None;
+    }
+    let mut pixels = Pixmap::new(width as u32, height as u32)?;
+    let place = Transform::from_translate(left, above);
+    for mark in &marks.list {
+        mark.draw(&mut pixels, place);
+    }
+    let mut pixels = pixels.take();
     for pixel in pixels.as_chunks_mut::<4>().0 {
         gpui::swap_rgba_pa_to_bgra(pixel);
     }
@@ -181,18 +204,47 @@ fn paint(list: &DisplayList, look: Look) -> Option<MathImage> {
     })
 }
 
-struct Canvas {
-    pixels: Pixmap,
+struct Mark {
+    path: Path,
+    brush: Brush,
+    color: Color,
+}
+
+enum Brush {
+    Fill(FillRule),
+    Stroke(Stroke),
+}
+
+impl Mark {
+    fn bounds(&self) -> Rect {
+        let path = self.path.bounds();
+        match &self.brush {
+            Brush::Fill(_) => path,
+            Brush::Stroke(stroke) => path.outset(stroke.width, stroke.width).unwrap_or(path),
+        }
+    }
+
+    fn draw(&self, pixels: &mut Pixmap, place: Transform) {
+        let paint = ink(&self.color);
+        match &self.brush {
+            Brush::Fill(rule) => pixels.fill_path(&self.path, &paint, *rule, place, None),
+            Brush::Stroke(stroke) => pixels.stroke_path(&self.path, &paint, stroke, place, None),
+        }
+    }
+}
+
+/// Mọi nét của một công thức. Gom trước rồi mới vẽ, vì phải biết nét vươn tới đâu mới biết ảnh rộng bao nhiêu.
+struct Marks {
+    list: Vec<Mark>,
     /// Cỡ chữ theo pixel thiết bị; mọi số trong [`DisplayItem`] tính theo nó.
     em: f32,
-    x: f32,
     y: f32,
     faces: HashMap<FontId, Option<Face<'static>>>,
 }
 
-impl Canvas {
+impl Marks {
     fn at(&self, x: f64, y: f64) -> (f32, f32) {
-        (self.x + x as f32 * self.em, self.y + y as f32 * self.em)
+        (x as f32 * self.em, self.y + y as f32 * self.em)
     }
 
     /// `None` khi có chữ không vẽ được: hiện một công thức thiếu chữ là nói sai.
@@ -210,7 +262,7 @@ impl Canvas {
                 let at = self.at(*x, *y);
                 let glyph = self.glyph(font, *char_code, at, self.em * *scale as f32)?;
                 if let Some(path) = glyph {
-                    self.fill(&path, FillRule::Winding, color);
+                    self.fill(path, FillRule::Winding, color);
                 }
             }
             DisplayItem::Line {
@@ -254,7 +306,7 @@ impl Canvas {
                     // Mũi tên dài ghép từ nhiều mảnh ngược chiều nhau: tô chung thì chỗ chồng bị thủng
                     for part in commands.chunk_by(|_, b| !matches!(b, PathCommand::MoveTo { .. })) {
                         if let Some(path) = trace(part, at, self.em) {
-                            self.fill(&path, FillRule::EvenOdd, color);
+                            self.fill(path, FillRule::EvenOdd, color);
                         }
                     }
                 } else if let Some(path) = trace(commands, at, self.em) {
@@ -262,8 +314,11 @@ impl Canvas {
                         width: (STROKE * self.em).max(1.0),
                         ..Stroke::default()
                     };
-                    let paint = ink(color);
-                    (self.pixels).stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+                    self.list.push(Mark {
+                        path,
+                        brush: Brush::Stroke(stroke),
+                        color: *color,
+                    });
                 }
             }
         }
@@ -316,22 +371,24 @@ impl Canvas {
             .clone()
     }
 
-    fn fill(&mut self, path: &Path, rule: FillRule, color: &Color) {
-        (self.pixels).fill_path(path, &ink(color), rule, Transform::identity(), None);
+    fn fill(&mut self, path: Path, rule: FillRule, color: &Color) {
+        self.list.push(Mark {
+            path,
+            brush: Brush::Fill(rule),
+            color: *color,
+        });
     }
 
     fn rect(&mut self, x: f32, y: f32, width: f32, height: f32, color: &Color) {
         if let Some(rect) = Rect::from_xywh(x, y, width, height) {
-            (self.pixels).fill_rect(rect, &ink(color), Transform::identity(), None);
+            self.fill(PathBuilder::from_rect(rect), FillRule::Winding, color);
         }
     }
 
     fn dashes(&mut self, x: f32, y: f32, width: f32, thick: f32, color: &Color) {
         let dash = 4.0 * thick;
-        // `paint` đã chặn hình quá lớn, nên số gạch có giới hạn
-        let count = (width / (2.0 * dash))
-            .ceil()
-            .min(self.pixels.width() as f32) as usize;
+        // Gạch dài hơn cạnh ảnh thì cả hình bị bỏ
+        let count = (width.min(MAX_SIDE) / (2.0 * dash)).ceil() as usize;
         for i in 0..count {
             let from = i as f32 * 2.0 * dash;
             self.rect(x + from, y, dash.min(width - from), thick, color);
@@ -502,8 +559,8 @@ mod tests {
         );
         assert_eq!((fraction.depth * 2.0).fract(), 0.0);
         assert!(fraction.depth > 4.0 && fraction.depth < height / 2.0);
-        // `x` không có gì dưới đường chân chữ ngoài phần chừa cho nét mờ
-        assert_eq!(draw("x", false, LOOK).unwrap().depth, EDGE / 2.0);
+        // `x` chỉ tràn xuống dưới đường chân chữ chưa tới một pixel, cộng phần chừa cho nét mờ
+        assert!(draw("x", false, LOOK).unwrap().depth <= (1.0 + EDGE) / 2.0);
         // Dòng riêng thì xếp thoáng hơn giữa câu
         let height = |display| draw("\\sum_{i=0}^n i", display, LOOK).unwrap().height;
         assert!(height(true) > height(false) * 1.5);
@@ -519,8 +576,36 @@ mod tests {
             "x^2^3",
             "漢",
             "\\rule{1000000em}{1000000em}",
+            "\\rule{1000em}{0.1em}",
         ] {
             assert!(draw(latex, true, LOOK).is_none(), "{latex}");
+        }
+        assert!(draw(&"x + ".repeat(5000), true, LOOK).is_none());
+    }
+
+    /// Nét tràn khỏi khung xếp chữ vẫn nằm trọn trong ảnh.
+    #[test]
+    fn no_ink_is_cut_off() {
+        for latex in [
+            r"\sum_{\mathclap{1 \le i \le j \le n}} x",
+            r"\llap{abc}",
+            r"\rlap{abc}",
+            r"\bcancel{abc}",
+            r"\textit{đường f}",
+            r"\smash{\frac{a}{b}}",
+        ] {
+            let drawn = draw(latex, true, LOOK).unwrap();
+            let size = drawn.image.size(0);
+            let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+            let pixels = drawn.image.as_bytes(0).unwrap();
+            let edge = |i: usize| {
+                let (x, y) = (i % width, i / width);
+                x == 0 || y == 0 || x + 1 == width || y + 1 == height
+            };
+            let alpha = pixels.as_chunks::<4>().0.iter().map(|p| p[3]);
+            assert!(alpha.clone().any(|a| a > 200), "{latex}");
+            let cut = alpha.enumerate().any(|(i, a)| edge(i) && a > 0);
+            assert!(!cut, "{latex}");
         }
     }
 

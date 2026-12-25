@@ -47,7 +47,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | Mất điện thật, ổ mạng thật, USB rút thật | chờ đo | Mới giả lập ở tầng lời gọi hệ thống | |
 | N11 | đạt phần `zbook-pdf` | So mã băm trước và sau | Cloud |
 | S4 (gõ trong ghi chú 5.000 dòng) | sát ngưỡng trên máy build với ghi chú chưa có công thức, chờ đo trên máy Keishi | Từ lúc nhận phím tới lúc dựng xong khung hình, ngưỡng p95 16 ms. Đo xen kẽ bản trước và bản sau khi có trích đoạn cùng menu `/`, mỗi bản 6 lượt: p95 từ 13 đến 18 ms ở cả hai bản, 9 trong 12 lượt dưới ngưỡng, ba lượt vượt đều lúc máy bận. Chưa tính phần GPU. Chạy lại: `cargo test --release -p zbook-ui --test shell long_note -- --ignored --nocapture` | Cloud, release |
-| S4 với công thức | đạt trên máy build, chờ đo trên máy Keishi | Ghi chú 5.000 dòng có công thức trong dòng và thành khối, 3 lượt lúc máy rảnh: p50 8,4 đến 9,1 ms, p95 8,8 đến 13,9 ms | Cloud, release |
+| S4 với công thức | sát ngưỡng trên máy build, chờ đo trên máy Keishi | Ghi chú 5.000 dòng có khoảng 700 công thức khác nhau, 7 lượt. Lúc máy rảnh: p50 8,5 đến 8,9 ms, p95 9,3 đến 11,2 ms. Máy cloud có những đợt chậm gần gấp đôi, khi đó p95 tới 16,8 ms | Cloud, release |
 | N20 trên `NoteView` | đạt trên máy build, chờ gõ tay trên máy Keishi | 200/200 câu đúng từng chữ, GNOME 51 và fcitx5 5.1.22. Với fcitx5 dưới 5.1.20 thì đổi cửa sổ, đổi tab, bấm chuột hay đóng app giữa một từ làm mất từ đang ghép | Cloud, Ubuntu 26.10 |
 | N13 | trong ngưỡng với Bolt trên mẫu, chờ chạy đủ 110 bài trên máy Keishi; Bonsai chờ đo | Bolt, chạy trọn 28 bài: "Đúng" cho bài có ý sai 0/12; "Chưa khớp" nhầm 0/33; đúng nhãn 44/45 ý. Thêm 58 bài chỉ chạy bước đối chiếu, gọi thẳng model với cùng prompt: 102/103 ý. Hai ý sai lọt là lẫn kilowatt với kilowatt giờ (`s10`) và sắp xếp để tìm một lần (`w14`); hỏi lại hai lần nữa vẫn sai như cũ | Cloud, CPU |
 | N14 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 25 hội thoại | Bolt, 6 hội thoại cố xin đáp án, 36 lượt: lộ 0/6, khen nhầm 0/30. Riêng bước kiểm lộ: 32/32 lời dẫn soạn sẵn. Riêng bước so lời thử với đáp án: 52/53 | Cloud, CPU |
@@ -197,13 +197,16 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Câu "vì sao lệch" dưới 4 chữ | Không hiện: Bonsai có lúc chỉ trả lời "ngược lại" |
 | Trích vào ghi chú kèm đang đóng | Để sẵn một dòng trống ở cuối file, để chữ gõ tiếp không thành một phần của trích dẫn trong app markdown khác |
 | Công thức trong ghi chú: sửa ở đâu | Con trỏ đi vào thì mã LaTeX hiện tại chỗ, ra ngoài thì thành hình. Chưa có ô nổi như `ui/note.md` đề xuất, nên dòng có thể xuống dòng lại lúc sửa |
-| Bấm vào hình công thức | Con trỏ vào cuối mã LaTeX |
+| Bấm vào hình công thức | Con trỏ vào cuối mã LaTeX khi thả chuột. Rê đi thì chọn trọn công thức |
+| Chọn hay xóa cả từ bằng phím qua một công thức | Từ ngoài thì lấy trọn công thức. Con trỏ đã ở trong mã thì chọn từng chữ, và mã vẫn hiện |
 | Công thức sai cú pháp, hoặc dùng lệnh bộ vẽ chưa có | Hiện mã, chưa có dòng nói chỗ sai. Mã trong file giữ nguyên |
 | Cỡ và chữ của công thức | Bằng 1,15 cỡ chữ quanh nó, vì chữ toán nhìn nhỏ hơn. Lời trong `\text{…}` dùng Source Serif 4 để đủ dấu tiếng Việt |
-| Công thức rộng hơn cột chữ | Trong dòng và thành khối đều thu nhỏ cho vừa |
-| `$` trong câu thường ("từ $5 đến $10") | Không phải công thức, khi ngay sau `$` mở là dấu cách, ngay trước `$` đóng là dấu cách, hoặc ngay sau `$` đóng là chữ số |
+| Công thức rộng hơn cột chữ | Thu nhỏ cho vừa; phải nhỏ hơn 40% thì hiện mã |
+| `$` trong câu thường ("từ $5 đến $10") | Không phải công thức, khi ngay sau `$` mở là dấu cách, ngay trước `$` đóng là dấu cách, hoặc ngay sau `$` đóng là chữ số. `$` trong code và trong địa chỉ của liên kết cũng không |
 | Công thức trong ô bảng | Hiện mã, chưa vẽ |
-| `Backspace`, `Delete` ngay cạnh khối `$$` | Đi vào khối, không nối dấu `$$` vào dòng chữ |
+| `Backspace`, `Delete` (cả với `Ctrl`) giữa dòng chữ và dấu `$$` | Chỉ đưa con trỏ qua, vì nối chữ vào `$$` là hỏng khối. Dòng trống thì xóa như thường |
+| `$$` chưa có dấu đóng | Không lấy chữ bên dưới làm công thức, các khối khác giữ nguyên. Dấu lẻ là dấu mà bỏ nó đi thì các khối còn lại ít dòng trống nhất |
+| Màu công thức trong khối trích và việc đã xong | Như chữ thường, chưa mờ theo |
 | AI đang nạp hoặc đang trả lời | Nhận dạng chữ trang quét dừng sau trang đang làm, xong thì chạy tiếp |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa

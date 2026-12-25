@@ -295,6 +295,21 @@ const IMG_GRIP: f32 = 14.;
 
 /// Smallest width (px) a drag may shrink an inline image to, so it can't vanish.
 const IMG_MIN_W: f32 = 40.;
+/// Zbook: how far, in pixels, a press on a formula moves before it is a drag.
+const MATH_DRAG: f32 = 4.;
+
+/// Zbook: a press on a drawn formula.
+struct MathPress {
+    position: Point<Pixels>,
+    /// The formula's source, with its `$`.
+    formula: Range<usize>,
+    /// Where a click puts the caret, since the place clicked says nothing about
+    /// a place in the source.
+    latex_end: usize,
+    dragged: bool,
+    /// The text it was measured in. After an edit the offsets mean nothing.
+    content_gen: u64,
+}
 
 /// An in-progress drag of an inline image's corner grip: which logical line's
 /// `![](src)` is being resized, its display width when the drag began, the
@@ -917,6 +932,8 @@ pub struct EditorState {
     /// the wrong glyph widths and wrapped cells).
     paint_font: Option<Font>,
     is_selecting: bool,
+    /// Zbook: the last press, when it landed on a drawn formula.
+    math_press: Option<MathPress>,
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
     last_edit: EditKind,
@@ -1196,6 +1213,7 @@ impl EditorState {
             font_size: px(16.),
             paint_font: None,
             is_selecting: false,
+            math_press: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             last_edit: EditKind::Other,
@@ -1627,50 +1645,128 @@ impl EditorState {
     }
 
     /// Zbook: joining a line of words to a `$$` fence would break the block, so
-    /// Backspace after it and Delete before it enter its source instead.
-    fn enter_math_beside(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+    /// Backspace and Delete between the two only move the caret across.
+    fn step_over_math_fence(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         let off = self.cursor_offset();
         let (row, col) = self.row_col(off);
-        let line = self.line_str(row);
-        let edge = if forward { line.len() } else { 0 };
-        if !self.math_as_text || col != edge || line.trim().is_empty() {
+        let edge = if forward { self.line_str(row).len() } else { 0 };
+        if !self.math_as_text || col != edge {
             return false;
         }
+        let other = if forward {
+            Some(row + 1).filter(|r| *r < self.line_starts().len())
+        } else {
+            row.checked_sub(1)
+        };
+        // Joining an empty line only removes it.
+        let Some(other) = other.filter(|r| {
+            let blank = |r: usize| self.line_str(r).trim().is_empty();
+            !blank(row) && !blank(*r)
+        }) else {
+            return false;
+        };
+        let (above, below) = (row.min(other), row.max(other));
         let scan = self.scan_data();
-        if self.in_math_source(row) {
-            return false;
-        }
-        let to = scan.math.iter().find_map(|r| match forward {
-            _ if r.range.len() == 1 => None,
-            true if r.range.start == row + 1 => Some(self.line_starts()[row + 1]),
-            false if r.range.end == row => Some(self.line_end(row - 1)),
-            _ => None,
+        let fence = scan.math.iter().any(|r| {
+            let fences = [r.range.start, r.range.end - 1];
+            r.range.len() > 1 && (fences.contains(&above) || fences.contains(&below))
         });
         drop(scan);
-        let Some(to) = to else {
+        if !fence {
             return false;
+        }
+        let to = if forward {
+            self.line_starts()[other]
+        } else {
+            self.line_end(other)
         };
         self.move_to(to, cx);
         true
     }
 
-    /// Zbook: a click on a drawn formula goes to the end of its LaTeX, since
-    /// the place clicked says nothing about a place in the source.
-    fn math_click(&self, position: Point<Pixels>, offset: usize) -> usize {
+    /// Zbook: the drawn formula under a press at `position`.
+    fn math_press_at(&self, position: Point<Pixels>, offset: usize) -> Option<MathPress> {
         if !self.math_as_text {
-            return offset;
+            return None;
         }
+        let press = |formula, latex_end| MathPress {
+            position,
+            formula,
+            latex_end,
+            dragged: false,
+            content_gen: self.content_gen,
+        };
         if let Some((range, latex)) = self.inline_math_at(position) {
-            return range.end - (range.len() - latex.len()) / 2;
+            let end = range.end - (range.len() - latex.len()) / 2;
+            return Some(press(range, end));
         }
-        match self.drawn_math_rows(self.row_col(offset).0) {
+        let rows = self.drawn_math_rows(self.row_col(offset).0)?;
+        let whole = self.line_starts()[rows.start]..self.line_end(rows.end - 1);
+        let end = if rows.len() == 1 {
             // `$$x$$` alone on its line
-            Some(rows) if rows.len() == 1 => {
-                let line = self.line_str(rows.start).trim_end();
-                self.line_starts()[rows.start] + line.len() - 2
-            }
-            Some(rows) => self.line_end(rows.end - 2),
-            None => offset,
+            whole.start + self.line_str(rows.start).trim_end().len() - 2
+        } else {
+            self.line_end(rows.end - 2)
+        };
+        Some(press(whole, end))
+    }
+
+    /// Zbook: a drag that starts on a drawn formula takes it whole. A hand that
+    /// only shakes does not drag.
+    fn drag_from_math(&mut self, position: Point<Pixels>, offset: usize, cx: &mut Context<Self>) {
+        let now = self.content_gen;
+        let Some(press) = self.math_press.as_mut().filter(|p| p.content_gen == now) else {
+            return;
+        };
+        let moved = position - press.position;
+        if !press.dragged && moved.x.abs().max(moved.y.abs()) < px(MATH_DRAG) {
+            return;
+        }
+        press.dragged = true;
+        let formula = press.formula.clone();
+        self.selection_reversed = offset < formula.start;
+        self.selected_range = formula.start.min(offset)..formula.end.max(offset);
+        cx.emit(EditorEvent::SelectionChanged);
+        cx.notify();
+    }
+
+    /// Zbook: a step from `off` that lands inside a drawn inline formula goes to
+    /// its far side, so the formula is selected or deleted whole.
+    fn past_drawn_math(&self, off: usize, to: usize) -> usize {
+        let Some((range, ..)) = (self.inline_math_rects.iter())
+            .filter(|(_, latex, _)| self.math_as_text && !latex.is_empty())
+            .find(|(range, ..)| range.start < to && to < range.end)
+        else {
+            return to;
+        };
+        if to < off { range.start } else { range.end }
+    }
+
+    /// Zbook: how far a word deletion reaches. It stops at the edge of the line
+    /// rather than cross a `$$` fence.
+    fn word_deletion(&self, forward: bool) -> usize {
+        let off = self.cursor_offset();
+        let to = if forward {
+            self.next_word(off)
+        } else {
+            self.prev_word(off)
+        };
+        let (row, to_row) = (self.row_col(off).0, self.row_col(to).0);
+        let rows = row.min(to_row)..=row.max(to_row);
+        let crosses = self.math_as_text
+            && row != to_row
+            && self.scan_data().math.iter().any(|r| {
+                let inside = r.range.contains(rows.start()) && r.range.contains(rows.end());
+                r.range.start <= *rows.end() && *rows.start() < r.range.end && !inside
+            });
+        if !crosses {
+            return self.past_drawn_math(off, to);
+        }
+        match forward {
+            true if off == self.line_end(row) => off + 1,
+            true => self.line_end(row),
+            false if off == self.line_starts()[row] => off - 1,
+            false => self.line_starts()[row],
         }
     }
 
@@ -2247,7 +2343,7 @@ impl EditorState {
             let lands_on_a_formula = markdown_syntax::inline_math_spans(self.line_str(trow))
                 .into_iter()
                 .any(|s| line_start + s.start == target && !(s.start < here && here < s.end));
-            if lands_on_a_formula {
+            if lands_on_a_formula && target < off {
                 target + 1
             } else {
                 target
@@ -2500,13 +2596,13 @@ impl EditorState {
 
     fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
         self.goal_x = None;
-        let off = self.horizontal_step(false);
+        let off = self.past_drawn_math(self.cursor_offset(), self.horizontal_step(false));
         self.select_to(off, cx);
     }
 
     fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
         self.goal_x = None;
-        let off = self.horizontal_step(true);
+        let off = self.past_drawn_math(self.cursor_offset(), self.horizontal_step(true));
         self.select_to(off, cx);
     }
 
@@ -2640,7 +2736,7 @@ impl EditorState {
                 cx.emit(EditorEvent::Changed);
                 return;
             }
-            if self.enter_math_beside(false, cx) {
+            if self.step_over_math_fence(false, cx) {
                 return;
             }
             // Backspace right after an empty item's marker, or at the start
@@ -2661,7 +2757,7 @@ impl EditorState {
                 && before.trim().is_empty()
                 && markdown_syntax::list_prefix(line).is_none()
                 && self.list_item_owning(line_start).is_some();
-            if empty_item || continuation_start {
+            if (empty_item || continuation_start) && !self.in_math_source(row) {
                 let from = line_start.saturating_sub(1);
                 self.replace_range(from..off, "", cx);
                 cx.emit(EditorEvent::Changed);
@@ -2732,7 +2828,7 @@ impl EditorState {
                 cx.emit(EditorEvent::Changed);
                 return;
             }
-            if self.enter_math_beside(true, cx) {
+            if self.step_over_math_fence(true, cx) {
                 return;
             }
             // Mirroring backspace's property join: pulling the panel's first
@@ -2922,7 +3018,8 @@ impl EditorState {
             .find('\n')
             .map_or(self.content.len(), |i| line_start + i);
         let line = &self.content[line_start..line_end];
-        let indent = match markdown_syntax::list_prefix(line) {
+        let in_math = self.in_math_source(self.row_col(start).0);
+        let indent = match markdown_syntax::list_prefix(line).filter(|_| !in_math) {
             // Keep the item's own indent characters, then pad past its marker.
             Some((prefix_len, indent, ..)) => {
                 format!("{}{}", &line[..indent], " ".repeat(prefix_len - indent))
@@ -3315,7 +3412,8 @@ impl EditorState {
             .map_or(self.content.len(), |i| line_start + i);
         let line = &self.content[line_start..line_end];
         let item = markdown_syntax::list_prefix(line);
-        let is_item = item.is_some() || markdown_syntax::blockquote_prefix(line).is_some();
+        let is_item = (item.is_some() || markdown_syntax::blockquote_prefix(line).is_some())
+            && !self.in_math_source(self.row_col(cursor).0);
         let indent = " ".repeat(self.tab_indent);
         if !is_item {
             self.replace_text_in_range(None, &indent, window, cx);
@@ -4089,7 +4187,11 @@ impl EditorState {
             let (row, _) = self.row_col(offset);
             let start = self.line_starts()[row];
             let line = &self.content[start..self.line_end(row)];
-            match markdown_syntax::link_at(line, offset - start) {
+            // Zbook: `$P[X](t)$` with its source showing has no link in it.
+            let at = offset - start;
+            let in_math = (markdown_syntax::inline_math_spans(line).iter())
+                .any(|m| m.start < at && at < m.end);
+            match markdown_syntax::link_at(line, at).filter(|_| !in_math) {
                 Some(markdown_syntax::LinkHit::Page(title)) => {
                     cx.emit(EditorEvent::OpenWikiLink(title.into()));
                     return;
@@ -4222,6 +4324,13 @@ impl EditorState {
         self.code_lang_menu = None;
         self.goal_x = None;
         self.last_edit = EditKind::Other;
+        if event.click_count == 1 {
+            self.math_press = None;
+        } else if self.math_press.is_some() {
+            // Zbook: the first click already showed this formula's source, and
+            // what is under the pointer now is not what was clicked.
+            return;
+        }
         match event.click_count {
             // Double-click selects the word under the cursor. On a $$…$$ block
             // or property panel the FIRST click of the pair already opened the
@@ -4280,7 +4389,10 @@ impl EditorState {
                 if event.modifiers.shift {
                     self.select_to(offset, cx);
                 } else {
-                    self.move_to(self.math_click(event.position, offset), cx);
+                    self.math_press = self.math_press_at(event.position, offset);
+                    if self.math_press.is_none() {
+                        self.move_to(offset, cx);
+                    }
                 }
             }
         }
@@ -4313,6 +4425,15 @@ impl EditorState {
             self.commit_table_col_widths(resize, cx);
             cx.notify();
             return;
+        }
+        // Zbook: showing the source moves the lines under the pointer, so a
+        // click on a formula waits for the release.
+        if let Some(press) = &self.math_press
+            && self.is_selecting
+            && !press.dragged
+            && press.content_gen == self.content_gen
+        {
+            self.move_to(press.latex_end, cx);
         }
         self.is_selecting = false;
     }
@@ -4415,7 +4536,11 @@ impl EditorState {
             let offset = self
                 .table_offset_at(event.position, window)
                 .unwrap_or_else(|| self.index_for_mouse_position(event.position));
-            self.select_to(offset, cx);
+            if self.math_press.is_some() {
+                self.drag_from_math(event.position, offset, cx);
+            } else {
+                self.select_to(offset, cx);
+            }
             return;
         }
         // While the right-click menu is open it owns the pointer — don't let the
@@ -5463,12 +5588,14 @@ impl EditorState {
 
     fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
         self.goal_x = None;
-        self.select_to(self.prev_word(self.cursor_offset()), cx);
+        let off = self.cursor_offset();
+        self.select_to(self.past_drawn_math(off, self.prev_word(off)), cx);
     }
 
     fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
         self.goal_x = None;
-        self.select_to(self.next_word(self.cursor_offset()), cx);
+        let off = self.cursor_offset();
+        self.select_to(self.past_drawn_math(off, self.next_word(off)), cx);
     }
 
     /// Delete back to the previous word start (or the selection, if any).
@@ -5479,7 +5606,10 @@ impl EditorState {
         cx: &mut Context<Self>,
     ) {
         if self.selected_range.is_empty() {
-            self.select_to(self.prev_word(self.cursor_offset()), cx);
+            if self.step_over_math_fence(false, cx) {
+                return;
+            }
+            self.select_to(self.word_deletion(false), cx);
         }
         self.replace_text_in_range(None, "", window, cx);
     }
@@ -5492,7 +5622,10 @@ impl EditorState {
         cx: &mut Context<Self>,
     ) {
         if self.selected_range.is_empty() {
-            self.select_to(self.next_word(self.cursor_offset()), cx);
+            if self.step_over_math_fence(true, cx) {
+                return;
+            }
+            self.select_to(self.word_deletion(true), cx);
         }
         self.replace_text_in_range(None, "", window, cx);
     }

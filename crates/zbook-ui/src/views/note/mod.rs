@@ -690,6 +690,10 @@ impl NoteView {
         } else {
             return;
         };
+        // Dòng có công thức cao lẻ pixel: cuộn từng phần nhỏ hơn một pixel thì tốn thêm khung hình mà mắt không thấy
+        if by.abs() < px(1.) {
+            return;
+        }
         self.scroll_by(by, cx);
     }
 

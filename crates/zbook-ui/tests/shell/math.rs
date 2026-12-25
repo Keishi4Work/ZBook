@@ -9,7 +9,7 @@ const BLOCK: &str = "trên\n\n$$\nx^2 + y^2\n= z^2\n$$\n\ndưới";
 
 impl Writing {
     /// Mã của các công thức đang hiện hình, theo thứ tự trong ghi chú.
-    fn drawn(&self, cx: &mut TestAppContext) -> Vec<String> {
+    pub fn drawn(&self, cx: &mut TestAppContext) -> Vec<String> {
         let text = self.text(cx);
         let mut starts: Vec<_> = (self.formulas(cx).into_iter()).map(|(at, _)| at).collect();
         starts.sort_unstable();
@@ -23,7 +23,7 @@ impl Writing {
             .collect()
     }
 
-    fn formulas(&self, cx: &mut TestAppContext) -> Vec<(usize, Bounds<Pixels>)> {
+    pub fn formulas(&self, cx: &mut TestAppContext) -> Vec<(usize, Bounds<Pixels>)> {
         self.app.settle(cx);
         self.editor(cx, |e, _, _| e.drawn_math())
     }
@@ -225,7 +225,7 @@ fn pasted_and_copied_text_is_exact(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_formula_wider_than_the_page_shrinks(cx: &mut TestAppContext) {
-    let long = vec!["x_1"; 80].join(" + ");
+    let long = vec!["x_1"; 16].join(" + ");
     let w = Writing::on(&format!("đầu\n\n$$\n{long}\n$$\n\ngiữa ${long}$ câu"), cx);
     let page = w.editor(cx, |e, _, _| e.painted_bounds()).unwrap();
     let all = w.formulas(cx);
