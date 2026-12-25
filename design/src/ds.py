@@ -1,13 +1,6 @@
 import sys, os; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from zb import *
-css = open(PROJECT + '/shared/zbook.css', encoding='utf-8').read()
-def toks(sel): return dict(re.findall(r'--([\w-]+):([^;]+);', re.search(re.escape(sel) + r'\{(.*?)\n\}', css, re.S).group(1)))
-L = toks('.z'); D = {**L, **toks('.z[data-theme="dark"]')}
-pd = re.search(r'data-paper="dark"\]\{(.*?)\}', css).group(1); PD = dict(x.split(':') for x in pd.replace('--','').split(';'))
-def lum(h):
-    c = [int(h[i:i+2], 16)/255 for i in (1, 3, 5)]; c = [x/12.92 if x <= .03928 else ((x+.055)/1.055)**2.4 for x in c]
-    return .2126*c[0] + .7152*c[1] + .0722*c[2]
-def cr(a, b): a, b = sorted((lum(a), lum(b)), reverse=True); return (a+.05)/(b+.05)
+from tokens import L, D, PD
 def head(t, s=''): return f'<div style="display:flex;flex-direction:column;gap:4px"><h1 style="margin:0;font:600 26px/34px var(--font-ui);letter-spacing:-.01em">{t}</h1>{f"<p class={chr(34)}sec{chr(34)} style={chr(34)}margin:0;max-width:720px;font-size:14px;line-height:22px{chr(34)}>{s}</p>" if s else ""}</div>'
 def h2(t): return f'<h2 class="t-title" style="margin:0">{t}</h2>'
 
@@ -89,18 +82,3 @@ write('kit/AiCardsDark', 'Thẻ AI, tối', 1256, 920, ai_states(), theme='dark'
 write('kit/Components', 'Component, sáng', 1440, 900, comp())
 write('kit/ComponentsDark', 'Component, tối', 1440, 900, comp(), theme='dark')
 layout('ds', [('Design system', ['Main', 'kit/Type']), ('Component và motion', ['kit/Components', 'kit/ComponentsDark']), ('Thẻ AI và motion', ['kit/AiCards', 'kit/AiCardsDark', 'kit/Motion'])])
-
-bad = [(t, k, b, round(cr(d[k], d[b]), 2)) for t, d in (('sáng', L), ('tối', D)) for k in ['text-primary','text-secondary','text-tertiary','accent','kind-pdf','kind-note','success','warning','danger'] for b in ['bg-chrome','bg-surface','bg-sunken','bg-raised'] if cr(d[k], d[b]) < 4.5]
-print('Cặp dưới 4,5:1:', bad or 'không có', '| chữ phụ trên nền chọn', round(cr(L['text-secondary'], L['bg-selected']),2), round(cr(D['text-secondary'], D['bg-selected']),2), '| nút chính', round(cr(L['accent'],L['accent-on']),2), round(cr(D['accent'],D['accent-on']),2))
-
-# --- token cho code
-norm = lambda d: {k: v.strip() for k, v in d.items() if v.strip().startswith('#')}
-json.dump({'color': {'light': norm(L), 'dark': norm(D)},
-  'paper': {'original': {'bg': L['paper'], 'text': L['paper-text']}, 'soft': {'bg': '#F6EEDD', 'text': '#3B3226'}, 'dark': {'bg': PD['paper'], 'text': PD['paper-text'], **{k: v for k, v in PD.items() if k[:2] == 'hl' or k == 'match'}}},
-  'shadow': {t: {k: d['shadow-' + k] for k in ('float', 'drag')} for t, d in (('light', L), ('dark', D))},
-  'font': {'ui': 'Inter', 'read': 'Source Serif 4', 'code': 'JetBrains Mono'},
-  'type': {k: dict(zip(('size', 'line', 'weight'), v)) for k, v in {'note-h1': (26, 34, 600), 'note-h2': (20, 28, 600), 'note-h3': (17, 26, 600), 'note-body': (16, 26, 400), 'dialog-title': (15, 22, 600), 'ui': (13, 20, 400), 'label': (12, 16, 400), 'small': (11, 16, 400), 'code': (14, 22, 400)}.items()},
-  'space': [2, 4, 6, 8, 12, 16, 20, 24, 32], 'radius': {'row': 4, 'control': 6, 'card': 8, 'dialog': 12},
-  'size': {'titlebar': 36, 'tabs': 34, 'input': 32, 'row': 28, 'button': 28, 'statusbar': 26, 'hit-min': 24, 'sidebar': 256, 'sidebar-min': 200, 'sidebar-max': 400, 'pane-min': 360, 'divider': 1, 'divider-hit': 9, 'note-column': 680, 'ai-card': 360, 'window-min': [960, 600], 'icon': 16, 'icon-stroke': 1.5},
-  'motion': {'fast': [80, 'linear'], 'base': [120, 'cubic-bezier(0,0,.2,1)'], 'move': [160, 'cubic-bezier(.4,0,.2,1)'], 'layout': [200, 'cubic-bezier(.4,0,.2,1)'], 'flash': {'hold': 700, 'fade': 500}}, 'drag-threshold': 4, 'edge-zone': 0.25},
-  open(os.path.join(ROOT, 'tokens.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=2)

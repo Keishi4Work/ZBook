@@ -373,6 +373,9 @@ pub const GAP_TIGHT: f32 = 5.0;
 pub const DIALOG_MAX_FRAC: f32 = 0.94;
 /// Bề rộng trang giấy trong hình xem trước của thẻ Đọc tiếp.
 pub const PREVIEW_PAGE_W: f32 = 0.9;
+/// Vân gỗ: bề ngang của ảnh, vuông góc với thớ. Bằng `sidebar-max` và `titlebar`.
+pub const GRAIN_DOWN_W: f32 = 400.0;
+pub const GRAIN_ACROSS_H: f32 = 36.0;
 /// Phần sidebar trong thẻ chọn theme.
 pub const SKETCH_SIDE: f32 = 0.26;
 

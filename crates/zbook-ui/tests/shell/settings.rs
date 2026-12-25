@@ -30,6 +30,43 @@ fn the_theme_changes_at_once_and_is_saved(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn every_theme_can_be_picked(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
+    use zbook_ui::service::PaperTheme;
+    let app = Zbook::home(cx);
+    app.act(OpenSettings, cx);
+    let mut seen = Vec::new();
+    for (id, mode, is_dark, paper) in [
+        ("theme-light", ThemeMode::Light, false, PaperTheme::Original),
+        ("theme-dark", ThemeMode::Dark, true, PaperTheme::Dark),
+        ("theme-mono", ThemeMode::Mono, false, PaperTheme::Original),
+        ("theme-wood", ThemeMode::Wood, true, PaperTheme::Soft),
+    ] {
+        app.on(cx, |window, cx| window.click(id, cx));
+        app.settle(cx);
+        assert_eq!(saved(&app, cx).theme, mode);
+        assert_eq!(dark(&app, cx), is_dark);
+        app.on(cx, |_, cx| {
+            let prefs = app.shell.read(cx).models.prefs.read(cx);
+            assert_eq!(prefs.paper(is_dark), paper);
+            assert_eq!(theme(cx).grain, mode == ThemeMode::Wood);
+            seen.push(theme(cx).bg_chrome);
+        });
+    }
+    for (i, color) in seen.iter().enumerate() {
+        assert!(!seen[..i].contains(color), "hai theme trùng màu khung");
+    }
+    // Công tắc "Theo hệ thống": bật thì theo máy (test: sáng), tắt thì giữ theme đang thấy.
+    app.on(cx, |window, cx| window.click("theme-system", cx));
+    app.settle(cx);
+    assert_eq!(saved(&app, cx).theme, ThemeMode::System);
+    assert!(!dark(&app, cx));
+    app.on(cx, |window, cx| window.click("theme-system", cx));
+    app.settle(cx);
+    assert_eq!(saved(&app, cx).theme, ThemeMode::Light);
+}
+
+#[gpui::test]
 fn saved_settings_apply_on_start(cx: &mut TestAppContext) {
     let library = MemoryLibrary::sample().with_settings(Settings {
         theme: ThemeMode::Dark,

@@ -1,5 +1,5 @@
 /* Zbook design system. Nguồn duy nhất cho token và component trên canvas.
-   Dùng: <div class="z" data-theme="light|dark">…</div>. Giá trị lấy từ docs/02-ux-research.md mục 5. */
+   Dùng: <div class="z" data-theme="light|dark|mono|wood">…</div>. Giá trị lấy từ docs/02-ux-research.md mục 5. */
 .z{
   --bg-chrome:#F7F7F5; --bg-surface:#FFFFFF; --bg-sunken:#EFEFEC; --bg-raised:#FFFFFF;
   --bg-hover:#1F20230D; --bg-pressed:#1F20231A; --bg-selected:#DDE1EF;
@@ -14,7 +14,7 @@
   --paper:#FFFFFF; --paper-text:#1F2023; --paper-text-2:#55575C;
   --shadow-float:0 4px 16px #0000001F; --shadow-drag:0 8px 24px #00000029;
   --read:#3B5BCC8C;
-  /* chung cho cả hai theme */
+  /* chung cho mọi theme */
   --font-ui:'Inter',system-ui,sans-serif; --font-read:'Source Serif 4',Georgia,serif; --font-code:'JetBrains Mono',ui-monospace,monospace;
   --r-sm:4px; --r-md:6px; --r-lg:8px; --r-xl:12px;
   --t-fast:80ms linear; --t-base:120ms cubic-bezier(0,0,.2,1); --t-move:160ms cubic-bezier(.4,0,.2,1); --t-layout:200ms cubic-bezier(.4,0,.2,1);
@@ -33,6 +33,35 @@
   --success-soft:#74C08F1F; --warning-soft:#DDB94F1F; --danger-soft:#EE8A821F;
   --shadow-float:0 6px 20px #00000080; --shadow-drag:0 10px 28px #000000A6;
   --read:#8FA6F58C;
+}
+/* Đơn sắc: mực trên giấy. Khung app không có màu; chỉ chỗ đã tô, chỗ khớp và báo lỗi có màu. */
+.z[data-theme="mono"]{
+  color-scheme:light;
+  --bg-chrome:#E9E9E9; --bg-surface:#FFFFFF; --bg-sunken:#DFDFDF; --bg-raised:#FFFFFF;
+  --bg-hover:#0000000F; --bg-pressed:#0000001F; --bg-selected:#CDCDCD;
+  --border-subtle:#D2D2D2; --border-control:#6E6E6E;
+  --text-primary:#111111; --text-secondary:#444444; --text-tertiary:#595959;
+  --accent:#111111; --accent-on:#FFFFFF; --accent-soft:#1111111A;
+  --kind-pdf:#111111; --kind-note:#595959;
+  --success:#2E2E2E; --warning:#565656; --danger:#A32A22;
+  --success-soft:#1111110F; --warning-soft:#1111111A; --danger-soft:#A32A2214;
+  --shadow-float:0 4px 16px #00000024; --shadow-drag:0 8px 24px #00000033;
+  --read:#1111118C;
+}
+/* Gỗ: óc chó sẫm, chữ kem, nhấn màu mật ong. Trang PDF mặc định là giấy dịu. */
+.z[data-theme="wood"]{
+  color-scheme:dark;
+  --bg-chrome:#2C2018; --bg-surface:#211811; --bg-sunken:#17100B; --bg-raised:#37291F;
+  --bg-hover:#FFE3BF12; --bg-pressed:#FFE3BF21; --bg-selected:#4B3625;
+  --border-subtle:#403023; --border-control:#927962;
+  --text-primary:#EBDFCE; --text-secondary:#C4B19B; --text-tertiary:#B09C86;
+  --accent:#DDA962; --accent-on:#21160D; --accent-soft:#DDA9622E;
+  --kind-pdf:#EA9478; --kind-note:#A3C093;
+  --success:#9CC687; --warning:#EBD070; --danger:#F5917F;
+  --success-soft:#9CC6871F; --warning-soft:#EBD0701F; --danger-soft:#F5917F1F;
+  --paper:#F6EEDD; --paper-text:#3B3226; --paper-text-2:#5E5342;
+  --shadow-float:0 6px 20px #0A050299; --shadow-drag:0 10px 28px #0A0502B8;
+  --read:#DDA9628C;
 }
 /* Màu trang PDF độc lập với theme app: đặt data-paper trên .z-paper */
 .z .z-paper[data-paper="soft"]{--paper:#F6EEDD;--paper-text:#3B3226;--paper-text-2:#5E5342}

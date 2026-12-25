@@ -360,7 +360,7 @@ Người dùng chọn thao tác bằng nút; app không dùng model để đoán
 
 | Mã | Tính năng | Phạm vi | Nguồn |
 |---|---|---|---|
-| APP-01 | Theme sáng, tối, theo hệ thống | MVP | GĐ |
+| APP-01 | Bốn theme: Sáng, Tối, Đơn sắc, Gỗ (nghiêng tối); công tắc theo hệ thống đổi giữa Sáng và Tối | MVP | K |
 | APP-02 | Chuyển động mượt khi kéo thả, mở và đổi pane; tôn trọng "giảm chuyển động" của hệ điều hành | MVP | K; phần giảm chuyển động là GĐ |
 | APP-03 | Dùng được toàn bộ luồng chính bằng bàn phím | MVP | GĐ |
 | APP-04 | Trung tâm việc nền: OCR, index, tải model | MVP | GĐ |

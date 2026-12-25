@@ -157,6 +157,7 @@ impl SettingsView {
             .h_full()
             .py(px(space::S16))
             .px(px(space::S8))
+            .rounded_l(px(radius::DIALOG))
             .bg(t.bg_chrome)
             .border_r_1()
             .border_color(t.border_subtle)

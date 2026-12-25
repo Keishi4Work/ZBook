@@ -157,6 +157,30 @@ Keishi chưa duyệt các mục này. Cứ làm theo, và giữ cho dễ đổi.
 - **Thanh chia:** mỗi pane không dưới 360. Không đủ 720 cho hai pane thì ẩn sidebar trước.
 - **Theme và màu trang PDF độc lập:** Gốc, Dịu, Tối. Khi app ở theme tối, nên đề nghị trang Tối ở lần đầu.
 - **Tương phản:** đã tính lại bằng `src/ds.py`. Mọi màu chữ, nhấn, loại file, trạng thái đạt ít nhất 4,5:1 trên cả 4 nền. Trên `bg-selected` chỉ dùng `text-primary` và `text-secondary`.
-- **Icon:** Lucide 1.96.0, giấy phép ISC, ở `design/icons/`. File gốc có khối metadata khoảng 8 KB, nên cắt khi đóng gói.
+- **Icon:** bộ riêng của Zbook, xem mục 7.
 
 **Chưa kiểm chứng:** bản chạy thử là HTML, không chứng minh được framework Rust nào sẽ đạt cùng độ mượt. Hình vẽ nút cửa sổ kiểu Windows. Trên GNOME, app tự vẽ thanh tiêu đề, còn nút nào hiện và nằm bên nào thì theo thiết lập của desktop (`07` mục 10.2b): mặc định chỉ có nút đóng.
+
+## 7. Bộ icon và bốn theme (25/12/2026)
+
+Keishi muốn asset riêng thay icon có sẵn, và bốn theme: sáng, tối, đơn sắc, gỗ (nghiêng tối). Hình: `/mnt/project-files/design/theme-icon/`.
+
+**Icon.** Nguồn là `design/icons.py`. Sửa hoặc thêm hình ở đó, chạy `python3 design/icons.py`, rồi `cargo run -p xtask -- gen-theme`. Đừng sửa thẳng file SVG: lần sinh sau sẽ ghi đè, và xóa file không có trong `icons.py`.
+
+- Lưới 24, vùng vẽ 3,5 đến 20,5, nét đầu tròn, khung bo 3. App giữ nét dày 1,5 px ở mọi cỡ.
+- Tờ giấy có một góc vát 45 độ, không vẽ nếp gấp. Sách, sổ và khung có gáy là một vạch dọc bên trái.
+- Đồ vật và trạng thái có một mảng tô nhạt 13% cùng màu. Kính lúp, mũi tên, chữ và nút cửa sổ chỉ có nét.
+- Dùng các hình chung (`PAGE`, `PAGE_CUT`, `BOOK`, `FOLDER`, `RING`, `BUBBLE`, `FRAME`) trước khi vẽ mới. Xem thử ở 14 và 16 px, không chỉ ở cỡ lớn.
+- Tên file là tên ý nghĩa mà code gọi. Vẽ lại thì giữ tên.
+
+**Theme.** Màu ở `design/zbook.css`; `python3 design/tokens.py` đo tương phản và ghi `tokens.json`, rồi chạy `xtask -- gen-theme`. Test `every_theme_is_readable` giữ chữ và icon ở 4,5:1 trên mọi nền.
+
+| Theme | Ý | Trang PDF khi chưa chọn |
+|---|---|---|
+| Sáng | Giấy trắng ấm, nhấn chàm | Gốc |
+| Tối | Than trung tính, nhấn chàm nhạt | Tối |
+| Đơn sắc | Mực trên giấy. Khung không có màu; chỉ highlight, chỗ khớp và lỗi có màu. PDF và ghi chú phân biệt bằng hình icon | Gốc |
+| Gỗ | Óc chó sẫm, chữ kem, nhấn mật ong. Vân gỗ mờ ở sidebar và thanh tiêu đề | Dịu |
+
+- Vân gỗ sinh bằng `design/grain.py` ra `assets/grain/`. Dùng qua `ui::grain`, chỉ hiện khi `theme.grain`. Không đặt dưới chỗ đọc và chỗ viết.
+- View không hỏi "đang là theme nào". Cần rẽ nhánh thì dùng `theme.dark`; Gỗ cũng là nền tối.

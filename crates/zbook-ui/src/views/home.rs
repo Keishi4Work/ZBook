@@ -235,11 +235,7 @@ impl Home {
                             .h_full()
                             .px(px(metrics::PAPER_PAD_X * z))
                             .py(px(metrics::PAPER_PAD_Y * z))
-                            .bg(if t.dark {
-                                crate::theme::tokens::paper::dark_bg()
-                            } else {
-                                t.paper
-                            }),
+                            .bg(if t.dark { t.bg_raised } else { t.paper }),
                     )
             };
             div()

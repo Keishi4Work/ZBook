@@ -76,12 +76,12 @@ impl Prefs {
         self.update_settings(cx, |s| s.theme = next);
     }
 
-    /// Màu trang cho PDF mở lần đầu. Chưa chọn gì thì theo theme.
+    /// Màu trang cho PDF mở lần đầu. Chưa chọn gì thì theo theme; Gỗ đi với giấy dịu.
     pub fn paper(&self, dark: bool) -> PaperTheme {
-        self.settings.paper.unwrap_or(if dark {
-            PaperTheme::Dark
-        } else {
-            PaperTheme::Original
+        self.settings.paper.unwrap_or(match self.settings.theme {
+            ThemeMode::Wood => PaperTheme::Soft,
+            _ if dark => PaperTheme::Dark,
+            _ => PaperTheme::Original,
         })
     }
 }

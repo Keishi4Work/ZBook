@@ -59,7 +59,7 @@ lỗi cần xử lý (ổ đĩa đầy, trang lỗi) > đã tạm dừng > tạm
 
 Bốn mục: **Giao diện** (`SetLook`), **AI học tập** (`SetAi`, `SetAiDark`, `SetAiNone`, `SetAiOff`), **Nhận dạng chữ** (Keishi, 25/12; chưa có hình), **Dữ liệu** (`SetData`, `SetDataSync`). Áp dụng ngay, không có nút Lưu. Mở lại đúng mục đã xem lần trước.
 
-- **Giao diện:** cỡ chữ ghi chú 14 đến 20 px **[TK]**. Màu trang PDF ở đây chỉ là mặc định cho PDF mở lần đầu. Giảm chuyển động theo hệ điều hành, không có công tắc.
+- **Giao diện:** bốn thẻ theme và công tắc "Theo hệ thống" (hình trong tab vẽ bản cũ có ba thẻ, làm theo câu này). Cỡ chữ ghi chú 14 đến 20 px **[TK]**. Màu trang PDF ở đây chỉ là mặc định cho PDF mở lần đầu. Giảm chuyển động theo hệ điều hành, không có công tắc.
 - **Nhận dạng chữ:** Tesseract đã đủ, chưa cài, thiếu ngôn ngữ hay không chạy được; lệnh cài kèm "Copy" và "Kiểm tra lại"; công tắc "Tự nhận dạng ở nền" là một với "Tạm dừng" ở Việc nền.
 - **Dữ liệu:** đổi thư mục thì hiện nút "Mở lại Zbook để chuyển"; lúc mở lại, app sao chép, kiểm tra, trỏ sang nơi mới, rồi mới xóa nơi cũ (`07` mục 3.1). Hình trong tab vẽ kiểu chuyển ngay, làm theo câu này. Từ chối thư mục đang được OneDrive, Dropbox hay Google Drive đồng bộ, vì SQLite có thể hỏng. "Xuất bản sao" tạo file JSON.
 - **Cập nhật:** chỉ kiểm tra khi bấm.
