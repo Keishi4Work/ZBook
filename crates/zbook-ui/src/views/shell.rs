@@ -206,7 +206,9 @@ impl Shell {
                     .update(cx, |prefs, cx| prefs.set_appearance(appearance, cx));
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() {
+                let active = window.is_window_active();
+                this.models.ai.read(cx).set_active(active);
+                if active {
                     crate::platform::follow_reduced_motion(cx);
                     this.models.service.check_files();
                 }

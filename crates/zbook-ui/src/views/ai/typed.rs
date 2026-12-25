@@ -3,6 +3,7 @@
 use super::card::{Card, Step};
 use super::look;
 use crate::actions::{MarkPages, SearchContent};
+use crate::ai::{AiService, Section};
 use crate::model::Models;
 use crate::service::{DocStatus, Mark, PageMark};
 use crate::strings as s;
@@ -15,8 +16,11 @@ use gpui::{
     Subscription, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
+use std::ops::Range;
+use std::rc::Rc;
 use zbook_ai::backend::AiError;
-use zbook_ai::tutor::{AskEvent, Opened};
+use zbook_ai::tutor::{AskEvent, Opened, Outcome, SummaryTarget, TurnEvent, asks_for_summary};
+use zbook_core::PageIx;
 use zbook_core::gate::{AskAnyway, ReadScope, SourceRef};
 use zbook_core::guide;
 use zbook_core::text::normalize::{Form, normalize_str};
@@ -26,6 +30,9 @@ use zbook_core::verify::is_question_filler;
 const ABOUT: usize = 140;
 /// Số trang chưa đọc được kể ra.
 const PAGES_SHOWN: usize = 3;
+
+/// Chỗ đang đọc: trang, và phần của trang nằm trên chỗ đó.
+pub type Here = Rc<dyn Fn(&App) -> (PageIx, f32)>;
 
 pub(super) struct Typed {
     input: Entity<InputState>,
@@ -38,7 +45,16 @@ pub(super) struct Typed {
     pass: Option<AskAnyway>,
     /// Các trang người học vừa nhận là đã học: chờ kho ghi xong rồi tìm lại.
     learned: Vec<SourceRef>,
+    here: Here,
+    /// Câu đang hỏi là nhờ tóm tắt.
+    summary: Option<Summary>,
     _events: [Subscription; 2],
+}
+
+/// Lần nhờ tóm tắt: lúc gửi đang đọc tới đâu, và phần sách tìm được.
+struct Summary {
+    here: (PageIx, f32),
+    part: Option<(Option<String>, Range<u32>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,7 +72,7 @@ enum Stage {
 }
 
 impl Typed {
-    pub fn new(window: &mut Window, models: &Models, cx: &mut Context<Card>) -> Self {
+    pub fn new(here: Here, window: &mut Window, models: &Models, cx: &mut Context<Card>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(s::ASK_PROJECT));
         let enter = cx.subscribe_in(&input, window, |card, input, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing() {
@@ -74,6 +90,8 @@ impl Typed {
             earlier: None,
             pass: None,
             learned: Vec::new(),
+            here,
+            summary: None,
             _events: [enter, marked],
         }
     }
@@ -84,6 +102,10 @@ impl Typed {
 
     pub fn is_guessing(&self) -> bool {
         matches!(self.stage, Stage::Guessing(_))
+    }
+
+    pub fn is_summary(&self) -> bool {
+        self.summary.is_some()
     }
 }
 
@@ -123,16 +145,147 @@ impl Card {
         if question.is_empty() || typed.stage != Stage::Writing {
             return;
         }
-        typed.asked = Some(question);
         typed.earlier = None;
         typed.pass = None;
-        if self.span.is_some() {
+        let here = asks_for_summary(&question).then(|| (typed.here)(cx));
+        typed.summary = here.map(|here| Summary { here, part: None });
+        typed.asked = Some(question);
+        let hint = match typed.is_summary() {
+            true => s::WRITE_MAIN_IDEA,
+            false => s::TRY_ANSWER,
+        };
+        (self.input()).update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        if self.typed.as_ref().is_some_and(Typed::is_summary) {
+            self.start_over(cx);
+            self.sum_up(false, window, cx);
+        } else if self.span.is_some() {
             // Người học đang ở ngay đoạn đó nên không qua cổng
+            if let Some(typed) = self.typed.as_mut() {
+                typed.stage = Stage::Open {
+                    also_unread: Vec::new(),
+                };
+            }
+            self.start_over(cx);
+            self.run(Step::Ask(AskEvent::Start), window, cx);
+        } else {
+            self.find(None, window, cx);
+        }
+    }
+
+    pub(super) fn is_summary(&self) -> bool {
+        self.typed.as_ref().is_some_and(Typed::is_summary)
+    }
+
+    /// Dàn ý đang hiện, chờ người học viết ý chính.
+    pub(super) fn has_outline(&self) -> bool {
+        let outline = |l: &TurnEvent| matches!(l, TurnEvent::Outline(_));
+        self.is_summary()
+            && self.typed.as_ref().is_some_and(Typed::is_open)
+            && self.turn().outcome == Some(Outcome::Answered)
+            && self.turn().lines.iter().any(outline)
+    }
+
+    /// Lần đầu chỉ đưa dàn ý. `again`: người học đã viết ý chính, hoặc vẫn muốn bản tóm tắt.
+    pub(super) fn sum_up(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let idea = self.words(cx);
+        let idea = (again && !idea.is_empty()).then_some(idea);
+        if let Some(typed) = self.typed.as_mut() {
+            typed.learned.clear();
             typed.stage = Stage::Open {
                 also_unread: Vec::new(),
             };
-            self.start_over(cx);
-            self.run(Step::Ask(AskEvent::Start), window, cx);
+        }
+        self.run(Step::Summary { again, idea }, window, cx);
+    }
+
+    /// Lấy chữ của phần cần tóm tắt rồi đưa cho `Tutor`.
+    pub(super) fn read_section(
+        &mut self,
+        again: bool,
+        service: &dyn AiService,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (tutor, scope) = (service.tutor(), self.scope());
+        let Some(typed) = self.typed.as_ref() else {
+            return;
+        };
+        let Some(summary) = &typed.summary else {
+            return;
+        };
+        let section = match self.span {
+            None => {
+                let question = typed.asked.clone().unwrap_or_default();
+                service.section(self.doc(), summary.here, question, cx)
+            }
+            Some((start, end)) => {
+                let selected = service.selected(self.doc(), (start, end), cx);
+                cx.background_spawn(async move {
+                    let pages = selected.await?.passages.passages().to_vec();
+                    let outline = Vec::new();
+                    Ok(Section {
+                        title: None,
+                        pages: start.page.0..end.page.0 + 1,
+                        target: SummaryTarget { outline, pages },
+                    })
+                })
+            }
+        };
+        self.follow(window, cx, async move |this, cx| {
+            let section = section.await;
+            let start = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                let section = match section {
+                    Ok(section) => section,
+                    Err(error) => {
+                        eprintln!("zbook: không đọc được phần cần tóm tắt: {error:#}");
+                        this.give_up(s::AI_FAILED, window, cx);
+                        return None;
+                    }
+                };
+                if let Some(typed) = this.typed.as_mut()
+                    && let Some(summary) = typed.summary.as_mut()
+                {
+                    summary.part = Some((section.title, section.pages));
+                }
+                let target = section.target;
+                if target.pages.is_empty() && (again || target.outline.is_empty()) {
+                    this.give_up(s::NO_TEXT_HERE, window, cx);
+                    return None;
+                }
+                if again {
+                    let anyway = matches!(scope, ReadScope::AllForThisQuestion(_));
+                    let pages = target.pages.iter().map(|p| p.source);
+                    let sent = pages.filter(|p| anyway || p.is_read).collect();
+                    this.sends(sent);
+                }
+                Some(tutor.summarize(target, scope, again))
+            };
+            this.update_in(cx, start).ok().flatten()
+        });
+    }
+
+    /// Phần cần tóm tắt toàn trang chưa đọc.
+    pub(super) fn not_read(&mut self) {
+        let mut pages: Vec<_> = self.left_out().to_vec();
+        pages.sort_by_key(|p| (p.doc, p.page));
+        if let Some(typed) = self.typed.as_mut() {
+            typed.stage = Stage::Unread(pages);
+        }
+    }
+
+    /// Các trang của phần cần tóm tắt mà AI không được đọc.
+    fn left_out(&self) -> &[SourceRef] {
+        let unread = |l: &'_ TurnEvent| matches!(l, TurnEvent::AlsoUnread(_));
+        match self.turn().lines.iter().find(|l| unread(l)) {
+            Some(TurnEvent::AlsoUnread(pages)) => pages,
+            _ => &[],
+        }
+    }
+
+    /// Hỏi lại cùng câu đó, khi vừa được phép đọc thêm trang.
+    fn ask_same(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_summary() {
+            self.sum_up(true, window, cx);
         } else {
             self.find(None, window, cx);
         }
@@ -181,24 +334,33 @@ impl Card {
             Ok(Opened::Ready {
                 session,
                 also_unread,
+                passages,
                 ..
             }) => {
                 typed.stage = Stage::Open {
                     also_unread: pages(also_unread),
                 };
-                self.asking = Some(session);
+                (self.asking, self.opened) = (Some(session), Some(passages));
                 let first = guess.map_or(AskEvent::Start, AskEvent::Guess);
                 self.run(Step::Ask(first), window, cx);
             }
             Ok(Opened::Unread(unread)) => {
+                self.log("gated", cx);
+                let Some(typed) = self.typed.as_mut() else {
+                    return;
+                };
                 typed.stage = Stage::Unread(pages(unread));
                 self.settle(window, cx);
             }
             Ok(Opened::NotFound) => {
                 typed.stage = Stage::NotFound;
+                self.log("not_found", cx);
                 self.settle(window, cx);
             }
-            Err(error) => self.failed(error, window, cx),
+            Err(error) => {
+                self.log("error", cx);
+                self.failed(error, window, cx)
+            }
         }
     }
 
@@ -226,7 +388,7 @@ impl Card {
         let ready = (self.typed.as_ref())
             .is_some_and(|t| !t.learned.is_empty() && t.learned.iter().all(is_read));
         if ready {
-            self.find(None, window, cx);
+            self.ask_same(window, cx);
         }
     }
 
@@ -309,6 +471,7 @@ impl Card {
                 )
             });
         out.push(question.into_any_element());
+        out.extend(self.part(cx));
         match &typed.stage {
             Stage::Unread(pages) => {
                 out.push(div().child(s::NOT_READ_YET).into_any_element());
@@ -385,28 +548,92 @@ impl Card {
                 .into_any_element()
         });
         let guess = pages.to_vec();
-        let guess = Button::new("write-guess", s::WRITE_GUESS).on_click(cx.listener(
-            move |card, _, window, cx| {
-                if let Some(typed) = card.typed.as_mut() {
-                    typed.stage = Stage::Guessing(guess.clone());
-                }
-                card.start_over(cx);
-                card.enter(window, cx);
-            },
-        ));
-        let anyway = Button::new("ask-anyway", s::ASK_ANYWAY).on_click(
+        let guess = (!self.is_summary()).then(|| {
+            Button::new("write-guess", s::WRITE_GUESS)
+                .on_click(cx.listener(move |card, _, window, cx| {
+                    if let Some(typed) = card.typed.as_mut() {
+                        typed.stage = Stage::Guessing(guess.clone());
+                    }
+                    card.start_over(cx);
+                    card.enter(window, cx);
+                }))
+                .into_any_element()
+        });
+        let anyway = self.anyway_button(cx).into_any_element();
+        open.into_iter().chain(guess).chain([anyway]).collect()
+    }
+
+    fn anyway_button(&self, cx: &mut Context<Self>) -> Button {
+        let label = match self.is_summary() {
+            true => s::SUM_UP_ANYWAY,
+            false => s::ASK_ANYWAY,
+        };
+        Button::new("ask-anyway", label).on_click(
             cx.listener(|card, _, window, cx| card.ask_anyway(AskAnyway::from_click(), window, cx)),
-        );
-        open.into_iter()
-            .chain([guess.into_any_element(), anyway.into_any_element()])
-            .collect()
+        )
+    }
+
+    /// Nút khi câu hỏi là nhờ tóm tắt. `None`: chưa có gì để làm tiếp ngoài hỏi lại.
+    pub(super) fn summary_buttons(&self, cx: &mut Context<Self>) -> Option<Vec<Button>> {
+        if self.has_outline() {
+            // Đang bôi đen một đoạn thì người học ở ngay đó, không qua cổng
+            let here = self.span.is_some();
+            let anyway = Button::new("sum-up", s::SUM_UP_ANYWAY).ghost();
+            let anyway = anyway.on_click(cx.listener(move |card, _, window, cx| match here {
+                true => card.ask_anyway(AskAnyway::from_click(), window, cx),
+                false => card.sum_up(true, window, cx),
+            }));
+            return Some(vec![self.send_button(s::SEND, cx), anyway]);
+        }
+        if self.turn().explains() {
+            let said = self.turn().said.clone();
+            let label = said.as_ref().map_or(s::REWRITE, |_| s::SAVE_MY_WORDS);
+            let to_note = Button::new("rewrite", label).icon(IconName::PenLine);
+            return Some(vec![to_note.on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(CardEvent::ToNote(said.clone().unwrap_or_default()))
+            }))]);
+        }
+        (!self.turn().is_empty()).then(Vec::new)
+    }
+
+    /// Gửi ý chính của phần này: bản tóm tắt hiện dưới lời đó để tự so.
+    pub(super) fn send_idea(
+        &mut self,
+        pass: AskAnyway,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.span {
+            Some(_) => self.ask_anyway(pass, window, cx),
+            None => self.sum_up(true, window, cx),
+        }
+    }
+
+    /// Phần sách đang nói tới, ngay dưới câu hỏi.
+    fn part(&self, cx: &App) -> Option<AnyElement> {
+        let summary = self.typed.as_ref()?.summary.as_ref();
+        let (title, pages) = summary.filter(|_| self.span.is_none())?.part.as_ref()?;
+        let line = s::part(title.as_deref(), pages);
+        let line = div().text_color(theme(cx).text_secondary).child(line);
+        Some(line.into_any_element())
+    }
+
+    /// Dưới dàn ý: mời viết ý chính, hoặc vì sao chỉ có dàn ý.
+    pub(super) fn under_outline(&self) -> Option<AnyElement> {
+        let line = div();
+        let line = match self.turn().outcome {
+            Some(Outcome::TooLong) => line.child(s::TOO_LONG_TO_SUM_UP),
+            _ if self.has_outline() && self.is_idle() => line.medium().child(s::MAIN_IDEA),
+            _ => return None,
+        };
+        Some(line.into_any_element())
     }
 
     fn ask_anyway(&mut self, pass: AskAnyway, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(typed) = self.typed.as_mut() {
             typed.pass = Some(pass);
         }
-        self.find(None, window, cx);
+        self.ask_same(window, cx);
     }
 
     /// Gửi phỏng đoán: tính là một lần thử, nên được đọc trang chưa đọc cho câu này.
@@ -435,6 +662,20 @@ impl Card {
                     view.update(cx, |card, cx| card.learned(&pages, window, cx))
                 });
                 Some(learned.into_any_element())
+            }
+            Stage::Open { .. } if self.turn().explains() && !self.left_out().is_empty() => {
+                let foot = div()
+                    .v_stack()
+                    .items_start()
+                    .gap(px(space::S8))
+                    .child(look::line(cx).w_full())
+                    .child(
+                        div()
+                            .text_color(theme(cx).text_secondary)
+                            .child(s::left_out(self.left_out().len() as u32)),
+                    )
+                    .child(self.anyway_button(cx));
+                Some(foot.into_any_element())
             }
             Stage::Open { also_unread }
                 if !also_unread.is_empty() && self.turn_of_guide() == guide::Turn::Point =>

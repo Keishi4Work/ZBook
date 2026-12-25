@@ -2,15 +2,15 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (25/12/2026, 06:10 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối, bôi đen bằng chuột thì có thanh định dạng, liên kết về PDF hiện thành chip. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; model tải ngay trong app (tiếp được sau khi mất mạng) hoặc chọn file có sẵn. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Lời giải nghĩa của AI chép được sang ghi chú, thành khối "Từ AI" nhìn khác lời của mình. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-10 (dựng từ `1f8a6ef`, có AI, chưa có công thức) đã gửi Keishi.
+**Đang ở (25/12/2026, 09:00 UTC, nhánh của PR 26):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối, bôi đen bằng chuột thì có thanh định dạng, liên kết về PDF hiện thành chip. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; "Tóm tắt …" thì đưa dàn ý và mời viết ý chính trước; model tải ngay trong app (tiếp được sau khi mất mạng) hoặc chọn file có sẵn, và được nạp sẵn khi mở app. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Lời giải nghĩa của AI chép được sang ghi chú, thành khối "Từ AI" nhìn khác lời của mình. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-10 (dựng từ `1f8a6ef`, có AI, chưa có công thức) đã gửi Keishi.
 
 **Làm tiếp theo thứ tự này:**
 
-1. Phần còn lại của AI: nhật ký lượt AI (`ai_turn`), "Tóm tắt" có giao diện.
+1. Góp ý của Keishi sau bản cài thử (25/12), gộp chung vào PR 26 rồi mới chạy CI một lần: trang chủ và hướng dẫn cài đặt, xóa ghi chú và dữ liệu theo sách, nút kéo trang.
 2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, đậm nghiêng, liên kết và công thức hiện đúng kiểu trong ô bảng (hiện còn thấy dấu markdown), nút xóa trên khối "Từ AI".
 3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 4. `xtask gen-corpus`, `bench`.
-5. Bản cài kế tiếp: `RELEASE` lớn hơn 10.
+5. Bản cài kế tiếp ngay sau PR 26: `RELEASE` lớn hơn 10.
 
 **Chạy thử:** `cargo run -p zbook`; thêm `--sample` để xem dữ liệu mẫu. `ZBOOK_DATA_DIR=/tmp/thu` để không đụng dữ liệu thật. Cần PDFium (`cargo run -p xtask -- fetch-pdfium linux <thư mục>`, rồi `ZBOOK_PDFIUM=<thư mục>/libpdfium.so`) và Tesseract có `vie`, `eng`. Muốn có AI: `ZBOOK_LLAMA_SERVER=<đường dẫn llama-server b12939>`, rồi tải hoặc chọn file model trong Cài đặt.
 
@@ -22,7 +22,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
 | M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight, mục lục, ô nhập số trang, file có mật khẩu; mới chạy trên X11 của máy build. Còn: chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Bảng "Việc nền" xem file đang nhận dạng, tạm dừng, xem và thử lại trang lỗi. Còn: đo trên máy Keishi |
-| M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, tải model trong app (đã tải thật Bonsai 2 9B từ huggingface.co, tự kiểm rồi dùng), khởi động lại AI, xóa model khỏi máy, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: giao diện của Tóm tắt, nhật ký lượt, chạy với GPU |
+| M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, tải model trong app (đã tải thật Bonsai 2 9B từ huggingface.co, tự kiểm rồi dùng), khởi động lại AI, xóa model khỏi máy, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Tóm tắt có dàn ý trước, nhật ký lượt vào `ai_turn`, nạp model sẵn khi mở app. Còn: chạy với GPU, xem lại lượt cũ (P1) |
 | M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-10 (kèm llama.cpp Vulkan) cài, mở, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
 | M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút, phím và kéo thả, bấm trích dẫn về nguồn, dấu ở lề PDF, menu `/`, thanh định dạng, chip nguồn, khối "Từ AI". Còn: gõ tay trên Fedora |
@@ -64,6 +64,13 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 
 | Chỗ tài liệu chưa nói | Đã chọn |
 |---|---|
+| Nhận ra câu nhờ tóm tắt | Trước "tóm tắt", "tóm lược", "summarize", "summary" chỉ có lời nhờ ("giúp tôi", "can you"…). "Kỳ vọng tóm tắt X thế nào?" và "Tóm tắt là gì?" vẫn là câu hỏi thường |
+| Phạm vi tóm tắt | Trang hoặc mục được gọi tên ("trang 4-6", "mục 1.2", "chương 2", nhắc trọn tên mục), "chương này", "cả file"; không gọi tên thì mục nhỏ nhất đang đọc. Không có mục lục thì trang đang đọc. Thẻ ghi rõ phạm vi. Mục bắt đầu giữa trang thì cắt phần chữ của mục khác khi thấy dòng tên mục |
+| Lời dặn cho Tóm tắt | Ít nhất 3 câu, đi hết phần được hỏi, giữ thuật ngữ và kí hiệu, không chép nguyên câu, không lấy tên mục làm câu. Lời dặn cũ làm Bonsai chép 4 dòng đầu trang; lời mới đã thử 3 lượt trên Bonsai (CPU), chưa thử trên Bolt |
+| "Gửi" ý chính ở thẻ Tóm tắt | Bản tóm tắt hiện dưới lời người học để tự so, không chấm đúng sai. "Lưu lời của bạn vào ghi chú" trích câu gốc đầu tiên thẻ đã dẫn |
+| Dòng đầu trang làm dàn ý | Bỏ dòng lặp lại ở đầu các trang khác (tên sách, tên chương) |
+| Nhật ký lượt AI | Ghi mọi lượt đã xong, bị dừng, bị cổng chặn hay không thấy; gồm những gì đã hiện, không gồm đáp án của model. Chép gần nguyên văn và lượt bị lượt mới thay thì không ghi. Ghi hỏng thì chỉ có một dòng trong file log |
+| Nạp AI sẵn | 2 giây sau khi mở app, và ngay sau khi chọn model. Cửa sổ còn được dùng thì model ở lại; bỏ đó 10 phút thì tắt, quay lại thì nạp lại |
 | Chuẩn hóa | Khoảng trắng liền nhau thành một dấu cách; "Việt-\nNam" giữ gạch nối vì sau gạch là chữ hoa; ký tự vùng riêng thành dấu cách |
 | Ô tìm trong ngoặc kép có dấu | Chỉ hỏi cột `body` |
 | Kéo PDF duy nhất ra mép | Mở PDF đó ở cả hai bên; ghi chú duy nhất thì không làm gì |
@@ -80,6 +87,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | PDFium im quá 60 giây | Tính là trang làm sập; Tesseract có hạn riêng 50 giây và không tính |
 | Thiếu PDFium hoặc Tesseract | Tạm chặn việc, không trừ lượt thử |
 | Bấm một lần ở sidebar | Mở xem trước, bàn phím ở lại sidebar; bấm đúp, Enter hoặc thả thì giữ tab |
+| Nút bàn tay (kéo trang) | Nhớ theo từng tab tới khi đóng tab, không lưu qua lần mở app. Kéo được cả dọc lẫn ngang. Bấm mà không kéo thì vẫn mở highlight |
 | Màu trang PDF chưa chọn | App tối dùng trang Tối |
 | Kéo thả nội bộ | Tự theo dõi chuột, vì `on_drag` của GPUI có ngưỡng cứng 2 px và vẽ lại cả cửa sổ |
 | `Ctrl+P` khi ô trống | File đang mở xuống dưới, theo chữ trong `ui/library.md`, khác hình `QuickOpen` |

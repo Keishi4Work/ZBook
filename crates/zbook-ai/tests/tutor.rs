@@ -413,8 +413,56 @@ fn summary_starts_with_an_outline_and_respects_the_gate() {
         !llm.requests()[0].system().contains("Mục 1"),
         "trang chưa đọc không được gửi"
     );
-    assert!(
-        asks_for_summary("Tóm tắt giúp tôi chương này") && !asks_for_summary("Vì sao tóm lại sai?")
+}
+
+#[test]
+fn only_a_request_to_summarize_is_one() {
+    for yes in [
+        "Tóm tắt giúp tôi chương này",
+        "Bạn giúp mình tóm tắt mục 4.3 với",
+        "summarize this section",
+        "Can you give me a short summary of chapter 2?",
+        "tóm lược",
+    ] {
+        assert!(asks_for_summary(yes), "{yes}");
+    }
+    for no in [
+        "Vì sao tóm lại sai?",
+        "Kỳ vọng tóm tắt một biến ngẫu nhiên thế nào?",
+        "Tóm tắt là gì?",
+        "What does a summary statistic measure?",
+    ] {
+        assert!(!asks_for_summary(no), "{no}");
+    }
+}
+
+#[test]
+fn an_outline_from_pages_skips_the_running_head() {
+    let page = |n: u32, text: &str| Passage {
+        source: SourceRef {
+            doc: DocId(1),
+            page: PageIx(n),
+            is_read: true,
+        },
+        text: text.into(),
+    };
+    let target = SummaryTarget {
+        outline: vec![],
+        pages: vec![
+            page(0, "12\nXÁC SUẤT 12\nBiến cố là gì"),
+            page(1, "XÁC SUẤT 13\nHai biến cố độc lập"),
+            page(2, "XÁC SUẤT 14"),
+        ],
+    };
+    let tutor = Tutor::new(Arc::new(Scripted::new(vec![])), true);
+    let events = run(tutor.summarize(target, ReadScope::ReadOnly, false));
+    let TurnEvent::Outline(items) = &events[0] else {
+        panic!("{events:?}");
+    };
+    let titles: Vec<_> = items.iter().map(|i| i.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        ["Biến cố là gì", "Hai biến cố độc lập", "XÁC SUẤT 14"]
     );
 }
 

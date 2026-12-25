@@ -2,7 +2,7 @@
 
 use super::quotes::free_top;
 use super::source::PageText;
-use super::{PdfView, Selection, line_rects};
+use super::{PdfView, Selection, ViewAnchor, line_rects};
 use crate::actions::OpenCompanion;
 use crate::theme::tokens::{radius, size, space};
 use crate::theme::{StyledExt, Theme, metrics, theme};
@@ -15,8 +15,10 @@ use gpui::{
 };
 use gpui_kit::TestSupportExt;
 use std::ops::Range;
+use std::rc::Rc;
 use zbook_core::PageIx;
 use zbook_core::anchor::TextPos;
+use zbook_core::gate::SourceRef;
 use zbook_core::tuning::ANCHOR_MAX_PAGES;
 use zbook_core::verify::Cited;
 use zbook_core::workspace::{TabKind, Target};
@@ -117,6 +119,17 @@ fn find_quote(chars: &[char], quote: &str, near: u32) -> Option<Range<u32>> {
     (0..=last).filter(here).map(range).min_by_key(away)
 }
 
+/// Chỗ của một câu gốc trong chữ của trang chứa nó.
+fn quote_in(text: &PageText, source: &Cited, near: u32) -> Option<Selection> {
+    let page = source.source().page;
+    let range = find_quote(&text.chars, source.text(), near)?;
+    let at = |ch| TextPos { page, ch };
+    Some(Selection {
+        anchor: at(range.start),
+        head: at(range.end),
+    })
+}
+
 impl PdfView {
     pub fn card(&self) -> Option<&Entity<Card>> {
         self.cards.shown().map(|(card, _)| card)
@@ -187,7 +200,13 @@ impl PdfView {
         if !busy && (about.is_some() || self.cards.typed.as_ref().is_none_or(stale)) {
             let (doc, models) = (self.doc, self.models.clone());
             let span = about.map(|a| a.ordered());
-            let card = cx.new(|cx| Card::typed(doc, span, models, window, cx));
+            let view = cx.weak_entity();
+            let here = Rc::new(move |cx: &App| {
+                let line = view.upgrade().map(|view| view.read(cx).reading_line());
+                let line = line.unwrap_or(ViewAnchor::START);
+                (line.page, line.y_frac as f32)
+            });
+            let card = cx.new(|cx| Card::typed(doc, span, here, models, window, cx));
             let events = cx.subscribe_in(&card, window, move |this, _, event, window, cx| {
                 this.card_event(about, event, window, cx)
             });
@@ -254,11 +273,12 @@ impl PdfView {
             }
             CardEvent::ToNote(said) => {
                 // Câu tự gõ thì đoạn trích là câu gốc đầu tiên thẻ đã dẫn
-                let span = selection.or_else(|| self.first_source(cx));
+                let source = self.first_source(cx);
                 self.fold_card(window, cx);
-                match span {
-                    Some(span) => self.to_note(span.ordered(), said.clone(), window, cx),
-                    None => self.models.dispatch(OpenCompanion(self.doc), window, cx),
+                match (selection, source) {
+                    (Some(at), _) => self.to_note(at.ordered(), said.clone(), window, cx),
+                    (None, Some(source)) => self.source_to_note(source, said.clone(), window, cx),
+                    (None, None) => self.models.dispatch(OpenCompanion(self.doc), window, cx),
                 }
             }
             CardEvent::Show(source) => self.show_source(selection, source, cx),
@@ -267,19 +287,46 @@ impl PdfView {
             CardEvent::Fix(_) | CardEvent::Leave => {}
             CardEvent::Open(at) => {
                 self.fold_card(window, cx);
-                let (models, at) = (self.models.clone(), *at);
-                cx.defer(move |cx| {
-                    let pdf = TabKind::Pdf(at.doc);
-                    models.open_page(pdf, Some(at.page), Target::Focused, cx);
-                });
+                self.open_source(*at, cx);
             }
+            CardEvent::Go(at) => self.open_source(*at, cx),
         }
     }
 
-    fn first_source(&self, cx: &App) -> Option<Selection> {
+    fn open_source(&self, at: SourceRef, cx: &mut Context<Self>) {
+        let models = self.models.clone();
+        cx.defer(move |cx| {
+            let pdf = TabKind::Pdf(at.doc);
+            models.open_page(pdf, Some(at.page), Target::Focused, cx);
+        });
+    }
+
+    fn first_source(&self, cx: &App) -> Option<Cited> {
         let card = self.card()?.read(cx);
-        let sources = card.turn().sources();
-        (sources.iter().filter(|c| c.source().doc == self.doc)).find_map(|c| self.locate(None, c))
+        let mut sources = card.turn().sources().into_iter();
+        sources.find(|c| c.source().doc == self.doc).cloned()
+    }
+
+    /// Trích một câu gốc sang ghi chú. Trang của nó có thể chưa từng hiện, nên phải đọc chữ của trang trước.
+    fn source_to_note(
+        &self,
+        source: Cited,
+        said: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.source.text(self.doc, source.source().page, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let text = text.await.ok().flatten();
+            let to_note = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| match text
+                .and_then(|text| quote_in(&text, &source, 0))
+            {
+                Some(at) => this.to_note(at.ordered(), said, window, cx),
+                None => this.models.dispatch(OpenCompanion(this.doc), window, cx),
+            };
+            this.update_in(cx, to_note).ok();
+        })
+        .detach();
     }
 
     /// `false`: không có thẻ nào đang mở.
@@ -337,13 +384,7 @@ impl PdfView {
     fn locate(&self, selection: Option<Selection>, source: &Cited) -> Option<Selection> {
         let page = source.source().page;
         let start = selection.map(|s| s.ordered().0).filter(|s| s.page == page);
-        let near = start.map_or(0, |s| s.ch);
-        let range = find_quote(&self.chars(page)?.chars, source.text(), near)?;
-        let at = |ch| TextPos { page, ch };
-        Some(Selection {
-            anchor: at(range.start),
-            head: at(range.end),
-        })
+        quote_in(self.chars(page)?, source, start.map_or(0, |s| s.ch))
     }
 
     /// Nền của các câu mà thẻ đang mở nói tới; chưa có câu nào thì là chính đoạn được hỏi.

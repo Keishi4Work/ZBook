@@ -202,6 +202,18 @@ fn death_before_first_chunk_reruns_once() {
 }
 
 #[test]
+fn a_long_read_is_not_a_hang() {
+    let (mut config, model) = config(json!({"reading": 6}), Duration::from_secs(60));
+    config.limits.first_chunk = Duration::from_secs(2);
+    let b = Bench {
+        server: LlamaServer::new(config, net_thread()),
+        model,
+    };
+    assert_eq!(b.ask("hỏi").unwrap(), ANSWER);
+    assert_eq!(b.starts(), 1, "còn đang đọc thì không bị tắt");
+}
+
+#[test]
 fn death_after_first_chunk_is_reported_not_repeated() {
     let b = Bench::new(json!({"die": ["middle", "no"]}));
     assert!(matches!(b.ask("hỏi"), Err(AiError::Transport(_))));

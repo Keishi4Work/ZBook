@@ -535,7 +535,7 @@ impl Ask {
                 prompt::EXPLAIN,
                 vec![
                     field("step", text(80)),
-                    sentences_field(&self.passages, 4, false),
+                    sentences_field(&self.passages, 1, 4, false),
                 ],
                 450,
             ),

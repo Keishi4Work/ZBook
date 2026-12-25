@@ -173,6 +173,8 @@ impl Render for Status {
                     view.update(cx, |v, cx| v.toggle_outline(window, cx))
                 })
         };
+        let hand =
+            button("hand", IconName::Hand, s::HAND, |v, cx| v.toggle_hand(cx)).on(body.has_hand());
         let number = self.number(cx);
         let group = || div().h_row().gap(px(space::S2));
         div()
@@ -212,6 +214,7 @@ impl Render for Status {
                     group()
                         .flex_1()
                         .justify_end()
+                        .child(hand)
                         .child(button(
                             "zoom-out",
                             IconName::ZoomOut,

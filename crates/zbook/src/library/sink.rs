@@ -171,7 +171,8 @@ impl StoreSink {
         });
         let listed = docs().filter(|d| pages(d) == 0 || left(d) + d.failed > 0);
         Jobs {
-            part: (state != JobState::Idle && total > 0).then(|| 1.0 - rest as f32 / total as f32),
+            part: (state != JobState::Idle && total > 0)
+                .then_some(1.0 - rest as f32 / total as f32),
             state,
             paused: status.paused,
             docs: listed

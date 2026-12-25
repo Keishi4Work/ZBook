@@ -89,7 +89,7 @@ Mọi thread của Keishi đều sửa được canvas này. Máy chủ từ ch�
 
 Spec v0.4 là gốc cho hành vi. Khi hình ở hai tab khác nhau một chi tiết nhỏ, theo mục này.
 
-**Thanh dưới của pane PDF.** Trái: Mục lục, Đã đọc (hoặc Chưa đọc, Bỏ qua, theo trang đang xem), Hỏi, rồi trạng thái nhận dạng chữ nếu có. Giữa: số trang. Phải: zoom. Pane dưới 480 thì các nút trái chỉ còn icon có tooltip. Bản chạy thử chỉ vẽ nút bấm được, nên thanh dưới ở đó có thể ít nút hơn.
+**Thanh dưới của pane PDF.** Trái: Mục lục, Đã đọc (hoặc Chưa đọc, Bỏ qua, theo trang đang xem), Hỏi, rồi trạng thái nhận dạng chữ nếu có. Giữa: số trang. Phải: nút bàn tay (bật thì kéo chuột là kéo trang, tắt thì chọn chữ) rồi zoom. Pane dưới 480 thì các nút trái chỉ còn icon có tooltip. Bản chạy thử chỉ vẽ nút bấm được, nên thanh dưới ở đó có thể ít nút hơn.
 
 **Ba thao tác AI.** Hỏi (`messages-square`), Kiểm tra ý hiểu (`message-square-check`), Giải nghĩa (`book-a`). Trên canvas không còn tên "Gỡ khó" và "Hỏi nhanh". Nhãn: Khớp, Chưa khớp, Không có trong đoạn này, Chưa chắc, và mục Còn thiếu. Màu và icon: `VERDICT` trong `zb.py`. `kit/AiCards` lấy thẳng từ các hàm trong `ai.py`, nên sửa thẻ ở `ai.py` rồi chạy lại `ds.py`. Không có chấm đếm lượt trên thẻ.
 
