@@ -12,6 +12,7 @@ mod files;
 mod format;
 mod harness;
 mod jobs;
+mod library;
 mod math;
 mod math_edits;
 mod note;

@@ -137,6 +137,7 @@ config.json   theme, cỡ chữ, data_dir, ai_enabled, model, đường dẫn .g
   text.db       chữ trích, tọa độ, chỉ mục, cache; dựng lại được
   backups/      zbook-<ngày-giờ>-v<schema>.db và userdata.json
   drafts/       bản nháp note chưa vào được file .md, mỗi bản một file (8.2)
+  covers/       bìa sách ở trang chủ, vẽ lại được, tên file là hash của PDF
   models/       file .gguf, file .part khi đang tải
   logs/         xoay vòng, tối đa 20 MB, không ghi nội dung tài liệu hay câu hỏi
 <thư mục project>
@@ -452,7 +453,7 @@ Các ngưỡng cần chỉnh bằng bộ giáo trình cũ của N24. TCVN3 và V
 
 ### 5.3 OCR
 
-- Thứ tự tìm file đi kèm (PDFium, llama.cpp, Tesseract): `<thư mục chứa binary>/../lib/zbook` (bản đã đóng gói, RPM và AppImage giống nhau), rồi `runtime/` (khi phát triển); riêng Tesseract tìm tiếp trong `PATH`. RPM khai `tesseract` và `tesseract-langpack-vie` ở mức Recommends: dnf cài kèm theo mặc định, thiếu thì app vẫn cài và chạy được. Thiếu hoặc không có `vie` trong `--list-langs`: hiện "Chưa đọc được bản scan" kèm lệnh cài; mọi thứ khác vẫn chạy.
+- Thứ tự tìm file đi kèm (PDFium, llama.cpp, Tesseract): `<thư mục chứa binary>/../lib/zbook` (bản đã đóng gói, RPM và AppImage giống nhau), rồi `runtime/` (khi phát triển); riêng Tesseract tìm tiếp trong `PATH`. RPM khai `tesseract` và `tesseract-langpack-vie` ở mức Recommends: dnf cài kèm theo mặc định, thiếu thì app vẫn cài và chạy được. Thiếu Tesseract, hoặc thiếu `vie` hay `eng` trong `--list-langs`: trang chủ và Cài đặt > Nhận dạng chữ đưa lệnh cài kèm nút "Copy", có bản quét đang chờ thì chân sidebar hiện "Chưa đọc được bản scan"; mọi thứ khác vẫn chạy. App kiểm lại mỗi khi cửa sổ được dùng lại, đủ rồi thì tự nhận dạng tiếp.
 - Lệnh: `tesseract stdin stdout -l vie+eng --psm 3 --dpi <số đã vẽ> tsv`. Ảnh xám PNM đẩy qua stdin.
 - Độ phân giải theo ảnh nhúng, kẹp trong 200 đến 300 dpi; trang không có ảnh nhúng (`outlined`, `broken_text`) thì 300 dpi (tạm chọn, chưa đo); `--dpi` truyền đúng số đã vẽ. Không phóng to ảnh gốc dưới 200 dpi để chạy lại: 5 trang đã thử không tốt hơn.
 - `quality` = trung bình độ tin cậy theo từ, có trọng số độ dài, chia 100. **Dưới 0,85 gắn nhãn "OCR mờ"; dưới 0,91 vào hàng đợi lượt kỹ** khi có lượt đó. Hai số này lấy từ 20 trang, để trong cấu hình.

@@ -73,7 +73,7 @@ Các chỗ `05` mục 11 và `07` mục 15 đã nêu thì không lặp lại ở
 | Note mới | `ui/library`: đặt tên trước. `ui/note`: tên theo tiêu đề | Cả hai: nút `+` đặt tên trước, `Ctrl+N` theo tiêu đề. File có ngay từ chữ đầu tiên |
 | Đổi tên note | `ui/library` cũ: sửa liên kết ở note khác. `07`: app không tự sửa note | Không tự sửa. Làm cùng `[[note]]` ở P1 |
 | Đổi thư mục dữ liệu | `ui/system` cũ: chuyển ngay. `07`: lúc mở lại app | Lúc mở lại app |
-| Mở app | `02`: vào thẳng tài liệu. Spec L7: thấy tiến độ và "Đọc tiếp" | Trang tổng quan, con trỏ sẵn ở "Đọc tiếp" |
+| Mở app | `02`: vào thẳng tài liệu. Spec L7: thấy tiến độ và "Đọc tiếp" | Trang chủ (Keishi, 25/12), con trỏ sẵn ở project mở gần nhất; `Enter` về đúng chỗ đang đọc |
 | Xem mã nguồn note bằng `Ctrl+Shift+M` | `02` có, spec chỉ một chế độ | Không làm ở MVP |
 | Bảng trong menu `/` | `02` có | Không, bảng là P1 |
 | Phím tắt | `02` mục 6 và từng file `ui/` | Bảng ở `06` mục 5 |

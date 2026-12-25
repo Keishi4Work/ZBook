@@ -291,8 +291,33 @@ pub const PROGRESS_H: f32 = 4.0;
 
 // Màn chưa có project
 pub const WELCOME_W: f32 = 560.0;
-pub const WELCOME_DROP_H: f32 = 220.0;
-pub const WELCOME_LIFT: f32 = 40.0;
+/// Trang chủ lần đầu, đủ rộng cho lệnh cài.
+pub const START_W: f32 = 640.0;
+pub const WELCOME_DROP_H: f32 = 156.0;
+/// Trang chủ: kệ sách của từng project.
+pub const GALLERY_W: f32 = 1080.0;
+pub const GALLERY_PAD: f32 = 32.0;
+pub const PROJECT_CARD_MIN: f32 = 300.0;
+pub const SHELF_H: f32 = 148.0;
+/// Mặt kệ các cuốn sách đứng lên.
+pub const SHELF_EDGE: f32 = 6.0;
+pub const COVER_W: f32 = 84.0;
+pub const COVER_H: f32 = 118.0;
+/// Gáy màu của bìa chữ.
+pub const COVER_SPINE: f32 = 4.0;
+pub const COVER_LINES: usize = 5;
+pub const COVER_RADIUS: f32 = 3.0;
+pub const GALLERY_SEARCH_W: f32 = 240.0;
+/// Nền che các kệ khi đang kéo file vào.
+pub const DROP_VEIL: f32 = 0.85;
+/// Từ số này trở lên mới hiện ô tìm và bộ lọc.
+pub const GALLERY_FILTER_FROM: usize = 2;
+/// PDF ở trang chủ đổi liên tục khi đang nhập: gộp lại rồi mới đọc danh sách.
+pub const GALLERY_REFRESH_MS: u64 = 1000;
+/// Số project trong menu chuyển nhanh.
+pub const PROJECTS_IN_MENU: usize = 3;
+/// Nút chép báo "Đã chép" trong chừng này.
+pub const COPIED_MS: u64 = 2000;
 pub const EMPTY_W: f32 = 440.0;
 pub const EMPTY_LIFT: f32 = 60.0;
 

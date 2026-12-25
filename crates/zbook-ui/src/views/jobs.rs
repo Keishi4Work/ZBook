@@ -31,8 +31,8 @@ pub struct Foot {
     pub alert: bool,
 }
 
-/// Nhiều việc cùng lúc thì nói việc có mức cao nhất (`ui/system.md` mục 3).
-pub fn foot(library: &Library, download: Option<&Download>) -> Foot {
+/// Nhiều việc cùng lúc thì nói việc có mức cao nhất (`ui/system.md` mục 3). Không có việc gì thì không nói gì.
+pub fn foot(library: &Library, download: Option<&Download>) -> Option<Foot> {
     let jobs = &library.jobs;
     let line = |label: &'static str, part| Foot {
         label: label.into(),
@@ -47,34 +47,34 @@ pub fn foot(library: &Library, download: Option<&Download>) -> Foot {
         alert: true,
     };
     match &jobs.state {
-        JobState::DiskFull => return trouble(s::JOB_DISK_FULL, s::DISK_FULL_HOW.into()),
-        JobState::Blocked(why) => return trouble(s::JOB_BLOCKED, why.clone()),
-        JobState::OcrBlocked(why) => return trouble(s::JOB_OCR_BLOCKED, why.clone()),
+        JobState::DiskFull => return Some(trouble(s::JOB_DISK_FULL, s::DISK_FULL_HOW.into())),
+        JobState::Blocked(why) => return Some(trouble(s::JOB_BLOCKED, why.clone())),
+        JobState::OcrBlocked(why) => return Some(trouble(s::JOB_OCR_BLOCKED, why.clone())),
         _ => {}
     }
     if let Some(failed) = library.new_failures() {
-        return Foot {
+        return Some(Foot {
             label: s::pages_failed(failed).into(),
             detail: None,
             part: None,
             alert: true,
-        };
+        });
     }
-    match &jobs.state {
+    Some(match &jobs.state {
         JobState::Ocr | JobState::WaitingForAi if jobs.paused => line(s::JOB_PAUSED, jobs.part),
         JobState::WaitingForAi => line(s::JOB_WAITING_AI, jobs.part),
         JobState::Ocr => line(s::JOB_OCR, jobs.part),
         JobState::Checking => line(s::JOB_CHECKING, jobs.part),
-        _ => match download.filter(|d| d.is_running()) {
-            Some(download) => Foot {
+        _ => {
+            let download = download.filter(|d| d.is_running())?;
+            Foot {
                 label: s::loading_model(download).into(),
                 detail: Some(s::download(download).into()),
                 part: Some(download.part()),
                 alert: false,
-            },
-            None => line(s::JOB_IDLE, None),
-        },
-    }
+            }
+        }
+    })
 }
 
 /// Trạng thái nhận dạng chữ của một PDF, ở thanh dưới pane của nó.
@@ -278,7 +278,7 @@ impl JobsView {
     }
 
     /// Việc đang bị chặn vì chuyện của cả máy.
-    fn trouble(&self, state: &JobState) -> Option<Row> {
+    fn trouble(&self, state: &JobState, cx: &Context<Self>) -> Option<Row> {
         let (sign, title, sub) = match state {
             JobState::DiskFull => (
                 IconName::HardDrive,
@@ -294,13 +294,21 @@ impl JobsView {
             _ => return None,
         };
         let retry = small("retry-jobs", s::RETRY).on_click(self.act(RetryJobs));
+        let how = matches!(state, JobState::OcrBlocked(_)).then(|| {
+            small("fix-ocr", s::OCR_HOW).on_click(cx.listener(|this, _, window, cx| {
+                cx.emit(DismissEvent);
+                this.models.open_settings(Section::Ocr, window, cx);
+            }))
+        });
         Some(Row {
             icon: sign,
             title: title.into(),
             sub,
             part: None,
             tone: Tone::Bad,
-            acts: vec![retry.into_any_element()],
+            acts: (how.into_iter().chain([retry]))
+                .map(IntoElement::into_any_element)
+                .collect(),
         })
     }
 
@@ -388,8 +396,8 @@ impl JobsView {
             .on_click(move |_, _, cx| drop.0.update(cx, |ai, cx| ai.drop_download(&drop.1, cx)));
         let settings = || {
             small("download-settings", s::VIEW).on_click(cx.listener(|this, _, window, cx| {
-                (this.models.prefs).update(cx, |prefs, _| prefs.section = Section::Ai);
-                this.send(OpenSettings, window, cx);
+                cx.emit(DismissEvent);
+                this.models.open_settings(Section::Ai, window, cx);
             }))
         };
         let (sign, tone, acts) = match &download.state {
@@ -430,7 +438,7 @@ impl JobsView {
         let mut work: Vec<_> = jobs.docs.iter().filter(|d| d.is_waiting()).collect();
         work.sort_by_key(|d| !d.busy);
         let failed = jobs.docs.iter().filter(|d| d.failed > 0);
-        let mut rows: Vec<Row> = self.trouble(&jobs.state).into_iter().collect();
+        let mut rows: Vec<Row> = self.trouble(&jobs.state, cx).into_iter().collect();
         rows.extend(failed.map(|d| self.failed_row(d, cx)));
         rows.extend(work.into_iter().map(|d| self.work_row(d, jobs, cx)));
         let ai = self.models.ai.read(cx);

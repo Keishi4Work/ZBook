@@ -40,6 +40,16 @@ pub fn summary(c: &Connection, p: Project) -> Result<ProjectSummary> {
         read_pages: total.read,
         total_pages: total.total,
         opened_ms: p.opened_at,
+        books: doc::list(c, p.id)?
+            .into_iter()
+            .take(SHELF_BOOKS)
+            .map(|d| Book {
+                id: d.doc.id,
+                link: d.doc.hash.prefix(),
+                title: d.doc.title.into(),
+                ready: d.doc.state == DocState::Ok && d.doc.page_count.is_some(),
+            })
+            .collect(),
     })
 }
 

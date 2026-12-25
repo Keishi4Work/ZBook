@@ -16,7 +16,6 @@ use zbook_ingest::{
     Status, TextSource,
 };
 use zbook_pdf::{OutlineItem, PageSize};
-use zbook_platform::install;
 use zbook_store::doc::DocState;
 use zbook_store::{Connection, Error, Store, doc, page};
 use zbook_ui::service::{AppEvent, DocJob, DocStatus, JobState, Jobs, PdfItem};
@@ -161,10 +160,8 @@ impl StoreSink {
             Activity::WaitingForAi => JobState::WaitingForAi,
             Activity::Blocked(_) if self.full.get() => JobState::DiskFull,
             Activity::Blocked(why) => JobState::Blocked(why.clone().into()),
-            Activity::OcrBlocked(why) => {
-                let how = install::tesseract().map(strings::install_and_reopen);
-                JobState::OcrBlocked(how.unwrap_or_else(|| strings::sentence(why)).into())
-            }
+            // Cách sửa nằm ở Cài đặt > Nhận dạng chữ
+            Activity::OcrBlocked(why) => JobState::OcrBlocked(strings::sentence(why).into()),
         };
         let (rest, total) = docs().fold((0, 0), |(rest, total), d| {
             (rest + left(d), total + pages(d))

@@ -14,7 +14,7 @@ mod worker;
 
 pub use board::{DocJob, KnownPage};
 pub use import::{FileStamp, HashRun, Hashed, Picked, hash_file, pick};
-pub use ocr::{Cancel, OcrError, Tesseract, Word, parse_tsv, place_words};
+pub use ocr::{Cancel, LANGS, OcrError, Tesseract, Word, parse_tsv, place_words};
 pub use process::WorkerCommand;
 pub use protocol::{FromWorker, OpenProblem, PageFault, Stage, ToWorker, read_frame, write_frame};
 pub use schedule::{AHEAD, OcrGate, View, next_ocr};

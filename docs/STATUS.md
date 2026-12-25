@@ -6,7 +6,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Làm tiếp theo thứ tự này:**
 
-1. Góp ý của Keishi sau bản cài thử (25/12), gộp chung vào PR 26 rồi mới chạy CI một lần: trang chủ và hướng dẫn cài đặt, xóa ghi chú và dữ liệu theo sách, nút kéo trang.
+1. Góp ý của Keishi sau bản cài thử (25/12), gộp chung vào PR 26 rồi mới chạy CI một lần: trang chủ và hướng dẫn cài đặt (xong, đã xem trong app thật ở theme sáng và tối trên X11 của máy build), xóa ghi chú và dữ liệu theo sách, nút kéo trang.
 2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, đậm nghiêng, liên kết và công thức hiện đúng kiểu trong ô bảng (hiện còn thấy dấu markdown), nút xóa trên khối "Từ AI".
 3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 4. `xtask gen-corpus`, `bench`.
@@ -113,7 +113,13 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Khi nào chạy CI | Gắn nhãn `ci` hoặc `ci-windows` vào PR ngay trước khi merge; push không chạy gì. Phép thử gõ cũng chạy ở máy của phiên mỗi khi sửa editor |
 | Hạn giờ OCR một trang | 50 giây CPU của Tesseract, không phải giờ đồng hồ: máy bận hay ngủ không làm hỏng trang |
 | Mở app lần hai | Linux: bản đang chạy nhận file và lên trước; đang đóng dở thì chờ tới 10 giây. Windows: bản thứ hai chỉ thoát, chưa chuyển file (M8) |
-| Thiếu Tesseract | Chân sidebar ghi "Chưa đọc được bản scan", rê chuột thấy lệnh cài (dnf hoặc apt). Cài xong phải mở lại Zbook |
+| Thiếu Tesseract | Trang chủ và Cài đặt > Nhận dạng chữ có lệnh cài (dnf, apt hoặc pacman) và nút "Copy". Có bản quét đang chờ thì chân sidebar ghi "Chưa đọc được bản scan", bảng Việc nền có nút "Cách cài". Kiểm lại khi mở app, khi quay lại cửa sổ và khi bấm "Kiểm tra lại"; đủ rồi thì tự nhận dạng tiếp |
+| Trang chủ: mở project | Vào thẳng bố cục đã lưu, không qua trang tổng quan |
+| Trang chủ: mốc lọc | 7 ngày, 30 ngày, lâu hơn 30 ngày; project chưa mở lần nào nằm ở "Lâu hơn" |
+| Trang chủ: bìa sách | Trang đầu của PDF, vẽ một lần rồi giữ ở `covers/<hash>.png` trong thư mục dữ liệu; mở app thì xóa bìa của PDF không còn trong project nào. Trang từng làm sập app thì không vẽ |
+| Trang chủ: "Hoàn tất cài đặt" | Chỉ nhắc Tesseract và model AI. Bấm ✕ là ẩn hẳn |
+| Mở PDF bằng Zbook từ trình quản lý file khi chưa mở project nào | Hỏi tạo project mới từ file đó |
+| Gỡ project đang mở | Về trang chủ, không tự mở project khác |
 | Đăng xuất, tắt máy, `kill` | Thoát như bấm nút đóng: ghi chú và bố cục kịp xuống đĩa. Tín hiệu tới sau 5 giây thì giết ngay |
 | Thêm nhiều PDF | Trả kết quả sau tối đa 400 ms (một file thì chờ tới 10 giây), file băm xong sau đó hiện dần. Thứ tự giữ như lúc thả |
 | Thả thư mục | Lấy mọi PDF bên trong, bỏ qua thư mục ẩn; file khác loại trong đó không nhắc tới. PDF có tên không phải UTF-8 thì tính vào số file bỏ qua |

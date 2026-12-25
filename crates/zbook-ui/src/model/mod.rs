@@ -9,6 +9,7 @@ pub mod prefs;
 pub mod progress;
 pub mod reading;
 pub mod search;
+pub mod setup;
 
 pub use ai::Ai;
 pub use drag::Drag;
@@ -18,9 +19,12 @@ pub use menus::Menus;
 pub use prefs::Prefs;
 pub use reading::Reading;
 pub use search::Search;
+pub use setup::Setup;
 
+use crate::actions::OpenSettings;
 use crate::service::LibraryService;
 use crate::theme::metrics;
+use crate::views::settings::Section;
 use gpui::{Action, App, Entity, FocusHandle, Window};
 use search::QuotePlace;
 use std::rc::Rc;
@@ -39,6 +43,7 @@ pub struct Models {
     pub reading: Entity<Reading>,
     pub menus: Entity<Menus>,
     pub ai: Entity<Ai>,
+    pub setup: Entity<Setup>,
     pub geometry: drag::SharedGeometry,
     pub service: Rc<dyn LibraryService>,
     /// Gốc của cửa sổ: mọi action đi qua đây.
@@ -53,6 +58,12 @@ impl Models {
         window.defer(cx, move |window, cx| {
             root.dispatch_action(&action, window, cx)
         });
+    }
+
+    /// Mở Cài đặt ở đúng một mục.
+    pub fn open_settings(&self, section: Section, window: &mut Window, cx: &mut App) {
+        self.prefs.update(cx, |prefs, _| prefs.section = section);
+        self.dispatch(OpenSettings, window, cx);
     }
 
     /// Pane chứa tab này thành pane đang dùng.

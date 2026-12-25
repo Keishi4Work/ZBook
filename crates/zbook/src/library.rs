@@ -2,10 +2,12 @@
 
 pub use open_notes::StoreNotes;
 
+mod covers;
 mod files;
 mod import;
 mod items;
 mod notes;
+mod ocr;
 mod open_notes;
 pub(crate) mod quotes;
 mod reading;
@@ -13,14 +15,15 @@ mod rows;
 mod sink;
 
 use crate::log::Log;
-use crate::pdf::BlockedPages;
+use crate::pdf::{BlockedPages, Pdfium};
 use anyhow::{Context, Result, anyhow, bail};
-use gpui::{App, SharedString, Task};
+use gpui::{App, RenderImage, SharedString, Task};
 use rows::Rows;
 use sink::StoreSink;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::anchor::{LinkTarget, TextPos};
@@ -228,24 +231,21 @@ impl Backend {
         }
     }
 
-    async fn startup(self: Arc<Self>, turn: u64) -> Result<Startup> {
-        let (projects, last) = self
+    async fn projects(&self) -> Result<Vec<ProjectSummary>> {
+        let projects = self
             .store
             .read(|c| {
-                let all = project::list(c)?
-                    .into_iter()
+                (project::list(c)?.into_iter())
                     .map(|p| items::summary(c, p))
-                    .collect::<zbook_store::Result<Vec<_>>>()?;
-                Ok((all, project::recent(c, 1)?.pop()))
+                    .collect::<zbook_store::Result<Vec<_>>>()
             })
             .await?;
-        let current = match last {
-            Some(p) => Some(self.clone().open_project(p.id, turn).await?),
-            None => None,
-        };
+        Ok(projects.into_iter().map(files::check_folder).collect())
+    }
+
+    async fn startup(self: Arc<Self>) -> Result<Startup> {
         Ok(Startup {
-            projects: projects.into_iter().map(files::check_folder).collect(),
-            current,
+            projects: self.projects().await?,
             settings: lock(&self.settings).clone(),
             // Hàng đợi tự báo ngay khi nhận được việc còn dở
             jobs: Jobs::default(),
@@ -483,6 +483,8 @@ pub struct StoreLibrary {
     backend: Arc<Backend>,
     events: RefCell<Option<flume::Receiver<AppEvent>>>,
     searches: Generation,
+    /// Luồng vẽ bìa sách. `None`: kệ sách dùng bìa chữ.
+    covers: Option<Rc<Pdfium>>,
 }
 
 impl StoreLibrary {
@@ -491,7 +493,13 @@ impl StoreLibrary {
             searches: backend.store.new_search(),
             backend,
             events: RefCell::new(Some(events)),
+            covers: None,
         }
+    }
+
+    pub fn with_covers(mut self, pdf: Rc<Pdfium>) -> Self {
+        self.covers = Some(pdf);
+        self
     }
 
     fn go<T, F>(&self, cx: &App, work: impl FnOnce(Arc<Backend>) -> F) -> Task<Result<T>>
@@ -530,8 +538,22 @@ impl StoreLibrary {
 
 impl LibraryService for StoreLibrary {
     fn startup(&self, cx: &App) -> Task<Result<Startup>> {
-        let turn = self.backend.turn();
-        self.go(cx, move |b| b.startup(turn))
+        self.go(cx, Backend::startup)
+    }
+
+    fn projects(&self, cx: &App) -> Task<Result<Vec<ProjectSummary>>> {
+        self.go(cx, |b| async move { b.projects().await })
+    }
+
+    fn cover(&self, doc: DocId, cx: &App) -> Task<Result<Option<Arc<RenderImage>>>> {
+        match &self.covers {
+            Some(pdf) => covers::load(self.backend.clone(), pdf, doc, cx),
+            None => Task::ready(Ok(None)),
+        }
+    }
+
+    fn check_ocr(&self, cx: &App) -> Task<OcrSetup> {
+        cx.background_executor().spawn(async { ocr::check() })
     }
 
     fn events(&self) -> Option<flume::Receiver<AppEvent>> {
@@ -931,6 +953,21 @@ impl Backend {
     fn resume_work(self: &Arc<Self>) -> Result<()> {
         if self.store.read(meta::ocr_paused).recv()? {
             self.with_ingest(Ingest::pause);
+        }
+        let kept = (self.store.read(|c| {
+            let mut kept = HashSet::new();
+            for p in project::list(c)? {
+                kept.extend(
+                    doc::list(c, p.id)?
+                        .into_iter()
+                        .map(|d| d.doc.hash.0.to_vec()),
+                );
+            }
+            Ok(kept)
+        }))
+        .recv()?;
+        if let Err(e) = covers::prune(self, &kept) {
+            self.log.line(&format!("dọn bìa sách: {e:#}"));
         }
         let docs = self.store.read(import::unfinished).recv()?;
         self.queue_now(docs)?;

@@ -88,7 +88,7 @@ pub fn commands(state: State) -> Vec<Command> {
         Some(keys::SIDEBAR),
         Box::new(ToggleSidebar),
     );
-    add(project, I::House, s::CMD_HOME, None, Box::new(GoHome));
+    add(project, I::BookOpen, s::CMD_HOME, None, Box::new(GoHome));
     add(
         true,
         I::Library,
@@ -105,6 +105,13 @@ pub fn commands(state: State) -> Vec<Command> {
         Box::new(OpenSettings),
     );
     // Từ đây là lệnh thêm, hình chỉ vẽ tám lệnh trên
+    add(
+        project,
+        I::House,
+        s::CMD_LIBRARY,
+        Some(keys::LIBRARY),
+        Box::new(OpenLibrary),
+    );
     add(true, I::ScanText, s::JOBS, None, Box::<OpenJobs>::default());
     add(
         reading,

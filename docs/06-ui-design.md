@@ -114,6 +114,7 @@ Trên macOS thay Ctrl bằng Cmd, trừ `Ctrl+Tab`. Cột cuối: phím chỉ c�
 | `Ctrl+\`, `Ctrl+1`, `Ctrl+2` | Mở hoặc đóng pane thứ hai, chuyển focus pane | Mọi nơi |
 | `Ctrl+Tab`, `Ctrl+W` | Tab dùng gần nhất, đóng tab | Pane |
 | `Alt+←`, `Alt+→` | Lùi, tiến sau khi nhảy | Pane |
+| `Alt+Home` | Về trang chủ | Mọi nơi |
 | `Ctrl+Shift+B` | Ẩn hoặc hiện sidebar | Mọi nơi |
 | `Ctrl+N` | Ghi chú mới | Mọi nơi |
 | `Ctrl+J` | Hỏi, kèm đoạn chọn nếu có | Mọi nơi |
@@ -137,7 +138,7 @@ Keishi chưa duyệt các mục này. Cứ làm theo, và giữ cho dễ đổi.
 | Lựa chọn | Ghi chú |
 |---|---|
 | Tiến độ mở thành tab trong pane, không phải màn riêng | `ui/system.md` mục 1 |
-| Mở app vào trang tổng quan, focus ở "Đọc tiếp" | `ui/library.md` |
+| Mở app vào trang chủ (Keishi, 25/12), focus ở project mở gần nhất | `ui/library.md` |
 | Gỡ PDF làm ngay, có Hoàn tác 8 giây; gỡ project thì hỏi | `ui/library.md` |
 | OCR báo ở thanh dưới và góc trang, không banner | `ui/pdf.md` mục 5 |
 | Trích không tự tạo highlight | `ui/note.md` |
