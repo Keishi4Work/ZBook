@@ -22,10 +22,11 @@ pub use search::Search;
 use crate::service::LibraryService;
 use crate::theme::metrics;
 use gpui::{Action, App, Entity, FocusHandle, Window};
+use search::QuotePlace;
 use std::rc::Rc;
 use zbook_core::anchor::TextPos;
 use zbook_core::workspace::{TabId, TabKind, Target};
-use zbook_core::{DocId, PageIx};
+use zbook_core::{DocId, NoteId, PageIx};
 
 /// Các entity mà view nào cũng cần. Chép rẻ.
 #[derive(Clone)]
@@ -94,6 +95,12 @@ impl Models {
         let tab = self.travel(TabKind::Pdf(doc), Some(passage.0.page), target, cx);
         (self.search).update(cx, |search, cx| search.show_passage(tab, passage, cx));
         tab
+    }
+
+    /// Mở ghi chú ở đúng một trích dẫn và làm nó sáng lên.
+    pub fn open_quote(&self, note: NoteId, quote: QuotePlace, target: Target, cx: &mut App) {
+        let tab = self.travel(TabKind::Note(note), None, target, cx);
+        (self.search).update(cx, |search, cx| search.show_quote(tab, quote, cx));
     }
 
     /// Mở tab và ghi chỗ cũ của pane, để "Quay lại" về được.

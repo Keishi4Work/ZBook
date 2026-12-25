@@ -15,11 +15,11 @@ use zbook_ui::views::note::SaveState;
 use zbook_ui::views::pdf::PdfContent;
 use zorite_editor::EditorEvent;
 
-const NOTE: &str = "# Kỳ vọng\n\nmột\n\nhai";
+pub const NOTE: &str = "# Kỳ vọng\n\nmột\n\nhai";
 pub const BLOCK: &str = "> Đoạn vừa trích.\n> [Giáo trình Xác suất, tr. 1](zbook://doc/0000000000000001?p=1&s=0&e=7&r=1)";
 
 /// Giáo trình ở pane trái, ghi chú ở pane phải, bàn phím ở PDF.
-fn reading(text: &str, cx: &mut TestAppContext) -> (Writing, Rc<Pages>) {
+pub fn reading(text: &str, cx: &mut TestAppContext) -> (Writing, Rc<Pages>) {
     let (fake, source) = (note::Fake::default(), pdf::Fake::default());
     fake.disk().file = text.to_owned();
     let content = Rc::new(PdfContent::new(Rc::new(source.clone())));

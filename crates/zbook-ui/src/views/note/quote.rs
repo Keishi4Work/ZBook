@@ -11,6 +11,14 @@ use gpui::{
 use zbook_core::anchor::{parse_link, scan_note};
 use zorite_editor::EditorState;
 
+/// Đoạn trích đang chờ.
+pub(super) struct Waiting {
+    block: String,
+    at: QuoteAt,
+    /// Khe nằm ngay dưới hoặc xa hơn từ đang ghép: tính từ cuối ghi chú, vì từ đó còn dài ra hay ngắn lại.
+    tail: Option<usize>,
+}
+
 impl NoteView {
     /// `false`: ghi chú không nhận được.
     pub(super) fn quote(
@@ -26,7 +34,15 @@ impl NoteView {
         let loading = matches!(self.load, Load::Loading);
         // Đang ghép dấu thì bộ gõ còn gửi lại cả từ: chèn lúc này là nhân đôi từ đó
         if loading || self.editor.read(cx).is_composing() {
-            self.quotes.push((block.to_owned(), at));
+            let editor = self.editor.read(cx);
+            let tail = match at {
+                QuoteAt::Gap(gap) if !loading && gap >= editor.cursor() => {
+                    Some(editor.text().len().saturating_sub(gap))
+                }
+                _ => None,
+            };
+            let block = block.to_owned();
+            self.quotes.push(Waiting { block, at, tail });
             self.held = loading.then(|| cx.entity());
         } else {
             let typing = self.editor.focus_handle(cx).is_focused(window);
@@ -41,16 +57,30 @@ impl NoteView {
             || matches!(self.state, SaveState::Conflict | SaveState::Deleted)
     }
 
-    /// `typing`: bàn phím đang ở ghi chú này.
-    fn insert_quote(&mut self, block: &str, at: QuoteAt, typing: bool, cx: &mut Context<Self>) {
-        let here = at == QuoteAt::Caret;
+    /// `typing`: bàn phím đang ở ghi chú này. Trả về chỗ đã chèn và số byte.
+    fn insert_quote(
+        &mut self,
+        block: &str,
+        at: QuoteAt,
+        typing: bool,
+        cx: &mut App,
+    ) -> (usize, usize) {
+        let here = at != QuoteAt::End;
         let placed = self.placed;
         self.editor.update(cx, |editor, cx| {
             let caret = editor.cursor();
-            let near = (here && placed).then_some(caret);
-            let new = edits::insert_block(editor.text(), near, block);
+            let text = editor.text();
+            let new = match at {
+                QuoteAt::Gap(0) => edits::insert_at(text, 0, block),
+                // Chữ có thể đã đổi từ lúc thả: vẫn phải là cuối một khối
+                QuoteAt::Gap(gap) => {
+                    edits::insert_block(text, Some(text.floor_char_boundary(gap)), block)
+                }
+                QuoteAt::Caret if placed => edits::insert_block(text, Some(caret), block),
+                QuoteAt::Caret | QuoteAt::End => edits::insert_block(text, None, block),
+            };
             // Đang viết dở một dòng thì con trỏ ở yên, để chữ gõ tiếp không rơi xuống dưới đoạn trích
-            let stays = (!here || typing) && !edits::on_blank_line(editor.text(), caret);
+            let stays = (!here || typing) && !edits::on_blank_line(text, caret);
             let caret = if stays || !here && caret != new.at {
                 edits::follow(caret, &(new.at..new.at), new.text.len())
             } else {
@@ -58,26 +88,56 @@ impl NoteView {
             };
             editor.replace_range(new.at..new.at, &new.text, cx);
             editor.set_cursor(caret, cx);
-        });
+            (new.at, new.text.len())
+        })
     }
 
     /// Chèn những đoạn trích đã chờ.
-    pub(super) fn insert_waiting(&mut self, typing: bool, cx: &mut Context<Self>) {
+    pub(super) fn insert_waiting(&mut self, typing: bool, cx: &mut App) {
         let waiting = std::mem::take(&mut self.quotes);
         if self.refuses_quotes() && !waiting.is_empty() {
             return self.say_refused(cx);
         }
-        for at in [QuoteAt::Caret, QuoteAt::End] {
-            // Chèn một lần cho cả nhóm, nếu không đoạn tới sau sẽ nằm trên đoạn tới trước
-            let blocks = (waiting.iter()).filter(|w| w.1 == at).map(|w| &*w.0);
-            let blocks: Vec<_> = blocks.collect();
-            if !blocks.is_empty() {
-                self.insert_quote(&blocks.join("\n\n"), at, typing, cx);
+        let len = self.editor.read(cx).text().len();
+        // Chèn một lần cho cả nhóm cùng chỗ, nếu không đoạn tới sau sẽ nằm trên đoạn tới trước
+        let mut groups: Vec<(QuoteAt, String)> = Vec::new();
+        for Waiting { block, at, tail } in waiting {
+            let at = tail.map_or(at, |tail| QuoteAt::Gap(len.saturating_sub(tail)));
+            match groups.iter_mut().find(|group| group.0 == at) {
+                Some((_, blocks)) => {
+                    blocks.push_str("\n\n");
+                    blocks.push_str(&block);
+                }
+                None => groups.push((at, block)),
             }
+        }
+        // Chỗ con trỏ đi trước, vì thả vào khe có thể dời con trỏ
+        groups.sort_by_key(|(at, _)| *at != QuoteAt::Caret);
+        // Mỗi lần chèn đẩy các khe bên dưới xuống
+        let mut before: Vec<(usize, usize)> = Vec::new();
+        for (at, blocks) in groups {
+            let at = match at {
+                QuoteAt::Gap(gap) => QuoteAt::Gap(before.iter().fold(gap, |gap, (at, len)| {
+                    gap + if *at <= gap { *len } else { 0 }
+                })),
+                other => other,
+            };
+            before.push(self.insert_quote(&blocks, at, typing, cx));
         }
     }
 
-    pub(super) fn say_refused(&self, cx: &mut Context<Self>) {
+    /// Đóng tab giữa lúc ghép dấu: bộ gõ sẽ không báo gì nữa, nên chèn luôn những đoạn còn chờ.
+    pub(super) fn insert_last(&mut self, cx: &mut App) {
+        if self.quotes.is_empty() {
+            return;
+        }
+        self.insert_waiting(false, cx);
+        if let Some(buffer) = &mut self.buffer {
+            buffer.edit(self.editor.read(cx).text().into());
+        }
+    }
+
+    pub(super) fn say_refused(&self, cx: &mut App) {
         let (models, window) = (self.models.clone(), self.window);
         cx.defer(move |cx| {
             let why = ShowError(s::QUOTE_REFUSED.into());

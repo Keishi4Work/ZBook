@@ -1,10 +1,12 @@
 //! Chọn chữ và highlight trong [`PdfView`] (PDF-04, PDF-07, PDF-08).
 
+use super::cards::too_long;
 use super::source::PageText;
 use super::{
     PageChars, PdfView, Selection, contains, hit, line_at, line_rects, selected_text, word_at,
 };
 use crate::actions::{Cancel, QuotePassage, ShowError, UndoLast};
+use crate::model::drag::{Dropped, Source};
 use crate::service::PaperTheme;
 use crate::strings as s;
 use crate::theme::{Theme, metrics, theme, tokens};
@@ -91,6 +93,18 @@ impl PdfView {
         Some(TextPos { page, ch })
     }
 
+    /// Con trỏ có nằm trên chữ của đoạn không.
+    fn holds(&self, selection: Selection, at: Point<Pixels>) -> bool {
+        let Some((page, at, _)) = self.place(at) else {
+            return false;
+        };
+        let text = self.chars(page);
+        text.is_some_and(|text| {
+            let range = selection.on_page(page, text.chars.len() as u32);
+            range.is_some_and(|range| contains(text, range, at))
+        })
+    }
+
     fn highlight_at(&self, at: Point<Pixels>, cx: &App) -> Option<SharedString> {
         let (page, at, _) = self.place(at)?;
         let text = self.chars(page)?;
@@ -120,6 +134,11 @@ impl PdfView {
         self.pointer = event.position;
         // Nhấn đúp hay nhấn ba chọn xong ngay: rê thêm vài pixel không được làm mất.
         self.selecting = event.click_count == 1;
+        // Lần trước có thể đã nhả chuột ngoài cửa sổ
+        self.grabbed = false;
+        if event.click_count == 1 && !event.modifiers.shift && self.grab(event.position, cx) {
+            return cx.notify();
+        }
         let span = |page: PageIx, r: Range<u32>| Selection {
             anchor: TextPos { page, ch: r.start },
             head: TextPos { page, ch: r.end },
@@ -137,6 +156,51 @@ impl PdfView {
             self.bar = self.selection.is_some_and(|s| !s.is_empty());
         }
         cx.notify();
+    }
+
+    /// Bấm vào đoạn đang chọn: có thể là bắt đầu kéo nó sang ghi chú, nên chưa bỏ chọn.
+    fn grab(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let Some(selection) = self.selection.filter(|s| self.holds(*s, at)) else {
+            return false;
+        };
+        self.selecting = false;
+        self.grabbed = true;
+        let Some(source) = self.passage() else {
+            return false;
+        };
+        let label = self.first_words(selection, metrics::GHOST_QUOTE).into();
+        (self.models.drag).update(cx, |drag, _| drag.press(source, label, at));
+        true
+    }
+
+    fn passage(&self) -> Option<Source> {
+        let (doc, span) = (self.doc, self.selection?.ordered());
+        Some(Source::Passage { doc, span })
+    }
+
+    /// Bắt đầu kéo thì cất thanh; hủy thì đoạn còn chọn và thanh hiện lại.
+    pub(super) fn follow_drag(&mut self, cx: &mut Context<Self>) {
+        let drag = self.models.drag.read(cx);
+        let quoting = drag.quoting();
+        if self.grabbed && quoting {
+            self.grabbed = false;
+            // Lần bấm ở đây có thể đã nhả ngoài cửa sổ, và thứ đang kéo là đoạn của một tab khác
+            self.carried = drag.active.as_ref().map(|a| &a.source) == self.passage().as_ref();
+        } else if self.carried && !quoting {
+            self.carried = false;
+            self.bar = self.selection.is_some();
+            cx.notify();
+        }
+    }
+
+    /// Đã thả vào ghi chú: bỏ chọn như khi bấm Trích. Đoạn quá dài thì không trích được, nên để nguyên.
+    pub(super) fn dropped(&mut self, event: &Dropped, cx: &mut Context<Self>) {
+        let taken = matches!(event.source, Source::Passage { .. });
+        if self.carried && taken && !self.selection.is_some_and(too_long) {
+            self.selection = None;
+            self.keep_tab(cx);
+            cx.notify();
+        }
     }
 
     /// Kéo chọn: nghe cả ngoài pane, vì tay hay trượt ra khỏi mép.
@@ -167,6 +231,11 @@ impl PdfView {
     }
 
     pub(super) fn release(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.grabbed) {
+            // Chỉ bấm chứ không kéo
+            self.selecting = true;
+            self.selection = None;
+        }
         if !self.selecting {
             return;
         }
@@ -264,15 +333,14 @@ impl PdfView {
         let Some(selection) = self.selection.filter(|s| !s.is_empty()) else {
             return;
         };
-        let span = selection.ordered();
-        if span.1.page.0 - span.0.page.0 >= ANCHOR_MAX_PAGES {
+        if too_long(selection) {
             return self.error(s::quote_too_long(ANCHOR_MAX_PAGES), window, cx);
         }
         self.selection = None;
         self.bar = false;
         self.keep_tab(cx);
         cx.notify();
-        self.to_note(span, String::new(), window, cx);
+        self.to_note(selection.ordered(), String::new(), window, cx);
     }
 
     pub(super) fn to_note(
@@ -365,6 +433,16 @@ impl PdfView {
 
     /// `Esc` thu thẻ, rồi đóng thanh và bỏ chọn; không có gì để đóng thì để khung lo.
     pub(super) fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.carried {
+            // Khung hủy lượt kéo, đoạn vẫn đang chọn
+            return cx.propagate();
+        }
+        if std::mem::take(&mut self.grabbed) && self.models.drag.read(cx).is_pressed() {
+            // Mới nhấn xuống đoạn, chưa kéo: chỉ thôi lần nhấn đó
+            (self.models.drag).update(cx, |drag, cx| drag.cancel(cx));
+            self.bar = self.selection.is_some();
+            return cx.notify();
+        }
         if self.fold_card(window, cx) {
             return;
         }

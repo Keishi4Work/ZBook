@@ -1,13 +1,13 @@
 //! Mọi thao tác là một action có tên: phím tắt, menu, bảng lệnh và test cùng gọi (07 mục 10.1).
 //! Bảng phím theo `docs/06-ui-design.md` mục 5.
 
-use crate::model::search::SearchScope;
+use crate::model::search::{QuotePlace, SearchScope};
 use crate::service::{ItemId, Mark};
 use gpui::{Action, App, KeyBinding, SharedString, actions};
 use std::path::PathBuf;
 use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::workspace::TabId;
-use zbook_core::{DocId, PageIx, ProjectId};
+use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 
 actions!(
     zbook,
@@ -147,6 +147,15 @@ pub struct OpenQuoteSource {
     pub from: TabId,
     pub link: LinkTarget,
     pub quote: String,
+}
+
+/// Bấm dấu ở lề PDF trong tab `from`: tới chỗ đã trích trong ghi chú.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct OpenNoteQuote {
+    pub from: TabId,
+    pub note: NoteId,
+    pub quote: QuotePlace,
 }
 
 /// Đánh dấu tay các trang. `said` là lời báo kèm "Hoàn tác"; rỗng thì không báo.

@@ -9,7 +9,7 @@ use crate::util::{all, atomic, exec, first, note_key};
 use rusqlite::{Connection, Row};
 use serde::{Deserialize, Serialize};
 use zbook_core::anchor::{LinkTarget, TextPos, scan_note};
-use zbook_core::{NoteId, PageIx, ProjectId};
+use zbook_core::{NoteId, ProjectId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
@@ -298,14 +298,14 @@ pub fn to_index(conn: &Connection) -> Result<Vec<Note>> {
     )
 }
 
-/// Các trích dẫn trong mọi note trỏ về một trang của PDF. Kết nối đọc.
-pub fn backlinks(conn: &Connection, doc_prefix: [u8; 8], page: PageIx) -> Result<Vec<Backlink>> {
+/// Các liên kết trong mọi note trỏ về một PDF, theo thứ tự trang. Kết nối đọc.
+pub fn backlinks(conn: &Connection, doc_prefix: [u8; 8]) -> Result<Vec<Backlink>> {
     let rows = all(
         conn,
         "SELECT l.note_id, l.line, l.anchor_json FROM note_link l
          JOIN u.note n ON n.id = l.note_id AND n.removed_at IS NULL
-         WHERE l.doc_prefix = ?1 AND l.page = ?2 ORDER BY l.note_id, l.line, l.link_no",
-        (doc_prefix, page.0),
+         WHERE l.doc_prefix = ?1 ORDER BY l.page, l.note_id, l.line, l.link_no",
+        [doc_prefix],
         |r| Ok((NoteId(r.get(0)?), r.get(1)?, r.get::<_, String>(2)?)),
     )?;
     rows.into_iter()

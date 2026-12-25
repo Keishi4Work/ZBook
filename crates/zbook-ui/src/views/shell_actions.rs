@@ -20,7 +20,9 @@ use gpui::{
     AppContext, Context, Div, Focusable, InteractiveElement, PathPromptOptions, Stateful, Window,
 };
 use std::path::PathBuf;
+use zbook_core::anchor::TextPos;
 use zbook_core::reading::ReadEvent;
+use zbook_core::tuning::ANCHOR_MAX_PAGES;
 use zbook_core::workspace::{Side, TabId, TabKind, Target};
 use zbook_core::{DocId, NoteId, ProjectId};
 
@@ -93,6 +95,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         OpenPage => open_page,
         QuotePassage => quote_passage,
         OpenQuoteSource => open_quote_source,
+        OpenNoteQuote => open_note_quote,
         SetSearchScope => set_search_scope,
         LocatePdf => locate_pdf,
         ShowSkipped => show_skipped,
@@ -1454,7 +1457,7 @@ impl Shell {
                     _ => None,
                 });
             match shown {
-                Some((tab, note)) => this.quote_here(tab, note, &block, window, cx),
+                Some((tab, note)) => this.quote_here(tab, note, &block, QuoteAt::Caret, window, cx),
                 None => this.quote_to_companion(project, doc, block, window, cx),
             }
         });
@@ -1465,16 +1468,49 @@ impl Shell {
         tab: TabId,
         note: NoteId,
         block: &str,
+        at: QuoteAt,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let panes = self.panes.clone();
-        let at = QuoteAt::Caret;
         if !panes.update(cx, |panes, cx| panes.quote(note, block, at, window, cx)) {
             return self.say(Toast::error(s::failed(s::QUOTE_REFUSED)), cx);
         }
         (self.models.layout).update(cx, |layout, cx| layout.activate(tab, cx));
         self.focus_main(window, cx);
+    }
+
+    /// Thả một đoạn PDF vào khe `at` của ghi chú đang hiện.
+    fn drop_passage(
+        &mut self,
+        doc: DocId,
+        span: (TextPos, TextPos),
+        (note, at): (NoteId, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        if span.1.page.0 - span.0.page.0 >= ANCHOR_MAX_PAGES {
+            let why = s::failed(&s::quote_too_long(ANCHOR_MAX_PAGES));
+            return self.say(Toast::error(why), cx);
+        }
+        let task = self.models.service.excerpt(project, doc, span, cx);
+        self.run(task, window, cx, move |this, excerpt, window, cx| {
+            if this.project(cx) != Some(project) {
+                return;
+            }
+            this.show_pdfs(project, excerpt.changed, cx);
+            let layout = this.models.layout.read(cx);
+            match layout.locate(ItemId::Note(note)) {
+                Some((_, tab)) => {
+                    let at = QuoteAt::Gap(at);
+                    this.quote_here(tab.id, note, &excerpt.block, at, window, cx)
+                }
+                None => this.say(Toast::error(s::failed(s::QUOTE_REFUSED)), cx),
+            }
+        });
     }
 
     /// Không có ghi chú nào đang hiện: trích vào ghi chú kèm, trang và bàn phím ở nguyên.
@@ -1547,6 +1583,35 @@ impl Shell {
             }
             this.focus_main(window, cx);
         });
+    }
+
+    fn open_note_quote(
+        &mut self,
+        action: &OpenNoteQuote,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let OpenNoteQuote { from, note, quote } = *action;
+        if !self.models.library.read(cx).has(ItemId::Note(note)) {
+            return;
+        }
+        self.peek = false;
+        let models = self.models.clone();
+        models.layout.update(cx, |layout, cx| {
+            let Some((pane, _)) = layout.workspace.find(from) else {
+                return;
+            };
+            layout.focus(pane, cx);
+            // Ghi chú chỉ có một tab: đang nằm sau chính PDF này thì đưa nó sang pane kia
+            if let Some((at, tab)) = layout.locate(ItemId::Note(note))
+                && at == pane
+            {
+                layout.move_tab(tab.id, Target::Other, cx);
+                layout.focus(pane, cx);
+            }
+        });
+        models.open_quote(note, quote, Target::Other, cx);
+        self.focus_main(window, cx);
     }
 
     // Hàng đang chọn trong sidebar
@@ -1638,6 +1703,10 @@ impl Shell {
                 let target = self.landing(drop, cx);
                 self.add_files(paths.clone(), target, window, cx);
             }
+            (Source::Passage { doc, span }, Drop::Quote { note, at }) => {
+                self.drop_passage(*doc, *span, (note, at), window, cx)
+            }
+            (Source::Passage { .. }, _) => {}
             (Source::Row { item, .. }, drop) => {
                 if let Some(target) = self.landing(drop, cx) {
                     let item = *item;

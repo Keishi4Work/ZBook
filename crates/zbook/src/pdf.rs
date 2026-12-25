@@ -7,18 +7,20 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use zbook_core::anchor::{Anchor, Resolved, TextPos, resolve};
+use zbook_core::anchor::{Anchor, LinkTarget, TextPos, first_ink, resolve};
 use zbook_core::{DocId, PageIx};
 use zbook_ingest::View;
 use zbook_pdf::{Bitmap, DrawMark, PaperTone, Priority, RenderSpec, RenderThread, Strip};
+use zbook_store::Connection;
 use zbook_store::mark::{Mark, MarkKind};
 use zbook_store::page::{DocTexts, PageState};
-use zbook_store::{Error, Reply, Store, doc, mark, now_ms, page};
+use zbook_store::{Error, Reply, Store, doc, mark, note, now_ms, page};
+use zbook_ui::model::search::QuotePlace;
 use zbook_ui::service::PaperTheme;
 use zbook_ui::theme::tokens::paper;
 use zbook_ui::views::pdf::{
     Highlight, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip, PageText,
-    PdfSource, STRIP, Urgency,
+    PdfSource, QuoteMark, STRIP, Urgency,
 };
 
 const _: () = assert!(MAX_REQUEST_PIXELS as u64 <= zbook_pdf::MAX_FULL_PIXELS);
@@ -217,6 +219,10 @@ impl PdfSource for Pdfium {
         reply(found, cx)
     }
 
+    fn quotes(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<QuoteMark>>> {
+        reply(self.store.read(move |conn| quote_marks(conn, doc)), cx)
+    }
+
     fn highlights(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<Highlight>>> {
         let marks = self.store.read(move |conn| {
             let texts = DocTexts::new(conn, doc)?;
@@ -305,16 +311,46 @@ fn located(mark: &Mark, texts: &DocTexts<'_>) -> Highlight {
     let found = resolve(
         texts, a.start, a.end, a.text_rev, &a.quote, &a.before, &a.after,
     );
-    let (start, end) = match found {
-        Resolved::Exact { start, end } | Resolved::Moved { start, end, .. } => (start, end),
-        Resolved::PageOnly(_) => (a.start, a.end),
-    };
+    let (start, end) = found.passage().unwrap_or((a.start, a.end));
     Highlight {
         id: mark.uuid.clone().into(),
         start,
         end,
         color: mark.color.unwrap_or(0),
     }
+}
+
+/// Các đoạn của PDF đã trích vào ghi chú. Cũng như highlight, đoạn không còn thấy thì giữ chỗ cũ.
+fn quote_marks(conn: &Connection, id: DocId) -> zbook_store::Result<Vec<QuoteMark>> {
+    let Some(doc) = doc::get(conn, id)? else {
+        return Ok(Vec::new());
+    };
+    let doc_prefix = doc.hash.prefix();
+    let texts = DocTexts::new(conn, id)?;
+    let links = note::backlinks(conn, doc_prefix)?;
+    // Liên kết đứng một mình hay của khối "Từ AI" thì không phải trích dẫn
+    let quotes = links.into_iter().filter(|l| !l.anchor.quote.is_empty());
+    let marks = quotes.map(|l| {
+        let a = l.anchor;
+        let found = resolve(&texts, a.start, a.end, a.text_rev, &a.quote, "", "");
+        let (start, end) = found.passage().unwrap_or((a.start, a.end));
+        let start = first_ink(&texts, start, end);
+        QuoteMark {
+            note: l.note,
+            quote: QuotePlace {
+                link: LinkTarget {
+                    doc_prefix,
+                    start: a.start,
+                    end: a.end,
+                    text_rev: a.text_rev,
+                },
+                line: l.line,
+            },
+            start,
+            end,
+        }
+    });
+    Ok(marks.collect())
 }
 
 /// GPUI nhận BGRA, đúng thứ tự PDFium vẽ ra.

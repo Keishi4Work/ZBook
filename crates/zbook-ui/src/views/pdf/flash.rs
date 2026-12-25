@@ -2,19 +2,14 @@
 
 use super::{PageChars, PdfView, Selection, paper_bg};
 use crate::service::PaperTheme;
-use crate::theme::tokens::motion::{FLASH_FADE_MS, FLASH_HOLD_MS};
 use crate::theme::{Theme, metrics};
+use crate::ui::Glow;
 use gpui::{Bounds, Context, Hsla, Pixels, Window, px};
-use std::time::{Duration, Instant};
 use zbook_core::anchor::TextPos;
-
-const HOLD: Duration = Duration::from_millis(FLASH_HOLD_MS);
-const FADE: Duration = Duration::from_millis(FLASH_FADE_MS);
 
 pub(super) struct Flash {
     selection: Selection,
-    /// `None`: trang chưa có chữ nên chưa vẽ được, chưa tính giờ.
-    pub since: Option<Instant>,
+    pub glow: Glow,
     /// Từ 1 xuống 0.
     strength: f32,
 }
@@ -23,19 +18,10 @@ impl Flash {
     pub fn new((anchor, head): (TextPos, TextPos)) -> Self {
         Self {
             selection: Selection { anchor, head },
-            since: None,
+            glow: Glow::default(),
             strength: 1.0,
         }
     }
-}
-
-/// Còn sáng bao nhiêu sau `past`. `None`: tắt.
-fn strength(past: Duration, still: bool) -> Option<f32> {
-    if past >= HOLD + FADE {
-        return None;
-    }
-    let faded = past.saturating_sub(HOLD).as_secs_f32() / FADE.as_secs_f32();
-    Some(if still { 1.0 } else { 1.0 - faded })
 }
 
 /// Kéo mỗi dòng xuống chạm dòng dưới, để cả đoạn chung một viền. Khe lớn hơn một dòng là hai cột hay hai khối.
@@ -56,15 +42,13 @@ impl PdfView {
     pub(super) fn advance_flash(&mut self, window: &Window, cx: &Context<Self>) {
         let Some(flash) = &mut self.flash else { return };
         let page = flash.selection.ordered().0.page;
+        // Trang chưa có chữ thì chưa vẽ được
+        if !flash.glow.started() && self.texts.get(&page).and_then(PageChars::ready).is_none() {
+            return;
+        }
         let now = cx.background_executor().now();
-        let since = match flash.since {
-            Some(since) => since,
-            None if self.texts.get(&page).and_then(PageChars::ready).is_some() => {
-                *flash.since.insert(now)
-            }
-            None => return,
-        };
-        match strength(now - since, cx.reduce_motion()) {
+        flash.glow.start(now);
+        match flash.glow.strength(now, cx.reduce_motion()) {
             Some(strength) => {
                 flash.strength = strength;
                 Self::again(window, cx);
@@ -79,7 +63,7 @@ impl PdfView {
         paper: PaperTheme,
         t: &Theme,
     ) -> Vec<(Bounds<Pixels>, Hsla)> {
-        let Some(flash) = self.flash.as_ref().filter(|f| f.since.is_some()) else {
+        let Some(flash) = self.flash.as_ref().filter(|f| f.glow.started()) else {
             return Vec::new();
         };
         let lines = joined(rects(flash.selection));
@@ -97,18 +81,6 @@ impl PdfView {
 mod tests {
     use super::*;
     use gpui::{point, size};
-
-    #[test]
-    fn holds_then_fades_then_ends() {
-        let at = |ms| strength(Duration::from_millis(ms), false);
-        assert_eq!((at(0), at(FLASH_HOLD_MS)), (Some(1.0), Some(1.0)));
-        let half = at(FLASH_HOLD_MS + FLASH_FADE_MS / 2).unwrap();
-        assert!((half - 0.5).abs() < 0.01, "{half}");
-        assert_eq!(at(FLASH_HOLD_MS + FLASH_FADE_MS), None);
-        // Tắt chuyển động: không mờ dần, chỉ biến mất
-        let still = strength(Duration::from_millis(FLASH_HOLD_MS + 400), true);
-        assert_eq!(still, Some(1.0));
-    }
 
     #[test]
     fn lines_of_a_passage_share_one_outline() {

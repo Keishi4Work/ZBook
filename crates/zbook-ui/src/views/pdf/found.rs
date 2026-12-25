@@ -223,7 +223,7 @@ impl PdfView {
     pub(super) fn stay(&mut self, cx: &mut Context<Self>) {
         self.seeking = None;
         // Chưa kịp sáng mà người dùng đã đi chỗ khác
-        self.flash.take_if(|f| f.since.is_none());
+        self.flash.take_if(|f| !f.glow.started());
         let (search, tab) = (self.models.search.clone(), self.tab.id);
         if search.read(cx).previewing(tab) {
             // Có thể đang giữa lúc dựng khung hình.

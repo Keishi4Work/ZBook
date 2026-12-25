@@ -4,6 +4,7 @@ use super::*;
 use gpui::TestAppContext;
 use std::path::Path;
 use zbook_core::DocHash;
+use zbook_core::anchor::{excerpt, scan_note};
 use zbook_core::tuning::PAGE_MAX_TRIES;
 use zbook_pdf::PdfFile;
 use zbook_store::doc::NewDoc;
@@ -16,6 +17,53 @@ struct Fixture {
     source: Pdfium,
     doc: DocId,
     path: PathBuf,
+}
+
+#[gpui::test]
+async fn quoted_passages_are_marked(cx: &mut TestAppContext) {
+    let Some(f) = fixture(cx) else { return };
+    let (doc, hash) = (f.doc, DocHash([7; 32]));
+    let marks = async |cx: &mut TestAppContext| {
+        cx.update(|cx| f.source.quotes(doc, cx))
+            .await
+            .expect("đọc được")
+    };
+    assert_eq!(marks(cx).await, []);
+    let (block, project) = f
+        .store
+        .read(move |conn| {
+            let texts = DocTexts::new(conn, doc)?;
+            let block = excerpt(&texts, hash, "Chữ Việt", START, END).expect("trích được");
+            Ok((block, project::list(conn)?[0].id))
+        })
+        .recv()
+        .expect("trích");
+    let link = |text: &str| scan_note(text)[0].target;
+    let moved = block.replace("&r=1)", "&r=9)").replace("&s=0&", "&s=3&");
+    let lost = "> không có câu này ở đâu cả\n> ".to_owned() + block.lines().last().unwrap();
+    let lost = lost.replace("> > ", "> ").replace("&r=1)", "&r=9)");
+    let text = format!(
+        "# Ghi chú\n\n{block}\n\n{moved}\n\n{lost}\n\n[chỉ là liên kết](zbook://doc/0707070707070707?p=1&s=0&e=5&r=1)\n"
+    );
+    let indexed = text.clone();
+    let id = f
+        .store
+        .user(move |conn| note::create(conn, project, "a.md", "a"))
+        .recv()
+        .expect("tạo ghi chú");
+    f.store
+        .text(move |conn| note::index(conn, id, project, [1; 32], &indexed))
+        .recv()
+        .expect("lập chỉ mục");
+    let found = marks(cx).await;
+    let at: Vec<_> = found.iter().map(|m| (m.note, m.start, m.end)).collect();
+    // Đoạn đã dời thì tìm lại, đoạn không còn thấy thì giữ chỗ cũ
+    assert_eq!(at, [(id, START, END); 3], "{text}");
+    assert_eq!(found[0].quote.link, link(&block));
+    assert_eq!(found[1].quote.link, link(&moved));
+    let line = |at: usize| text.lines().nth(found[at].quote.line as usize).unwrap();
+    assert!(line(1).contains("&r=9)"), "{}", line(1));
+    f.store.close();
 }
 
 /// Bản PDFium không có trên máy thì bỏ qua, trừ khi CI đòi phải chạy.

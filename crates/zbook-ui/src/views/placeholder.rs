@@ -31,6 +31,8 @@ pub enum QuoteAt {
     Caret,
     /// Cuối ghi chú, con trỏ ở yên.
     End,
+    /// Khe giữa hai khối, ở byte này, rồi đưa con trỏ xuống dòng trống bên dưới.
+    Gap(usize),
 }
 
 /// Dựng nội dung cho tab vừa mở. Tab đóng thì view bị thả.

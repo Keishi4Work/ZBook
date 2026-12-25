@@ -466,6 +466,40 @@ pub enum Resolved {
     PageOnly(PageIx),
 }
 
+impl Resolved {
+    /// Chỗ của đoạn trong chữ hiện có. `None`: không còn thấy.
+    pub fn passage(self) -> Option<(TextPos, TextPos)> {
+        match self {
+            Self::Exact { start, end } | Self::Moved { start, end, .. } => Some((start, end)),
+            Self::PageOnly(_) => None,
+        }
+    }
+}
+
+/// Chỗ có chữ đầu tiên của đoạn. Chọn từ cuối trang này sang trang sau thì `start` có khi chỉ là chỗ xuống dòng.
+pub fn first_ink(texts: &dyn PageTexts, start: TextPos, end: TextPos) -> TextPos {
+    let blank = |at: &TextPos| {
+        let text = texts.page_text(at.page).map(|page| page.text);
+        text.is_some_and(|text| text.chars().skip(at.ch as usize).all(char::is_whitespace))
+    };
+    let mut at = start;
+    while at.page < end.page {
+        if !blank(&at) {
+            return at;
+        }
+        at = TextPos {
+            page: PageIx(at.page.0 + 1),
+            ch: 0,
+        };
+    }
+    // Cả đoạn không có chữ nào thì để yên
+    if at.ch < end.ch || at == start {
+        at
+    } else {
+        start
+    }
+}
+
 /// Tìm lại đoạn theo 4 bước ở 07 mục 3.5. `before` và `after` rỗng khi tìm lại từ link trong note.
 ///
 /// `score` tính trên chữ đã bỏ dấu: 1 là còn nguyên chữ, dù có thể đã đổi dấu.
@@ -795,6 +829,28 @@ mod tests {
             before: String::new(),
             after: String::new(),
         }
+    }
+
+    #[test]
+    fn a_passage_starts_at_its_first_letter() {
+        struct Texts(&'static [Option<&'static str>]);
+        impl PageTexts for Texts {
+            fn page_text(&self, page: PageIx) -> Option<PageText> {
+                let text = (*self.0.get(page.0 as usize)?)?.into();
+                Some(PageText { text, text_rev: 1 })
+            }
+            fn page_count(&self) -> u32 {
+                self.0.len() as u32
+            }
+        }
+        let texts = Texts(&[Some("hết ạ\n \n"), Some(" \n"), Some("mở đầu"), None]);
+        let from = |start, end| first_ink(&texts, start, end);
+        assert_eq!(from(pos(0, 5), pos(2, 2)), pos(2, 0));
+        assert_eq!(from(pos(0, 4), pos(2, 2)), pos(0, 4));
+        assert_eq!(from(pos(2, 6), pos(3, 9)), pos(3, 0), "trang chưa có chữ");
+        // Đoạn nằm gọn trong một trang, hoặc chỉ toàn chỗ trống
+        assert_eq!(from(pos(0, 5), pos(0, 8)), pos(0, 5));
+        assert_eq!(from(pos(0, 5), pos(2, 0)), pos(0, 5));
     }
 
     #[test]

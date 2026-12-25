@@ -52,7 +52,8 @@ impl NoteView {
 
     /// Cuộn sau khi chữ mới đã vẽ xong: lúc này mới biết con trỏ nằm ở đâu.
     fn settle_scroll(&mut self, cx: &mut Context<Self>) {
-        let follow = std::mem::take(&mut self.follow);
+        let flashed = self.show_flash(cx);
+        let follow = std::mem::take(&mut self.follow) && !flashed;
         match self.seek.take() {
             Some(at) => {
                 if let Some(top) = self.editor.read(cx).offset_screen_top(at) {
@@ -100,7 +101,9 @@ impl NoteView {
                                 .children(ghost.then(|| self.ghost(step, cx)))
                                 .child(self.editor.clone())
                                 .child(invitation(self.editor.clone(), step, family))
-                                .children(self.check_layer(cx)),
+                                .children(self.check_layer(cx))
+                                .children(self.flash_layer())
+                                .children(self.drop_gaps(cx)),
                         ),
                 ),
             )
@@ -275,7 +278,8 @@ fn bar(
 
 impl Render for NoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.follow || self.show_check || self.seek.is_some() {
+        self.advance_flash(window, cx);
+        if self.follow || self.show_check || self.seek.is_some() || self.flash_waits() {
             cx.defer_in(window, |this, _, cx| this.settle_scroll(cx));
         }
         if self.slash.is_some() {

@@ -9,26 +9,34 @@ use crate::theme::{IconName, StyledExt, metrics, still, theme};
 use crate::ui::icon::pdf_icon;
 use crate::ui::{icon, kind_icon};
 use gpui::{
-    AnyElement, App, Bounds, Context, DragMoveEvent, ExternalPaths, InteractiveElement,
+    AnyElement, App, Bounds, Context, DragMoveEvent, ExternalPaths, Hsla, InteractiveElement,
     IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
     SharedString, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 use std::path::Path;
-use zbook_core::workspace::Side;
+use std::time::Instant;
+use zbook_core::workspace::{Side, TabKind};
 
 pub struct DragLayer {
     models: Models,
     at: Point<Pixels>,
     pub drop: Option<Drop>,
     zone: Option<Tween<Bounds<Pixels>>>,
+    /// Lần cuộn ghi chú gần nhất, khi con trỏ đang ở sát mép của nó.
+    rolled: Option<Instant>,
+    /// Đã hẹn cuộn tiếp ở khung hình sau.
+    waiting: bool,
 }
 
 impl DragLayer {
     pub fn new(models: Models, cx: &mut Context<Self>) -> Self {
+        models.geometry.borrow_mut().layer = Some(cx.entity_id());
         cx.observe(&models.drag, |this, drag, cx| {
             if drag.read(cx).active.is_none() {
                 this.drop = None;
                 this.zone = None;
+                this.rolled = None;
+                this.models.geometry.borrow_mut().note = None;
             }
             cx.notify();
         })
@@ -38,6 +46,8 @@ impl DragLayer {
             at: Point::default(),
             drop: None,
             zone: None,
+            rolled: None,
+            waiting: false,
         }
     }
 
@@ -50,12 +60,27 @@ impl DragLayer {
         matches!(&pane.tabs[..], [tab] if Some(tab.kind) == source.kind())
     }
 
-    /// Tính lại đích từ vị trí con trỏ.
     fn aim(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.at = at;
+        self.retarget(cx);
+        cx.notify();
+    }
+
+    /// Tính lại đích từ vị trí con trỏ.
+    fn retarget(&mut self, cx: &App) {
+        let at = self.at;
         let drag = self.models.drag.read(cx);
         let Some(active) = &drag.active else { return };
-        let geometry = self.models.geometry.borrow();
+        let mut geometry = self.models.geometry.borrow_mut();
+        // Ghi chú vừa bị tab khác che thì không vẽ nữa, nên cũng không tự gỡ các khe của nó
+        let layout = self.models.layout.read(cx);
+        let shown = |note| {
+            let open = (0..layout.panes().len()).filter_map(|pane| layout.active_in(pane));
+            !geometry.home && open.into_iter().any(|tab| tab.kind == TabKind::Note(note))
+        };
+        if geometry.note.as_ref().is_some_and(|area| !shown(area.note)) {
+            geometry.note = None;
+        }
         let drop = geometry.drop_at(at, &active.source, self.alone(&active.source, cx));
         let area = drop.and_then(|d| geometry.zone(d));
         std::mem::drop(geometry);
@@ -70,10 +95,46 @@ impl DragLayer {
             };
             self.drop = drop;
         }
-        cx.notify();
     }
 
-    fn moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    /// Con trỏ sát mép trên hoặc dưới của ghi chú: cuộn ở từng khung hình, tới khi rời ra, hết chỗ hoặc thả.
+    fn roll(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let last = self.rolled.take();
+        let rolled = {
+            let mut geometry = self.models.geometry.borrow_mut();
+            let Some(area) = &mut geometry.note else {
+                return;
+            };
+            let pull = area.pull(self.at);
+            if pull == 0.0 {
+                return;
+            }
+            last.map(|last| (area.roll(px(pull * (now - last).as_secs_f32())), area.view))
+        };
+        match rolled {
+            Some((false, _)) if last != Some(now) => return,
+            Some((true, view)) => {
+                App::notify(cx, view);
+                self.aim(self.at, cx);
+            }
+            _ => {}
+        }
+        self.rolled = Some(now);
+        if std::mem::replace(&mut self.waiting, true) {
+            return;
+        }
+        let this = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            this.update(cx, |this, cx| {
+                this.waiting = false;
+                this.roll(window, cx);
+            })
+            .ok();
+        });
+    }
+
+    fn moved(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         let held = event.pressed_button == Some(MouseButton::Left);
         let dragging = self
             .models
@@ -81,6 +142,7 @@ impl DragLayer {
             .update(cx, |drag, cx| drag.moved(event.position, held, cx));
         if dragging {
             self.aim(event.position, cx);
+            self.roll(window, cx);
         }
     }
 
@@ -110,7 +172,7 @@ impl DragLayer {
         self.aim(at, cx);
     }
 
-    fn zone(&self, now: std::time::Instant, cx: &App) -> Option<AnyElement> {
+    fn zone(&self, now: Instant, cx: &App) -> Option<AnyElement> {
         let t = theme(cx);
         let area = self.zone.as_ref()?.value(now);
         let drop = self.drop?;
@@ -165,40 +227,42 @@ impl DragLayer {
     fn marker(&self, cx: &App) -> Option<AnyElement> {
         let t = theme(cx);
         let geometry = self.models.geometry.borrow();
-        match self.drop? {
-            Drop::Reorder { group, index } => {
-                let (at, width) = geometry.insert_line(group, index)?;
-                let dot = metrics::INSERT_DOT;
-                Some(
+        let dot = metrics::INSERT_DOT;
+        let line = |(at, width): (Point<Pixels>, Pixels), behind: Hsla| {
+            div()
+                .absolute()
+                .left(at.x)
+                .top(at.y - px(dot / 2.0))
+                .w(width)
+                .h(px(dot))
+                .child(
                     div()
                         .absolute()
-                        .left(at.x)
-                        .top(at.y - px(dot / 2.0))
-                        .w(width)
-                        .h(px(dot))
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(space::S4))
-                                .right(px(space::S4))
-                                .top(px((dot - metrics::INSERT_LINE) / 2.0))
-                                .h(px(metrics::INSERT_LINE))
-                                .rounded(px(metrics::INSERT_LINE / 2.0))
-                                .bg(t.accent),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .size(px(dot))
-                                .rounded(px(dot / 2.0))
-                                .bg(t.bg_chrome)
-                                .border_2()
-                                .border_color(t.accent),
-                        )
-                        .into_any_element(),
+                        .left(px(space::S4))
+                        .right(px(space::S4))
+                        .top(px((dot - metrics::INSERT_LINE) / 2.0))
+                        .h(px(metrics::INSERT_LINE))
+                        .rounded(px(metrics::INSERT_LINE / 2.0))
+                        .bg(t.accent),
                 )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .size(px(dot))
+                        .rounded(px(dot / 2.0))
+                        .bg(behind)
+                        .border_2()
+                        .border_color(t.accent),
+                )
+                .into_any_element()
+        };
+        match self.drop? {
+            Drop::Reorder { group, index } => {
+                Some(line(geometry.insert_line(group, index)?, t.bg_chrome))
             }
+            // Khe không có chỗ cho chấm rỗng như ở sidebar
+            Drop::Quote { at, .. } => Some(line(geometry.quote_line(at)?, t.accent)),
             Drop::Strip { pane, index } => {
                 let at = geometry.tab_line(pane, index)?;
                 Some(
@@ -244,7 +308,11 @@ impl DragLayer {
         let t = theme(cx);
         let active = self.models.drag.read(cx).active.as_ref()?;
         let view = window.viewport_size();
-        let left = (self.at.x + px(metrics::GHOST_DX)).min(view.width - px(metrics::GHOST_MAX));
+        let (widest, page) = match &active.source {
+            Source::Passage { span, .. } => (metrics::GHOST_QUOTE_MAX, Some(span.0.page)),
+            _ => (metrics::GHOST_MAX, None),
+        };
+        let left = (self.at.x + px(metrics::GHOST_DX)).min(view.width - px(widest));
         let top = (self.at.y + px(metrics::GHOST_DY)).min(view.height - px(size::INPUT));
         let card = || {
             div()
@@ -258,9 +326,10 @@ impl DragLayer {
             Source::Files(paths) => Some(paths.iter().filter(|p| is_pdf(p)).count().max(1)),
             _ => None,
         };
-        let lead = match active.source.kind() {
-            Some(kind) => kind_icon(kind, size::ICON, cx),
-            None => pdf_icon(size::ICON, cx),
+        let lead = match (&active.source, active.source.kind()) {
+            (Source::Passage { .. }, _) => icon(IconName::Quote, size::ICON, t.kind_pdf),
+            (_, Some(kind)) => kind_icon(kind, size::ICON, cx),
+            (_, None) => pdf_icon(size::ICON, cx),
         };
         let front = card()
             .left(left)
@@ -269,11 +338,19 @@ impl DragLayer {
             .gap(px(space::S8))
             .pl(px(space::S8 + space::S2))
             .pr(px(space::S12))
-            .max_w(px(metrics::GHOST_MAX))
+            .max_w(px(widest))
             .text(text::UI)
-            .medium()
+            // Tên file thì đậm, chữ trích thì không
+            .when(page.is_none(), |d| d.medium())
             .child(lead)
             .child(div().min_w_0().truncate().child(active.label.clone()))
+            .children(page.map(|page| {
+                div()
+                    .flex_none()
+                    .text(text::LABEL)
+                    .text_color(t.text_tertiary)
+                    .child(s::page(page.0 + 1))
+            }))
             .children(files.map(|n| {
                 div()
                     .h_row()
@@ -340,13 +417,18 @@ impl Render for DragLayer {
         if self.zone.as_ref().is_some_and(|z| !z.done(now)) {
             window.request_animation_frame();
         }
-        let dragging = self.models.drag.read(cx).active.is_some();
+        let drag = self.models.drag.read(cx);
+        let dragging = drag.active.is_some();
+        if drag.quoting() {
+            // Ghi chú có thể vừa cuộn hay vừa đổi dưới con trỏ đứng yên
+            self.retarget(cx);
+        }
         let view = cx.entity();
         let listen = canvas(
             |_, _, _| (),
             move |_, _, window, _| {
                 let moved = view.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if !phase.capture() {
                         return;
                     }
@@ -358,7 +440,7 @@ impl Render for DragLayer {
                         .is_some_and(|a| matches!(a.source, Source::Files(_)));
                     // File từ hệ điều hành đi theo `on_drag_move`, không có nút chuột
                     if !files && (drag.is_pressed() || drag.active.is_some()) {
-                        moved.update(cx, |this, cx| this.moved(event, cx));
+                        moved.update(cx, |this, cx| this.moved(event, window, cx));
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {

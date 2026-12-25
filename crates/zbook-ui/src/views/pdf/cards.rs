@@ -1,5 +1,6 @@
 //! Thẻ AI neo vào đoạn đang đọc (docs/ui/ai.md mục 2). Mỗi pane mở một thẻ, thẻ khác thu thành chấm ở lề.
 
+use super::quotes::QuoteSpot;
 use super::source::PageText;
 use super::{PdfView, Selection, line_rects};
 use crate::actions::OpenCompanion;
@@ -371,14 +372,19 @@ impl PdfView {
         ))
     }
 
-    /// Thẻ đang mở, ngoặc ở lề, và chấm của các thẻ đã thu.
-    pub(super) fn card_layer(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Thẻ đang mở, ngoặc ở lề, và chấm của các thẻ đã thu. Chấm nhường chỗ cho dấu trích.
+    pub(super) fn card_layer(
+        &self,
+        quotes: &[QuoteSpot],
+        stops: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         if !self.models.ai.read(cx).shown() {
             return Vec::new();
         }
         let mut out = Vec::new();
         let (accent, pane) = (theme(cx).accent, self.pane());
-        let mut dots: Vec<f32> = Vec::new();
+        let mut dots: Vec<f32> = quotes.iter().map(|q| q.top).collect();
         let bracket = |(passage, column): ((f32, f32), (f32, f32))| {
             div()
                 .absolute()
@@ -404,19 +410,25 @@ impl PdfView {
                 // Đoạn đã ra khỏi vùng trang còn giữ chữ: thẻ vẫn phải thấy được
                 let spot = outline.map_or(Spot::Docked, |(p, c)| spot(p, c, pane));
                 out.push(place(spot, pane, pinned.card.clone()));
-            } else if let Some((passage, column)) = outline {
-                let mut top = passage.0 - space::S2;
+            } else if let Some((left, middle)) = self.beside(pinned.selection) {
+                let mut top = middle - size::HIT_MIN / 2.0;
                 while let Some(near) = dots.iter().find(|d| (**d - top).abs() < size::HIT_MIN) {
                     top = near + size::HIT_MIN + space::S4;
                 }
                 dots.push(top);
-                out.push(self.dot(at, (column.0 - metrics::DOT_GAP).max(space::S4), top, cx));
+                out.push(self.dot(at, (left, top), stops, cx));
             }
         }
         out
     }
 
-    fn dot(&self, at: usize, left: f32, top: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn dot(
+        &self,
+        at: usize,
+        (left, top): (f32, f32),
+        stops: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = theme(cx);
         let kind = self.cards.list[at].card.read(cx).kind();
         let (hover, ring) = (t.bg_hover, t.focus_ring());
@@ -426,6 +438,7 @@ impl PdfView {
             .role(Role::Button)
             .aria_label(kind.label())
             .tab_index(0)
+            .tab_stop(stops)
             .absolute()
             .left(px(left))
             .top(px(top))
@@ -440,7 +453,7 @@ impl PdfView {
             .focus_visible(move |d| d.shadow(ring))
             .child(icon(kind.icon(), metrics::ICON_SM, t.accent))
             .tooltip(Tip::build(kind.label(), None))
-            .occlude()
+            .block_mouse_except_scroll()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |v, _, window, cx| {
                 cx.stop_propagation();
@@ -450,7 +463,7 @@ impl PdfView {
     }
 }
 
-fn too_long(selection: Selection) -> bool {
+pub(super) fn too_long(selection: Selection) -> bool {
     let (start, end) = selection.ordered();
     end.page.0 - start.page.0 >= ANCHOR_MAX_PAGES
 }

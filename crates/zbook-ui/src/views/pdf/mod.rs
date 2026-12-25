@@ -8,6 +8,7 @@ mod found;
 mod geometry;
 mod highlights;
 mod marks;
+mod quotes;
 mod select;
 mod source;
 mod status;
@@ -19,7 +20,7 @@ pub use select::{Selection, hit, line_rects, selected_text};
 use select::{contains, line_at, word_at};
 pub use source::{
     CharBox, Highlight, MAX_PAGE_WIDTH, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize,
-    PageStrip, PageText, PdfSource, STRIP, Urgency,
+    PageStrip, PageText, PdfSource, QuoteMark, STRIP, Urgency,
 };
 
 use super::placeholder::{ContentProvider, Placeholders, TabContent};
@@ -43,6 +44,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, WeakEntity, Window, accesskit::Role, canvas, div,
     fill, point, prelude::FluentBuilder, px, relative, size,
 };
+use quotes::Quotes;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -239,6 +241,11 @@ pub struct PdfView {
     /// Thanh thao tác của đoạn chọn đang hiện.
     bar: bool,
     highlights: Entity<Highlights>,
+    quotes: Quotes,
+    /// Vừa bấm vào đoạn đang chọn: rê đi là kéo, nhả ra là bỏ chọn.
+    grabbed: bool,
+    /// Đang kéo đoạn chọn của tab này.
+    carried: bool,
     /// Highlight đang mở thanh sửa.
     editing: Option<SharedString>,
     /// Đoạn đang ghi xuống kho, để bấm hai lần không tô hai lần.
@@ -289,6 +296,10 @@ impl PdfView {
         })
         .detach();
         cx.observe(&highlights, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.drag, |this, _, cx| this.follow_drag(cx))
+            .detach();
+        cx.subscribe(&models.drag, |this, _, event, cx| this.dropped(event, cx))
+            .detach();
         cx.observe(&models.layout, |this, _, cx| {
             this.report_views(cx);
             cx.notify();
@@ -368,6 +379,9 @@ impl PdfView {
             dragged_at: None,
             bar: false,
             highlights,
+            quotes: Quotes::default(),
+            grabbed: false,
+            carried: false,
             editing: None,
             saving: None,
             copying: None,
@@ -379,6 +393,7 @@ impl PdfView {
             opening: None,
         };
         this.open_file(cx);
+        this.load_quotes(cx);
         this.follow_search(cx);
         this
     }
@@ -434,6 +449,9 @@ impl PdfView {
             self.find_pages(cx);
             self.highlights
                 .update(cx, |marks, cx| marks.load(window, cx));
+            self.load_quotes(cx);
+        } else if self.quotes.outdated(self.models.library.read(cx)) {
+            self.load_quotes(cx);
         }
     }
 
@@ -1138,7 +1156,11 @@ impl Render for PdfView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overlay = self.bars(cx);
         let undrawn = self.undrawn(cx);
-        let cards = self.card_layer(cx);
+        let quotes = self.quote_spots(cx);
+        // Đang có thanh nổi thì `Tab` phải vào thanh, không dừng ở các dấu trên lề
+        let stops = overlay.is_none();
+        let cards = self.card_layer(&quotes, stops, cx);
+        let quotes = self.quote_layer(quotes, stops, cx);
         let t = theme(cx);
         let (sunken, edge, read) = (t.bg_sunken, t.border_subtle, t.read);
         let bg = paper_bg(self.models.prefs.read(cx).paper(t.dark));
@@ -1274,6 +1296,7 @@ impl Render for PdfView {
                     )
                     .children(ticks)
                     .children(undrawn)
+                    .children(quotes)
                     .children(cards)
                     .children(overlay),
             })

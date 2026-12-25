@@ -146,6 +146,11 @@ pub struct Insert {
 /// Chèn một khối sau khối có con trỏ (`None`: cuối ghi chú), con trỏ sang dòng trống bên dưới để viết tiếp.
 pub fn insert_block(text: &str, caret: Option<usize>, block: &str) -> Insert {
     let at = caret.map_or(text.len(), |at| block_end(text, at));
+    insert_at(text, at, block)
+}
+
+/// Như [`insert_block`], ở đúng `at`: đầu ghi chú, hoặc cuối một khối.
+pub fn insert_at(text: &str, at: usize, block: &str) -> Insert {
     let (before, after) = text.split_at(at);
     // Giữa hai khối phải có đúng một dòng trống, nếu không markdown nối chúng làm một
     let lead = match before.len() - before.trim_end_matches('\n').len() {
@@ -169,17 +174,68 @@ pub fn insert_block(text: &str, caret: Option<usize>, block: &str) -> Insert {
     }
 }
 
+/// Chỗ chèn được một khối mới.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gap {
+    /// Cuối khối đứng trên, hoặc 0.
+    pub at: usize,
+    /// Đầu dòng có chữ kế tiếp. `None`: hết ghi chú.
+    pub next: Option<usize>,
+}
+
+/// Các khe giữa hai khối, từ trên xuống. Trên tiêu đề đầu tiên và phần `---` đầu file thì không chèn được.
+pub fn gaps(text: &str) -> Vec<Gap> {
+    let mut ends: Vec<usize> = block_stops(text)
+        .filter(|(_, blank)| !blank)
+        .map(|(line, _)| line.end)
+        .collect();
+    let last = text.trim_end().len();
+    if ends.last().is_none_or(|end| *end < last) && last > 0 {
+        ends.push(text.len());
+    }
+    let first = text.lines().find(|l| !l.trim().is_empty());
+    if front_matter(text) == 0 && first.is_none_or(|l| after_hashes(l).is_none()) {
+        ends.insert(0, 0);
+    }
+    let next = |at: usize| {
+        let mut start = at;
+        for line in text[at..].split_inclusive('\n') {
+            if !line.trim().is_empty() {
+                return Some(start);
+            }
+            start += line.len();
+        }
+        None
+    };
+    (ends.into_iter())
+        .map(|at| Gap { at, next: next(at) })
+        .collect()
+}
+
 /// Cuối khối có `at`: dòng cuối trước dòng trống hay tiêu đề kế tiếp; khối code, hoặc một mục danh sách nhiều đoạn,
 /// thì cả khối. Đang ở dòng trống thì là chính nó.
 fn block_end(text: &str, at: usize) -> usize {
+    block_stops(text)
+        .find(|(line, blank)| line.end >= at && (!blank || line.start <= at))
+        .map_or(text.len(), |(line, _)| line.end)
+}
+
+/// Dòng cuối của từng khối, và các dòng trống giữa hai khối (`true`).
+fn block_stops(text: &str) -> impl Iterator<Item = (Range<usize>, bool)> {
     let empty = |line: &str| line.trim().is_empty();
     let indented = |line: &str| line.starts_with("  ") || line.starts_with('\t');
     let mut fence: Option<&str> = None;
     // Dòng này thuộc một danh sách; dòng trước là dòng trống
     let (mut list, mut gap) = (false, false);
-    let mut start = 0;
-    for line in text.split('\n') {
+    let mut next_start = 0;
+    let head = front_matter(text);
+    text.split('\n').filter_map(move |line| {
+        let start = next_start;
         let end = start + line.len();
+        next_start = end + 1;
+        if end < head {
+            return None;
+        }
         let blank = empty(line);
         if fence.is_none() && !blank {
             let trimmed = line.trim_start();
@@ -188,22 +244,36 @@ fn block_end(text: &str, at: usize) -> usize {
         }
         gap = blank;
         fence = after_line(fence, line);
-        if end >= at && fence.is_none() {
-            let mut below = text[end..].split('\n').skip(1);
-            let done = if blank {
-                start <= at
-            } else {
-                let next = below.next().unwrap_or_default();
-                let mut goes_on = || list && below.find(|l| !empty(l)).is_some_and(indented);
-                [line, next].iter().any(|l| after_hashes(l).is_some()) || empty(next) && !goes_on()
-            };
-            if done {
-                return end;
-            }
+        if fence.is_some() {
+            return None;
         }
-        start = end + 1;
+        let mut below = text[end..].split('\n').skip(1);
+        let next = below.next().unwrap_or_default();
+        let mut goes_on = || list && below.find(|l| !empty(l)).is_some_and(indented);
+        let last = [line, next].iter().any(|l| after_hashes(l).is_some());
+        (blank || last || empty(next) && !goes_on()).then_some((start..end, blank))
+    })
+}
+
+/// Hết phần khai báo giữa hai dòng `---` ở đầu file; 0 khi không có. App khác chỉ nhận ra nó ở byte đầu tiên.
+/// `---` rồi tới dòng trống là một đường kẻ, như Pandoc.
+fn front_matter(text: &str) -> usize {
+    let mut lines = text.split_inclusive('\n').peekable();
+    let Some(first) = lines.next().filter(|l| l.trim_end() == "---") else {
+        return 0;
+    };
+    if lines.peek().is_none_or(|l| l.trim().is_empty()) {
+        return 0;
     }
-    text.len()
+    let mut start = first.len();
+    for line in lines {
+        let mark = line.trim_end();
+        if matches!(mark, "---" | "...") {
+            return start + mark.len();
+        }
+        start += line.len();
+    }
+    0
 }
 
 pub fn on_blank_line(text: &str, at: usize) -> bool {
@@ -363,6 +433,30 @@ pub fn source_above(text: &str, at: usize) -> Option<NoteLink> {
     (!link.quote.is_empty()).then_some(link)
 }
 
+/// Khối trích chứa liên kết `link`, từ dòng chữ trích đầu tiên tới dòng có liên kết. Trích hai lần cùng một đoạn thì
+/// lấy chỗ gần dòng `near` nhất.
+pub fn quote_block(text: &str, link: &LinkTarget, near: u32) -> Option<Range<usize>> {
+    let links = scan_note(text);
+    let mine = |l: &&NoteLink| l.target == *link && !l.quote.is_empty();
+    let last = (links.iter().filter(mine))
+        .map(|l| l.line)
+        .min_by_key(|line| line.abs_diff(near))?;
+    let above = links.iter().map(|l| l.line + 1).filter(|l| *l <= last);
+    let floor = above.max().unwrap_or(0);
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for line in text.split('\n').take(last as usize + 1) {
+        lines.push(start..start + line.len());
+        start += line.len() + 1;
+    }
+    let end = lines.last()?.end;
+    let quoted = |l: &&Range<usize>| text[(*l).clone()].trim_start().starts_with('>');
+    let first = (lines[floor as usize..].iter().rev())
+        .take_while(quoted)
+        .last()?;
+    Some(first.start..end)
+}
+
 /// Các đoạn tự viết ngay dưới những trích dẫn `link`, từ trên xuống.
 pub fn paragraphs_under(text: &str, link: &LinkTarget) -> Vec<Range<usize>> {
     let ends: Vec<usize> = text.match_indices('\n').map(|(i, _)| i + 1).collect();
@@ -484,6 +578,8 @@ fn column(blocks: &[String], same: impl Iterator<Item = usize>) -> Vec<Part> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zbook_core::PageIx;
+    use zbook_core::anchor::TextPos;
 
     #[test]
     fn own_words_are_the_paragraph_right_under_a_quote() {
@@ -510,6 +606,41 @@ mod tests {
         // Trích dẫn không phải từ PDF, hoặc là lời của AI
         assert_eq!(own("> Kỳ vọng.\n\nmột", "một"), None);
         assert_eq!(own(&format!("> [!ai] AI\n{QUOTE}\n\nmột"), "một"), None);
+    }
+
+    #[test]
+    fn a_quote_block_runs_from_its_words_to_its_link() {
+        let link = |start: u32| LinkTarget {
+            doc_prefix: [0x11; 8],
+            start: TextPos {
+                page: PageIx(0),
+                ch: start,
+            },
+            end: TextPos {
+                page: PageIx(0),
+                ch: 99,
+            },
+            text_rev: 1,
+        };
+        let source =
+            |start| format!("[GT, tr. 1](zbook://doc/1111111111111111?p=1&s={start}&e=99&r=1)");
+        let text = format!(
+            "mở\n\n> một\n> hai\n> {}\n> ba {}\n\n{}\n\n> bốn\n> {}",
+            source(1),
+            source(2),
+            source(3),
+            source(1),
+        );
+        let block = |start, near| quote_block(&text, &link(start), near).map(|r| &text[r]);
+        assert_eq!(
+            block(1, 4),
+            Some(&*format!("> một\n> hai\n> {}", source(1)))
+        );
+        assert_eq!(block(2, 5), Some(&*format!("> ba {}", source(2))));
+        // Trích lại cùng đoạn ở dưới, và chữ đã xê dịch từ lần lưu cuối
+        assert_eq!(block(1, 30), Some(&*format!("> bốn\n> {}", source(1))));
+        // Liên kết đứng một mình thì không phải khối trích
+        assert_eq!((block(3, 7), block(4, 0)), (None, None));
     }
 
     #[test]
@@ -683,6 +814,39 @@ mod tests {
         }
         let end = insert_block("một\n\nhai\n", None, "> t");
         assert_eq!((end.at, end.text.as_str()), (11, "\n> t\n\n"));
+    }
+
+    #[test]
+    fn gaps_are_between_blocks_only() {
+        // `|` ở mỗi chỗ chèn được
+        for marked in [
+            "|",
+            "# A|\n\nmột\nvẫn một|\n\n\nhai|",
+            "|một|\n# B|\nhai|\n",
+            "# A|\n\n- a\n- b\n\n  vẫn b|\n\n> t\n> u|\n\n```\nx\n\n# y\n```|\n\nz|",
+            "# A|\n\n```\nchưa đóng\n\nx|",
+            "---\ntags: x\n\nb: 1\n---|\n\n# A|\n\nmột|",
+            "---\na: 1\n---\nmột|",
+            "|---|\n\nmột|\n\n---|",
+        ] {
+            let text = marked.replace('|', "");
+            let mut out = text.clone();
+            let all = gaps(&text);
+            for gap in all.iter().rev() {
+                out.insert(gap.at, '|');
+                let next = gap.next.map(|at| text[at..].chars().next());
+                assert!(
+                    next.is_none_or(|c| c.is_some_and(|c| c != '\n')),
+                    "{marked:?}"
+                );
+                // Thả vào khe thì đúng khe đó, không trôi xuống khối dưới
+                if gap.at > 0 {
+                    assert_eq!(insert_block(&text, Some(gap.at), "> t").at, gap.at);
+                }
+            }
+            assert_eq!(out, marked);
+            assert_eq!(all.last().unwrap().next, None);
+        }
     }
 
     #[test]

@@ -1,12 +1,13 @@
 //! Hợp đồng giữa [`super::PdfView`] và phần vẽ trang. Giao diện không gọi PDFium (07 mục 4.1).
 
+use crate::model::search::QuotePlace;
 use crate::service::PaperTheme;
 use gpui::{App, RenderImage, SharedString, Task};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use zbook_core::anchor::TextPos;
-use zbook_core::{DocId, PageIx};
+use zbook_core::{DocId, NoteId, PageIx};
 
 /// Chiều cao một dải ảnh, theo pixel thiết bị.
 pub const STRIP: u32 = 512;
@@ -77,6 +78,16 @@ pub struct Highlight {
     pub color: u8,
 }
 
+/// Một đoạn đã trích vào ghi chú (NOTE-06).
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuoteMark {
+    pub note: NoteId,
+    pub quote: QuotePlace,
+    /// Chỗ của đoạn theo chữ hiện có của PDF.
+    pub start: TextPos,
+    pub end: TextPos,
+}
+
 /// Bỏ [`Task`] là rút yêu cầu, trang chưa vẽ thì không vẽ nữa.
 pub trait PdfSource: 'static {
     fn open(
@@ -103,6 +114,9 @@ pub trait PdfSource: 'static {
 
     /// `None`: trang chưa trích hoặc chưa nhận dạng chữ xong.
     fn text(&self, doc: DocId, page: PageIx, cx: &App) -> Task<anyhow::Result<Option<PageText>>>;
+
+    /// Các đoạn đã trích, kể cả vào ghi chú của project khác.
+    fn quotes(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<QuoteMark>>>;
 
     fn highlights(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<Highlight>>>;
     fn add_highlight(
