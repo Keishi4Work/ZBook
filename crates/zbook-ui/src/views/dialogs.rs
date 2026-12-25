@@ -1,7 +1,7 @@
 use crate::actions::{Cancel, LIST, ListConfirm, MarkPages, keys};
 use crate::model::Models;
 use crate::service::{
-    ImportPreview, Mark, NewProject, NoteFolder, PageMark, PdfItem, ProjectSummary,
+    BookClear, ImportPreview, Mark, NewProject, NoteFolder, PageMark, PdfItem, ProjectSummary,
 };
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
@@ -31,10 +31,12 @@ pub enum Confirmed {
     Remove(ProjectId),
     /// Thoát dù còn chữ chưa lưu.
     Quit,
+    /// Xóa phần đã chọn trong dữ liệu của một PDF.
+    Clear(DocId, BookClear),
 }
 
 /// Khung chung của hộp thoại: tiêu đề, thân, hàng nút.
-fn frame(title: SharedString, width: f32, cx: &App) -> ObservedElement<Stateful<Div>> {
+pub(super) fn frame(title: SharedString, width: f32, cx: &App) -> ObservedElement<Stateful<Div>> {
     float(cx)
         .id("dialog")
         .test_support()
@@ -51,7 +53,7 @@ fn frame(title: SharedString, width: f32, cx: &App) -> ObservedElement<Stateful<
         .child(div().text(text::DIALOG_TITLE).child(title))
 }
 
-fn buttons() -> Div {
+pub(super) fn buttons() -> Div {
     div()
         .flex()
         .justify_end()

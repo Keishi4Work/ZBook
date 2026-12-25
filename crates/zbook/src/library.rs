@@ -2,6 +2,7 @@
 
 pub use open_notes::StoreNotes;
 
+mod clear;
 mod covers;
 mod files;
 mod import;
@@ -770,6 +771,22 @@ impl LibraryService for StoreLibrary {
             cx,
             move |b| async move { b.quote_source(link, quote).await },
         )
+    }
+
+    fn book_data(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<BookData>> {
+        self.go(cx, move |b| async move { b.book_data(project, doc).await })
+    }
+
+    fn clear_book(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        what: BookClear,
+        cx: &App,
+    ) -> Task<Result<BookCleared>> {
+        self.go(cx, move |b| async move {
+            b.clear_book(project, doc, what).await
+        })
     }
 
     fn trash_note(&self, project: ProjectId, id: NoteId, cx: &App) -> Task<Result<()>> {

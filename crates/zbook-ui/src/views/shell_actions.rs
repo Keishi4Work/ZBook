@@ -1,5 +1,6 @@
 //! Việc của từng action. Phím, menu, bảng lệnh, kéo thả và test đều tới đây.
 
+use super::clear_book::ClearDialog;
 use super::commands::State;
 use super::dialogs::{Ask, AskDialog, Confirmed, NameDialog, RangeDialog};
 use super::jobs::JobsView;
@@ -13,8 +14,8 @@ use super::shell::{PopupKind, Shell, Undo};
 use super::toast::Toast;
 use crate::actions::*;
 use crate::model::drag::{Drop, Dropped, Source};
-use crate::model::library::Group;
-use crate::service::{AddReport, ItemId, Mark, NoteItem, PageMark};
+use crate::model::library::{Cleared, Group};
+use crate::service::{AddReport, BookClear, ItemId, Mark, NoteItem, PageMark};
 use crate::strings as s;
 use crate::theme::tokens::space;
 use crate::theme::{IconName, metrics};
@@ -101,6 +102,8 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         MarkFinished => mark_finished,
         MarkUnfinished => mark_unfinished,
         MarkPages => mark_pages,
+        ClearBook => ask_clear,
+        ClearShownBook => ask_clear_shown,
         MarkRange => mark_range,
         MarkStuck => mark_stuck,
         SetStuck => set_stuck,
@@ -150,6 +153,7 @@ pub(super) fn item_menu(item: ItemId) -> Vec<MenuEntry> {
             MenuItem::new(IconName::X, s::REMOVE_PDF, RemoveItem(item))
                 .key(keys::REMOVE)
                 .into(),
+            clear_entry(id),
         ],
         ItemId::Note(_) => vec![
             beside.into(),
@@ -162,6 +166,13 @@ pub(super) fn item_menu(item: ItemId) -> Vec<MenuEntry> {
                 .into(),
         ],
     }
+}
+
+/// Mở hộp chọn phần dữ liệu để xóa.
+pub(super) fn clear_entry(id: DocId) -> MenuEntry {
+    MenuItem::new(IconName::Eraser, s::CLEAR_BOOK, ClearBook(id))
+        .danger()
+        .into()
 }
 
 impl Shell {
@@ -880,6 +891,7 @@ impl Shell {
                 .detach();
             }
             Confirmed::Quit => cx.quit(),
+            Confirmed::Clear(doc, what) => self.clear_book(*doc, what.clone(), window, cx),
             Confirmed::Remove(id) => {
                 let id = *id;
                 let task = self.models.service.remove_project(id, cx);
@@ -1335,6 +1347,112 @@ impl Shell {
         let view = cx.new(|cx| RangeDialog::new(models, &pdf, window, cx));
         let top = Some(metrics::ASK_TOP);
         self.show(view, PopupKind::Dialog, Spot::Modal { top }, window, cx);
+    }
+
+    fn ask_clear_shown(&mut self, _: &ClearShownBook, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, pdf)) = self.pdf_shown(cx) {
+            let doc = pdf.read(cx).doc();
+            self.ask_clear(&ClearBook(doc), window, cx);
+        }
+    }
+
+    fn ask_clear(&mut self, action: &ClearBook, window: &mut Window, cx: &mut Context<Self>) {
+        let id = action.0;
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let task = self.models.service.book_data(project, id, cx);
+        self.run(task, window, cx, move |this, data, window, cx| {
+            if this.project(cx) != Some(project) {
+                return;
+            }
+            let Some(pdf) = this.models.library.read(cx).pdf(id) else {
+                return;
+            };
+            let title = pdf.title.clone();
+            let view = cx.new(|cx| ClearDialog::new(id, title, data, cx));
+            this.show_dialog(view, Spot::Modal { top: None }, window, cx);
+        });
+    }
+
+    fn clear_book(
+        &mut self,
+        id: DocId,
+        what: BookClear,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let library = self.models.library.read(cx);
+        let (Some(project), Some(pdf)) = (library.project_id(), library.pdf(id)) else {
+            return;
+        };
+        let title = pdf.title.clone();
+        // Đóng trước: chữ gõ thêm vào ghi chú đang bị xóa sẽ không còn chỗ nào để tìm lại
+        self.close_popup(window, cx);
+        if !what.notes.is_empty() {
+            self.models.layout.update(cx, |layout, cx| {
+                for note in &what.notes {
+                    layout.close_kind(ItemId::Note(*note), cx);
+                }
+            });
+            self.keep_row(None, window, cx);
+        }
+        // Phần đang chờ ghi mà tới kho sau lệnh xóa thì sẽ dựng lại tiến độ
+        let mut unsaved = Vec::new();
+        if what.progress {
+            self.models
+                .reading
+                .update(cx, |reading, cx| reading.forget_file(id, cx));
+            unsaved = (self.unsaved_reading)
+                .extract_if(.., |event| {
+                    let (ReadEvent::Dwell { doc, .. } | ReadEvent::PageBecameRead { doc, .. }) =
+                        event;
+                    *doc == id
+                })
+                .collect();
+        }
+        let cleared = Cleared {
+            doc: id,
+            marks: what.marks,
+            ai: what.ai,
+        };
+        let (progress, more) = (what.progress, what.marks || what.progress || what.ai);
+        let task = self.models.service.clear_book(project, id, what, cx);
+        self.run_or(
+            task,
+            window,
+            cx,
+            move |this, done, _, cx| {
+                this.models.library.update(cx, |library, cx| {
+                    if library.project_id() == Some(project) {
+                        for note in &done.trashed {
+                            library.take_note(*note);
+                        }
+                        if let Some(item) = done.item {
+                            library.replace_pdf(item);
+                        }
+                        library.sync_summary();
+                    }
+                    library.notes_version += 1;
+                    library.said(project, done.expressed);
+                    cx.emit(cleared);
+                    cx.notify();
+                });
+                if progress {
+                    // Lần nữa: giữa chừng bộ đếm còn thấy các trang này là đã đọc
+                    let reading = &this.models.reading;
+                    reading.update(cx, |reading, cx| reading.forget_file(id, cx));
+                }
+                let more = more || !done.trashed.is_empty();
+                let toast = if done.missed.is_empty() {
+                    Toast::new(s::cleared(&title))
+                } else {
+                    Toast::error(s::clear_missed(&done.missed, more))
+                };
+                this.say(toast, cx);
+            },
+            move |this, _, _| this.unsaved_reading.splice(0..0, unsaved).for_each(drop),
+        );
     }
 
     fn mark_finished(

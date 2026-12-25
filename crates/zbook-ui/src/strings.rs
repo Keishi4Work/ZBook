@@ -75,6 +75,7 @@ pub const RENAME_DISPLAY: &str = "Đổi tên hiển thị";
 pub const RENAME: &str = "Đổi tên";
 pub const REVEAL: &str = "Hiện trong thư mục";
 pub const REMOVE_PDF: &str = "Gỡ khỏi project";
+pub const CLEAR_BOOK: &str = "Xóa dữ liệu của sách";
 pub const TRASH_NOTE: &str = "Chuyển vào Thùng rác";
 pub const REMOVE_FROM_ZBOOK: &str = "Gỡ khỏi Zbook";
 pub const CREATE_PROJECT: &str = "Tạo project";
@@ -265,6 +266,19 @@ pub const REMOVE_PROJECT_BODY: &str = "Thư mục ghi chú và các PDF vẫn n�
 pub const RENAME_PROJECT: &str = "Đổi tên project";
 pub const SKIPPED_TITLE: &str = "File bị bỏ qua";
 pub const SKIPPED_BODY: &str = "Các file này không phải PDF nên không được thêm.";
+
+// Xóa dữ liệu của sách
+pub const CLEAR_STAYS: &str = "Chọn phần muốn xóa. File PDF gốc luôn được giữ nguyên.";
+pub const CLEAR_ALL: &str = "Chọn tất cả";
+pub const CLEAR_NONE: &str = "Chưa có gì";
+pub const CLEAR_NOTES: &str = "Ghi chú";
+pub const CLEAR_NOTES_HINT: &str =
+    "Chỉ gồm ghi chú nói riêng về sách này. Vào Thùng rác, lấy lại được.";
+pub const CLEAR_MARKS: &str = "Highlight và đoạn còn vướng";
+pub const CLEAR_PROGRESS: &str = "Tiến độ đọc";
+pub const CLEAR_AI: &str = "Dữ liệu AI";
+pub const CLEAR_FOREVER: &str = "Highlight, tiến độ và dữ liệu AI đã xóa thì không lấy lại được.";
+pub const CLEAR_CHOSEN: &str = "Xóa phần đã chọn";
 
 // Trang tổng quan
 pub const SEE_PROGRESS: &str = "Xem tiến độ";
@@ -1031,6 +1045,73 @@ pub fn find_content(query: &str) -> String {
 
 pub fn create_note(name: &str) -> String {
     format!("Tạo ghi chú “{name}”")
+}
+
+pub fn clear_title(name: &str) -> String {
+    format!("Xóa dữ liệu của “{name}”")
+}
+
+/// Kể ba ghi chú đầu, còn lại đếm.
+fn some_notes(names: &[gpui::SharedString]) -> String {
+    const NAMED: usize = 3;
+    let named = names[..names.len().min(NAMED)].join(", ");
+    match names.len().saturating_sub(NAMED) {
+        0 => named,
+        more => format!("{named} và {more} ghi chú khác"),
+    }
+}
+
+pub fn clear_kept(notes: &[gpui::SharedString]) -> String {
+    let notes = some_notes(notes);
+    format!("Giữ lại vì còn nhắc sách khác hoặc còn chữ chưa lưu: {notes}")
+}
+
+pub fn clear_marks(highlights: u32, stuck: u32) -> String {
+    let mut parts = Vec::new();
+    if highlights > 0 {
+        parts.push(format!("{} highlight", number(highlights)));
+    }
+    if stuck > 0 {
+        parts.push(format!("{} đoạn đã đánh dấu vướng", number(stuck)));
+    }
+    parts.join(", ")
+}
+
+pub fn clear_progress(read: u32) -> String {
+    let what = if read > 0 {
+        format!("{} đã đọc và chỗ đang đọc", pages(read))
+    } else {
+        "Thời gian xem và chỗ đang đọc".to_owned()
+    };
+    format!("{what}. Sách trở về như chưa mở.")
+}
+
+pub fn clear_ai(turns: u32, attempts: u32) -> String {
+    let mut parts = Vec::new();
+    if turns > 0 {
+        parts.push(format!("{} lượt hỏi, giải nghĩa, tóm tắt", number(turns)));
+    }
+    if attempts > 0 {
+        parts.push(format!("{} lời bạn tự diễn đạt", number(attempts)));
+    }
+    parts.join(", ")
+}
+
+pub fn clear_elsewhere(projects: &str) -> String {
+    format!("Sách này cũng nằm trong {projects}, nên các phần đó cũng mất ở đấy.")
+}
+
+pub fn cleared(name: &str) -> String {
+    format!("Đã xóa phần đã chọn của {name}")
+}
+
+/// `more`: có phần khác đã xóa xong.
+pub fn clear_missed(notes: &[gpui::SharedString], more: bool) -> String {
+    let notes = some_notes(notes);
+    if !more {
+        return format!("Chưa xóa được ghi chú: {notes}.");
+    }
+    format!("Chưa xóa được ghi chú: {notes}. Các phần khác đã xóa xong.")
 }
 
 pub fn removed_pdf(name: &str) -> String {

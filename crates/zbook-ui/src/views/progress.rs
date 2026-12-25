@@ -1,5 +1,6 @@
 //! Tab Tiến độ (docs/ui/system.md mục 2).
 
+use super::shell_actions::clear_entry;
 use crate::actions::*;
 use crate::model::Models;
 use crate::model::library::Library;
@@ -7,9 +8,9 @@ use crate::model::progress::{Chapter, Passage, ProgressData, count, cut, overlap
 use crate::service::{DocStatus, ItemId, Mark, PageMark, PdfItem, percent};
 use crate::strings as s;
 use crate::theme::tokens::{font, radius, size, space, text};
-use crate::theme::{IconName, StyledExt, inset, metrics, theme};
+use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::menu::{MenuEntry, MenuItem, float};
-use crate::ui::{Button, IconButton, icon, link, progress, read_map_tall, segmented};
+use crate::ui::{Button, IconButton, check_box, icon, link, progress, read_map_tall, segmented};
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task,
@@ -112,6 +113,8 @@ fn file_menu(pdf: &PdfItem) -> Vec<MenuEntry> {
         keep: true,
     };
     menu.push(MenuItem::new(IconName::ArrowUpRight, s::OPEN_PDF, open).into());
+    menu.push(MenuEntry::Line);
+    menu.push(clear_entry(pdf.id));
     menu
 }
 
@@ -584,33 +587,18 @@ impl ProgressView {
         let on = self.picked(row);
         let ring = t.focus_ring();
         let id = row.0.0 as usize * metrics::SEARCH_ID_STEP + row.1.map_or(0, |i| i + 1);
-        div()
+        check_box(on, cx)
             .id(("pick", id))
             .test_support()
             .role(Role::CheckBox)
             .aria_label(label)
             .aria_selected(on)
             .tab_index(0)
-            .flex_none()
-            .h_row()
-            .justify_center()
-            .size(px(metrics::CHECK))
-            .rounded(px(radius::ROW))
-            .map(|d| {
-                if on {
-                    d.bg(t.accent)
-                } else {
-                    d.shadow(inset(t.border_control, metrics::HAIRLINE))
-                }
-            })
             .focus_visible(move |d| d.shadow(ring))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.pick(row, cx)
             }))
-            .when(on, |d| {
-                d.child(icon(IconName::Check, metrics::ICON_XS, t.accent_on))
-            })
     }
 
     /// Khung một hàng: cột đầu, tên, cột dải trang, số trang, số đoạn, nút "…".
