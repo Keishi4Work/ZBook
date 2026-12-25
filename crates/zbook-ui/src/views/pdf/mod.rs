@@ -1172,7 +1172,7 @@ impl Render for PdfView {
         let quotes = self.quote_spots(cx);
         // Đang có thanh nổi thì `Tab` phải vào thanh, không dừng ở các dấu trên lề
         let stops = overlay.is_none();
-        let mut taken = quotes.iter().map(|q| q.top).collect();
+        let mut taken = quotes.iter().map(|q| (q.left, q.top)).collect();
         let stuck = self.stuck_layer(&mut taken, stops, cx);
         let cards = self.card_layer(&mut taken, stops, cx);
         let quotes = self.quote_layer(quotes, stops, cx);

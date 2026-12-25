@@ -49,7 +49,6 @@ impl PdfView {
             this.update(cx, |this, cx| match marks {
                 Ok(marks) => {
                     this.stuck.list = marks;
-                    this.flag_cards(cx);
                     cx.notify();
                 }
                 Err(error) => eprintln!("zbook: không đọc được các đoạn còn vướng: {error:#}"),
@@ -91,7 +90,7 @@ impl PdfView {
     /// hỏi tiếp, hoặc bỏ dấu.
     pub(super) fn stuck_layer(
         &self,
-        taken: &mut Vec<f32>,
+        taken: &mut Vec<(f32, f32)>,
         stops: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -103,12 +102,13 @@ impl PdfView {
             };
             let flag = MarginMark {
                 id: ("stuck-mark", at).into(),
-                at: (left, free_top(taken, middle)),
+                at: (left, free_top(taken, (left, middle))),
                 icon: IconName::Flag,
                 tint: |c| c.warning,
                 label: s::STUCK_HERE.into(),
             };
             out.push(self.margin_mark(flag, stops, cx, move |this, window, cx| {
+                this.models.enter_tab(this.tab.id, cx);
                 this.selection = Some(selection);
                 this.close_bars();
                 this.bar = true;

@@ -1,5 +1,6 @@
 //! Trích đoạn PDF vào ghi chú, và từ liên kết trong ghi chú tìm lại đoạn đó (07 mục 3.5).
 
+use super::reading::stuck_at;
 use super::{Backend, lock};
 use anyhow::{Context, Result};
 use zbook_core::anchor::{self, Anchor, LinkTarget, Resolved, TextPos, resolve};
@@ -65,9 +66,12 @@ impl Backend {
                     .passage()
                     .ok_or(Error::NotFound("câu này trên trang"))?;
             }
-            capture(c, id, span)
+            Ok((capture(c, id, span)?, stuck_at(c, id, span)?))
         });
-        let anchor = place.await?;
+        let (anchor, old) = place.await?;
+        if let Some(old) = old {
+            return Ok(old);
+        }
         let marked = self
             .store
             .user(move |c| passage::mark_stuck(c, &anchor, now_ms()));

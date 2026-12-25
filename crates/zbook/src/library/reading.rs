@@ -5,7 +5,7 @@
 use gpui::SharedString;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use zbook_core::anchor::{LinkTarget, resolve};
+use zbook_core::anchor::{LinkTarget, TextPos, resolve};
 use zbook_core::query::{Hit, Query};
 use zbook_core::reading::ReadEvent;
 use zbook_core::tuning::{OCR_BLURRY_BELOW, SEARCH_FIRST_LIMIT, SEARCH_PER_DOC};
@@ -461,9 +461,21 @@ pub fn stuck(c: &Connection, doc: DocId) -> Result<Vec<StuckMark>> {
             &texts, a.start, a.end, a.text_rev, &a.quote, &a.before, &a.after,
         );
         let (start, end) = found.passage().unwrap_or((a.start, a.end));
-        StuckMark { id, start, end }
+        StuckMark {
+            id,
+            start,
+            end,
+            quote: a.quote,
+        }
     });
     Ok(marks.collect())
+}
+
+/// Dấu còn vướng đang nằm đúng ở đoạn này, kể cả khi chữ của trang đã đổi từ lúc đánh dấu.
+pub fn stuck_at(c: &Connection, doc: DocId, span: (TextPos, TextPos)) -> Result<Option<i64>> {
+    let marks = stuck(c, doc)?;
+    let here = marks.iter().find(|m| (m.start, m.end) == span);
+    Ok(here.map(|m| m.id))
 }
 
 /// Mục cấp 1 của mục lục. Nhiều file bọc cả mục lục trong một mục mang tên sách, nên lấy cấp nông nhất có từ hai
@@ -495,7 +507,7 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::TempDir;
     use zbook_core::DocHash;
-    use zbook_core::anchor::{Anchor, TextPos};
+    use zbook_core::anchor::Anchor;
     use zbook_store::doc::NewDoc;
     use zbook_store::mark::{self, MarkKind};
     use zbook_store::page::{OcrReason, PageContent};
@@ -824,5 +836,22 @@ mod tests {
 
         let one = [item("Chỉ một", 0, Some(1))];
         assert_eq!(super::chapters(&one, 5)[0].pages, 1..5);
+    }
+
+    #[test]
+    fn a_stuck_passage_is_known_after_its_page_is_read_again() {
+        let db = Db::new();
+        let p = db.project("p");
+        let d = db.doc(p, "a", &["mot hai ba bon nam sau"]);
+        let at = |ch| TextPos {
+            page: PageIx(0),
+            ch,
+        };
+        let texts = DocTexts::new(&db.read, d).unwrap();
+        let hai = Anchor::capture(&texts, hash("a"), at(4), at(7)).unwrap();
+        let id = passage::mark_stuck(&db.user, &hai, NOW).unwrap();
+        db.write(d, 0, "xyz mot hai ba bon nam sau", None);
+        let on = |from, to| stuck_at(&db.read, d, (at(from), at(to))).unwrap();
+        assert_eq!((on(4, 7), on(8, 11)), (None, Some(id)));
     }
 }

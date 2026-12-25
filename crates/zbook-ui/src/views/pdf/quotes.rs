@@ -49,13 +49,14 @@ pub(super) struct MarginMark {
     pub label: SharedString,
 }
 
-/// Đỉnh của một dấu có giữa ở `middle`, dời xuống dưới các dấu đã đặt.
-pub(super) fn free_top(taken: &mut Vec<f32>, middle: f32) -> f32 {
+/// Đỉnh của một dấu có giữa ở `middle`, dời xuống dưới các dấu đã đặt trong cùng lề. `taken` là góc trên trái.
+pub(super) fn free_top(taken: &mut Vec<(f32, f32)>, (left, middle): (f32, f32)) -> f32 {
+    let near = |a: f32, b: f32| (a - b).abs() < size::HIT_MIN;
     let mut top = middle - size::HIT_MIN / 2.0;
-    while let Some(near) = taken.iter().find(|t| (**t - top).abs() < size::HIT_MIN) {
-        top = near + size::HIT_MIN + space::S4;
+    while let Some((_, over)) = (taken.iter()).find(|(x, y)| near(*x, left) && near(*y, top)) {
+        top = over + size::HIT_MIN + space::S4;
     }
-    taken.push(top);
+    taken.push((left, top));
     top
 }
 

@@ -771,15 +771,15 @@ async fn stuck_passages_and_own_words_survive_a_restart(cx: &mut TestAppContext)
     };
     let span = (at(0), at(20));
     let id = ask!(cx, app, mark_stuck(pdf, span, String::new())).unwrap();
-    let mark = StuckMark {
-        id,
-        start: span.0,
-        end: span.1,
+    let marks = ask!(cx, app, stuck(pdf)).unwrap();
+    let [mark] = &marks[..] else {
+        panic!("{marks:?}")
     };
-    assert_eq!(ask!(cx, app, stuck(pdf)).unwrap(), [mark]);
+    assert_eq!((mark.id, (mark.start, mark.end)), (id, span));
     // Câu mà thẻ đã dẫn: tìm trong trang, ra đúng đoạn đó nên vẫn là một dấu
     let Excerpt { block, .. } = ask!(cx, app, excerpt(project, pdf, span)).unwrap();
     let quote = scan_note(&block)[0].quote.clone();
+    assert!(mark.quote.split_whitespace().eq(quote.split_whitespace()));
     let start = (at(0), at(0));
     assert_eq!(ask!(cx, app, mark_stuck(pdf, start, quote)).unwrap(), id);
     let none = "không có câu này ở đâu cả".to_owned();

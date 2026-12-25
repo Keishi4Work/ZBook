@@ -9,11 +9,12 @@ use futures::FutureExt;
 use gpui::{ElementId, TestAppContext};
 use gpui_kit::test::{ClickOptions, TestQueryExt, TestWindowExt};
 use zbook_ai::backend::Op;
+use zbook_ai::scripted::Scripted;
 use zbook_core::anchor::TextPos;
 use zbook_core::{DocId, NoteId, PageIx};
 use zbook_ui::actions::*;
 use zbook_ui::ai::AiState;
-use zbook_ui::service::{LibraryService, StuckMark};
+use zbook_ui::service::{Attempt, LibraryService, StuckMark};
 use zbook_ui::strings as s;
 
 fn click(r: &Reading, id: impl Into<ElementId>, cx: &mut TestAppContext) {
@@ -132,6 +133,49 @@ fn a_typed_question_marks_the_sentence_it_leans_on(cx: &mut TestAppContext) {
     choose(&r, s::MARK_STUCK, cx);
     let pages: Vec<_> = marks(&r, cx).iter().map(|m| m.start.page).collect();
     assert_eq!(pages, [PageIx(3)]);
+    choose(&r, s::UNMARK_STUCK, cx);
+    assert!(marks(&r, cx).is_empty());
+}
+
+/// Đánh dấu từ menu giữa lúc đang viết: chữ gõ tiếp và phím gửi vẫn vào ô viết.
+#[gpui::test]
+fn marking_from_the_card_keeps_the_keyboard_in_the_words(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(checks()), cx);
+    sweep(r.app(), 0, 7, cx);
+    r.w.press_button("check", cx);
+    r.app().typed("mot", cx);
+    choose(&r, s::MARK_STUCK, cx);
+    r.app().typed(" hai", cx);
+    // Mở menu rồi thôi, bằng phím và bằng chuột
+    r.w.press_button("more", cx);
+    r.app().press("escape", cx);
+    r.app().typed(" ba", cx);
+    r.w.press_button("more", cx);
+    let head = (r.app()).on(cx, |window, _| window.find("ai-card").bounds().origin);
+    let blank = head + gpui::point(gpui::px(40.0), gpui::px(16.0));
+    r.app().click(blank, ClickOptions::default(), cx);
+    assert!(!r.has("card-menu", cx));
+    r.app().typed(" bon", cx);
+    r.app().press("ctrl-enter", cx);
+    assert_eq!(r.app().service.attempts()[0].said, "mot hai ba bon");
+}
+
+/// Bấm cờ từ pane bên kia thì pane có cờ thành pane đang dùng, như khi bấm vào trang.
+#[gpui::test]
+fn a_flag_or_a_dot_brings_its_pane_along(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    sweep(r.app(), 2, 7, cx);
+    r.w.press_button("stuck", cx);
+    sweep(r.app(), 5, 7, cx);
+    r.w.press_button("ask", cx);
+    r.w.press_button("fold", cx);
+    let ids: [ElementId; 2] = [("stuck-mark", 0usize).into(), ("card-dot", 0usize).into()];
+    for id in ids {
+        r.app().act(FocusRightPane, cx);
+        assert_eq!(r.app().focused(cx), 1);
+        click(&r, id, cx);
+        assert_eq!(r.app().focused(cx), 0);
+    }
 }
 
 #[gpui::test]
@@ -182,6 +226,79 @@ fn a_check_that_fails_keeps_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_check_the_model_breaks_keeps_nothing(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![(Op::KeyPoints, POINTS)]), cx);
+    sweep(r.app(), 0, 7, cx);
+    r.w.press_button("check", cx);
+    r.app().typed(SAID, cx);
+    r.app().press("ctrl-enter", cx);
+    assert!(r.app().service.attempts().is_empty());
+}
+
+fn verdict(r: &Reading, cx: &mut TestAppContext) -> Option<String> {
+    let headline = r.card(cx, |c| c.turn().headline().map(|h| h.to_string()));
+    headline.flatten()
+}
+
+/// Kết luận đã hiện, câu nối ý còn đang viết: lời đã được giữ, và "Dừng" không xóa kết luận.
+#[gpui::test]
+fn a_verdict_on_screen_is_already_kept(cx: &mut TestAppContext) {
+    let right = [
+        (Op::KeyPoints, POINTS),
+        (Op::CheckClaims, BOTH),
+        (Op::CheckCoverage, COVERED),
+        (Op::CheckClaims, BOTH),
+        (Op::CheckCoverage, COVERED),
+    ];
+    let r = reading(
+        Ai::with(Scripted::new(right).then_hang(Op::LinkQuestion)),
+        cx,
+    );
+    sweep(r.app(), 0, 7, cx);
+    r.w.press_button("check", cx);
+    r.app().typed(SAID, cx);
+    r.app().press("ctrl-enter", cx);
+    let kept = r.app().service.attempts();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].headline, Some("match"));
+    assert_eq!(verdict(&r, cx).as_deref(), Some("Đúng với đoạn này."));
+    r.w.press_button("stop", cx);
+    assert!(!r.has("stop", cx));
+    assert_eq!(verdict(&r, cx).as_deref(), Some("Đúng với đoạn này."));
+    assert_eq!(r.app().service.attempts().len(), 1);
+}
+
+/// Kiểm tra, rồi "Tôi không đồng ý" với ý bị coi là lệch.
+fn dispute(reply: &'static str, cx: &mut TestAppContext) -> Vec<Attempt> {
+    let mut replies = checks();
+    replies.push((Op::Dispute, reply));
+    let r = reading(Ai::new(replies), cx);
+    sweep(r.app(), 0, 7, cx);
+    r.w.press_button("check", cx);
+    r.app().typed(SAID, cx);
+    r.app().press("ctrl-enter", cx);
+    r.w.press_button(("disagree", SAID.find("Nó là").unwrap()), cx);
+    r.w.press_button("read-again", cx);
+    r.app().service.attempts()
+}
+
+#[gpui::test]
+fn a_dispute_that_wins_is_kept_after_the_first_try(cx: &mut TestAppContext) {
+    let won = r#"{"h1":{"source":"s1","why":"","status":"khop","wrong_phrase":""}}"#;
+    let kept = dispute(won, cx);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!((kept[1].parent, &*kept[1].said), (Some(1), SAID));
+    assert_ne!(kept[1].headline, Some("conflict"));
+}
+
+#[gpui::test]
+fn a_dispute_that_changes_nothing_is_not_kept_twice(cx: &mut TestAppContext) {
+    let same =
+        r#"{"h1":{"source":"s2","why":"Vẫn vậy","status":"trai","wrong_phrase":"con số cố định"}}"#;
+    assert_eq!(dispute(same, cx).len(), 1);
+}
+
+#[gpui::test]
 fn words_checked_in_a_note_know_their_note(cx: &mut TestAppContext) {
     let text = format!("# Kỳ vọng\n\n{BLOCK}\n\n{SAID}\n\nhai");
     let r = reading_beside(&text, Ai::new(checks()), cx);
@@ -196,6 +313,9 @@ fn words_checked_in_a_note_know_their_note(cx: &mut TestAppContext) {
     choose(&r, s::MARK_STUCK, cx);
     assert_eq!(r.w.text(cx), text);
     assert_eq!(r.app().toast(cx).unwrap().0, s::MARKED_STUCK);
+    choose(&r, s::UNMARK_STUCK, cx);
+    assert!(marks(&r, cx).is_empty());
+    assert_eq!(r.w.text(cx), text);
 }
 
 #[gpui::test]

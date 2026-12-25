@@ -149,7 +149,6 @@ impl PdfView {
             });
             self.cards.list.len() - 1
         });
-        self.flag_cards(cx);
         self.show_card(Open::Pinned(at), window, cx);
     }
 
@@ -201,7 +200,6 @@ impl PdfView {
         self.selection = None;
         self.close_bars();
         self.keep_tab(cx);
-        self.flag_cards(cx);
         self.show_card(Open::Typed, window, cx);
     }
 
@@ -374,20 +372,10 @@ impl PdfView {
         ))
     }
 
-    /// Đoạn của thẻ nào đang có dấu còn vướng: menu của thẻ đó bỏ dấu được.
-    pub(super) fn flag_cards(&self, cx: &mut Context<Self>) {
-        let typed = self.cards.typed.iter().map(|t| (&t.card, t.about));
-        let pinned = self.cards.list.iter().map(|p| (&p.card, Some(p.selection)));
-        for (card, about) in typed.chain(pinned) {
-            let mark = about.and_then(|a| self.stuck.at(a));
-            card.update(cx, |card, cx| card.set_stuck(mark, cx));
-        }
-    }
-
     /// Thẻ đang mở, ngoặc ở lề, và chấm của các thẻ đã thu. Chấm nhường chỗ cho dấu đã có ở lề.
     pub(super) fn card_layer(
         &self,
-        taken: &mut Vec<f32>,
+        taken: &mut Vec<(f32, f32)>,
         stops: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -422,7 +410,7 @@ impl PdfView {
                 let spot = outline.map_or(Spot::Docked, |(p, c)| spot(p, c, pane));
                 out.push(place(spot, pane, pinned.card.clone()));
             } else if let Some((left, middle)) = self.beside(pinned.selection) {
-                out.push(self.dot(at, (left, free_top(taken, middle)), stops, cx));
+                out.push(self.dot(at, (left, free_top(taken, (left, middle))), stops, cx));
             }
         }
         out
@@ -463,6 +451,7 @@ impl PdfView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |v, _, window, cx| {
                 cx.stop_propagation();
+                v.models.enter_tab(v.tab.id, cx);
                 v.show_card(Open::Pinned(at), window, cx)
             }))
             .into_any_element()

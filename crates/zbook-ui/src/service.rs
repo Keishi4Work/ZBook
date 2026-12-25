@@ -399,12 +399,14 @@ pub struct QuoteSource {
 }
 
 /// Một đoạn còn vướng trên trang.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StuckMark {
     /// Như [`Passage::id`](crate::model::progress::Passage::id).
     pub id: i64,
     pub start: TextPos,
     pub end: TextPos,
+    /// Chữ của đoạn lúc đánh dấu.
+    pub quote: String,
 }
 
 /// Một lần Kiểm tra ý hiểu vừa xong.

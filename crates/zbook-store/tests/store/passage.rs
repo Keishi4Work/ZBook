@@ -153,3 +153,42 @@ fn words_outlive_the_note_they_were_written_in() {
     assert_eq!(kept(gone), None);
     assert_eq!(passage::in_project(c, p).unwrap().len(), 1);
 }
+
+/// Trang được nhận dạng lại, chữ dời chỗ: đoạn khác ở đúng vị trí cũ thì có dấu riêng của nó.
+#[test]
+fn another_passage_at_the_same_place_gets_its_own_mark() {
+    let db = Db::new();
+    let c = &db.user;
+    let p = db.project("p");
+    let d = db.doc(p, "a", &["mot hai ba bon"]);
+    let at = |quote: &str| {
+        let texts = zbook_store::page::DocTexts::new(&db.text, d).unwrap();
+        let pos = |ch| TextPos {
+            page: PageIx(0),
+            ch,
+        };
+        let anchor = Anchor::capture(&texts, hash("a"), pos(4), pos(7)).unwrap();
+        assert_eq!(anchor.quote, quote);
+        anchor
+    };
+    let hai = at("hai");
+    let one = passage::mark_stuck(c, &hai, NOW).unwrap();
+    let text = crate::support::content(d, 0, "xyz mot hai ba bon");
+    zbook_store::page::write_ready(&db.text, &text).unwrap();
+    let two = passage::mark_stuck(c, &at("mot"), NOW).unwrap();
+    assert_ne!(one, two);
+    let said = passage::Attempt {
+        anchor: hai,
+        said: "lời của tôi".into(),
+        parent: None,
+        note: None,
+        headline: None,
+        result: None,
+    };
+    passage::say(c, &said, NOW).unwrap();
+    let list = passage::in_project(c, p).unwrap();
+    let list: Vec<_> = (list.iter())
+        .map(|p| (&*p.anchor.quote, p.said.is_some(), p.stuck))
+        .collect();
+    assert_eq!(list, [("hai", true, true), ("mot", false, true)]);
+}

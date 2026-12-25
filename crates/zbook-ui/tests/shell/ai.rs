@@ -100,7 +100,7 @@ impl Ai {
         Self::with(Scripted::new(replies))
     }
 
-    fn with(llm: Scripted) -> Rc<Self> {
+    pub fn with(llm: Scripted) -> Rc<Self> {
         let (say, hear) = flume::unbounded();
         Rc::new(Self {
             info: RefCell::new(AiInfo {
@@ -251,7 +251,7 @@ impl Reading {
         self.w.press_button(button, cx);
     }
 
-    fn card<T>(&self, cx: &mut TestAppContext, f: impl FnOnce(&Card) -> T) -> Option<T> {
+    pub fn card<T>(&self, cx: &mut TestAppContext, f: impl FnOnce(&Card) -> T) -> Option<T> {
         let view = self.seen.borrow().as_ref()?.upgrade()?;
         self.app().on(cx, |_, cx| {
             let card = view.read(cx).card()?.clone();

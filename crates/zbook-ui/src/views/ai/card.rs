@@ -9,7 +9,7 @@ use crate::actions::{
 };
 use crate::ai::{AiService, AiState, Selected};
 use crate::model::Models;
-use crate::service::Attempt;
+use crate::service::{Attempt, StuckMark};
 use crate::strings as s;
 use crate::theme::tokens::{font, radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
@@ -33,6 +33,7 @@ use zbook_ai::tutor::{
 use zbook_core::anchor::{PageLink, TextPos, ai_block};
 use zbook_core::gate::{AskAnyway, SourceRef};
 use zbook_core::guide::{self, ExplainButton, Stop};
+use zbook_core::text::normalize::{Form, normalize_str};
 use zbook_core::verdict::{Headline, Label};
 use zbook_core::verify::Cited;
 use zbook_core::{DocId, NoteId};
@@ -116,6 +117,15 @@ enum Trouble {
     Other(&'static str),
 }
 
+/// Các đoạn còn vướng của PDF mà thẻ đang nói tới, để menu biết là đánh dấu hay bỏ dấu.
+#[derive(Default)]
+struct Stuck {
+    /// PDF nào, và [`Library::passages_version`](crate::model::library::Library::passages_version) lúc đọc.
+    of: Option<(DocId, u64)>,
+    list: Vec<StuckMark>,
+    loading: Option<Task<()>>,
+}
+
 /// Mục trong menu "…".
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum More {
@@ -161,8 +171,7 @@ pub struct Card {
     reason_for: Option<usize>,
     /// Lần diễn đạt vừa lưu: lần kiểm sau nối vào nó.
     attempt: Option<i64>,
-    /// Dấu còn vướng của đoạn `span`.
-    stuck: Option<i64>,
+    stuck: Stuck,
     /// Xin giải thích lúc đang viết dở: ô viết vẫn hiện, chữ đó đi theo sang ghi chú.
     drafting: bool,
     /// Dòng đang sáng trong menu "…".
@@ -227,12 +236,6 @@ impl Card {
         this.note = Some(InNote { id, words, wide });
         this.run(Step::Check { anyway: false }, window, cx);
         this
-    }
-
-    /// Dấu còn vướng ở đoạn của thẻ vừa đổi.
-    pub fn set_stuck(&mut self, mark: Option<i64>, cx: &mut Context<Self>) {
-        self.stuck = mark;
-        cx.notify();
     }
 
     /// Đoạn văn trong ghi chú vừa đổi.
@@ -330,6 +333,7 @@ impl Card {
                 }
                 cx.notify();
             }),
+            cx.observe(&models.library, |this, _, cx| this.load_stuck(cx)),
         ];
         Self {
             kind,
@@ -356,7 +360,7 @@ impl Card {
             reason,
             reason_for: None,
             attempt: None,
-            stuck: None,
+            stuck: Stuck::default(),
             drafting: false,
             menu: None,
             menu_focus: cx.focus_handle(),
@@ -403,7 +407,10 @@ impl Card {
 
     /// Bàn phím vào ô viết nếu đang có, không thì vào thẻ.
     pub fn enter(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(question) = self.question() {
+        if self.is_disputing() {
+            self.reason
+                .update(cx, |reason, cx| reason.focus(window, cx));
+        } else if let Some(question) = self.question() {
             question.update(cx, |question, cx| question.focus(window, cx));
         } else if self.writing() {
             self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -613,7 +620,13 @@ impl Card {
     fn hear(&mut self, event: TurnEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         let TurnEvent::Done(outcome) = event else {
-            return self.turn.push(event);
+            let judged = matches!(event, TurnEvent::Headline(_));
+            self.turn.push(event);
+            // Kết luận tới sau mọi ý. Câu nối ý còn đang viết mà thẻ đóng thì lời đã kiểm vẫn phải được giữ
+            if judged {
+                self.save_attempt(window, cx);
+            }
+            return;
         };
         let last = self.last.clone();
         match outcome {
@@ -631,12 +644,8 @@ impl Card {
             done => {
                 self.running = None;
                 let before = self.before.take();
-                // "Bất kể AI nhận xét gì" (05 mục 4.6). Phản đối mà nhãn không đổi thì không có gì mới
-                let judged = match last {
-                    Some(Step::Check { .. }) => true,
-                    Some(Step::Dispute { .. }) => done == Outcome::Answered,
-                    _ => false,
-                };
+                // Người học tự so: không có kết luận, mà vẫn là đã diễn đạt (05 mục 4.6)
+                let compared = done == Outcome::SideBySide;
                 match last {
                     Some(Step::Ask(AskEvent::Attempt(_) | AskEvent::Guess(_))) => {
                         self.clear_words(window, cx);
@@ -647,7 +656,7 @@ impl Card {
                 }
                 self.editing = false;
                 self.turn.push(TurnEvent::Done(done));
-                if judged {
+                if compared {
                     self.save_attempt(window, cx);
                 }
                 self.keep_focus(window, cx);
@@ -714,6 +723,16 @@ impl Card {
         cx.notify();
     }
 
+    /// Nút "Dừng". Kết luận đã hiện, chỉ còn câu nối ý đang viết, thì dừng là thôi câu đó.
+    fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let checking = matches!(self.last, Some(Step::Check { .. }));
+        if checking && self.turn.headline().is_some() {
+            self.hear(TurnEvent::Done(Outcome::Answered), window, cx);
+        } else {
+            self.stop_with(Trouble::Stopped, window, cx);
+        }
+    }
+
     /// Lượt không xong: trở lại lượt trước, chữ đang viết còn nguyên trong ô.
     fn stop_with(&mut self, trouble: Trouble, window: &mut Window, cx: &mut Context<Self>) {
         self.running = None;
@@ -757,9 +776,7 @@ impl Card {
 
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
-        if self.menu.take().is_some() {
-            self.rest(window, cx);
-        } else if self.disputing.take().is_some() {
+        if self.menu.take().is_some() || self.disputing.take().is_some() {
             self.enter(window, cx);
         } else if !self.keep_question(window, cx) {
             cx.emit(CardEvent::Fold);
@@ -811,10 +828,50 @@ impl Card {
         })
     }
 
+    /// Dấu còn vướng của đoạn được hỏi.
+    fn marked(&self) -> Option<i64> {
+        let place = self.place_to_mark()?;
+        // Câu gốc đã được nối dòng, còn chữ trong kho thì chưa
+        let letters = |text: &str| -> String {
+            let text = normalize_str(text, Form::Fold);
+            text.chars().filter(|c| c.is_alphanumeric()).collect()
+        };
+        let quote = letters(&place.quote);
+        let same = |m: &&StuckMark| match quote.is_empty() {
+            true => (m.start, m.end) == place.span,
+            false => m.start.page == place.span.0.page && letters(&m.quote) == quote,
+        };
+        self.stuck.list.iter().find(same).map(|m| m.id)
+    }
+
+    /// Đọc lại các dấu khi có dấu đổi, hoặc khi thẻ bắt đầu nói tới một PDF khác.
+    fn load_stuck(&mut self, cx: &mut Context<Self>) {
+        let Some(place) = self.place_to_mark() else {
+            return;
+        };
+        let of = Some((place.doc, self.models.library.read(cx).passages_version));
+        if self.stuck.of == of {
+            return;
+        }
+        self.stuck.of = of;
+        let marks = self.models.service.stuck(place.doc, cx);
+        self.stuck.loading = Some(cx.spawn(async move |this, cx| {
+            let marks = marks.await;
+            this.update(cx, |this, cx| match marks {
+                Ok(marks) => {
+                    this.stuck.list = marks;
+                    cx.notify();
+                }
+                Err(error) => eprintln!("zbook: không đọc được các đoạn còn vướng: {error:#}"),
+            })
+            .ok();
+        }));
+    }
+
     fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.more().get(index).copied();
         self.menu = None;
-        self.rest(window, cx);
+        self.enter(window, cx);
         match chosen {
             Some(More::Explain) => self.run(Step::Ask(AskEvent::ExplainStep), window, cx),
             Some(More::SaveWords) => self.save_words(cx),
@@ -827,7 +884,7 @@ impl Card {
                 let quotes: Vec<_> = quotes.iter().map(|q| s::quoted(q.text())).collect();
                 cx.write_to_clipboard(ClipboardItem::new_string(quotes.join("\n")));
             }
-            Some(More::Stuck) => match (self.stuck, self.place_to_mark()) {
+            Some(More::Stuck) => match (self.marked(), self.place_to_mark()) {
                 (Some(passage), _) => {
                     let stuck = false;
                     (self.models).dispatch(SetStuck { passage, stuck }, window, cx)
@@ -912,7 +969,7 @@ impl Card {
                     }
                     More::CopyWords => (IconName::Copy, s::COPY_EXPLANATION),
                     More::CopyQuote => (IconName::Quote, s::COPY_QUOTE),
-                    More::Stuck if self.stuck.is_some() => (IconName::Flag, s::UNMARK_STUCK),
+                    More::Stuck if self.marked().is_some() => (IconName::Flag, s::UNMARK_STUCK),
                     More::Stuck => (IconName::Flag, s::MARK_STUCK),
                 };
                 MenuItem::new(icon, label, ListConfirm).into()
@@ -950,8 +1007,12 @@ impl Card {
                     this.choose(on, window, cx);
                 }
             }))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 this.menu = None;
+                // Bấm vào chỗ khác thì chỗ đó tự nhận bàn phím sau lệnh này
+                if this.note.is_none() {
+                    this.enter(window, cx);
+                }
                 cx.notify();
             }))
             .absolute()
@@ -1460,9 +1521,7 @@ impl Card {
             };
         }
         if self.running.is_some() {
-            return vec![button("stop", s::STOP, |this, window, cx| {
-                this.stop_with(Trouble::Stopped, window, cx);
-            })];
+            return vec![button("stop", s::STOP, Self::stop)];
         }
         let ask = |id, label, event: fn() -> AskEvent| {
             let view = view.clone();
@@ -1555,6 +1614,7 @@ fn waiting_line(line: String, cx: &App) -> impl IntoElement + use<> {
 
 impl Render for Card {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.load_stuck(cx);
         let running = self.running.is_some();
         let slow = (self.models.ai.read(cx).info().speed.why_slow()).filter(|_| running);
         let (body, buttons) = (self.body(window, cx), self.buttons(cx));

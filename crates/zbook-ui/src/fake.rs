@@ -1279,7 +1279,13 @@ impl LibraryService for MemoryLibrary {
             }
             s.next_id += 1;
             let id = s.next_id;
-            s.marked.push((doc, StuckMark { id, start, end }));
+            let mark = StuckMark {
+                id,
+                start,
+                end,
+                quote,
+            };
+            s.marked.push((doc, mark));
             Ok(id)
         })
     }
@@ -1288,7 +1294,7 @@ impl LibraryService for MemoryLibrary {
         let state = self.state.borrow();
         let marks = (state.marked.iter())
             .filter(|(d, m)| *d == doc && !state.cleared.contains(&m.id))
-            .map(|(_, m)| *m);
+            .map(|(_, m)| m.clone());
         Task::ready(Ok(marks.collect()))
     }
 

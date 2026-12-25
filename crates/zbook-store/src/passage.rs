@@ -80,7 +80,7 @@ pub fn mark_stuck(conn: &Connection, anchor: &Anchor, now: i64) -> Result<i64> {
 fn flag(conn: &Connection, doc: DocId, anchor: &Anchor) -> Result<Option<String>> {
     let marks = mark::list(conn, doc)?;
     let old = (marks.into_iter())
-        .rfind(|m| m.kind == MarkKind::Stuck && range(&m.anchor) == range(anchor));
+        .rfind(|m| m.kind == MarkKind::Stuck && place(&m.anchor) == place(anchor));
     Ok(old.map(|m| m.uuid))
 }
 
@@ -192,12 +192,13 @@ fn said(conn: &Connection, filter: &str, value: i64) -> Result<Vec<Passage>> {
     )
 }
 
-fn range(a: &Anchor) -> impl PartialEq + use<> {
-    (a.start, a.end)
+/// Cả chữ nữa: trang được nhận dạng lại thì cùng vị trí ký tự có khi đã là đoạn khác.
+fn place(a: &Anchor) -> impl PartialEq + '_ {
+    (a.start, a.end, &*a.quote)
 }
 
 fn same(a: &Passage, b: &Passage) -> bool {
-    a.doc == b.doc && range(&a.anchor) == range(&b.anchor)
+    a.doc == b.doc && place(&a.anchor) == place(&b.anchor)
 }
 
 /// Như [`mark::list`]: neo không đọc được là dữ liệu hỏng, báo lỗi chứ không âm thầm bỏ.
