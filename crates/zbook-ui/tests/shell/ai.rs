@@ -53,6 +53,8 @@ pub struct Ai {
     /// Lượt đọc đoạn chờ tới khi được thả.
     pub held: RefCell<Option<flume::Receiver<()>>>,
     retried: Cell<bool>,
+    /// Cửa sổ đang được dùng.
+    active: Cell<bool>,
     chosen: RefCell<Vec<PathBuf>>,
     /// Các việc về file model mà giao diện đã nhờ.
     pub asked: RefCell<Vec<String>>,
@@ -112,6 +114,7 @@ impl Ai {
         Rc::new(Self {
             info: RefCell::new(AiInfo {
                 state: AiState::Ready,
+                preload: true,
                 ..AiInfo::default()
             }),
             say,
@@ -119,6 +122,7 @@ impl Ai {
             llm: Arc::new(llm),
             held: RefCell::default(),
             retried: Cell::default(),
+            active: Cell::default(),
             chosen: RefCell::default(),
             asked: RefCell::default(),
             shelf: Arc::default(),
@@ -273,6 +277,14 @@ impl AiService for Shared {
 
     fn set_enabled(&self, on: bool) {
         self.0.set(if on { AiState::Idle } else { AiState::Off });
+    }
+
+    fn set_preload(&self, on: bool) {
+        self.0.change(|info| info.preload = on);
+    }
+
+    fn set_active(&self, active: bool) {
+        self.0.active.set(active);
     }
 
     fn retry(&self) {
@@ -837,6 +849,24 @@ fn settings_turn_ai_off_and_back_on(cx: &mut TestAppContext) {
     app.press("escape", cx);
     sweep(app, 0, 7, cx);
     assert!(r.has("ask", cx));
+}
+
+#[gpui::test]
+fn ai_loads_ahead_unless_told_not_to(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![]), cx);
+    let app = r.app();
+    app.on(cx, |window, _| window.activate_window());
+    app.settle(cx);
+    assert!(r.ai.active.get(), "cửa sổ đang dùng thì model ở lại");
+    app.act(actions::OpenSettings, cx);
+    app.press("down", cx);
+    app.on(cx, |window, cx| window.click("preload-ai", cx));
+    app.settle(cx);
+    assert!(!r.ai.info.borrow().preload);
+    // Tắt AI thì không còn gì để nạp sẵn
+    app.on(cx, |window, cx| window.click("use-ai", cx));
+    app.settle(cx);
+    assert!(!r.has("preload-ai", cx));
 }
 
 #[gpui::test]

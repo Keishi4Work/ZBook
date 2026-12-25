@@ -63,6 +63,7 @@ Ba mục: **Giao diện** (`SetLook`), **AI học tập** (`SetAi`, `SetAiDark`,
 - **Dữ liệu:** đổi thư mục thì hiện nút "Mở lại Zbook để chuyển"; lúc mở lại, app sao chép, kiểm tra, trỏ sang nơi mới, rồi mới xóa nơi cũ (`07` mục 3.1). Hình trong tab vẽ kiểu chuyển ngay, làm theo câu này. Từ chối thư mục đang được OneDrive, Dropbox hay Google Drive đồng bộ, vì SQLite có thể hỏng. "Xuất bản sao" tạo file JSON.
 - **Cập nhật:** chỉ kiểm tra khi bấm.
 - **Bật tắt AI:** tắt thì nhả model khỏi VRAM ngay, giữ file và lịch sử.
+- **Nạp AI sẵn khi mở app** (Keishi, 25/12): mặc định bật, chỉ hiện khi AI đang bật. Bật là nạp ngay (`07` mục 9.1).
 
 ### Model
 

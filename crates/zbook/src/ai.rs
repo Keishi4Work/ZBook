@@ -48,8 +48,13 @@ const SERVER: &str = if cfg!(windows) {
 /// Chờ tiến trình AI thoát chừng này rồi mới xóa file của nó.
 const STOP_WITHIN: Duration = Duration::from_secs(10);
 
+/// Để cửa sổ và trang đang đọc hiện trước, rồi mới đọc vài GB từ cùng ổ đĩa.
+const WARM_AFTER: Duration = Duration::from_secs(2);
+
 struct State {
     config: Config,
+    /// Cửa sổ đang được dùng.
+    active: bool,
     model: Option<&'static ModelProfile>,
     /// Lần chọn file mới nhất; lần cũ kiểm xong sau thì bỏ.
     turn: u64,
@@ -88,6 +93,7 @@ struct Inner {
     site: Site,
     server: Arc<LlamaServer>,
     has_runtime: bool,
+    net: Handle,
     state: Mutex<State>,
     tell: flume::Sender<()>,
 }
@@ -217,9 +223,11 @@ impl StoreAi {
             models_dir: dirs.data.join("models"),
             site,
             has_runtime: binary.is_some(),
+            net: net.handle.clone(),
             state: Mutex::new(State {
                 tutor: tutor(&server, model),
                 config,
+                active: true,
                 model,
                 turn: 0,
                 checking: None,
@@ -231,6 +239,13 @@ impl StoreAi {
         });
         inner.find_unfinished();
         net.handle.spawn(follow(inner.clone()));
+        let later = Arc::downgrade(&inner);
+        net.handle.spawn(async move {
+            tokio::time::sleep(WARM_AFTER).await;
+            if let Some(inner) = later.upgrade() {
+                inner.warm();
+            }
+        });
         if let Some(path) = recheck.flatten() {
             let inner = inner.clone();
             std::thread::Builder::new()
@@ -298,6 +313,23 @@ impl Inner {
         let _ = self.tell.try_send(());
     }
 
+    /// Nạp model ngay để câu hỏi đầu tiên không phải chờ, và giữ nó trong lúc cửa sổ còn được dùng.
+    fn warm(&self) {
+        let wanted = {
+            let state = lock(&self.state);
+            let ready = state.config.enabled && state.model.is_some() && self.has_runtime;
+            ready && state.config.preload && state.active
+        };
+        self.server.keep(wanted);
+        if wanted && self.server.status().borrow().state == ServerState::Stopped {
+            let server = self.server.clone();
+            self.net.spawn(async move {
+                // Không chạy được thì trạng thái của server đã nói
+                let _ = server.ensure_ready().await;
+            });
+        }
+    }
+
     fn save(&self) {
         let config = lock(&self.state).config.clone();
         if let Err(e) = config.write(&self.dir) {
@@ -321,6 +353,7 @@ impl Inner {
             _ => Speed::Full,
         };
         AiInfo {
+            preload: state.config.preload,
             state: match status.state {
                 _ if !state.config.enabled => AiState::Off,
                 _ if !self.has_runtime => AiState::NoRuntime,
@@ -440,6 +473,7 @@ impl Inner {
         drop(state);
         self.save();
         self.changed();
+        self.warm();
         Ok(())
     }
 
@@ -475,6 +509,7 @@ impl Inner {
         }
         self.save();
         self.changed();
+        self.warm();
         result
     }
 }
@@ -667,6 +702,21 @@ impl AiService for StoreAi {
         let inner = self.inner.clone();
         self.net.handle.spawn_blocking(move || inner.save());
         self.inner.changed();
+        self.inner.warm();
+    }
+
+    fn set_preload(&self, on: bool) {
+        lock(&self.inner.state).config.preload = on;
+        let inner = self.inner.clone();
+        self.net.handle.spawn_blocking(move || inner.save());
+        self.inner.changed();
+        self.inner.warm();
+    }
+
+    fn set_active(&self, active: bool) {
+        if std::mem::replace(&mut lock(&self.inner.state).active, active) != active {
+            self.inner.warm();
+        }
     }
 
     fn retry(&self) {

@@ -372,6 +372,9 @@ pub fn recolor(name: &str) -> String {
 pub const AI: &str = "AI học tập";
 pub const USE_AI: &str = "Dùng AI học tập";
 pub const USE_AI_HINT: &str = "Khi tắt, mọi nút AI biến mất. Đọc, tìm và ghi chú vẫn đầy đủ.";
+pub const PRELOAD_AI: &str = "Nạp AI sẵn khi mở app";
+pub const PRELOAD_AI_HINT: &str =
+    "Câu hỏi đầu tiên không phải chờ. Model chiếm bộ nhớ GPU trong lúc bạn dùng Zbook.";
 pub const MODEL: &str = "Model";
 pub const FIRST_MODEL: &str = "Chọn một model để bắt đầu";
 pub const OWN_MODEL: &str = "Chọn file có sẵn trên máy (.gguf)";

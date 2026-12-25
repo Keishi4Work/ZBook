@@ -177,6 +177,8 @@ struct Machine {
     run: u64,
     active: u32,
     last_activity: Instant,
+    /// Người dùng đang ở trong app và muốn AI sẵn sàng: rảnh cũng không tắt.
+    kept: bool,
     deaths: VecDeque<Instant>,
     slow_turns: u8,
     remembered: Remembered,
@@ -194,6 +196,7 @@ impl Machine {
             run: 0,
             active: 0,
             last_activity: now,
+            kept: false,
             deaths: VecDeque::new(),
             slow_turns: 0,
             remembered: Remembered::default(),
@@ -389,8 +392,15 @@ impl Machine {
         }
     }
 
+    /// Thôi giữ thì hạn rảnh tính lại từ đầu.
+    fn keep(&mut self, on: bool, now: Instant) {
+        if std::mem::replace(&mut self.kept, on) && !on {
+            self.last_activity = now;
+        }
+    }
+
     fn idle_left(&self, now: Instant) -> Duration {
-        if self.active > 0 {
+        if self.active > 0 || self.kept {
             return self.limits.idle;
         }
         self.limits
@@ -637,6 +647,11 @@ impl LlamaServer {
     /// Nút "Thử lại" sau `Failed`. Lượt gọi kế tiếp sẽ khởi động.
     pub fn retry(&self) {
         self.inner.on(Event::Retry);
+    }
+
+    /// Rảnh bao lâu cũng không dừng, cho tới khi thôi giữ. Không tự khởi động.
+    pub fn keep(&self, on: bool) {
+        lock(&self.inner.machine).keep(on, Instant::now());
     }
 
     /// Tắt AI thì dừng tiến trình ngay, kể cả khi đang trả lời.
@@ -1299,6 +1314,21 @@ mod tests {
         for _ in 0..5 {
             assert_eq!(turn(&mut m, run, 1.0, now), Action::None);
         }
+    }
+
+    #[test]
+    fn a_kept_server_waits_for_the_reader() {
+        let (mut m, t0) = machine(Remembered::default());
+        let run = start(&mut m, t0);
+        m.keep(true, t0);
+        let hour = t0 + Duration::from_secs(3_600);
+        assert_eq!(m.on(Event::IdleCheck { run }, hour), Action::None);
+        m.keep(false, hour);
+        assert_eq!(m.idle_left(hour), Duration::from_secs(600));
+        // Báo lại lần nữa không kéo dài hạn
+        let later = hour + Duration::from_secs(600);
+        m.keep(false, later);
+        assert_eq!(m.on(Event::IdleCheck { run }, later), Action::Stop);
     }
 
     #[test]

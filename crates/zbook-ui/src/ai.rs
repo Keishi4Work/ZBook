@@ -130,6 +130,8 @@ impl Download {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AiInfo {
     pub state: AiState,
+    /// Nạp sẵn model khi mở app.
+    pub preload: bool,
     pub model: Option<ModelFile>,
     pub speed: Speed,
     /// Tối đa một file đang chạy.
@@ -236,6 +238,11 @@ pub trait AiService: 'static {
     fn remove_model(&self, id: &str, cx: &App) -> Task<Result<()>>;
 
     fn set_enabled(&self, on: bool);
+
+    fn set_preload(&self, on: bool);
+
+    /// Cửa sổ vừa được dùng tới, hoặc vừa bị bỏ đó: model được nạp sẵn chỉ ở lại khi còn người dùng.
+    fn set_active(&self, active: bool);
 
     /// Dừng rồi chạy lại ngay, thử từ mức nhanh nhất.
     fn restart(&self);

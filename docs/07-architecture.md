@@ -688,8 +688,8 @@ Off ─► NoModel ─► Downloading ─► Stopped ─► Starting ─► Read
                                    └───────────────────── Stopped
 ```
 
-- Khởi động ở lần gọi AI đầu tiên của phiên. Câu hỏi đã gõ nằm trong thẻ, tự chạy khi `Ready`.
-- Rảnh 10 phút thì app **dừng tiến trình** để trả VRAM. Không dùng `--sleep-idle-seconds`: một cơ chế, một trạng thái, dễ test hơn.
+- **Nạp sẵn** (Keishi, 25/12): 2 giây sau khi cửa sổ hiện, app nạp model ở nền để câu hỏi đầu tiên không phải chờ. Có công tắc trong Cài đặt, mặc định bật, chỉ khi đã có model. Tắt thì khởi động ở lần gọi AI đầu tiên. Câu hỏi gõ trước khi xong nằm trong thẻ, tự chạy khi `Ready`.
+- Rảnh 10 phút thì app **dừng tiến trình** để trả VRAM. Đang nạp sẵn thì cửa sổ còn được dùng là chưa rảnh: 10 phút tính từ lúc chuyển sang cửa sổ khác, quay lại thì nạp lại (`LlamaServer::keep`, `Inner::warm`). Không dùng `--sleep-idle-seconds`: một cơ chế, một trạng thái, dễ test hơn.
 - `/health` được hỏi mỗi 200 ms khi khởi động, quá 60 giây là lỗi.
 - Tiến trình chết sau khi đã `Ready`: giữ yêu cầu hiện tại, khởi động lại, chạy lại **một** lần. Quá 2 lần trong 10 phút thì `Failed`, thẻ hiện "AI đang tắt" và "Thử lại". Xuống bậc VRAM lúc khởi động **không** tính vào 2 lần này, để luôn tới được bậc CPU.
 
