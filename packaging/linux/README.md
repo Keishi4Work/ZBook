@@ -26,7 +26,7 @@ sudo dnf install ./zbook-0.1.0-1.x86_64.rpm      # cập nhật cũng bằng l�
 sudo dnf remove zbook                            # ghi chú và dữ liệu còn nguyên
 ```
 
-AppImage không cần cài: `chmod +x Zbook-*.AppImage` rồi chạy. Muốn đọc được bản quét thì cần `sudo dnf install tesseract tesseract-langpack-vie`; bản `.rpm` tự kéo theo. Muốn có trong menu và mở được link `zbook://` thì chạy thêm với `--install-desktop`; đổi chỗ file thì chạy lại lệnh đó.
+AppImage không cần cài: `chmod +x Zbook-*.AppImage` rồi chạy. Muốn đọc được bản quét thì cần `sudo dnf install tesseract tesseract-langpack-vie tesseract-langpack-eng`; bản `.rpm` tự kéo theo. Muốn có trong menu và mở được link `zbook://` thì chạy thêm với `--install-desktop`; đổi chỗ file thì chạy lại lệnh đó.
 
 ## App phải theo
 

@@ -402,6 +402,17 @@ fn text_being_composed_is_saved_too(cx: &mut TestAppContext) {
     assert_eq!(w.last_edit().as_deref(), Some("ghi tiếng việ"));
 }
 
+/// Về trang chủ là bỏ mọi tab, nên chữ vừa gõ và chữ đang ghép phải tới chỗ lưu trước đó.
+#[gpui::test]
+fn going_home_keeps_what_was_typed(cx: &mut TestAppContext) {
+    let w = Writing::on("ghi ", cx);
+    w.put_caret(4, cx);
+    w.app.typed("chép ", cx);
+    w.compose("việ", cx);
+    w.app.act(actions::OpenLibrary, cx);
+    assert_eq!(w.last_edit().as_deref(), Some("ghi chép việ"));
+}
+
 #[gpui::test]
 fn backspace_then_insert_typing_works(cx: &mut TestAppContext) {
     let w = Writing::on("", cx);

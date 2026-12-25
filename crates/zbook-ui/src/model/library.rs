@@ -175,6 +175,14 @@ impl Library {
         }
     }
 
+    /// Các project theo lần mở gần nhất, project đang mở đứng đầu.
+    pub fn recent(&self) -> Vec<&ProjectSummary> {
+        let current = self.project_id();
+        let mut all: Vec<_> = self.projects.iter().collect();
+        all.sort_by_key(|p| std::cmp::Reverse((Some(p.id) == current, p.opened_ms)));
+        all
+    }
+
     pub fn project_id(&self) -> Option<ProjectId> {
         self.current.as_ref().map(|p| p.summary.id)
     }
@@ -366,6 +374,7 @@ impl Library {
         p.summary.note_count = p.notes.len();
         p.summary.read_pages = read;
         p.summary.total_pages = total;
+        p.summary.books = p.pdfs.iter().take(SHELF_BOOKS).map(Book::from).collect();
         if let Some(s) = self.projects.iter_mut().find(|s| s.id == p.summary.id) {
             *s = p.summary.clone();
         }

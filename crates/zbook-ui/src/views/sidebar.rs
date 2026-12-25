@@ -876,46 +876,50 @@ impl Sidebar {
                     .overflow_hidden()
                     .child(panel.read(cx).hints(window, cx))
                     .into_any_element(),
-                None => {
-                    let ink = if jobs.alert {
-                        t.warning
-                    } else {
-                        t.text_tertiary
-                    };
-                    let line = div()
-                        .id("jobs")
-                        .test_support()
-                        .role(Role::Button)
-                        .aria_label(s::jobs(&jobs.label))
-                        .h_row()
-                        .min_w_0()
-                        .gap(px(space::S6))
-                        .h(px(size::HIT_MIN))
-                        .px(px(space::S6))
-                        // Chữ thẳng hàng với tên file ở trên
-                        .ml(px(-space::S6))
-                        .rounded(px(radius::CONTROL))
-                        .text_color(ink)
-                        .map(|d| match self.jobs_open {
-                            true => d.bg(t.bg_pressed).text_color(t.text_primary),
-                            // Bảng nói đủ hơn, nên lúc mở thì thôi chú thích
-                            false => d.hover(move |d| d.bg(hover)).tooltip(Tip::build(
-                                jobs.detail.clone().unwrap_or(jobs.label.clone()),
-                                None,
-                            )),
-                        })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.models.dispatch(OpenJobs::default(), window, cx)
-                        }))
-                        .children(
-                            (jobs.alert)
-                                .then(|| icon(IconName::TriangleAlert, metrics::ICON_SM, ink)),
-                        )
-                        .children(jobs.part.map(|part| ring(part, metrics::ICON_SM, cx)))
-                        .child(div().min_w_0().truncate().child(jobs.label.clone()));
-                    let place = div().flex().flex_1().min_w_0().child(line);
-                    place.into_any_element()
-                }
+                // Nút Cài đặt vẫn ở mép phải
+                None => div()
+                    .flex_1()
+                    .children(jobs.map(|jobs| {
+                        let ink = if jobs.alert {
+                            t.warning
+                        } else {
+                            t.text_tertiary
+                        };
+                        let line = div()
+                            .id("jobs")
+                            .test_support()
+                            .role(Role::Button)
+                            .aria_label(s::jobs(&jobs.label))
+                            .h_row()
+                            .min_w_0()
+                            .gap(px(space::S6))
+                            .h(px(size::HIT_MIN))
+                            .px(px(space::S6))
+                            // Chữ thẳng hàng với tên file ở trên
+                            .ml(px(-space::S6))
+                            .rounded(px(radius::CONTROL))
+                            .text_color(ink)
+                            .map(|d| match self.jobs_open {
+                                true => d.bg(t.bg_pressed).text_color(t.text_primary),
+                                // Bảng nói đủ hơn, nên lúc mở thì thôi chú thích
+                                false => d.hover(move |d| d.bg(hover)).tooltip(Tip::build(
+                                    jobs.detail.clone().unwrap_or(jobs.label.clone()),
+                                    None,
+                                )),
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.models.dispatch(OpenJobs::default(), window, cx)
+                            }))
+                            .children(
+                                (jobs.alert)
+                                    .then(|| icon(IconName::TriangleAlert, metrics::ICON_SM, ink)),
+                            )
+                            .children(jobs.part.map(|part| ring(part, metrics::ICON_SM, cx)))
+                            .child(div().min_w_0().truncate().child(jobs.label.clone()));
+                        div().flex().min_w_0().child(line)
+                    }))
+                    .min_w_0()
+                    .into_any_element(),
             })
             .child(
                 IconButton::new("settings", IconName::Settings, s::SETTINGS)

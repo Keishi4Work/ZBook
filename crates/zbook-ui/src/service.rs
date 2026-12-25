@@ -2,10 +2,11 @@
 //! sau [`LibraryService`] và trả về [`Task`] (07 mục 4.1, 4.3).
 
 use anyhow::Result;
-use gpui::{App, SharedString, Task};
+use gpui::{App, RenderImage, SharedString, Task};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
@@ -60,6 +61,53 @@ pub struct ProjectSummary {
     pub total_pages: u32,
     /// Mili giây Unix.
     pub opened_ms: Option<i64>,
+    /// Mấy cuốn đầu, đứng trên kệ ở trang chủ. Nhiều nhất [`SHELF_BOOKS`].
+    pub books: Vec<Book>,
+}
+
+/// Số bìa sách trên kệ của mỗi project.
+pub const SHELF_BOOKS: usize = 4;
+
+/// Một cuốn trên kệ.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Book {
+    pub id: DocId,
+    /// Như [`PdfItem::link`]: đổi nội dung thì bìa cũng đổi.
+    pub link: [u8; 8],
+    pub title: SharedString,
+    /// Đã mở được file, nên có trang đầu để vẽ bìa.
+    pub ready: bool,
+}
+
+impl From<&PdfItem> for Book {
+    fn from(pdf: &PdfItem) -> Self {
+        Self {
+            id: pdf.id,
+            link: pdf.link,
+            title: pdf.title.clone(),
+            ready: pdf.page_count.is_some() && !matches!(pdf.status, DocStatus::Locked),
+        }
+    }
+}
+
+/// Phần nhận dạng chữ trên máy này.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum OcrState {
+    #[default]
+    Checking,
+    Ready,
+    Missing,
+    /// Có Tesseract nhưng thiếu dữ liệu của các ngôn ngữ này.
+    NoLanguage(Vec<SharedString>),
+    /// Có mà không chạy được, kèm lý do.
+    Broken(SharedString),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OcrSetup {
+    pub state: OcrState,
+    /// Lệnh cài đủ mọi thứ còn thiếu. `None`: không biết trình quản lý gói của máy.
+    pub install: Option<SharedString>,
 }
 
 /// Việc đang diễn ra với một PDF, đã xếp theo thứ tự ưu tiên hiển thị.
@@ -322,6 +370,8 @@ pub struct Settings {
     pub paper: Option<PaperTheme>,
     pub sidebar_open: bool,
     pub sidebar_width: f32,
+    /// Người dùng đã đóng phần "Hoàn tất cài đặt" ở trang chủ.
+    pub setup_hidden: bool,
 }
 
 impl Default for Settings {
@@ -333,6 +383,7 @@ impl Default for Settings {
             paper: None,
             sidebar_open: true,
             sidebar_width: crate::theme::tokens::size::SIDEBAR,
+            setup_hidden: false,
         }
     }
 }
@@ -499,8 +550,6 @@ pub struct SavedAttempt {
 #[derive(Clone, Debug)]
 pub struct Startup {
     pub projects: Vec<ProjectSummary>,
-    /// Project mở gần nhất.
-    pub current: Option<ProjectData>,
     pub settings: Settings,
     pub jobs: Jobs,
     /// Chuyện phải báo ngay, ví dụ vừa mở kho từ bản sao lưu.
@@ -518,6 +567,15 @@ pub trait LibraryService: 'static {
     fn startup(&self, cx: &App) -> Task<Result<Startup>>;
     /// Kênh sự kiện nền; chỉ lấy được một lần.
     fn events(&self) -> Option<flume::Receiver<AppEvent>>;
+
+    /// Đọc lại danh sách project cho trang chủ.
+    fn projects(&self, cx: &App) -> Task<Result<Vec<ProjectSummary>>>;
+    /// Ảnh trang đầu của một PDF, cho kệ sách ở trang chủ. `None`: không vẽ được, dùng bìa chữ.
+    fn cover(&self, _: DocId, _: &App) -> Task<Result<Option<Arc<RenderImage>>>> {
+        Task::ready(Ok(None))
+    }
+    /// Xem máy đã có Tesseract và đủ dữ liệu ngôn ngữ chưa.
+    fn check_ocr(&self, cx: &App) -> Task<OcrSetup>;
 
     fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>>;
     /// Thư mục ghi chú sẽ dùng. `chosen` là thư mục người dùng tự chọn, `None` thì theo tên project.

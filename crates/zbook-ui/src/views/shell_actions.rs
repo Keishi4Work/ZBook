@@ -65,6 +65,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         SplitLeft => split_left,
         SplitRight => split_right,
         GoHome => go_home,
+        OpenLibrary => open_library,
         ContinueReading => continue_reading,
         OpenProgress => open_progress,
         ToggleTheme => toggle_theme,
@@ -770,6 +771,25 @@ impl Shell {
         });
     }
 
+    /// Về trang chủ. Bố cục của project đang mở được ghi lại như khi đổi project.
+    fn open_library(&mut self, _: &OpenLibrary, window: &mut Window, cx: &mut Context<Self>) {
+        // Project đang mở dở thì thôi
+        self.opening += 1;
+        self.entering = false;
+        self.close_popup(window, cx);
+        if self.project(cx).is_none() {
+            return self.focus_main(window, cx);
+        }
+        self.leave_project(cx);
+        self.show_library(window, cx);
+    }
+
+    fn show_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.peek = false;
+        self.show_project(None, true, window, cx);
+        self.refresh_projects(cx);
+    }
+
     fn rename_project(
         &mut self,
         action: &RenameProject,
@@ -864,22 +884,13 @@ impl Shell {
                 let id = *id;
                 let task = self.models.service.remove_project(id, cx);
                 self.run(task, window, cx, move |this, (), window, cx| {
-                    let next = this.models.library.update(cx, |library, cx| {
+                    let gone = this.models.library.update(cx, |library, cx| {
                         library.projects.retain(|p| p.id != id);
                         cx.notify();
-                        let gone = library.project_id() == Some(id);
-                        gone.then(|| {
-                            library
-                                .projects
-                                .iter()
-                                .find(|p| !p.folder_missing)
-                                .map(|p| p.id)
-                        })
+                        library.project_id() == Some(id)
                     });
-                    match next {
-                        Some(Some(next)) => this.go_to(next, true, window, cx),
-                        Some(None) => this.show_project(None, true, window, cx),
-                        None => {}
+                    if gone {
+                        this.show_library(window, cx);
                     }
                 });
             }

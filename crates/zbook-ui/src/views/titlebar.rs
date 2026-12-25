@@ -1,4 +1,6 @@
-use crate::actions::{QuickOpen, Quit, SwitchProject, ToggleSidebar, ToggleSplit, keys};
+use crate::actions::{
+    OpenLibrary, OpenSettings, QuickOpen, Quit, SwitchProject, ToggleSidebar, ToggleSplit, keys,
+};
 use crate::model::Models;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
@@ -83,6 +85,8 @@ impl Render for TitleBar {
         };
         let side = self.side_shown;
         let has_project = project.is_some();
+        // Lần đầu, trang chủ đã có đủ nút tạo và mở project
+        let has_any = has_project || !library.projects.is_empty();
         let maximized = window.is_maximized();
 
         let go = |models: &Models, action: fn(&Models, &mut Window, &mut gpui::App)| {
@@ -91,6 +95,13 @@ impl Render for TitleBar {
                 action(&models, window, cx)
             }
         };
+
+        let home_button = div().occlude().child(
+            IconButton::new("library", IconName::House, s::LIBRARY)
+                .key(keys::LIBRARY)
+                .on(!has_project)
+                .on_click(go(&self.models, |m, w, cx| m.dispatch(OpenLibrary, w, cx))),
+        );
 
         let project_button = {
             let label = project.unwrap_or_else(|| s::PICK_PROJECT.into());
@@ -170,24 +181,32 @@ impl Render for TitleBar {
             .h_row()
             .occlude()
             .gap(px(space::S2))
-            .child(
-                IconButton::new("toggle-sidebar", IconName::PanelLeft, s::TOGGLE_SIDEBAR)
-                    .key(keys::SIDEBAR)
-                    .quiet()
-                    .on(side && has_project)
-                    .disabled(!has_project)
-                    .on_click(go(&self.models, |m, w, cx| {
-                        m.dispatch(ToggleSidebar, w, cx)
-                    })),
-            )
-            .child(
-                IconButton::new("toggle-split", IconName::Columns2, s::TOGGLE_SPLIT)
-                    .key(keys::SPLIT)
-                    .quiet()
-                    .on(split)
-                    .disabled(!has_project || home)
-                    .on_click(go(&self.models, |m, w, cx| m.dispatch(ToggleSplit, w, cx))),
-            );
+            // Trang chủ không có sidebar để ẩn hay pane để chia, và nút Cài đặt nằm ở chân sidebar
+            .when(!has_project, |d| {
+                d.child(
+                    IconButton::new("library-settings", IconName::Settings, s::SETTINGS)
+                        .on_click(go(&self.models, |m, w, cx| m.dispatch(OpenSettings, w, cx))),
+                )
+            })
+            .when(has_project, |d| {
+                d.child(
+                    IconButton::new("toggle-sidebar", IconName::PanelLeft, s::TOGGLE_SIDEBAR)
+                        .key(keys::SIDEBAR)
+                        .quiet()
+                        .on(side)
+                        .on_click(go(&self.models, |m, w, cx| {
+                            m.dispatch(ToggleSidebar, w, cx)
+                        })),
+                )
+                .child(
+                    IconButton::new("toggle-split", IconName::Columns2, s::TOGGLE_SPLIT)
+                        .key(keys::SPLIT)
+                        .quiet()
+                        .on(split)
+                        .disabled(home)
+                        .on_click(go(&self.models, |m, w, cx| m.dispatch(ToggleSplit, w, cx))),
+                )
+            });
 
         let controls = (self.controls && !cfg!(target_os = "macos")).then(|| {
             let (max_icon, max_label) = if maximized {
@@ -250,7 +269,14 @@ impl Render for TitleBar {
                     }
                 })
             })
-            .child(div().h_row().flex_1().min_w_0().child(project_button))
+            .child(
+                div()
+                    .h_row()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(space::S2))
+                    .when(has_any, |d| d.child(home_button).child(project_button)),
+            )
             .when(has_project, |d| d.child(omni))
             .child(
                 div()

@@ -17,11 +17,22 @@ Mã sinh: `design/src/library.py`; đặc tả chạy được: `design/src/libr
 
 LIB-05 (kéo mở 2 pane) và LIB-09 (tab xem trước) nằm ở tab Khung ứng dụng.
 
-## Mở app và trang tổng quan
+## Trang chủ (Keishi, 25/12/2026; chưa có hình trên canvas)
 
-- Mở app: vào trang tổng quan của project gần nhất, focus sẵn ở **Đọc tiếp**. Enter dựng lại đúng pane, tab, trang, zoom và vị trí con trỏ lần trước.
-- **[Đề xuất]** Đổi project khi đang dùng thì vào thẳng bố cục đã lưu, không qua trang tổng quan. Đóng tab cuối cùng thì về trang tổng quan.
-- **[Đề xuất]** Đường vào khác: menu ở tên project, hoặc lệnh "Về trang tổng quan của project". Dòng "Đã đọc x/y trang" ở đầu sidebar và link "Xem tiến độ" mở tab Tiến độ (xem `system.md`).
+- App luôn mở vào đây, không tự mở project nào. Không có sidebar, thanh trên chỉ còn nút Home, nút chuyển project và Cài đặt.
+- **Chưa có project:** vùng thả PDF, "Tạo project", "Mở thư mục có sẵn", rồi ba bước cài thêm: Tesseract (lệnh đúng với máy, nút "Copy", "Kiểm tra lại"), model AI, giao diện. Bước xong thì có dấu tích. Không bước nào chặn việc tạo project.
+- **Đã có project:** mỗi project là một thẻ. Trên là kệ với tối đa ba bìa sách, còn lại ghi "+n"; dưới là tên, thanh phần trăm đã đọc, số PDF và ghi chú, lần mở cuối, nút "…" với cùng việc như menu chuyển project. Xếp theo lần mở, gần nhất trước, focus sẵn ở thẻ đầu.
+- Lọc: Tất cả, 7 ngày qua, 30 ngày qua, Lâu hơn (gồm cả project chưa mở). Tìm theo tên khớp gần đúng, không cần dấu.
+- Bìa là trang đầu của PDF, giữ đúng màu gốc ở mọi theme. Chưa vẽ được (khóa, hỏng, mất file) thì là bìa trơn ghi tên sách.
+- Còn thiếu Tesseract hoặc model thì có phần "Hoàn tất cài đặt" ở trên kệ; bấm ✕ là không hiện lại, vẫn làm được trong Cài đặt.
+- Về trang chủ: nút Home, `Alt+Home`, hoặc "Xem cả n project" trong menu chuyển project. Bố cục project đang mở được lưu trước khi rời.
+- Menu chuyển project: ba project mở gần nhất, tính cả project đang mở.
+- Thả PDF vào trang chủ là tạo project mới. Gỡ project đang mở thì về trang chủ.
+
+## Trang tổng quan của project
+
+- **[Đề xuất]** Mở project thì vào thẳng bố cục đã lưu, không qua trang tổng quan. Project chưa mở file nào, hoặc đóng tab cuối cùng, thì về trang tổng quan.
+- **[Đề xuất]** Đường vào khác: menu ở tên project, hoặc bảng lệnh. Dòng "Đã đọc x/y trang" ở đầu sidebar và link "Xem tiến độ" mở tab Tiến độ (xem `system.md`).
 - Ảnh nhỏ trong thẻ Đọc tiếp là bố cục thật thu nhỏ. Lưu một ảnh khi đóng app hoặc đổi project, không vẽ lại PDF lúc khởi động. Không có ảnh thì chỉ hiện phần chữ.
 - Tiêu đề mục ("4.3 Kỳ vọng có điều kiện") lấy từ mục lục PDF. Không có mục lục thì thay bằng tên file.
 - Dải trang đã đọc: đúng vị trí các trang đã đọc, có thể đứt quãng; vạch đứng là chỗ dừng gần nhất. Gộp các đoạn hẹp hơn 1 px. File chưa bắt đầu không có dải, chỉ ghi "Chưa bắt đầu, n trang".

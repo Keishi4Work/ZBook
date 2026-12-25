@@ -65,6 +65,8 @@ pub struct MemoryLibrary {
     pub same_as: Cell<Option<DocId>>,
     /// Số lần cửa sổ hỏi lại file trên đĩa.
     pub checks: Cell<u32>,
+    /// Máy có Tesseract chưa.
+    pub ocr: RefCell<OcrSetup>,
 }
 
 impl MemoryLibrary {
@@ -87,12 +89,14 @@ impl MemoryLibrary {
             quote_lost: Cell::new(false),
             same_as: Cell::new(None),
             checks: Cell::new(0),
+            ocr: RefCell::new(ocr_setup(OcrState::Missing)),
         }
     }
 
     /// Project "Xác suất" với 6 PDF, 4 ghi chú, và ba project khác trong menu.
     pub fn sample() -> Self {
         let this = Self::empty();
+        *this.ocr.borrow_mut() = ocr_setup(OcrState::Ready);
         this.state.borrow_mut().projects = vec![
             sample_project(),
             small_project(
@@ -184,6 +188,10 @@ impl MemoryLibrary {
     /// Tên các hàm ghi đã được gọi, theo thứ tự.
     pub fn calls(&self) -> Vec<String> {
         self.state.borrow().calls.clone()
+    }
+
+    pub fn forget_calls(&self) {
+        self.state.borrow_mut().calls.clear();
     }
 
     /// Các lần diễn đạt đã lưu.
@@ -313,6 +321,7 @@ impl Project {
         s.note_count = d.notes.len();
         s.read_pages = d.pdfs.iter().map(PdfItem::read_pages).sum();
         s.total_pages = d.pdfs.iter().filter_map(PdfItem::counted_pages).sum();
+        s.books = d.pdfs.iter().take(SHELF_BOOKS).map(Book::from).collect();
         s
     }
 
@@ -322,6 +331,14 @@ impl Project {
         data.pdfs.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
         data.notes.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
         data
+    }
+}
+
+/// Phần nhận dạng chữ trên một máy Fedora.
+pub fn ocr_setup(state: OcrState) -> OcrSetup {
+    OcrSetup {
+        state,
+        install: Some("sudo dnf install tesseract tesseract-langpack-vie".into()),
     }
 }
 
@@ -757,6 +774,7 @@ fn sample_project() -> Project {
                 read_pages: 0,
                 total_pages: 0,
                 opened_ms: Some(NOW_MS - 11 * HOUR_MS),
+                books: Vec::new(),
             },
             pdfs,
             notes,
@@ -853,6 +871,7 @@ fn small_project(
                 read_pages: 0,
                 total_pages: 0,
                 opened_ms,
+                books: Vec::new(),
             },
             pdfs,
             notes: Vec::new(),
@@ -874,7 +893,6 @@ impl LibraryService for MemoryLibrary {
         let state = self.state.borrow();
         Task::ready(Ok(Startup {
             projects: state.summaries(),
-            current: state.projects.first().map(Project::data),
             settings: state.settings.clone(),
             jobs: state.jobs(),
             notice: None,
@@ -885,9 +903,26 @@ impl LibraryService for MemoryLibrary {
         self.events.borrow_mut().take()
     }
 
+    fn projects(&self, _: &App) -> Task<Result<Vec<ProjectSummary>>> {
+        Task::ready(Ok(self.state.borrow().summaries()))
+    }
+
+    fn check_ocr(&self, _: &App) -> Task<OcrSetup> {
+        self.state.borrow_mut().calls.push("check_ocr".to_owned());
+        Task::ready(self.ocr.borrow().clone())
+    }
+
     fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>> {
         let mut state = self.state.borrow_mut();
         state.calls.push("open_project".to_owned());
+        let last = state
+            .projects
+            .iter()
+            .filter_map(|p| p.data.summary.opened_ms);
+        let now = last.max().map_or(NOW_MS, |at| (at + 1).max(NOW_MS));
+        if let Ok(project) = state.project(id) {
+            project.data.summary.opened_ms = Some(now);
+        }
         let project = state.project(id).map(|p| p.data());
         match self.slow_open.borrow_mut().take() {
             Some(go) => cx.background_executor().spawn(async move {

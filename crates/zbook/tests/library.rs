@@ -206,7 +206,7 @@ async fn a_new_project_becomes_searchable_and_survives_a_restart(cx: &mut TestAp
     let home = Home::new();
     let app = home.open(cx);
     let start = ask!(cx, app, startup()).unwrap();
-    assert!(start.projects.is_empty() && start.current.is_none() && start.notice.is_none());
+    assert!(start.projects.is_empty() && start.notice.is_none());
 
     let files = ["chu-viet.pdf", "scan.pdf", "hong.pdf", "mat-khau.pdf"].map(|f| home.pdf(f));
     let before: Vec<_> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
@@ -264,7 +264,8 @@ async fn a_new_project_becomes_searchable_and_survives_a_restart(cx: &mut TestAp
     let app = home.open(cx);
     let start = ask!(cx, app, startup()).unwrap();
     assert_eq!(start.settings, settings);
-    let current = start.current.expect("mở lại project lần trước");
+    assert_eq!(start.projects[0].id, project);
+    let current = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(current.layout, layout);
     assert_eq!(row(&current, "chu-viet").status, DocStatus::Ready);
     assert_eq!(row(&current, "scan").status, DocStatus::Ready);
@@ -417,6 +418,68 @@ async fn the_outline_of_a_file_reaches_its_panel(cx: &mut TestAppContext) {
     let unread = cx.update(|cx| pdf.outline(DocId(99), cx)).await.unwrap();
     assert_eq!(unread, None);
     pdf.close();
+    app.backend.close();
+}
+
+/// Kệ sách ở trang chủ: có sách trong tóm tắt project, bìa vẽ một lần rồi đọc lại từ đĩa.
+#[gpui::test]
+async fn the_shelf_has_books_with_covers(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let mut app = home.open(cx);
+    ask!(cx, app, startup()).unwrap();
+    let files = ["chu-viet", "scan", "muc-luc", "nfd", "xoay", "mat-khau"];
+    let files = files.map(|f| home.pdf(&format!("{f}.pdf")));
+    let made = home.project("Kệ", files.to_vec());
+    let made = ask!(cx, app, create_project(made)).unwrap();
+    let [book, locked] = ["chu-viet", "mat-khau"].map(|title| row(&made, title).id);
+    app.until_pdf(locked, &DocStatus::Locked);
+
+    let shelf = ask!(cx, app, projects()).unwrap();
+    let titles: Vec<_> = shelf[0].books.iter().map(|b| b.title.as_ref()).collect();
+    assert_eq!(titles, ["chu-viet", "scan", "muc-luc", "nfd"]);
+    assert_eq!(shelf[0].pdf_count, 6);
+    assert!(
+        ask!(cx, app, cover(book)).unwrap().is_none(),
+        "chưa có PDFium"
+    );
+
+    let backend = app.backend.clone();
+    let pdf = std::rc::Rc::new(Pdfium::start(
+        &backend.draw_marker(),
+        backend.store.clone(),
+        backend.blocked.clone(),
+        &Log::open(&home.dirs().data),
+        backend.clone(),
+    ));
+    app.library = app.library.with_covers(pdf.clone());
+    let drawn = ask!(cx, app, cover(book)).unwrap().expect("có bìa");
+    assert_eq!(drawn.size(0).width.0, 224);
+    assert!(ask!(cx, app, cover(locked)).unwrap().is_none());
+    let saved: Vec<_> = (std::fs::read_dir(home.path("data/covers")).unwrap())
+        .map(|f| f.unwrap().path())
+        .collect();
+    assert_eq!(saved.len(), 1);
+
+    // PDFium đã tắt và file gốc không còn: bìa vẫn lấy được từ đĩa
+    pdf.close();
+    std::fs::remove_file(home.path("pdf/chu-viet.pdf")).unwrap();
+    let again = ask!(cx, app, cover(book)).unwrap().expect("bìa đã lưu");
+    assert_eq!(again.size(0), drawn.size(0));
+
+    // Gỡ project thì lần mở sau dọn bìa
+    ask!(cx, app, remove_project(made.summary.id)).unwrap();
+    backend.close();
+    drop((app, backend));
+    let app = home.open(cx);
+    ask!(cx, app, startup()).unwrap();
+    let start = Instant::now();
+    while saved[0].exists() {
+        assert!(start.elapsed() < Duration::from_secs(10), "bìa còn nằm lại");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     app.backend.close();
 }
 
@@ -1288,7 +1351,8 @@ async fn search_and_progress_use_the_real_store(cx: &mut TestAppContext) {
 
     // Mở lại: tiến độ và lần tìm còn nguyên
     let app = home.open(cx);
-    let current = ask!(cx, app, startup()).unwrap().current.unwrap();
+    ask!(cx, app, startup()).unwrap();
+    let current = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(only(&row(&current, "muc-luc").skipped), 0..1);
     assert_eq!(only(&row(&current, "chu-viet").read), 1..2);
     assert_eq!(ask!(cx, app, dwell(viet)).unwrap(), [(page, 700)]);

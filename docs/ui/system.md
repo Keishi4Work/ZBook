@@ -7,11 +7,11 @@ Cập nhật 24/12/2026. Tab `system` trên [canvas](https://claude.ai/artifact/
 | Nơi | Mở bằng | Dạng |
 |---|---|---|
 | Tiến độ | Nhấn dòng "Đã đọc 276/1.454 trang" đầu sidebar; menu "Đã đọc" ở thanh dưới PDF; bảng lệnh | Tab trong pane đang focus, mỗi project một tab **[TK]** |
-| Việc nền | Nhấn chữ trạng thái góc dưới sidebar | Lớp nổi 360 px, neo trên thanh dưới, Esc hoặc nhấn ra ngoài để đóng |
+| Việc nền | Nhấn chữ trạng thái góc dưới sidebar, chữ này chỉ có khi có việc; bảng lệnh | Lớp nổi 360 px, neo trên thanh dưới, Esc hoặc nhấn ra ngoài để đóng |
 | Cài đặt | Bánh răng góc dưới sidebar; bảng lệnh | Hộp thoại 800×600 giữa cửa sổ, nền tối 36% đen; cao tối đa bằng cửa sổ trừ 48, nội dung cuộn |
 
 Tiến độ là tab để đặt cạnh PDF được. Nó không phải file, không hiện trong hai nhóm của sidebar, và vẫn tính vào giới hạn 2 pane.
-Trang tổng quan lúc mở app (tab Project) chỉ xem nhanh và dẫn sang đây.
+Trang tổng quan của project chỉ xem nhanh và dẫn sang đây.
 
 ## 2. Tiến độ (PRO)
 
@@ -38,7 +38,7 @@ Trang tổng quan lúc mở app (tab Project) chỉ xem nhanh và dẫn sang đ�
 ## 3. Việc nền (APP-04)
 
 Chữ ở góc sidebar là bản tóm tắt. Khi nhiều việc cùng lúc, hiện việc có mức cao nhất:
-lỗi cần xử lý (ổ đĩa đầy, trang lỗi) > đã tạm dừng > tạm nghỉ khi AI trả lời > đang nhận dạng chữ > dựng chỉ mục > tải model > Sẵn sàng.
+lỗi cần xử lý (ổ đĩa đầy, trang lỗi) > đã tạm dừng > tạm nghỉ khi AI trả lời > đang nhận dạng chữ > dựng chỉ mục > tải model. Không có gì để báo thì không hiện chữ nào (Keishi, 25/12).
 
 | Trạng thái | Artboard | Hành vi |
 |---|---|---|
@@ -57,9 +57,10 @@ lỗi cần xử lý (ổ đĩa đầy, trang lỗi) > đã tạm dừng > tạm
 
 ## 4. Cài đặt (APP-01, APP-05, APP-07)
 
-Ba mục: **Giao diện** (`SetLook`), **AI học tập** (`SetAi`, `SetAiDark`, `SetAiNone`, `SetAiOff`), **Dữ liệu** (`SetData`, `SetDataSync`). Áp dụng ngay, không có nút Lưu. Mở lại đúng mục đã xem lần trước.
+Bốn mục: **Giao diện** (`SetLook`), **AI học tập** (`SetAi`, `SetAiDark`, `SetAiNone`, `SetAiOff`), **Nhận dạng chữ** (Keishi, 25/12; chưa có hình), **Dữ liệu** (`SetData`, `SetDataSync`). Áp dụng ngay, không có nút Lưu. Mở lại đúng mục đã xem lần trước.
 
 - **Giao diện:** cỡ chữ ghi chú 14 đến 20 px **[TK]**. Màu trang PDF ở đây chỉ là mặc định cho PDF mở lần đầu. Giảm chuyển động theo hệ điều hành, không có công tắc.
+- **Nhận dạng chữ:** Tesseract đã đủ, chưa cài, thiếu ngôn ngữ hay không chạy được; lệnh cài kèm "Copy" và "Kiểm tra lại"; công tắc "Tự nhận dạng ở nền" là một với "Tạm dừng" ở Việc nền.
 - **Dữ liệu:** đổi thư mục thì hiện nút "Mở lại Zbook để chuyển"; lúc mở lại, app sao chép, kiểm tra, trỏ sang nơi mới, rồi mới xóa nơi cũ (`07` mục 3.1). Hình trong tab vẽ kiểu chuyển ngay, làm theo câu này. Từ chối thư mục đang được OneDrive, Dropbox hay Google Drive đồng bộ, vì SQLite có thể hỏng. "Xuất bản sao" tạo file JSON.
 - **Cập nhật:** chỉ kiểm tra khi bấm.
 - **Bật tắt AI:** tắt thì nhả model khỏi VRAM ngay, giữ file và lịch sử.

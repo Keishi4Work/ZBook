@@ -42,7 +42,10 @@ actions!(
         SplitEven,
         SplitLeft,
         SplitRight,
+        /// Về trang tổng quan của project đang mở.
         GoHome,
+        /// Về trang chủ, nơi có mọi project.
+        OpenLibrary,
         /// Dựng lại bố cục lần trước.
         ContinueReading,
         SwitchProject,
@@ -281,6 +284,7 @@ pub mod keys {
     pub const RIGHT_PANE: &str = "ctrl-2";
     pub const NEXT_TAB: &str = "ctrl-tab";
     pub const CLOSE_TAB: &str = "ctrl-w";
+    pub const LIBRARY: &str = "alt-home";
     pub const SIDEBAR: &str = "ctrl-shift-b";
     pub const NEW_NOTE: &str = "ctrl-n";
     pub const RENAME: &str = "f2";
@@ -322,6 +326,7 @@ pub fn key_parts(binding: &str) -> Vec<String> {
             "escape" => "Esc".to_owned(),
             "enter" => "Enter".to_owned(),
             "tab" => "Tab".to_owned(),
+            "home" => "Home".to_owned(),
             other => other.to_uppercase(),
         })
         .collect()
@@ -349,6 +354,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(keys::RIGHT_PANE, FocusRightPane, shell),
         KeyBinding::new(keys::NEXT_TAB, NextRecentTab, shell),
         KeyBinding::new(keys::CLOSE_TAB, CloseTab, shell),
+        KeyBinding::new(keys::LIBRARY, OpenLibrary, shell),
         KeyBinding::new(keys::SIDEBAR, ToggleSidebar, shell),
         KeyBinding::new(keys::NEW_NOTE, NewNote, shell),
         KeyBinding::new(keys::CANCEL, Cancel, shell),

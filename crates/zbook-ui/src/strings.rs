@@ -2,6 +2,7 @@
 
 use crate::ai::{Download, Loading};
 use crate::service::ProjectSummary;
+use gpui::SharedString;
 use jiff::{Timestamp, Zoned};
 use std::ops::Range;
 
@@ -39,7 +40,6 @@ pub const SETTINGS: &str = "Cài đặt";
 pub const JOB_OCR: &str = "Đang nhận dạng chữ";
 pub const JOB_BLOCKED: &str = "Không lấy được chữ từ PDF";
 pub const JOB_OCR_BLOCKED: &str = "Chưa đọc được bản scan";
-pub const JOB_IDLE: &str = "Sẵn sàng";
 pub const JOB_CHECKING: &str = "Đang lấy chữ từ PDF";
 pub const JOB_PAUSED: &str = "Đã tạm dừng nhận dạng chữ";
 pub const JOB_WAITING_AI: &str = "Nhận dạng chữ chờ AI xong";
@@ -169,6 +169,89 @@ pub const LOCAL_ONLY: &str = "Mọi thứ chạy trên máy này. PDF gốc khô
 pub const EMPTY_BODY: &str =
     "Thả PDF vào bất kỳ đâu trong cửa sổ này. Bạn cũng có thể viết ghi chú trước rồi thêm PDF sau.";
 
+// Trang chủ
+pub const LIBRARY: &str = "Trang chủ";
+pub const YOUR_PROJECTS: &str = "Project của bạn";
+pub const FIND_PROJECT: &str = "Tìm project";
+pub const OPENED: &str = "Lọc theo lần mở gần nhất";
+pub const OPENED_ANY: &str = "Tất cả";
+pub const OPENED_WEEK: &str = "7 ngày qua";
+pub const OPENED_MONTH: &str = "30 ngày qua";
+pub const OPENED_OLDER: &str = "Lâu hơn";
+pub const NO_PROJECT_FOUND: &str = "Không có project nào như vậy";
+pub const SHOW_ALL_PROJECTS: &str = "Xem lại tất cả";
+pub const OPEN_FOLDER_SHORT: &str = "Mở thư mục có sẵn";
+pub const NO_PDF_YET: &str = "Chưa có PDF";
+
+pub fn all_projects(n: usize) -> String {
+    format!("Xem cả {n} project")
+}
+
+/// Số cuốn không đủ chỗ trên kệ.
+pub fn more_books(n: usize) -> String {
+    format!("+{n}")
+}
+
+pub fn shelf(pdfs: usize, notes: usize) -> String {
+    format!("{pdfs} PDF, {notes} ghi chú")
+}
+
+/// Nhãn cho trình đọc màn hình của một project ở trang chủ.
+pub fn project_card(p: &ProjectSummary, now: &Zoned) -> String {
+    let read = match p.total_pages {
+        0 => String::new(),
+        total => format!(", đã đọc {}%", crate::service::percent(p.read_pages, total)),
+    };
+    let books = shelf(p.pdf_count, p.note_count);
+    format!("{}, {books}{read}, {}", p.name, project_sub(p, false, now))
+}
+
+// Cài đặt lần đầu, và phần nhận dạng chữ
+pub const SETUP: &str = "Cài thêm, lúc nào cũng được";
+pub const SETUP_LEFT: &str = "Hoàn tất cài đặt";
+pub const SETUP_HIDE: &str = "Ẩn phần này";
+pub const OCR: &str = "Nhận dạng chữ";
+pub const OCR_WHAT: &str = "Đọc chữ trong sách quét";
+pub const OCR_WHY: &str = "Trang quét là ảnh. Zbook cần Tesseract để đọc chữ trong ảnh, nhờ đó bạn tìm, trích và hỏi AI được.";
+pub const OCR_READY: &str = "Đã cài đủ";
+pub const OCR_READY_HINT: &str =
+    "Tesseract có tiếng Việt và tiếng Anh. Sách quét được đọc ngay trên máy, không gửi đi đâu.";
+pub const OCR_MISSING: &str = "Chưa cài";
+pub const OCR_PARTLY: &str = "Còn thiếu";
+pub const OCR_BROKEN: &str = "Không chạy được";
+pub const OCR_CHECKING: &str = "Đang xem";
+pub const OCR_RUN: &str =
+    "Copy lệnh này, dán vào Terminal rồi nhấn Enter. Cài xong quay lại đây là Zbook tự nhận ra.";
+pub const OCR_BY_HAND: &str =
+    "Cài Tesseract kèm dữ liệu tiếng Việt (vie) và tiếng Anh (eng), rồi quay lại đây.";
+pub const OCR_HOW: &str = "Cách cài";
+pub const OCR_AUTO: &str = "Tự nhận dạng ở nền";
+pub const OCR_AUTO_HINT: &str =
+    "Khi tắt, trang quét vẫn đọc được, chỉ chưa tìm và chưa hỏi AI được.";
+pub const COPIED: &str = "Đã copy";
+pub const OCR_CHECK: &str = "Kiểm tra lại";
+pub const AI_WHAT: &str = "AI gợi ý và kiểm tra ý hiểu";
+pub const AI_WHY: &str = "Tải một model về máy, khoảng vài GB. AI chỉ gợi ý, không làm bài thay.";
+pub const AI_HAS_MODEL: &str = "Đã có model";
+pub const AI_PICK: &str = "Chọn model";
+pub const LOOK_WHY: &str = "Đổi lại bất cứ lúc nào trong Cài đặt.";
+
+/// Tên ngôn ngữ theo mã của Tesseract.
+pub fn ocr_lang(code: &str) -> &str {
+    match code {
+        "vie" => "tiếng Việt",
+        "eng" => "tiếng Anh",
+        other => other,
+    }
+}
+
+pub fn ocr_needs(langs: &[SharedString]) -> String {
+    format!(
+        "Đã có Tesseract nhưng thiếu dữ liệu {}.",
+        langs.join(" và ")
+    )
+}
+
 // Tạo và gỡ project
 pub const PROJECT_NAME: &str = "Tên project";
 pub const NAME_HINT: &str = "Gợi ý theo tên thư mục chứa các file này.";
@@ -213,6 +296,7 @@ pub const CMD_ADD_PDF: &str = "Thêm PDF vào project";
 pub const CMD_HIDE_SIDEBAR: &str = "Ẩn sidebar";
 pub const CMD_SHOW_SIDEBAR: &str = "Hiện sidebar";
 pub const CMD_HOME: &str = "Về trang tổng quan của project";
+pub const CMD_LIBRARY: &str = "Về trang chủ";
 pub const CMD_THEME: &str = "Đổi giao diện sáng hoặc tối";
 pub const CMD_SETTINGS: &str = "Mở cài đặt";
 pub const CMD_FOCUS_SIDEBAR: &str = "Tới danh sách file";
@@ -813,10 +897,6 @@ pub fn ocr_rests(at: (u32, u32)) -> String {
 
 pub fn ocr(done: u32, total: u32) -> String {
     format!("Nhận dạng chữ {done}/{total}")
-}
-
-pub fn install_and_reopen(command: &str) -> String {
-    format!("Chạy lệnh này rồi mở lại Zbook: {command}")
 }
 
 /// Mở app bằng bản sao lưu. `when` là ngày giờ của bản đó.
