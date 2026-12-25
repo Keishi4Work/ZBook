@@ -61,6 +61,10 @@ actions!(
         /// Tab Tiến độ.
         OpenProgress,
         OpenSettings,
+        /// Mở hoặc đóng mục lục của PDF đang xem.
+        ToggleOutline,
+        /// Ô nhập số trang của PDF đang xem.
+        GoToPage,
         AskTyped,
         UndoLast,
         /// Thoát app, sau khi mọi chữ đã nằm trên đĩa.
@@ -244,6 +248,8 @@ pub const PROGRESS: &str = "Progress";
 /// Thanh tìm trong một file.
 pub const FIND: &str = "Find";
 pub const PDF: &str = "Pdf";
+/// Mục lục nằm trong pane PDF.
+pub const OUTLINE: &str = "Outline";
 
 /// Phím dùng ở cả bảng phím lẫn nhãn trên menu.
 pub mod keys {
@@ -269,6 +275,8 @@ pub mod keys {
     pub const CANCEL: &str = "escape";
     pub const QUOTE: &str = "ctrl-shift-e";
     pub const ASK: &str = "ctrl-j";
+    pub const OUTLINE: &str = "ctrl-shift-o";
+    pub const GO_TO_PAGE: &str = "ctrl-g";
     pub const BOLD: &str = "ctrl-b";
     pub const ITALIC: &str = "ctrl-i";
     pub const CODE: &str = "ctrl-e";
@@ -316,6 +324,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(keys::FIND, FindInFile, shell),
         KeyBinding::new(keys::BACK, GoBack, shell),
         KeyBinding::new(keys::ASK, AskTyped, shell),
+        KeyBinding::new(keys::OUTLINE, ToggleOutline, shell),
+        KeyBinding::new(keys::GO_TO_PAGE, GoToPage, shell),
         KeyBinding::new(keys::SPLIT, ToggleSplit, shell),
         KeyBinding::new(keys::LEFT_PANE, FocusLeftPane, shell),
         KeyBinding::new(keys::RIGHT_PANE, FocusRightPane, shell),
@@ -377,6 +387,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", RowOpen, progress),
         KeyBinding::new("shift-f10", RowMenu, progress),
         KeyBinding::new("menu", RowMenu, progress),
+    ]);
+    let outline = Some(OUTLINE);
+    cx.bind_keys([
+        KeyBinding::new("up", RowUp, outline),
+        KeyBinding::new("down", RowDown, outline),
+        KeyBinding::new("left", RowFold, outline),
+        KeyBinding::new("right", RowUnfold, outline),
+        KeyBinding::new("enter", RowOpen, outline),
+        KeyBinding::new(keys::CANCEL, Cancel, outline),
     ]);
     // Ô nhập có thể tự dùng hai phím này
     cx.bind_keys([

@@ -215,6 +215,15 @@ pub const CMD_OPEN_FOLDER: &str = "Mở thư mục project có sẵn";
 
 // Pane
 pub const OUTLINE: &str = "Mục lục";
+pub const CLOSE_OUTLINE: &str = "Đóng mục lục";
+pub const OUTLINE_LOADING: &str = "Đang đọc mục lục của file…";
+pub const NO_OUTLINE: &str =
+    "File này không có mục lục. Bạn có thể nhấn vào số trang ở thanh dưới để tới trang cần đọc.";
+pub const GO_TO_PAGE: &str = "Tới trang";
+pub const CMD_OUTLINE: &str = "Mở hoặc đóng mục lục";
+pub const CMD_GO_TO_PAGE: &str = "Tới trang số…";
+pub const ENTER_TO_GO: &str = "Enter để tới";
+pub const NEEDS_PDF: &str = "Mở một PDF trước đã.";
 pub const READ: &str = "Đã đọc";
 pub const UNREAD: &str = "Chưa đọc";
 pub const PREV_PAGE: &str = "Trang trước";
@@ -572,6 +581,17 @@ pub fn chapters_of(title: &str) -> String {
 
 pub fn more_passages(n: usize) -> String {
     format!("Xem thêm {n} đoạn")
+}
+
+pub fn only_pages(total: u32) -> String {
+    format!("File này có {total} trang")
+}
+
+pub fn fold_heading(open: bool, title: &str) -> String {
+    match open {
+        true => format!("Gập {title}"),
+        false => format!("Mở {title}"),
+    }
 }
 
 pub fn still_stuck(n: usize) -> String {

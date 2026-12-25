@@ -6,8 +6,10 @@ mod cards;
 mod flash;
 mod found;
 mod geometry;
+mod go_to;
 mod highlights;
 mod marks;
+mod outline;
 mod quotes;
 mod select;
 mod source;
@@ -16,7 +18,9 @@ mod stuck;
 
 pub use cache::{Key, LIMIT, PageCache};
 pub use geometry::{Pages, ViewAnchor, fit_zoom, step_zoom};
+pub use go_to::PageInput;
 pub use highlights::Highlights;
+pub use outline::{Heading, Outline};
 pub use select::{Selection, hit, line_rects, selected_text};
 use select::{contains, line_at, word_at};
 pub use source::{
@@ -26,14 +30,14 @@ pub use source::{
 
 use super::placeholder::{ContentProvider, Placeholders, TabContent};
 use crate::actions::{
-    AskTyped, PDF, PdfCopy, PdfEnd, PdfFit, PdfLineDown, PdfLineUp, PdfQuote, PdfScreenDown,
-    PdfScreenUp, PdfStart, PdfZoomIn, PdfZoomOut,
+    AskTyped, GoToPage, PDF, PdfCopy, PdfEnd, PdfFit, PdfLineDown, PdfLineUp, PdfQuote,
+    PdfScreenDown, PdfScreenUp, PdfStart, PdfZoomIn, PdfZoomOut, ToggleOutline,
 };
 use crate::model::Models;
 use crate::service::{DocStatus, PaperTheme, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::{space, text};
-use crate::theme::{StyledExt, metrics, theme, tokens};
+use crate::theme::{StyledExt, Tween, metrics, theme, tokens};
 use crate::ui::Button;
 use cards::Cards;
 use flash::Flash;
@@ -45,6 +49,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, WeakEntity, Window, accesskit::Role, canvas, div,
     fill, point, prelude::FluentBuilder, px, relative, size,
 };
+use gpui_kit::TestSupportExt;
 use quotes::Quotes;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -139,6 +144,8 @@ impl ContentProvider for PdfContent {
 enum Jump {
     /// Lên mép trên vùng nhìn.
     Top(ViewAnchor),
+    /// Như `Top`, chừa một khe phía trên cho dễ nhìn.
+    Under(ViewAnchor),
     /// Vào giữa vùng nhìn.
     Center(ViewAnchor),
     /// Chữ này phải nhìn thấy được. Phải cuộn thì đặt nó ở chừng này chiều cao vùng nhìn.
@@ -148,7 +155,7 @@ enum Jump {
 impl Jump {
     fn page(self) -> PageIx {
         match self {
-            Self::Top(at) | Self::Center(at) => at.page,
+            Self::Top(at) | Self::Under(at) | Self::Center(at) => at.page,
             Self::Char(at, _) => at.page,
         }
     }
@@ -262,6 +269,18 @@ pub struct PdfView {
     /// Số pixel thiết bị trên một pixel logic, ở khung hình gần nhất.
     scale: f64,
     opening: Option<Task<()>>,
+    page_input: Option<PageInput>,
+    outline: Entity<Outline>,
+    outline_task: Option<Task<()>>,
+    /// Mục lục đang mở.
+    outlined: bool,
+    /// Mở lúc pane đang hẹp, nên nổi trên trang. Mở lúc pane rộng thì khi pane hẹp lại nó tạm ẩn, không che trang.
+    outline_over: bool,
+    outline_side: Tween<f32>,
+    /// Phần bề rộng pane mà mục lục đang lấy của trang.
+    outline_w: f32,
+    /// Vừa chọn một mục trong mục lục, chưa cuộn đi đâu.
+    picked: bool,
 }
 
 /// Thứ sẽ vẽ trong một khung hình.
@@ -299,6 +318,11 @@ impl PdfView {
         })
         .detach();
         cx.observe(&highlights, |_, _, cx| cx.notify()).detach();
+        let outline = outline::create(cx);
+        cx.subscribe_in(&outline, window, |this, _, event, window, cx| {
+            this.hear_outline(event, window, cx)
+        })
+        .detach();
         cx.observe(&models.drag, |this, _, cx| this.follow_drag(cx))
             .detach();
         cx.subscribe(&models.drag, |this, _, event, cx| this.dropped(event, cx))
@@ -395,6 +419,14 @@ impl PdfView {
             notice: None,
             scale: 1.0,
             opening: None,
+            page_input: None,
+            outline,
+            outline_task: None,
+            outlined: false,
+            outline_over: false,
+            outline_side: Tween::new(0.0, 0.0, tokens::motion::LAYOUT, Instant::now()),
+            outline_w: 0.0,
+            picked: false,
         };
         this.open_file(cx);
         this.load_quotes(cx);
@@ -443,6 +475,9 @@ impl PdfView {
         let gone = |s: &DocStatus| matches!(s, DocStatus::Missing | DocStatus::DriveOff(_));
         let back = gone(&self.status) && !gone(&status);
         self.status = status.clone();
+        if self.outlined || self.page_input.is_some() {
+            self.load_outline(cx);
+        }
         if moved || back || changed && matches!(self.load, Load::Failed(_)) {
             self.open_file(cx);
         }
@@ -536,8 +571,9 @@ impl PdfView {
         self.models.library.read(cx).pdf(self.doc)
     }
 
+    /// Bề rộng phần đặt trang.
     fn width(&self, cx: &App) -> f32 {
-        self.models.layout.read(cx).content_width(self.tab.id)
+        self.pane_width(cx) - self.outline_w
     }
 
     /// Trang đang xem.
@@ -589,6 +625,7 @@ impl PdfView {
         self.seeking = None;
         self.glide = 0.0;
         self.jumped = true;
+        self.picked = false;
         cx.notify();
     }
 
@@ -632,6 +669,7 @@ impl PdfView {
             return;
         }
         self.settle_jump();
+        self.picked = false;
         self.down = dy > 0.0;
         self.close_bars();
         let at = self.pages.offset(self.center) + dy;
@@ -646,9 +684,8 @@ impl PdfView {
 
     fn settle_jump(&mut self) {
         match self.jump.take() {
-            Some(Jump::Top(at)) if self.pages.row(at.page).is_some() => {
-                // Đầu trang thì chừa khe phía trên.
-                let gap = if at.y_frac == 0.0 {
+            Some(jump @ (Jump::Top(at) | Jump::Under(at))) if self.pages.row(at.page).is_some() => {
+                let gap = if at.y_frac == 0.0 || matches!(jump, Jump::Under(_)) {
                     f64::from(metrics::PAPER_GAP)
                 } else {
                     0.0
@@ -791,6 +828,7 @@ impl PdfView {
         self.advance_flash(window, cx);
         self.report_seen(visible.clone(), top, cx);
         self.report_selection(cx);
+        self.follow_outline(cx);
 
         let mut wanted = HashSet::new();
         let focused = self.focus.contains_focused(window, cx);
@@ -1166,7 +1204,9 @@ fn paper_bg(paper: PaperTheme) -> Hsla {
 }
 
 impl Render for PdfView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (docked, floating) = self.outline_panel(window, cx);
+        let hint = self.page_hint(cx);
         let overlay = self.bars(cx);
         let undrawn = self.undrawn(cx);
         let quotes = self.quote_spots(cx);
@@ -1241,6 +1281,7 @@ impl Render for PdfView {
             .track_focus(&self.focus)
             .size_full()
             .relative()
+            .flex()
             .overflow_hidden()
             .bg(sunken)
             .on_action(cx.listener(|v, _: &PdfZoomIn, _, cx| v.step_zoom(true, cx)))
@@ -1269,52 +1310,67 @@ impl Render for PdfView {
             .on_action(cx.listener(|v, _: &PdfCopy, window, cx| v.copy(window, cx)))
             .on_action(cx.listener(|v, _: &PdfQuote, window, cx| v.quote_selection(window, cx)))
             .on_action(cx.listener(|v, _: &AskTyped, window, cx| v.ask_typed(window, cx)))
+            .on_action(cx.listener(|v, _: &GoToPage, window, cx| v.ask_page(window, cx)))
+            .on_action(cx.listener(|v, _: &ToggleOutline, window, cx| v.toggle_outline(window, cx)))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::cancel))
-            .on_scroll(cx.listener(Self::on_scroll))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
-            // Thả tay trước khi khung hình kế tiếp kịp gắn bộ nghe trên cả cửa sổ.
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|v, e: &MouseUpEvent, _, cx| v.release(e.position, cx)),
-            )
-            .cursor_text()
-            .map(|d| match &self.load {
-                Load::Loading => d,
-                Load::Failed(error) => d.child(self.message(error, cx)),
-                Load::Ready => d
-                    .child(
-                        canvas(
-                            move |bounds, window, cx| {
-                                view.update(cx, |v, cx| v.prepare(bounds, window, cx))
-                            },
-                            paint,
-                        )
-                        .size_full(),
+            .children(docked)
+            .child(
+                div()
+                    .id("pdf-pages")
+                    .test_support()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .on_scroll(cx.listener(Self::on_scroll))
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+                    // Thả tay trước khi khung hình kế tiếp kịp gắn bộ nghe trên cả cửa sổ.
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|v, e: &MouseUpEvent, _, cx| v.release(e.position, cx)),
                     )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right_0()
-                            .w(px(metrics::READ_MAP_W))
-                            .children(ranges.into_iter().map(move |r| {
+                    .cursor_text()
+                    .map(|d| match &self.load {
+                        Load::Loading => d,
+                        Load::Failed(error) => d.child(self.message(error, cx)),
+                        Load::Ready => d
+                            .child(
+                                canvas(
+                                    move |bounds, window, cx| {
+                                        view.update(cx, |v, cx| v.prepare(bounds, window, cx))
+                                    },
+                                    paint,
+                                )
+                                .size_full(),
+                            )
+                            .child(
                                 div()
                                     .absolute()
-                                    .left_0()
+                                    .top_0()
+                                    .bottom_0()
                                     .right_0()
-                                    .top(relative(r.start as f32 / total))
-                                    .h(relative((r.end - r.start) as f32 / total))
-                                    .bg(read)
-                            })),
-                    )
-                    .children(ticks)
-                    .children(undrawn)
-                    .children(quotes)
-                    .children(stuck)
-                    .children(cards)
-                    .children(overlay),
-            })
+                                    .w(px(metrics::READ_MAP_W))
+                                    .children(ranges.into_iter().map(move |r| {
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .right_0()
+                                            .top(relative(r.start as f32 / total))
+                                            .h(relative((r.end - r.start) as f32 / total))
+                                            .bg(read)
+                                    })),
+                            )
+                            .children(ticks)
+                            .children(undrawn)
+                            .children(quotes)
+                            .children(stuck)
+                            .children(cards)
+                            .children(overlay),
+                    }),
+            )
+            .children(floating)
+            .children(hint)
     }
 }

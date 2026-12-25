@@ -1,5 +1,6 @@
 //! Hợp đồng giữa [`super::PdfView`] và phần vẽ trang. Giao diện không gọi PDFium (07 mục 4.1).
 
+use super::outline::Heading;
 use crate::model::search::QuotePlace;
 use crate::service::PaperTheme;
 use gpui::{App, RenderImage, SharedString, Task};
@@ -117,6 +118,9 @@ pub trait PdfSource: 'static {
 
     /// Các đoạn đã trích, kể cả vào ghi chú của project khác.
     fn quotes(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<QuoteMark>>>;
+
+    /// Mục lục có sẵn trong file, theo thứ tự trong file. `None`: việc nền chưa đọc tới.
+    fn outline(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Option<Vec<Heading>>>>;
 
     fn highlights(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<Highlight>>>;
     fn add_highlight(

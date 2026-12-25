@@ -21,7 +21,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 |---|---|---|
 | M0 | Gần xong | Editor và `gpui_platform_linux` đã vá trong `vendor/`; app thử gõ ở `spikes/`. llama.cpp do `packaging/linux/package.sh` tải và kiểm SHA-256. Còn: `xtask m0` đo S2 đến S4 |
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
-| M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight; mới chạy trên X11 của máy build. Còn: mục lục, ô nhập số trang, nhập mật khẩu, chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
+| M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight, mục lục, ô nhập số trang; mới chạy trên X11 của máy build. Còn: nhập mật khẩu, chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Còn: trung tâm việc nền |
 | M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, tải model trong app (đã tải thật Bonsai 2 9B từ huggingface.co, tự kiểm rồi dùng), `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: giao diện của Tóm tắt, nhật ký lượt, chạy với GPU |
 | M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
@@ -125,6 +125,12 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Số kết quả của một file | PDF: mỗi trang khớp một kết quả, nhảy tới chỗ đúng dấu nhất và tô mọi chỗ trong trang; ghi chú: mỗi chỗ khớp một kết quả. Đếm từng chỗ trong mọi trang khớp thì phải đọc chữ của tất cả các trang đó. `Ctrl+F` vẫn đếm từng chỗ |
 | Rất nhiều file cùng khớp | Cắt đoạn trích cho tối đa 200 hàng, sau đó mỗi file còn một hàng và nút "Xem thêm" |
 | Chương trong tab Tiến độ khi mục lục bọc trong một mục mang tên sách | Lấy cấp nông nhất có từ hai mục trở lên |
+| Phím mở mục lục và ô nhập số trang | `Ctrl+Shift+O` và `Ctrl+G`, có cả trong bảng lệnh. Đang ở ghi chú thì tác động lên PDF đang hiện |
+| Mục nào được tô trong mục lục | Mục chứa dòng ở 1/4 trên của vùng nhìn. Vừa bấm một mục thì mục đó được tô cho tới khi cuộn, kể cả khi nó ở cuối file và không lên được mép trên |
+| Nhánh nào mở sẵn trong mục lục | Chỉ nhánh đang đọc; đọc sang chương khác thì chương cũ gập lại, trừ nhánh tự tay mở. Cả mục lục bọc trong một mục mang tên sách thì mục đó mở sẵn |
+| Mục lục đang mở mà pane hẹp lại dưới 720 (ví dụ mở ghi chú bên cạnh) | Tạm ẩn để không che trang, pane rộng ra thì hiện lại. Mở khi pane đang hẹp thì nổi trên trang như hình |
+| Bàn phím trong mục lục | Như cây file: mũi tên để đi, `→` mở, `←` gập, `Enter` tới mục rồi trả bàn phím về trang sách, `Esc` đóng |
+| Tên mục hiện trước khi gõ số trang | Mục đầu tiên bắt đầu trên trang đó, không có thì mục chứa trang. Số trang là thứ tự trong file, không phải số in trên giấy |
 | Một đoạn diễn đạt nhiều lần, hoặc vừa diễn đạt vừa còn vướng | Gộp thành một đoạn, lấy lời mới nhất |
 | Đánh dấu còn vướng ở đâu | Nút cờ trên thanh bôi đen (nút thứ 7, dùng được cả khi tắt AI) và menu "…" của mọi thẻ AI, không chỉ thẻ Hỏi. Câu tự gõ thì đánh dấu câu gốc đầu tiên mà thẻ đã dẫn |
 | Dấu còn vướng trên trang | Cờ ở lề trái, xếp dưới dấu trích và trên chấm của thẻ đã thu. Bấm cờ thì đoạn được chọn lại kèm thanh thao tác, để hỏi tiếp hoặc bỏ dấu. Đánh dấu lại đúng đoạn cũ thì vẫn là một dấu, kể cả khi trang vừa được nhận dạng lại |

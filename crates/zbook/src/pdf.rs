@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::anchor::{LinkTarget, TextPos, first_ink, resolve};
 use zbook_core::{DocId, PageIx};
 use zbook_ingest::View;
-use zbook_pdf::{Bitmap, DrawMark, PaperTone, Priority, RenderSpec, RenderThread, Strip};
+use zbook_pdf::{
+    Bitmap, DrawMark, OutlineItem, PaperTone, Priority, RenderSpec, RenderThread, Strip,
+};
 use zbook_store::Connection;
 use zbook_store::mark::{Mark, MarkKind};
 use zbook_store::page::{DocTexts, PageState};
@@ -20,7 +22,7 @@ use zbook_ui::model::search::QuotePlace;
 use zbook_ui::service::PaperTheme;
 use zbook_ui::theme::tokens::paper;
 use zbook_ui::views::pdf::{
-    Highlight, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip, PageText,
+    Heading, Highlight, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip, PageText,
     PdfSource, QuoteMark, STRIP, Urgency,
 };
 
@@ -222,6 +224,23 @@ impl PdfSource for Pdfium {
 
     fn quotes(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<QuoteMark>>> {
         reply(self.store.read(move |conn| quote_marks(conn, doc)), cx)
+    }
+
+    fn outline(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Option<Vec<Heading>>>> {
+        let json = reply(self.store.read(move |conn| page::outline(conn, doc)), cx);
+        cx.background_spawn(async move {
+            let Some(json) = json.await? else {
+                return Ok(None);
+            };
+            let items: Vec<OutlineItem> = serde_json::from_str(&json)?;
+            let heading = |item: OutlineItem| Heading {
+                title: item.title.into(),
+                level: item.level,
+                page: item.page,
+                y: item.y.unwrap_or(0.0),
+            };
+            Ok(Some(items.into_iter().map(heading).collect()))
+        })
     }
 
     fn highlights(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<Highlight>>> {

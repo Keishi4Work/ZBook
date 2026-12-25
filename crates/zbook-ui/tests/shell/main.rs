@@ -13,6 +13,7 @@ mod harness;
 mod math;
 mod math_edits;
 mod note;
+mod outline;
 mod panes;
 mod pdf;
 mod progress;

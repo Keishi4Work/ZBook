@@ -22,8 +22,10 @@ pub struct State {
     pub sidebar: bool,
     /// Có hàng đang chọn trong sidebar.
     pub row: bool,
-    /// Có một PDF đang hiện, và AI đang bật.
-    pub ask: bool,
+    /// Có một PDF đang hiện.
+    pub pdf: bool,
+    /// AI đang bật.
+    pub ai: bool,
 }
 
 pub fn commands(state: State) -> Vec<Command> {
@@ -111,7 +113,21 @@ pub fn commands(state: State) -> Vec<Command> {
         Box::new(FindInFile),
     );
     add(
-        state.ask,
+        state.pdf,
+        I::List,
+        s::CMD_OUTLINE,
+        Some(keys::OUTLINE),
+        Box::new(ToggleOutline),
+    );
+    add(
+        state.pdf,
+        I::FileText,
+        s::CMD_GO_TO_PAGE,
+        Some(keys::GO_TO_PAGE),
+        Box::new(GoToPage),
+    );
+    add(
+        state.pdf && state.ai,
         I::MessagesSquare,
         s::CMD_ASK,
         Some(keys::ASK),

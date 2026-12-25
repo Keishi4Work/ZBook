@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use zbook::ai::{Site, StoreAi};
 use zbook::library::{Backend, StoreLibrary, StoreNotes};
 use zbook::log::Log;
+use zbook::pdf::Pdfium;
 use zbook_ai::model::{ModelProfile, default_model};
 use zbook_ai::scripted::Scripted;
 use zbook_ai::tutor::{Opened, Tutor};
@@ -31,6 +32,7 @@ use zbook_ui::service::*;
 use zbook_ui::views::note::{
     Choice, DraftChoice, NoteChange, NoteSource, OpenError, OpenNote, SaveState,
 };
+use zbook_ui::views::pdf::PdfSource;
 
 struct Home {
     dir: tempfile::TempDir,
@@ -262,6 +264,60 @@ async fn a_new_project_becomes_searchable_and_survives_a_restart(cx: &mut TestAp
     assert_eq!(row(&current, "mat-khau").status, DocStatus::Locked);
     assert!(matches!(row(&current, "hong").status, DocStatus::Broken(_)));
     assert!(row(&current, "scan").page_count > Some(0));
+    app.backend.close();
+}
+
+/// Từ worker đọc file, qua kho, tới bảng mục lục cạnh trang.
+#[gpui::test]
+async fn the_outline_of_a_file_reaches_its_panel(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let files = ["muc-luc.pdf", "chu-viet.pdf"].map(|f| home.pdf(f));
+    let made = ask!(
+        cx,
+        app,
+        create_project(home.project("Sách", files.to_vec()))
+    )
+    .unwrap();
+    let [book, plain] = ["muc-luc", "chu-viet"].map(|title| row(&made, title).id);
+    let mut left = vec![book, plain];
+    app.until("hai file đọc xong", |e| {
+        if let AppEvent::Pdf { item, .. } = e
+            && item.status == DocStatus::Ready
+        {
+            left.retain(|d| *d != item.id);
+        }
+        left.is_empty().then_some(())
+    });
+    let backend = &app.backend;
+    let pdf = Pdfium::start(
+        &backend.draw_marker(),
+        backend.store.clone(),
+        backend.blocked.clone(),
+        &Log::open(&home.dirs().data),
+        |_| {},
+    );
+    let items = cx.update(|cx| pdf.outline(book, cx)).await.unwrap();
+    let items = items.expect("đã đọc file");
+    let got: Vec<_> = (items.iter())
+        .map(|h| (h.title.as_ref(), h.level, h.page.map(|p| p.0)))
+        .collect();
+    let want = [
+        ("Chương 1. Mở đầu", 0, Some(0)),
+        ("1.1 Biến cố", 1, Some(0)),
+        ("1.2 Xác suất", 1, Some(1)),
+        ("Chương 2. Kỳ vọng", 0, Some(2)),
+    ];
+    assert_eq!(got, want);
+    assert!((items[3].y - 0.5).abs() < 1e-3);
+    let none = cx.update(|cx| pdf.outline(plain, cx)).await.unwrap();
+    assert_eq!(none, Some(Vec::new()), "đọc rồi, file không có mục lục");
+    let unread = cx.update(|cx| pdf.outline(DocId(99), cx)).await.unwrap();
+    assert_eq!(unread, None);
+    pdf.close();
     app.backend.close();
 }
 

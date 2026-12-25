@@ -14,8 +14,8 @@ use zbook_ui::fake::MemoryLibrary;
 use zbook_ui::model::search::HitPos;
 use zbook_ui::service::{AppEvent, DocStatus, ItemId, PdfItem};
 use zbook_ui::views::pdf::{
-    Highlight, MAX_PAGE_WIDTH, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip,
-    PageText, PdfContent, PdfSource, QuoteMark, STRIP,
+    Heading, Highlight, MAX_PAGE_WIDTH, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize,
+    PageStrip, PageText, PdfContent, PdfSource, QuoteMark, STRIP,
 };
 use zbook_ui::views::shell::Options;
 
@@ -25,6 +25,8 @@ pub struct Pages {
     asked: RefCell<Vec<PageRequest>>,
     marks: RefCell<Vec<Highlight>>,
     pub quotes: RefCell<Vec<QuoteMark>>,
+    /// `None`: việc nền chưa đọc xong mục lục.
+    pub outline: RefCell<Option<Vec<Heading>>>,
     removed: RefCell<Vec<Highlight>>,
     /// Mọi lệnh ghi hỏng.
     broken: Cell<bool>,
@@ -123,6 +125,10 @@ impl PdfSource for Fake {
         Task::ready(Ok(ready.then(sample_text)))
     }
 
+    fn outline(&self, _: DocId, _: &App) -> Task<anyhow::Result<Option<Vec<Heading>>>> {
+        Task::ready(Ok(self.0.outline.borrow().clone()))
+    }
+
     fn quotes(&self, _: DocId, _: &App) -> Task<anyhow::Result<Vec<QuoteMark>>> {
         Task::ready(Ok(self.0.quotes.borrow().clone()))
     }
@@ -196,7 +202,7 @@ fn open(cx: &mut TestAppContext) -> (Zbook, Rc<Pages>) {
     open_with(|_| {}, cx)
 }
 
-fn open_with(set: impl FnOnce(&Pages), cx: &mut TestAppContext) -> (Zbook, Rc<Pages>) {
+pub fn open_with(set: impl FnOnce(&Pages), cx: &mut TestAppContext) -> (Zbook, Rc<Pages>) {
     let source = Fake::default();
     set(&source.0);
     let options = Options {
@@ -241,7 +247,7 @@ fn clipboard(cx: &mut TestAppContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|c| c.text())
 }
 
-fn press_button(app: &Zbook, id: impl Into<gpui::ElementId>, cx: &mut TestAppContext) {
+pub fn press_button(app: &Zbook, id: impl Into<gpui::ElementId>, cx: &mut TestAppContext) {
     let id = id.into();
     let at = app.on(cx, |window, _| window.find(id).bounds().center());
     app.click(at, ClickOptions::default(), cx);
