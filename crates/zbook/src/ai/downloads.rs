@@ -1,7 +1,7 @@
 //! Các file model đang tải hoặc tải dở. Mỗi lúc chỉ tải một file, ở luồng riêng: ghi và kiểm vài GB trên luồng
 //! `net` thì câu trả lời của AI bị khựng.
 
-use super::{Inner, lock};
+use super::{Inner, State, lock};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -117,9 +117,20 @@ impl Downloads {
     }
 }
 
+/// Việc tải đang chuyển sang thư mục khác. Thư mục cũ và phần đã tải ở đó còn giữ tới khi thư mục mới
+/// nhận được dữ liệu: nó có thể chỉ đọc, hết chỗ, hay là ổ đã rút.
+struct Move {
+    old_part: PathBuf,
+    done: bool,
+}
+
 impl Inner {
     fn dir_of(&self, id: &str) -> PathBuf {
-        let dir = lock(&self.state).config.dirs.get(id).cloned();
+        self.dir_in(&lock(&self.state), id)
+    }
+
+    fn dir_in(&self, state: &State, id: &str) -> PathBuf {
+        let dir = state.config.dirs.get(id).cloned();
         dir.unwrap_or_else(|| self.models_dir.clone())
     }
 
@@ -128,7 +139,7 @@ impl Inner {
         for model in self.site.models {
             let got = download::done(&self.dir_of(&model.id), model);
             let mut state = lock(&self.state);
-            if got > 0 && !state.config.files.contains_key(&model.id) {
+            if got > 0 && !state.ready.contains(&model.id) {
                 state.downloads.list.push(Download {
                     id: model.id.clone(),
                     got,
@@ -152,9 +163,12 @@ impl Inner {
         }
         state.downloads.pause();
         let moved = to.filter(|to| *to != old);
-        let dir = moved.clone().unwrap_or_else(|| old.clone());
-        if let Some(to) = &moved {
-            state.config.dirs.insert(id.to_owned(), to.clone());
+        let mut moving = moved.is_some().then(|| Move {
+            old_part: download::part_path(&old, model),
+            done: false,
+        });
+        let dir = moved.unwrap_or(old);
+        if moving.is_some() {
             state.downloads.forget(id);
         }
         let downloads = &mut state.downloads;
@@ -179,11 +193,12 @@ impl Inner {
         let (inner, before) = (self.clone(), downloads.last.take());
         let work = move || {
             wait_for(before);
-            if moved.is_some() {
-                inner.save();
-                inner.remove(&download::part_path(&old, model));
+            let done = inner.fetch(model, &dir, &mut moving, turn, stopped);
+            match moving.filter(|moving| !moving.done) {
+                Some(moving) if done.is_ok() => inner.remove(&moving.old_part),
+                Some(_) => inner.remove(&download::part_path(&dir, model)),
+                None => {}
             }
-            let done = inner.fetch(model, &dir, turn, stopped);
             inner.fetched(model, &dir, turn, done);
         };
         let thread = std::thread::Builder::new().name("model-load".into());
@@ -204,6 +219,7 @@ impl Inner {
         &self,
         model: &ModelProfile,
         dir: &Path,
+        moving: &mut Option<Move>,
         turn: u64,
         stopped: oneshot::Receiver<()>,
     ) -> Result<PathBuf, DownloadError> {
@@ -216,6 +232,9 @@ impl Inner {
                 self.log.line(&format!("tải {}: {why}", model.id));
             }
             lock(&self.state).downloads.hear(turn, &phase, got);
+            if let Some(moving) = moving.as_mut().filter(|moving| got > 0 && !moving.done) {
+                self.settle(model, dir, turn, moving);
+            }
             self.changed();
         };
         let limits = Limits::default();
@@ -226,6 +245,19 @@ impl Inner {
         done
     }
 
+    /// Thư mục mới đã nhận dữ liệu: nhớ nó và bỏ phần đã tải ở chỗ cũ.
+    fn settle(&self, model: &ModelProfile, dir: &Path, turn: u64, moving: &mut Move) {
+        let mut state = lock(&self.state);
+        if !state.downloads.is_current(turn) {
+            return;
+        }
+        (state.config.dirs).insert(model.id.clone(), dir.to_owned());
+        drop(state);
+        moving.done = true;
+        self.save();
+        self.remove(&moving.old_part);
+    }
+
     fn fetched(
         &self,
         model: &'static ModelProfile,
@@ -233,8 +265,13 @@ impl Inner {
         turn: u64,
         done: Result<PathBuf, DownloadError>,
     ) {
-        let got = download::done(dir, model);
         let done = done.and_then(|path| Ok(super::Chosen::new(&model.id, &path)?));
+        let got = download::done(&self.dir_of(&model.id), model);
+        if let Err(error) = &done
+            && !matches!(error, DownloadError::Stopped)
+        {
+            (self.log).line(&format!("tải {} vào {}: {error}", model.id, dir.display()));
+        }
         let mut state = lock(&self.state);
         let current = state.downloads.is_current(turn);
         if current {
@@ -255,11 +292,11 @@ impl Inner {
             Err(DownloadError::Stopped) => Loading::Paused,
             Err(DownloadError::NoSpace { need, free }) => Loading::NoSpace { need, free },
             Err(DownloadError::Damaged) => Loading::Damaged,
+            Err(DownloadError::Io(e)) if e.raw_os_error().is_some() => {
+                Loading::Unwritable(dir.to_owned())
+            }
             Err(error) => Loading::Failed(error.to_string()),
         };
-        if failed != Loading::Paused {
-            self.log.line(&format!("tải {}: {failed:?}", model.id));
-        }
         // Đã bấm tải tiếp thì trạng thái là của lượt sau
         let again = (state.downloads.running.as_ref()).is_some_and(|r| r.id == model.id);
         if let Some(download) = state.downloads.of(&model.id).filter(|_| !again) {
@@ -278,22 +315,37 @@ impl Inner {
         let Some(model) = self.site.find(id) else {
             return;
         };
-        let part = download::part_path(&self.dir_of(id), model);
-        let mut state = lock(&self.state);
+        self.drop_part(&mut lock(&self.state), model, None);
+        self.changed();
+    }
+
+    /// Thôi tải `model`, xóa phần đã tải trừ khi nó là `keep`. Lần sau tải lại vào chỗ mặc định.
+    pub(super) fn drop_part(
+        self: &Arc<Self>,
+        state: &mut State,
+        model: &ModelProfile,
+        keep: Option<&Path>,
+    ) {
+        let part = download::part_path(&self.dir_in(state, &model.id), model);
+        let moved = state.config.dirs.remove(&model.id).is_some();
         let downloads = &mut state.downloads;
-        if downloads.running.as_ref().is_some_and(|r| r.id == id) {
+        if (downloads.running.as_ref()).is_some_and(|r| r.id == model.id) {
             downloads.pause();
         }
-        downloads.forget(id);
+        downloads.forget(&model.id);
+        let part = (keep != Some(&*part)).then_some(part);
         let (inner, before) = (self.clone(), downloads.last.take());
         let work = move || {
             wait_for(before);
-            inner.remove(&part);
+            if let Some(part) = part {
+                inner.remove(&part);
+            }
+            if moved {
+                inner.save();
+            }
         };
         let thread = std::thread::Builder::new().name("model-load".into());
         downloads.last = thread.spawn(work).ok();
-        drop(state);
-        self.changed();
     }
 
     fn remove(&self, part: &Path) {

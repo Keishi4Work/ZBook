@@ -95,10 +95,12 @@ pub fn find(id: &str) -> Option<&'static ModelProfile> {
 
 /// Nhận diện file người dùng chọn bằng SHA-256, không dựa vào tên file.
 /// Đọc hết vài GB nên phải gọi ở luồng nền.
-pub fn identify_file(path: &Path) -> Result<&'static ModelProfile, ModelFileError> {
+pub fn identify_file(
+    path: &Path,
+    among: &'static [ModelProfile],
+) -> Result<&'static ModelProfile, ModelFileError> {
     let sum = sha256_hex(File::open(path)?)?;
-    MODELS
-        .iter()
+    (among.iter())
         .find(|m| m.sha256 == sum)
         .ok_or(ModelFileError::NotTested)
 }
@@ -155,9 +157,12 @@ mod tests {
     fn unknown_file_is_refused() {
         let path = std::env::temp_dir().join(format!("zbook-model-{}.gguf", std::process::id()));
         std::fs::write(&path, b"GGUF").unwrap();
-        let err = identify_file(&path).unwrap_err();
+        let err = identify_file(&path, models()).unwrap_err();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(err.to_string(), "File này không phải bản Zbook đã kiểm thử");
-        assert!(matches!(identify_file(&path), Err(ModelFileError::Io(_))));
+        assert!(matches!(
+            identify_file(&path, models()),
+            Err(ModelFileError::Io(_))
+        ));
     }
 }

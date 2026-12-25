@@ -183,7 +183,7 @@ impl SettingsView {
             Loading::NoSpace { .. } => {
                 Some(tag(s::NO_SPACE, Tone::Bad, Some(IconName::HardDrive), cx))
             }
-            Loading::Failed(_) => {
+            Loading::Unwritable(_) | Loading::Failed(_) => {
                 let sign = Some(IconName::CircleAlert);
                 Some(tag(s::NOT_LOADED, Tone::Bad, sign, cx))
             }
@@ -208,11 +208,11 @@ impl SettingsView {
             Loading::Damaged => act
                 .child(give_up)
                 .child(go_on(s::RELOAD).icon(IconName::RotateCw)),
-            Loading::Failed(_) | Loading::NoSpace { .. } => act
+            Loading::NoSpace { .. } | Loading::Unwritable(_) | Loading::Failed(_) => act
                 .child(give_up)
                 .child(go_on(s::RETRY).icon(IconName::RotateCw)),
         };
-        let elsewhere = matches!(download.state, Loading::NoSpace { .. }).then(|| {
+        let elsewhere = download.needs_folder().then(|| {
             Button::new(("move-model", i), s::OTHER_DRIVE)
                 .icon(IconName::FolderOpen)
                 .on_click(self.ask(|ai, cx| ai.download_elsewhere(&m.id, cx)))

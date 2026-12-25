@@ -314,7 +314,7 @@ impl Inner {
     }
 
     /// Đổi sang file đã có. Nó khác đi từ lần trước thì kiểm lại.
-    fn use_ready(&self, id: &str) -> Result<()> {
+    fn use_ready(self: &Arc<Self>, id: &str) -> Result<()> {
         let file = lock(&self.state).config.files.get(id).cloned();
         let (file, profile) = file.zip(self.site.find(id)).context("chưa có file này")?;
         if !file.unchanged() {
@@ -338,7 +338,7 @@ impl Inner {
     }
 
     /// Kiểm rồi dùng một file model. Đọc hết file nên phải chạy ở luồng nền.
-    fn choose(&self, path: PathBuf) -> Result<()> {
+    fn choose(self: &Arc<Self>, path: PathBuf) -> Result<()> {
         let turn = {
             let mut state = lock(&self.state);
             state.turn += 1;
@@ -346,7 +346,8 @@ impl Inner {
             state.turn
         };
         self.changed();
-        let found = identify_file(&path).and_then(|m| Ok((m, Chosen::new(&m.id, &path)?)));
+        let found = identify_file(&path, self.site.models)
+            .and_then(|m| Ok((m, Chosen::new(&m.id, &path)?)));
         let mut state = lock(&self.state);
         if state.turn != turn {
             return Ok(());
@@ -356,14 +357,16 @@ impl Inner {
             Ok((profile, chosen)) => {
                 state.keep(chosen.clone());
                 self.adopt(&mut state, profile, chosen);
+                // Đã có file thì không cần phần đang tải nữa
+                self.drop_part(&mut state, profile, Some(&path));
                 Ok(())
             }
-            Err(e) => {
-                self.log.line(&format!("model {}: {e}", path.display()));
-                Err(e.into())
-            }
+            Err(e) => Err(anyhow::Error::from(e)),
         };
         drop(state);
+        if let Err(e) = &result {
+            self.log.line(&format!("model {}: {e}", path.display()));
+        }
         self.save();
         self.changed();
         result

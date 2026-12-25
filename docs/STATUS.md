@@ -174,6 +174,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Tải model | Mỗi lúc một file; bấm tải file khác thì file đang tải tạm dừng. Tải xong mà chưa có model nào thì dùng luôn, đang có thì chờ bấm "Dùng model này". Vẫn chọn được file có sẵn |
 | Tải model: mất mạng, đóng app | Còn mở app thì tự thử lại mãi, cách nhau 2 đến 30 giây. Mở lại app thì hiện "Đã tạm dừng", chờ bấm "Tải tiếp" chứ không tự nối mạng |
 | Tải model: chỗ trống trên đĩa | Luôn chừa 1 GB để ghi chú còn lưu được; thiếu thì dừng, nói cần bao nhiêu, cho chọn thư mục khác |
+| Tải model: đổi thư mục | Phần đã tải ở chỗ cũ chỉ bị xóa khi chỗ mới đã nhận dữ liệu; chỗ mới tải lại từ đầu, không chép sang. Trùng tên với một file khác thì lưu thành `… (2).gguf`, không đè |
 | Tải model: nút "Bỏ" | Xóa phần đã tải mà không hỏi lại, nên chỉ hiện khi đã dừng, và không nằm ở chỗ nút tạm dừng vừa bấm |
 | Tải model khi tắt AI | Tạm dừng, phần đã tải còn nguyên |
 | Luồng tải model | Luồng riêng `model-load`, không phải `net` như `07` mục 4.2: ghi và kiểm vài GB ở `net` thì câu trả lời đang ra bị khựng |

@@ -10,8 +10,9 @@ use reqwest::{Client, Response, StatusCode};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::oneshot::{Receiver, error::TryRecvError};
+use tokio::time::MissedTickBehavior;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -110,6 +111,17 @@ pub async fn download(
 ) -> Result<PathBuf, DownloadError> {
     fs::create_dir_all(dir)?;
     let part = part_path(dir, model);
+    // Đã có sẵn file đúng, như ổ ngoài vừa cắm lại, thì khỏi tải
+    let here = dir.join(&model.file);
+    if fs::metadata(&here).is_ok_and(|m| m.is_file() && m.len() == model.size) {
+        tell(Phase::Checking, model.size);
+        if matches(&here, model, &mut stop)? {
+            return Ok(here);
+        }
+    }
+    if done(dir, model) > model.size {
+        fs::remove_file(&part)?;
+    }
     let mut wait = limits.retry_first;
     tell(Phase::Loading, done(dir, model));
     loop {
@@ -144,23 +156,43 @@ pub async fn download(
         }
     }
     tell(Phase::Checking, model.size);
+    if !matches(&part, model, &mut stop)? {
+        fs::remove_file(&part)?;
+        return Err(DownloadError::Damaged);
+    }
+    let file = free_name(here);
+    fs::rename(&part, &file)?;
+    Ok(file)
+}
+
+/// File có đúng SHA-256 của `model` không. Đọc vài GB mất vài chục giây nên `stop` có tin thì thôi.
+fn matches(
+    path: &Path,
+    model: &ModelProfile,
+    stop: &mut Receiver<()>,
+) -> Result<bool, DownloadError> {
     let mut stopped = false;
     let file = Watched {
-        file: File::open(&part)?,
-        stop: &mut stop,
+        file: File::open(path)?,
+        stop,
         stopped: &mut stopped,
     };
     let sum = sha256_hex(file);
     if stopped {
         return Err(DownloadError::Stopped);
     }
-    if sum? != model.sha256 {
-        fs::remove_file(&part)?;
-        return Err(DownloadError::Damaged);
-    }
-    let file = dir.join(&model.file);
-    fs::rename(&part, &file)?;
-    Ok(file)
+    Ok(sum? == model.sha256)
+}
+
+/// `model.gguf`, hoặc `model (2).gguf` khi tên đó đang là một file khác: có thể là file của người dùng.
+fn free_name(wanted: PathBuf) -> PathBuf {
+    let stem = wanted.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = wanted.extension().unwrap_or_default().to_string_lossy();
+    let others = (2..).map(|n| wanted.with_file_name(format!("{stem} ({n}).{ext}")));
+    std::iter::once(wanted.clone())
+        .chain(others)
+        .find(|path| fs::symlink_metadata(path).is_err())
+        .unwrap_or(wanted)
 }
 
 fn room(dir: &Path, left: u64, spare: u64) -> Result<(), DownloadError> {
@@ -199,6 +231,13 @@ impl<T: FnMut(Phase, u64)> Pull<'_, T> {
         let mut file = OpenOptions::new().create(true).append(true).open(part)?;
         let mut got = match reply.status() {
             StatusCode::PARTIAL_CONTENT if starts_at(&reply) == Some(from) => from,
+            // Không phải file này: đừng nhận, và đừng xóa phần đang có
+            StatusCode::OK if (reply.content_length()).is_some_and(|n| n != self.model.size) => {
+                return Err(match from {
+                    0 => DownloadError::Damaged.into(),
+                    _ => Cut::Lost("trang tải gửi thứ khác".into()),
+                });
+            }
             // Máy chủ gửi lại từ đầu
             StatusCode::OK => {
                 file.set_len(0)?;
@@ -214,17 +253,25 @@ impl<T: FnMut(Phase, u64)> Pull<'_, T> {
         };
         // Nối được rồi mới thôi báo mất mạng
         (self.tell)(Phase::Loading, got);
-        let mut told = Instant::now();
+        let mut tick = tokio::time::interval(self.limits.tick);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        tick.reset();
         while got < self.model.size {
+            let left = self.model.size - got;
             let chunk = tokio::select! {
                 _ = &mut *self.stop => return Err(DownloadError::Stopped.into()),
+                // Cả khi không có gì tới, để tốc độ đang hiện không đứng ở số cũ
+                _ = tick.tick() => {
+                    (self.tell)(Phase::Loading, got);
+                    room(self.dir, left, self.limits.spare)?;
+                    continue;
+                }
                 chunk = reply.chunk() => chunk,
             };
             let Some(chunk) = chunk.map_err(|e| Cut::Lost(chain(&e)))? else {
                 return Err(Cut::Lost(format!("đứt ở byte {got}")));
             };
             got += chunk.len() as u64;
-            let left = self.model.size.saturating_sub(got);
             (file.write_all(&chunk)).map_err(|e| match e.kind() {
                 ErrorKind::StorageFull | ErrorKind::QuotaExceeded => DownloadError::NoSpace {
                     need: left + self.limits.spare,
@@ -232,11 +279,6 @@ impl<T: FnMut(Phase, u64)> Pull<'_, T> {
                 },
                 _ => e.into(),
             })?;
-            if told.elapsed() >= self.limits.tick {
-                told = Instant::now();
-                (self.tell)(Phase::Loading, got);
-                room(self.dir, left, self.limits.spare)?;
-            }
         }
         file.sync_all()?;
         if got > self.model.size {
@@ -274,7 +316,6 @@ fn chain(error: &reqwest::Error) -> String {
     out
 }
 
-/// Đọc vài GB mất vài chục giây: `stop` có tin thì thôi.
 struct Watched<'a> {
     file: File,
     stop: &'a mut Receiver<()>,

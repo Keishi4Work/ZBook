@@ -12,7 +12,7 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use zbook_ai::backend::{AiError, Chunk, ChunkStream, GenRequest, LlmBackend, Readiness};
-use zbook_ai::model::identify_file;
+use zbook_ai::model::{identify_file, models};
 use zbook_ai::server::{Limits, LlamaServer, LoadedModel, Remembered, ServerConfig};
 use zbook_ai::tutor::Tutor;
 use zbook_core::verify::split_sentences;
@@ -1640,7 +1640,7 @@ fn live(args: Args, d: Data) -> Result<(), String> {
     let binary = args.server_bin.clone().expect("parse_args đã kiểm");
     let path = args.model.clone().expect("parse_args đã kiểm");
     eprintln!("Đang kiểm SHA-256 của model…");
-    let profile = identify_file(&path)
+    let profile = identify_file(&path, models())
         .map_err(|e| format!("{}: {e}", path.display()))?
         .clone();
     let now = std::time::SystemTime::now()

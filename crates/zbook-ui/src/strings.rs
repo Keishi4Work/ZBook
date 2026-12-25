@@ -1117,6 +1117,7 @@ pub fn download(download: &Download) -> String {
             gb(*need),
             gb(*free)
         ),
+        Loading::Unwritable(dir) => format!("Không ghi được vào {}", dir.display()),
         Loading::Failed(why) => format!("Chưa tải được: {why}"),
     }
 }

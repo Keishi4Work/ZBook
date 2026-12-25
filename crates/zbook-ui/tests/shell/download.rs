@@ -1,7 +1,8 @@
 //! Tải model: trong Cài đặt, trong thẻ AI, và một dòng ở góc sidebar.
 
-use crate::ai::{Ai, Reading, first_turn, reading};
+use crate::ai::{Ai, Reading, SAID, first_turn, reading, reading_beside};
 use crate::pdf::sweep;
+use crate::quote::BLOCK;
 use gpui::TestAppContext;
 use zbook_ai::model::{default_model, models};
 use zbook_ui::actions::*;
@@ -62,10 +63,12 @@ fn each_state_has_its_own_buttons(cx: &mut TestAppContext) {
         assert!(!r.has((button, at), cx), "{button}");
     }
     let room = Loading::NoSpace { need: 2, free: 1 };
+    let away = Loading::Unwritable("/run/media/usb".into());
     for state in [
         Loading::Paused,
         Loading::Damaged,
         room,
+        away,
         Loading::Failed("404".into()),
     ] {
         show(&r, state.clone(), cx);
@@ -76,7 +79,7 @@ fn each_state_has_its_own_buttons(cx: &mut TestAppContext) {
             [format!("download {id}"), format!("drop {id}")],
             "{state:?}"
         );
-        let moves = matches!(state, Loading::NoSpace { .. });
+        let moves = matches!(state, Loading::NoSpace { .. } | Loading::Unwritable(_));
         assert_eq!(r.has(("move-model", at), cx), moves);
     }
 }
@@ -122,6 +125,22 @@ fn keys_stay_where_the_button_was(cx: &mut TestAppContext) {
     assert!(!r.has("ai-card", cx));
 }
 
+/// Khối trong ghi chú thì ngược lại: bấm "Tải" xong là gõ tiếp vào ghi chú.
+#[gpui::test]
+fn loading_from_a_note_leaves_the_keys_in_the_note(cx: &mut TestAppContext) {
+    let note = format!("{BLOCK}\n\n{SAID}\n\nhai");
+    let r = reading_beside(&note, Ai::new(Vec::new()), cx);
+    r.app().act(FocusRightPane, cx);
+    r.ai.set(AiState::NoModel);
+    r.app().settle(cx);
+    r.w.put_caret(note.find(SAID).unwrap() + SAID.len(), cx);
+    r.app().press("ctrl-enter", cx);
+    r.w.press_button("get-model", cx);
+    show(&r, Loading::Running { rate: None }, cx);
+    r.app().typed("x", cx);
+    assert_eq!(r.w.text(cx), note.replace(SAID, &format!("{SAID}x")));
+}
+
 /// Hỏi khi chưa có model: tải ngay trong thẻ, câu hỏi chờ rồi tự chạy.
 #[gpui::test]
 fn the_card_loads_a_model_and_then_answers(cx: &mut TestAppContext) {
@@ -141,6 +160,8 @@ fn the_card_loads_a_model_and_then_answers(cx: &mut TestAppContext) {
     show(&r, Loading::Paused, cx);
     r.w.press_button("get-model", cx);
     assert_eq!(asked(&r), [format!("download {id}")]);
+    show(&r, Loading::NoSpace { need: 2, free: 1 }, cx);
+    assert!(r.has("move-model", cx) && !r.has("get-model", cx));
     assert_eq!(r.ai.calls(), 0);
     r.ai.change(|info| {
         info.downloads.clear();

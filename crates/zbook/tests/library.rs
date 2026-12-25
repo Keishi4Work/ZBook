@@ -1003,9 +1003,13 @@ fn site(files: &'static [(&str, Vec<u8>)]) -> Site {
             let mut to = to.unwrap();
             let mut lines = BufReader::new(to.try_clone().unwrap()).lines();
             let head: Vec<String> = (lines.by_ref())
-                .map(|line| line.unwrap())
+                .map_while(Result::ok)
                 .take_while(|line| !line.is_empty())
                 .collect();
+            // Bên tải bỏ kết nối giữa chừng
+            if head.is_empty() {
+                continue;
+            }
             let find = |key: &str| head.iter().find_map(|line| line.strip_prefix(key));
             let (_, body) = (files.iter())
                 .find(|(name, _)| head[0].contains(&format!("/{name} ")))
@@ -1021,12 +1025,12 @@ fn site(files: &'static [(&str, Vec<u8>)]) -> Site {
                 part.len(),
                 body.len(),
             );
-            to.write_all(head.as_bytes()).unwrap();
+            let _ = to.write_all(head.as_bytes());
             if held.is_empty() {
-                to.write_all(&part[..part.len() / 2]).unwrap();
+                let _ = to.write_all(&part[..part.len() / 2]);
                 held.push(to);
             } else {
-                to.write_all(part).unwrap();
+                let _ = to.write_all(part);
             }
         }
     });
@@ -1121,6 +1125,14 @@ async fn a_model_is_loaded_paused_and_put_to_use(cx: &mut TestAppContext) {
         ("BOLT".into(), &["bolt".to_owned()][..])
     );
     ai.close();
+    drop(ai);
+
+    // File đang dùng cũng mất, và đã tải lại được một phần
+    std::fs::remove_file(to.join("bolt.gguf")).unwrap();
+    std::fs::write(to.join("bolt.gguf.part"), "bolt").unwrap();
+    let ai = start();
+    assert_eq!(state(&ai.info()), Some((4, Loading::Paused)));
+    ai.close();
     app.backend.close();
 }
 
@@ -1142,6 +1154,61 @@ fn giving_up_a_download_frees_the_disk(cx: &mut TestAppContext) {
     // Bỏ rồi tải lại ngay: lượt mới không vướng lượt cũ
     ai.download("bon", None);
     until(&ai, "tải xong", |i| i.model.is_some());
+    ai.close();
+    app.backend.close();
+}
+
+/// Chọn chỗ lưu không ghi được, như ổ đã rút: phần đã tải còn nguyên và tải tiếp được ở chỗ cũ.
+#[gpui::test]
+fn a_folder_that_takes_nothing_changes_nothing(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let dirs = home.dirs();
+    let site = site(Vec::leak(vec![("bon", vec![7; 100_000])]));
+    let log = Arc::new(Log::open(&dirs.data));
+    let ai = StoreAi::start(app.backend.clone(), &dirs, log, site).unwrap();
+    let part = home.path("data/models/bon.gguf.part");
+    let half = || std::fs::metadata(&part).is_ok_and(|m| m.len() == 50_000);
+    ai.download("bon", None);
+    until(&ai, "nửa file", |_| half());
+    std::fs::write(home.path("rút"), b"").unwrap();
+    let to = home.path("rút/ổ");
+    ai.download("bon", Some(to.clone()));
+    let bad = Some((50_000, Loading::Unwritable(to)));
+    let state = |info: &AiInfo| info.downloads.first().map(|d| (d.got, d.state.clone()));
+    until(&ai, "không ghi được", |i| state(i) == bad);
+    assert!(half());
+
+    // Chỗ khác ghi được: phần cũ được dọn khi chỗ mới đã nhận dữ liệu
+    let to = home.path("ổ khác");
+    ai.download("bon", Some(to.clone()));
+    let info = until(&ai, "tải xong", |i| i.model.is_some());
+    assert_eq!(info.model.unwrap().path, to.join("bon.gguf"));
+    assert!(!part.exists());
+    ai.close();
+    app.backend.close();
+}
+
+/// Đang tải thì chọn đúng file đó, có sẵn ở nơi khác.
+#[gpui::test]
+async fn choosing_the_file_ends_its_download(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let dirs = home.dirs();
+    let site = site(Vec::leak(vec![("bon", vec![7; 100_000])]));
+    let log = Arc::new(Log::open(&dirs.data));
+    let ai = StoreAi::start(app.backend.clone(), &dirs, log, site).unwrap();
+    let part = home.path("data/models/bon.gguf.part");
+    ai.download("bon", None);
+    until(&ai, "có phần đã tải", |_| part.exists());
+    let own = home.path("của tôi.gguf");
+    std::fs::write(&own, vec![7; 100_000]).unwrap();
+    let chosen = cx.update(|cx| ai.choose_model(own.clone(), cx));
+    chosen.await.unwrap();
+    assert_eq!(ai.info().model.unwrap().path, own);
+    until(&ai, "xóa phần đã tải", |i| {
+        i.downloads.is_empty() && !part.exists()
+    });
     ai.close();
     app.backend.close();
 }

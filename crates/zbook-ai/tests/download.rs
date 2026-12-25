@@ -50,7 +50,13 @@ fn answer(mut to: TcpStream, body: &[u8], act: Option<Act>) -> Option<String> {
     let total = body.len();
     let (from, code) = match act {
         Some(Act::Status(code)) => {
-            write!(to, "HTTP/1.1 {code}\r\nContent-Length: 0\r\n\r\n").unwrap();
+            let page = "<html>";
+            let size = page.len();
+            write!(
+                to,
+                "HTTP/1.1 {code}\r\nContent-Length: {size}\r\n\r\n{page}"
+            )
+            .unwrap();
             return range;
         }
         Some(Act::Whole) => (0, "200 OK"),
@@ -118,7 +124,7 @@ fn limits() -> Limits {
     Limits {
         retry_first: Duration::from_millis(5),
         retry_most: Duration::from_millis(20),
-        tick: Duration::ZERO,
+        tick: Duration::from_millis(1),
         spare: 0,
     }
 }
@@ -270,4 +276,56 @@ fn no_room_is_said_before_loading() {
         "{file:?}"
     );
     assert!(site.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_page_in_place_of_the_file_keeps_what_was_loaded() {
+    let body = body();
+    let site = site(body.clone(), vec![Act::Status("200 OK")]);
+    let (model, dir) = (model(&site.url, &body), tempfile::tempdir().unwrap());
+    std::fs::write(part_path(dir.path(), &model), &body[..799_000]).unwrap();
+    let (file, _) = get(&model, dir.path());
+    assert_eq!(std::fs::read(file.unwrap()).unwrap(), body);
+    let from = Some("bytes=799000-".to_owned());
+    assert_eq!(*site.asked.lock().unwrap(), [from.clone(), from]);
+}
+
+#[test]
+fn a_part_longer_than_the_file_starts_over() {
+    let body = body();
+    let site = site(body.clone(), vec![]);
+    let (model, dir) = (model(&site.url, &body), tempfile::tempdir().unwrap());
+    std::fs::write(part_path(dir.path(), &model), vec![0; body.len() + 5]).unwrap();
+    let (file, told) = get(&model, dir.path());
+    assert_eq!(std::fs::read(file.unwrap()).unwrap(), body);
+    assert_eq!(*site.asked.lock().unwrap(), [None]);
+    assert!(!told.iter().any(|(p, _)| matches!(p, Phase::Offline(_))));
+}
+
+/// Ổ ngoài rút ra rồi cắm lại: file vẫn ở đó thì chỉ cần kiểm.
+#[test]
+fn a_good_file_already_there_is_used() {
+    let body = body();
+    let site = site(body.clone(), vec![]);
+    let (model, dir) = (model(&site.url, &body), tempfile::tempdir().unwrap());
+    let here = dir.path().join("model.gguf");
+    std::fs::write(&here, &body).unwrap();
+    assert_eq!(get(&model, dir.path()).0.unwrap(), here);
+    assert!(site.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn another_file_of_the_same_name_is_left_alone() {
+    let body = body();
+    let site = site(body.clone(), vec![]);
+    let (model, dir) = (model(&site.url, &body), tempfile::tempdir().unwrap());
+    // Một file khác cỡ, một file đúng cỡ mà khác chữ
+    let theirs = [b"theirs".to_vec(), vec![1; body.len()]];
+    for (i, theirs) in theirs.iter().enumerate() {
+        let here = dir.path().join("model.gguf");
+        std::fs::write(&here, theirs).unwrap();
+        let file = get(&model, dir.path()).0.unwrap();
+        assert_eq!(file, dir.path().join(format!("model ({}).gguf", i + 2)));
+        assert_eq!(&std::fs::read(here).unwrap(), theirs);
+    }
 }

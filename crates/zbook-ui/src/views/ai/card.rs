@@ -1503,10 +1503,12 @@ impl Card {
     fn model_buttons(&self, cx: &Context<Self>) -> Vec<Button> {
         let info = self.models.ai.read(cx).info();
         let ask = |act: fn(&mut Ai, &str, &mut Context<Ai>), id: &str| {
-            let (ai, id) = (self.models.ai.clone(), id.to_owned());
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                ai.update(cx, |ai, cx| act(ai, &id, cx))
-            }
+            let id = id.to_owned();
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.models.ai.update(cx, |ai, cx| act(ai, &id, cx));
+                // Nút vừa bấm sắp biến mất
+                this.rest(window, cx);
+            })
         };
         let pick = Button::new("pick-model", s::PICK_MODEL)
             .icon(IconName::FolderOpen)
@@ -1517,6 +1519,11 @@ impl Card {
             (Some(download), _) if download.is_running() => {
                 let stop = Button::new("pause-model", s::PAUSE_DOWNLOAD).icon(IconName::Pause);
                 return vec![stop.on_click(ask(|ai, _, cx| ai.pause_download(cx), ""))];
+            }
+            (Some(download), _) if download.needs_folder() => {
+                Button::new("move-model", s::OTHER_DRIVE)
+                    .icon(IconName::FolderOpen)
+                    .on_click(ask(Ai::download_elsewhere, &download.id))
             }
             (Some(download), _) => {
                 let (label, sign) = match download.state {

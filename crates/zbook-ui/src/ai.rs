@@ -86,6 +86,8 @@ pub enum Loading {
         need: u64,
         free: u64,
     },
+    /// Không ghi được vào thư mục này, như ổ ngoài đã rút.
+    Unwritable(PathBuf),
     Failed(String),
 }
 
@@ -106,6 +108,11 @@ impl Download {
             self.state,
             Loading::Running { .. } | Loading::Offline | Loading::Checking
         )
+    }
+
+    /// Chỗ đang lưu không dùng được: chỉ còn cách chọn thư mục khác.
+    pub fn needs_folder(&self) -> bool {
+        matches!(self.state, Loading::NoSpace { .. } | Loading::Unwritable(_))
     }
 
     pub fn part(&self) -> f32 {
