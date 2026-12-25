@@ -42,28 +42,32 @@ impl AssetSource for Assets {
     }
 }
 
-macro_rules! fonts {
-    ($($file:literal),* $(,)?) => {
-        [$(Cow::Borrowed(include_bytes!(concat!("../../../assets/fonts/", $file)).as_slice())),*]
+macro_rules! font {
+    ($file:literal) => {
+        include_bytes!(concat!("../../../assets/fonts/", $file)).as_slice()
     };
 }
 
+/// Font đọc có đủ chữ Việt, dùng cả cho lời trong công thức.
+pub const SERIF: &[u8] = font!("SourceSerif4-Regular.ttf");
+pub const SERIF_ITALIC: &[u8] = font!("SourceSerif4-It.ttf");
+pub const SERIF_BOLD: &[u8] = font!("SourceSerif4-Semibold.ttf");
+pub const SERIF_BOLD_ITALIC: &[u8] = font!("SourceSerif4-SemiboldIt.ttf");
+
 pub fn load_fonts(cx: &App) -> Result<()> {
-    cx.text_system().add_fonts(
-        fonts![
-            "Inter-Regular.ttf",
-            "Inter-Medium.ttf",
-            "Inter-SemiBold.ttf",
-            "Inter-Italic.ttf",
-            "Inter-MediumItalic.ttf",
-            "SourceSerif4-Regular.ttf",
-            "SourceSerif4-It.ttf",
-            "SourceSerif4-Semibold.ttf",
-            "SourceSerif4-SemiboldIt.ttf",
-            "JetBrainsMono-Regular.ttf",
-        ]
-        .into(),
-    )
+    let fonts = [
+        font!("Inter-Regular.ttf"),
+        font!("Inter-Medium.ttf"),
+        font!("Inter-SemiBold.ttf"),
+        font!("Inter-Italic.ttf"),
+        font!("Inter-MediumItalic.ttf"),
+        SERIF,
+        SERIF_ITALIC,
+        SERIF_BOLD,
+        SERIF_BOLD_ITALIC,
+        font!("JetBrainsMono-Regular.ttf"),
+    ];
+    cx.text_system().add_fonts(fonts.map(Cow::Borrowed).into())
 }
 
 #[cfg(test)]

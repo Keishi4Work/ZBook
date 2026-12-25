@@ -295,6 +295,21 @@ const IMG_GRIP: f32 = 14.;
 
 /// Smallest width (px) a drag may shrink an inline image to, so it can't vanish.
 const IMG_MIN_W: f32 = 40.;
+/// Zbook: how far, in pixels, a press on a formula moves before it is a drag.
+const MATH_DRAG: f32 = 4.;
+
+/// Zbook: a press on a drawn formula.
+struct MathPress {
+    position: Point<Pixels>,
+    /// The formula's source, with its `$`.
+    formula: Range<usize>,
+    /// Where a click puts the caret, since the place clicked says nothing about
+    /// a place in the source.
+    latex_end: usize,
+    dragged: bool,
+    /// The text it was measured in. After an edit the offsets mean nothing.
+    content_gen: u64,
+}
 
 /// An in-progress drag of an inline image's corner grip: which logical line's
 /// `![](src)` is being resized, its display width when the drag began, the
@@ -667,7 +682,20 @@ type BlockMermaidFn = Box<dyn Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)>>;
 /// from texture pixels ÷ window scale factor renders 2× too large on a 1× display
 /// (the Linux/X11 bug — the division only cancels on a 2× "Retina" screen). Set
 /// via [`EditorState::set_block_math_provider`]; pre-render with [`math_sources`].
-type BlockMathFn = Box<dyn Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)>>;
+///
+/// Zbook: called with the LaTeX, whether it is display math, and the font size
+/// of the line it sits in.
+type BlockMathFn = Box<dyn Fn(&str, bool, Pixels) -> Option<MathImage>>;
+
+/// Zbook: a typeset formula. The sizes are logical px.
+#[derive(Clone)]
+pub struct MathImage {
+    pub image: Arc<RenderImage>,
+    pub width: f32,
+    pub height: f32,
+    /// How much of the height lies below the baseline.
+    pub depth: f32,
+}
 
 /// Colors a fenced code block's tokens in WYSIWYG: `(language tag, block
 /// text) → sorted, non-overlapping styled ranges` (byte offsets into the
@@ -904,6 +932,8 @@ pub struct EditorState {
     /// the wrong glyph widths and wrapped cells).
     paint_font: Option<Font>,
     is_selecting: bool,
+    /// Zbook: the last press, when it landed on a drawn formula.
+    math_press: Option<MathPress>,
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
     last_edit: EditKind,
@@ -972,10 +1002,8 @@ pub struct EditorState {
     /// "typed `[` over a selection starting with `[`" from "backspaced inside
     /// a doubled pair". Consumed via [`Self::take_replaced_selection`].
     last_replaced: Option<String>,
-    /// The em (px/font-size) the `block_math` provider rasterizes at — set via
-    /// [`Self::set_block_math_em`]. Inline `$…$` formulas reuse those rasters scaled by
-    /// `text_em / this`, so they sit at text size. `None` disables inline math rendering.
-    block_math_em: Option<f32>,
+    /// Zbook: see [`Self::set_math_as_text`].
+    math_as_text: bool,
     /// Per-logical-line `src` for rows painted as a file chip (from the last
     /// paint), so a left-click can open it and a right-click can edit it.
     chip_rows: Vec<Option<(SharedString, bool)>>,
@@ -1080,6 +1108,11 @@ pub struct EditorState {
     /// inner LaTeX (from the last paint), so a click can open its structural editor and the
     /// seated editor can be positioned at the formula's spot.
     inline_math_rects: Vec<(Range<usize>, SharedString, Bounds<Pixels>)>,
+    /// Zbook: the source of every inline formula shown as an image, also of
+    /// those scrolled out of view.
+    drawn_inline: Vec<Range<usize>>,
+    /// Zbook: the same for `$$` blocks, by their first row.
+    block_math_rects: Vec<(usize, Bounds<Pixels>)>,
     /// An inline `$…$` formula under structural edit: its byte range + the host's editor view,
     /// overlaid at the formula's spot. `None` = none.
     editing_inline: Option<EditingInline>,
@@ -1183,6 +1216,7 @@ impl EditorState {
             font_size: px(16.),
             paint_font: None,
             is_selecting: false,
+            math_press: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             last_edit: EditKind::Other,
@@ -1206,7 +1240,7 @@ impl EditorState {
             embed_view: None,
             block_mermaid: None,
             block_math: None,
-            block_math_em: None,
+            math_as_text: false,
             code_highlight: None,
             auto_replace: None,
             last_replaced: None,
@@ -1243,6 +1277,8 @@ impl EditorState {
             utf16_anchor: std::cell::Cell::new((0, 0, 0)),
             editing_block: None,
             inline_math_rects: Vec::new(),
+            drawn_inline: Vec::new(),
+            block_math_rects: Vec::new(),
             editing_inline: None,
             prop_pill_rects: Vec::new(),
             link_rects: Vec::new(),
@@ -1574,17 +1610,167 @@ impl EditorState {
 
     pub fn set_block_math_provider(
         &mut self,
-        provider: impl Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)> + 'static,
+        provider: impl Fn(&str, bool, Pixels) -> Option<MathImage> + 'static,
     ) {
         self.block_math = Some(Box::new(provider));
     }
 
-    /// Declare the em the `block_math` provider rasterizes at (e.g. the host's display-math
-    /// font size). Turns on inline `$…$` rendering: each inline formula reuses the block
-    /// raster for the same LaTeX, scaled by `text_em / em` so it sits at text size. Pre-render
-    /// inline sources too (see [`inline_math_sources`]).
-    pub fn set_block_math_em(&mut self, em: f32) {
-        self.block_math_em = (em > 0.).then_some(em);
+    /// Zbook: formulas have no editor of their own. The caret enters the LaTeX
+    /// like any other text, which shows the source; [`EditorEvent::EditMath`]
+    /// and [`EditorEvent::MathMenu`] never fire and pasted text stays as it is.
+    pub fn set_math_as_text(&mut self) {
+        self.math_as_text = true;
+    }
+
+    /// Zbook: where the last paint drew each formula, in window space, by the
+    /// byte its source starts at.
+    pub fn drawn_math(&self) -> Vec<(usize, Bounds<Pixels>)> {
+        let starts = self.line_starts();
+        let blocks = (self.block_math_rects.iter())
+            .filter_map(|(row, rect)| Some((*starts.get(*row)?, *rect)));
+        let inline = (self.inline_math_rects.iter())
+            .filter(|(_, latex, _)| !latex.is_empty())
+            .map(|(range, _, rect)| (range.start, *rect));
+        blocks.chain(inline).collect()
+    }
+
+    /// Zbook: the rows of the `$$` block that `row` belongs to, when the last
+    /// paint drew it as a formula.
+    fn drawn_math_rows(&self, row: usize) -> Option<Range<usize>> {
+        let scan = self.scan_data();
+        let region = scan.math.iter().find(|r| r.range.contains(&row))?;
+        let drawn = |(first, _): &(usize, _)| *first == region.range.start;
+        (self.block_math_rects.iter().any(drawn)).then(|| region.range.clone())
+    }
+
+    /// Zbook: `row` belongs to a `$$` block, whose text is LaTeX.
+    fn in_math_source(&self, row: usize) -> bool {
+        (self.scan_data().math.iter()).any(|r| r.range.contains(&row))
+    }
+
+    /// Zbook: joining a line of words to a `$$` fence would break the block, so
+    /// Backspace and Delete between the two only move the caret across.
+    fn step_over_math_fence(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        let off = self.cursor_offset();
+        let (row, col) = self.row_col(off);
+        let edge = if forward { self.line_str(row).len() } else { 0 };
+        if !self.math_as_text || col != edge {
+            return false;
+        }
+        let other = if forward {
+            Some(row + 1).filter(|r| *r < self.line_starts().len())
+        } else {
+            row.checked_sub(1)
+        };
+        // Joining an empty line only removes it.
+        let Some(other) = other.filter(|r| {
+            let blank = |r: usize| self.line_str(r).trim().is_empty();
+            !blank(row) && !blank(*r)
+        }) else {
+            return false;
+        };
+        let (above, below) = (row.min(other), row.max(other));
+        let scan = self.scan_data();
+        let fence = scan.math.iter().any(|r| {
+            let fences = [r.range.start, r.range.end - 1];
+            r.range.len() > 1 && (fences.contains(&above) || fences.contains(&below))
+        });
+        drop(scan);
+        if !fence {
+            return false;
+        }
+        let to = if forward {
+            self.line_starts()[other]
+        } else {
+            self.line_end(other)
+        };
+        self.move_to(to, cx);
+        true
+    }
+
+    /// Zbook: the drawn formula under a press at `position`.
+    fn math_press_at(&self, position: Point<Pixels>, offset: usize) -> Option<MathPress> {
+        if !self.math_as_text {
+            return None;
+        }
+        let press = |formula, latex_end| MathPress {
+            position,
+            formula,
+            latex_end,
+            dragged: false,
+            content_gen: self.content_gen,
+        };
+        if let Some((range, latex)) = self.inline_math_at(position) {
+            let end = range.end - (range.len() - latex.len()) / 2;
+            return Some(press(range, end));
+        }
+        let rows = self.drawn_math_rows(self.row_col(offset).0)?;
+        let whole = self.line_starts()[rows.start]..self.line_end(rows.end - 1);
+        let end = if rows.len() == 1 {
+            // `$$x$$` alone on its line
+            whole.start + self.line_str(rows.start).trim_end().len() - 2
+        } else {
+            self.line_end(rows.end - 2)
+        };
+        Some(press(whole, end))
+    }
+
+    /// Zbook: a drag that starts on a drawn formula takes it whole. A hand that
+    /// only shakes does not drag.
+    fn drag_from_math(&mut self, position: Point<Pixels>, offset: usize, cx: &mut Context<Self>) {
+        let now = self.content_gen;
+        let Some(press) = self.math_press.as_mut().filter(|p| p.content_gen == now) else {
+            return;
+        };
+        let moved = position - press.position;
+        if !press.dragged && moved.x.abs().max(moved.y.abs()) < px(MATH_DRAG) {
+            return;
+        }
+        press.dragged = true;
+        let formula = press.formula.clone();
+        self.selection_reversed = offset < formula.start;
+        self.selected_range = formula.start.min(offset)..formula.end.max(offset);
+        cx.emit(EditorEvent::SelectionChanged);
+        cx.notify();
+    }
+
+    /// Zbook: a step from `off` that lands inside a drawn inline formula goes to
+    /// its far side, so the formula is selected or deleted whole.
+    fn past_drawn_math(&self, off: usize, to: usize) -> usize {
+        let inside = |range: &&Range<usize>| range.start < to && to < range.end;
+        match self.drawn_inline.iter().find(inside) {
+            Some(range) if self.math_as_text && to < off => range.start,
+            Some(range) if self.math_as_text => range.end,
+            _ => to,
+        }
+    }
+
+    /// Zbook: how far a word deletion reaches. It stops at the edge of the line
+    /// rather than cross a `$$` fence.
+    fn word_deletion(&self, forward: bool) -> usize {
+        let off = self.cursor_offset();
+        let to = if forward {
+            self.next_word(off)
+        } else {
+            self.prev_word(off)
+        };
+        let (row, to_row) = (self.row_col(off).0, self.row_col(to).0);
+        let rows = row.min(to_row)..=row.max(to_row);
+        let crosses = self.math_as_text
+            && row != to_row
+            && self.scan_data().math.iter().any(|r| {
+                let inside = r.range.contains(rows.start()) && r.range.contains(rows.end());
+                r.range.start <= *rows.end() && *rows.start() < r.range.end && !inside
+            });
+        if !crosses {
+            return self.past_drawn_math(off, to);
+        }
+        match forward {
+            true if off == self.line_end(row) => off + 1,
+            true => self.line_end(row),
+            false if off == self.line_starts()[row] => off - 1,
+            false => self.line_starts()[row],
+        }
     }
 
     /// Set the fenced-code syntax highlighter (see [`CodeHighlightFn`]).
@@ -2086,6 +2272,20 @@ impl EditorState {
     fn horizontal_step(&self, visual_right: bool) -> usize {
         let off = self.cursor_offset();
         let (row, col) = self.row_col(off);
+        // Zbook: a drawn formula is one blank to the display map, so the steps
+        // below would jump to its far end. Enter its source at the near one.
+        if self.math_as_text && self.bidi_map(row).is_none() {
+            let step = if visual_right {
+                self.next_boundary(off)
+            } else {
+                self.previous_boundary(off)
+            };
+            let start = self.line_starts()[row];
+            let inside = |s: &Range<usize>| start + s.start < step && step < start + s.end;
+            if markdown_syntax::inline_math_spans(self.line_str(row)).iter().any(inside) {
+                return step;
+            }
+        }
         // Inside a bidi row, "one step right" is not "one byte forward, maybe
         // flipped". A Latin word or URL embedded in Persian runs the other way,
         // and the caret has to flow THROUGH it rather than jump to its far end
@@ -2146,7 +2346,7 @@ impl EditorState {
             let lands_on_a_formula = markdown_syntax::inline_math_spans(self.line_str(trow))
                 .into_iter()
                 .any(|s| line_start + s.start == target && !(s.start < here && here < s.end));
-            if lands_on_a_formula {
+            if lands_on_a_formula && target < off {
                 target + 1
             } else {
                 target
@@ -2399,13 +2599,13 @@ impl EditorState {
 
     fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
         self.goal_x = None;
-        let off = self.horizontal_step(false);
+        let off = self.past_drawn_math(self.cursor_offset(), self.horizontal_step(false));
         self.select_to(off, cx);
     }
 
     fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
         self.goal_x = None;
-        let off = self.horizontal_step(true);
+        let off = self.past_drawn_math(self.cursor_offset(), self.horizontal_step(true));
         self.select_to(off, cx);
     }
 
@@ -2539,6 +2739,9 @@ impl EditorState {
                 cx.emit(EditorEvent::Changed);
                 return;
             }
+            if self.step_over_math_fence(false, cx) {
+                return;
+            }
             // Backspace right after an empty item's marker, or at the start
             // of a Shift+Enter continuation line (#227), removes the marker /
             // indent and the line break in one press, landing at the end of
@@ -2557,7 +2760,7 @@ impl EditorState {
                 && before.trim().is_empty()
                 && markdown_syntax::list_prefix(line).is_none()
                 && self.list_item_owning(line_start).is_some();
-            if empty_item || continuation_start {
+            if (empty_item || continuation_start) && !self.in_math_source(row) {
                 let from = line_start.saturating_sub(1);
                 self.replace_range(from..off, "", cx);
                 cx.emit(EditorEvent::Changed);
@@ -2626,6 +2829,9 @@ impl EditorState {
                 let range = self.math_delete_range(range);
                 self.replace_range(range, "", cx);
                 cx.emit(EditorEvent::Changed);
+                return;
+            }
+            if self.step_over_math_fence(true, cx) {
                 return;
             }
             // Mirroring backspace's property join: pulling the panel's first
@@ -2699,7 +2905,9 @@ impl EditorState {
         // (same marker + indent; ordered numbers increment); Enter on an *empty*
         // item removes the marker, exiting the list. Only with a collapsed
         // selection — a selection is just replaced by the newline.
-        if self.selected_range.is_empty() {
+        // Zbook: `- b` in a formula is a subtraction, not a list item.
+        let (row, _) = self.row_col(self.cursor_offset());
+        if self.selected_range.is_empty() && !self.in_math_source(row) {
             let cursor = self.cursor_offset();
             let line_start = self.content[..cursor].rfind('\n').map_or(0, |i| i + 1);
             let line_end = self.content[line_start..]
@@ -2813,7 +3021,8 @@ impl EditorState {
             .find('\n')
             .map_or(self.content.len(), |i| line_start + i);
         let line = &self.content[line_start..line_end];
-        let indent = match markdown_syntax::list_prefix(line) {
+        let in_math = self.in_math_source(self.row_col(start).0);
+        let indent = match markdown_syntax::list_prefix(line).filter(|_| !in_math) {
             // Keep the item's own indent characters, then pad past its marker.
             Some((prefix_len, indent, ..)) => {
                 format!("{}{}", &line[..indent], " ".repeat(prefix_len - indent))
@@ -3206,7 +3415,8 @@ impl EditorState {
             .map_or(self.content.len(), |i| line_start + i);
         let line = &self.content[line_start..line_end];
         let item = markdown_syntax::list_prefix(line);
-        let is_item = item.is_some() || markdown_syntax::blockquote_prefix(line).is_some();
+        let is_item = (item.is_some() || markdown_syntax::blockquote_prefix(line).is_some())
+            && !self.in_math_source(self.row_col(cursor).0);
         let indent = " ".repeat(self.tab_indent);
         if !is_item {
             self.replace_text_in_range(None, &indent, window, cx);
@@ -3308,6 +3518,7 @@ impl EditorState {
                         .replace("\\|", "|")
                         .replace('|', "\\|");
                 } else if self.block_math.is_some()
+                    && !self.math_as_text
                     && self.markdown_style.is_some()
                     && text.contains("$$")
                 {
@@ -3624,7 +3835,7 @@ impl EditorState {
     fn math_block_at(&self, row: usize) -> Option<(Range<usize>, SharedString)> {
         // Zbook: with no math provider the block shows its raw source, so the
         // caret must land in it like in any other text.
-        self.block_math.as_ref()?;
+        self.block_math.as_ref().filter(|_| !self.math_as_text)?;
         // The structural LaTeX editor is a WYSIWYG affordance (markdown_style is set only in
         // live-preview mode). In raw-markdown mode the user edits `$$…$$` as plain text, so
         // report no math block here — clicks / arrows / `/math` stay in the text editor.
@@ -3742,7 +3953,7 @@ impl EditorState {
     /// as an absolute byte range + inner LaTeX — so arrowing the caret into a formula opens its
     /// structural editor instead of landing in (and revealing) the raw source. WYSIWYG-only.
     fn inline_math_span_at(&self, off: usize) -> Option<(Range<usize>, SharedString)> {
-        self.block_math.as_ref()?; // Zbook: see `math_block_at`
+        self.block_math.as_ref().filter(|_| !self.math_as_text)?; // Zbook: see `math_block_at`
         self.markdown_style.as_ref()?;
         let (row, _) = self.row_col(off);
         let line_start = *self.line_starts().get(row)?;
@@ -3788,6 +3999,10 @@ impl EditorState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Zbook: a new click, not the second half of one on a formula.
+        if event.click_count == 1 {
+            self.math_press = None;
+        }
         // Every hit-test below reads the last paint. If the text changed since,
         // a row or rect from it can point past the new document (an index out
         // of bounds, in a callback that can't unwind) or at the wrong line (a
@@ -3900,6 +4115,7 @@ impl EditorState {
         // (the host seats it). Shift extends a selection; Control-click is the secondary button.
         if !event.modifiers.shift
             && !event.modifiers.control
+            && !self.math_as_text
             && let Some((range, source)) = self.inline_math_at(event.position)
         {
             cx.emit(EditorEvent::EditMath {
@@ -3978,7 +4194,11 @@ impl EditorState {
             let (row, _) = self.row_col(offset);
             let start = self.line_starts()[row];
             let line = &self.content[start..self.line_end(row)];
-            match markdown_syntax::link_at(line, offset - start) {
+            // Zbook: `$P[X](t)$` with its source showing has no link in it.
+            let at = offset - start;
+            let in_math = (markdown_syntax::inline_math_spans(line).iter())
+                .any(|m| m.start < at && at < m.end);
+            match markdown_syntax::link_at(line, at).filter(|_| !in_math) {
                 Some(markdown_syntax::LinkHit::Page(title)) => {
                     cx.emit(EditorEvent::OpenWikiLink(title.into()));
                     return;
@@ -4111,6 +4331,11 @@ impl EditorState {
         self.code_lang_menu = None;
         self.goal_x = None;
         self.last_edit = EditKind::Other;
+        if event.click_count > 1 && self.math_press.is_some() {
+            // Zbook: the first click already showed this formula's source, and
+            // what is under the pointer now is not what was clicked.
+            return;
+        }
         match event.click_count {
             // Double-click selects the word under the cursor. On a $$…$$ block
             // or property panel the FIRST click of the pair already opened the
@@ -4169,7 +4394,10 @@ impl EditorState {
                 if event.modifiers.shift {
                     self.select_to(offset, cx);
                 } else {
-                    self.move_to(offset, cx);
+                    self.math_press = self.math_press_at(event.position, offset);
+                    if self.math_press.is_none() {
+                        self.move_to(offset, cx);
+                    }
                 }
             }
         }
@@ -4202,6 +4430,15 @@ impl EditorState {
             self.commit_table_col_widths(resize, cx);
             cx.notify();
             return;
+        }
+        // Zbook: showing the source moves the lines under the pointer, so a
+        // click on a formula waits for the release.
+        if let Some(press) = &self.math_press
+            && self.is_selecting
+            && !press.dragged
+            && press.content_gen == self.content_gen
+        {
+            self.move_to(press.latex_end, cx);
         }
         self.is_selecting = false;
     }
@@ -4304,7 +4541,11 @@ impl EditorState {
             let offset = self
                 .table_offset_at(event.position, window)
                 .unwrap_or_else(|| self.index_for_mouse_position(event.position));
-            self.select_to(offset, cx);
+            if self.math_press.is_some() {
+                self.drag_from_math(event.position, offset, cx);
+            } else {
+                self.select_to(offset, cx);
+            }
             return;
         }
         // While the right-click menu is open it owns the pointer — don't let the
@@ -5277,6 +5518,14 @@ impl EditorState {
         // Going up, `target_y` can sit in a gap below the line (a code box's
         // bottom pad), past its last row, where gpui answers index 0 — clamp
         // to the middle of the last row.
+        // Zbook: a drawn `$$` block paints on its first row. Coming from below,
+        // enter its source from the last one.
+        if dir < 0
+            && self.math_as_text
+            && let Some(rows) = self.drawn_math_rows(trow)
+        {
+            return self.line_end(rows.end - 1);
+        }
         let lh = self.line_h(trow);
         let pick = if dir >= 0 { lh / 2. } else { px(0.) };
         let rel = point(
@@ -5344,12 +5593,14 @@ impl EditorState {
 
     fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
         self.goal_x = None;
-        self.select_to(self.prev_word(self.cursor_offset()), cx);
+        let off = self.cursor_offset();
+        self.select_to(self.past_drawn_math(off, self.prev_word(off)), cx);
     }
 
     fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
         self.goal_x = None;
-        self.select_to(self.next_word(self.cursor_offset()), cx);
+        let off = self.cursor_offset();
+        self.select_to(self.past_drawn_math(off, self.next_word(off)), cx);
     }
 
     /// Delete back to the previous word start (or the selection, if any).
@@ -5360,7 +5611,10 @@ impl EditorState {
         cx: &mut Context<Self>,
     ) {
         if self.selected_range.is_empty() {
-            self.select_to(self.prev_word(self.cursor_offset()), cx);
+            if self.step_over_math_fence(false, cx) {
+                return;
+            }
+            self.select_to(self.word_deletion(false), cx);
         }
         self.replace_text_in_range(None, "", window, cx);
     }
@@ -5373,7 +5627,10 @@ impl EditorState {
         cx: &mut Context<Self>,
     ) {
         if self.selected_range.is_empty() {
-            self.select_to(self.next_word(self.cursor_offset()), cx);
+            if self.step_over_math_fence(true, cx) {
+                return;
+            }
+            self.select_to(self.word_deletion(true), cx);
         }
         self.replace_text_in_range(None, "", window, cx);
     }
@@ -5712,7 +5969,8 @@ impl EditorState {
         let line_end = self.line_end(row);
         let line = &self.content[line_start..line_end];
         // Inside a fenced code block the text is verbatim — no markers there.
-        if *self.scan_data().fence_odd.get(row).unwrap_or(&false)
+        if self.in_math_source(row)
+            || *self.scan_data().fence_odd.get(row).unwrap_or(&false)
             || line.trim_start().starts_with("```")
         {
             return None;
@@ -7003,6 +7261,45 @@ struct InlineMath {
     img: Arc<RenderImage>,
     width: Pixels,
     height: Pixels,
+    /// Zbook: a formula sits on the text baseline with this much below it; an
+    /// image is centred in the row.
+    depth: Option<Pixels>,
+    /// Zbook: the spacer is whole blanks, so it is a little wider or narrower
+    /// than the raster; this puts half of the difference on each side.
+    pad: Pixels,
+    /// Zbook: the width of one blank.
+    blank: Pixels,
+}
+
+impl InlineMath {
+    /// Zbook: where the spacer starts. gpui puts the offset a row breaks at on
+    /// the row above, so this measures from the far side of the first blank.
+    fn seat(&self, line: &WrappedLine, row_h: Pixels) -> Option<Point<Pixels>> {
+        let past = self.display_off + markdown_syntax::SPACER.len_utf8();
+        let at = line.position_for_index(past, row_h)?;
+        Some(point(at.x - self.blank, at.y))
+    }
+
+    /// Zbook: the row height that keeps this raster clear of its neighbours,
+    /// given the row's font ascent and descent.
+    fn row_height(&self, ascent: Pixels, descent: Pixels) -> Pixels {
+        let pad = px(INLINE_MATH_ROW_PAD);
+        let Some(depth) = self.depth else {
+            return self.height + pad;
+        };
+        // gpui centres ascent + descent in the row.
+        let above = (self.height - depth) * 2. - ascent + descent;
+        let below = depth * 2. + ascent - descent;
+        above.max(below) + pad
+    }
+
+    /// Zbook: how far below the top of its row the raster starts.
+    fn top(&self, row: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
+        match self.depth {
+            Some(depth) => (row + ascent - descent) / 2. - (self.height - depth),
+            None => (row - self.height) / 2.,
+        }
+    }
 }
 
 /// A line rendered as a block widget instead of its source text: a standalone

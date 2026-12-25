@@ -731,6 +731,11 @@ fn scan_inline(
     next_id: &mut u16,
 ) {
     let b = text.as_bytes();
+    let math = if b[start..end].contains(&b'$') {
+        inline_math_spans(&text[..end])
+    } else {
+        Vec::new()
+    };
     let mut i = start;
     while i < end {
         let c = b[i];
@@ -745,6 +750,14 @@ fn scan_inline(
         {
             marker(out, i..i + 1, st.marker);
             i += 2;
+            continue;
+        }
+        // Zbook: LaTeX is not markdown. Read as markdown, `\,` lost its
+        // backslash and `x*y*z` its stars while the source was showing.
+        if c == b'$'
+            && let Ok(at) = math.binary_search_by_key(&i, |m| m.start)
+        {
+            i = math[at].end;
             continue;
         }
         // Inline code: `code` — backticks are hideable markers, the body a
@@ -1892,8 +1905,45 @@ pub(crate) struct MathRegion {
     pub marker_line: Option<usize>,
 }
 
+/// Zbook: the `$$` lines that open and close a block, in order. Each one pairs
+/// with the next. With an odd number one has no partner yet, and pairing past it
+/// would swap every formula below with the words in between. TeX allows no
+/// blank line in a formula and words usually have some around them, so the odd
+/// one is that whose absence leaves the fewest blank lines inside formulas.
+fn math_fences(lines: &[&str]) -> Vec<(usize, usize)> {
+    // Each fence, and how many lines above it cannot be inside a formula.
+    let mut fences: Vec<(usize, usize)> = Vec::new();
+    let (mut in_code, mut breaks) = (false, 0);
+    for (row, line) in lines.iter().enumerate() {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+            breaks += 1;
+        } else if !in_code && line.trim() == "$$" {
+            fences.push((row, breaks));
+        } else if line.trim().is_empty() || one_line_math(line).is_some() {
+            breaks += 1;
+        }
+    }
+    if fences.len() % 2 == 1 {
+        let broken = |i: usize| i32::from(fences[i].1 != fences[i + 1].1);
+        let mut cost: i32 = (1..fences.len() - 1).step_by(2).map(broken).sum();
+        let (mut least, mut odd) = (cost, 0);
+        for i in (2..fences.len()).step_by(2) {
+            cost += broken(i - 2) - broken(i - 1);
+            if cost <= least {
+                (least, odd) = (cost, i);
+            }
+        }
+        fences.remove(odd);
+    }
+    (fences.as_chunks::<2>().0.iter())
+        .map(|[open, close]| (open.0, close.0))
+        .collect()
+}
+
 pub(crate) fn math_regions(content: &str) -> Vec<MathRegion> {
     let lines: Vec<&str> = content.split('\n').collect();
+    let mut fences = math_fences(&lines).into_iter().peekable();
     let mut out = Vec::new();
     let mut in_code = false;
     let mut i = 0;
@@ -1908,14 +1958,9 @@ pub(crate) fn math_regions(content: &str) -> Vec<MathRegion> {
             i += 1;
             continue;
         }
-        if lines[i].trim() == "$$" {
-            let start = i;
-            let mut j = i + 1;
-            while j < lines.len() && lines[j].trim() != "$$" {
-                j += 1;
-            }
+        if let Some((start, j)) = fences.next_if(|(open, _)| *open == i) {
             let source = lines[start + 1..j].join("\n");
-            let end = (j + 1).min(lines.len()); // include the closing fence
+            let end = j + 1; // include the closing fence
             // An alignment marker on the line directly above the opening fence.
             let (align, marker_line) = match start
                 .checked_sub(1)
@@ -2010,11 +2055,29 @@ pub(crate) fn inline_math_latex<'a>(line: &'a str, span: &Range<usize>) -> &'a s
     &line[span.start + d..span.end - d]
 }
 
+///
+/// Zbook: a `$` inside a code span or a link's address is that character.
 pub(crate) fn inline_math_spans(line: &str) -> Vec<Range<usize>> {
     let bytes = line.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
+    // Nothing closes a `$` from here on, so no later one can close either. The
+    // same for a link's address.
+    let (mut unclosed, mut no_address) = (false, false);
     while i < bytes.len() {
+        if let Some(end) = code_span_end(bytes, i) {
+            i = end;
+            continue;
+        }
+        if bytes[i..].starts_with(b"](") && !no_address && !is_backslash_escaped(bytes, i) {
+            match bytes[i..].iter().position(|c| *c == b')') {
+                Some(end) => {
+                    i += end + 1;
+                    continue;
+                }
+                None => no_address = true,
+            }
+        }
         if bytes[i] != b'$' || is_backslash_escaped(bytes, i) {
             i += 1;
             continue;
@@ -2026,7 +2089,12 @@ pub(crate) fn inline_math_spans(line: &str) -> Vec<Range<usize>> {
         if bytes.get(i + 1) == Some(&b'$') {
             let mut j = i + 2;
             let mut close = None;
+            let mut depth = 0;
             while j + 1 < bytes.len() {
+                if let Some(end) = code_in_math(bytes, j, &mut depth) {
+                    j = end;
+                    continue;
+                }
                 if bytes[j] == b'$' && bytes[j + 1] == b'$' && !is_backslash_escaped(bytes, j) {
                     close = Some(j);
                     break;
@@ -2062,7 +2130,12 @@ pub(crate) fn inline_math_spans(line: &str) -> Vec<Range<usize>> {
         // the scan continues for a later valid one, as pandoc does.
         let mut j = i + 1;
         let mut close = None;
-        while j < bytes.len() {
+        let mut depth = 0;
+        while !unclosed && j < bytes.len() {
+            if let Some(end) = code_in_math(bytes, j, &mut depth) {
+                j = end;
+                continue;
+            }
             if bytes[j] == b'$' && !is_backslash_escaped(bytes, j) {
                 let space_before = bytes[j - 1].is_ascii_whitespace();
                 let digit_after = bytes.get(j + 1).is_some_and(|c| c.is_ascii_digit());
@@ -2078,10 +2151,44 @@ pub(crate) fn inline_math_spans(line: &str) -> Vec<Range<usize>> {
                 out.push(i..c + 1);
                 i = c + 1;
             }
-            None => i += 1,
+            None => {
+                unclosed = true;
+                i += 1;
+            }
         }
     }
     out
+}
+
+/// [`code_span_end`] on the way from a `$` to the one that closes it. Backticks
+/// in braces are LaTeX quotes: ``\text{``a''}``.
+fn code_in_math(b: &[u8], i: usize, depth: &mut u32) -> Option<usize> {
+    match b[i] {
+        b'{' => *depth += 1,
+        b'}' => *depth = depth.saturating_sub(1),
+        _ if *depth == 0 => return code_span_end(b, i),
+        _ => {}
+    }
+    None
+}
+
+/// The end of the code span whose opening run of backticks starts at `i`. A
+/// run with no partner is skipped on its own, so its tail opens nothing.
+fn code_span_end(b: &[u8], i: usize) -> Option<usize> {
+    if b[i] != b'`' || is_backslash_escaped(b, i) {
+        return None;
+    }
+    let run = |from: usize| b[from..].iter().take_while(|c| **c == b'`').count();
+    let open = run(i);
+    let mut j = i + open;
+    while j < b.len() {
+        match run(j) {
+            0 => j += 1,
+            n if n == open => return Some(j + n),
+            n => j += n,
+        }
+    }
+    Some(i + open)
 }
 
 /// Where one inline formula sits in a shaped line: the byte offset of its spacer in the DISPLAY
@@ -2114,6 +2221,11 @@ fn clip_runs(runs: &[TextRun], lo: usize, hi: usize) -> Vec<TextRun> {
     }
     out
 }
+
+/// Zbook: the filler of an inline spacer. Plain spaces let a row break inside
+/// the formula, or between it and the comma after it; between no-break spaces
+/// there is no break, so the formula wraps like a word.
+pub(crate) const SPACER: char = '\u{a0}';
 
 /// Replace each inline formula's `$…$` glyphs with an invisible spacer the caller paints the
 /// typeset image over. Takes `hidden_runs` output (`display`, `runs`, `map` — the display→source
@@ -2154,20 +2266,16 @@ pub(crate) fn splice_inline_math(
         nm.extend_from_slice(&map[cursor..d0]);
         nr.extend(clip_runs(runs, cursor, d0));
         // The spacer, mapped back to the span start.
+        let len = *n * SPACER.len_utf8();
         places.push(InlineMathPlace {
             display_off: nd.len(),
-            len: *n,
+            len,
             source: src.clone(),
         });
         let src_at = map.get(d0).copied().unwrap_or(src.start);
-        for _ in 0..*n {
-            nd.push(' ');
-        }
-        nm.extend(std::iter::repeat_n(src_at, *n));
-        nr.push(TextRun {
-            len: *n,
-            ..gap.clone()
-        });
+        nd.extend(std::iter::repeat_n(SPACER, *n));
+        nm.extend(std::iter::repeat_n(src_at, len));
+        nr.push(TextRun { len, ..gap.clone() });
         cursor = d1;
     }
     // Tail after the last formula.
@@ -2699,22 +2807,22 @@ pub(crate) mod tests {
 
     #[test]
     fn splice_one_formula() {
-        // "a $x$ b" with the `$x$` span (bytes 2..5) → a 3-space spacer. display == source here,
-        // so the map is the identity (length 8).
+        // "a $x$ b" with the `$x$` span (bytes 2..5) → a spacer of 3 no-break spaces, 2 bytes
+        // each. display == source here, so the map is the identity (length 8).
         let display = "a $x$ b";
         let map: Vec<usize> = (0..=display.len()).collect();
         let (nd, nr, nm, places) =
             splice_inline_math(display, &[run(display.len())], &map, &[(2..5, 3)], &run(0));
-        assert_eq!(nd, "a     b"); // "a " + 3 spaces + " b" = a + 5 spaces + b
+        assert_eq!(nd, "a \u{a0}\u{a0}\u{a0} b");
         assert_eq!(
             places,
             vec![InlineMathPlace {
                 display_off: 2,
-                len: 3,
+                len: 6,
                 source: 2..5
             }]
         );
-        assert_eq!(nm, vec![0, 1, 2, 2, 2, 5, 6, 7]); // spacer bytes map to the span start (2)
+        assert_eq!(nm, vec![0, 1, 2, 2, 2, 2, 2, 2, 5, 6, 7]); // spacer bytes map to the span start (2)
         assert_eq!(nm.len(), nd.len() + 1);
         assert_eq!(runs_len(&nr), nd.len()); // runs still tile the display
     }
@@ -2731,18 +2839,18 @@ pub(crate) mod tests {
             &[(0..3, 2), (8..11, 4)],
             &run(0),
         );
-        assert_eq!(nd, "   and     "); // 2 spaces + " and " + 4 spaces
+        assert_eq!(nd, "\u{a0}\u{a0} and \u{a0}\u{a0}\u{a0}\u{a0}");
         assert_eq!(
             places,
             vec![
                 InlineMathPlace {
                     display_off: 0,
-                    len: 2,
+                    len: 4,
                     source: 0..3
                 },
                 InlineMathPlace {
-                    display_off: 7,
-                    len: 4,
+                    display_off: 9,
+                    len: 8,
                     source: 8..11
                 },
             ]
@@ -2799,8 +2907,42 @@ pub(crate) mod tests {
         assert!(math_regions("words $$E=mc^2$$ more").is_empty());
         assert!(math_regions("fees are $$5 and $$10 total").is_empty());
         assert!(math_regions("wer $$\nu(m)=v(n,x)\n$$ wer").is_empty());
+        // Zbook: an opening `$$` alone takes nothing from the rest of the note.
+        assert!(math_regions("a\n$$\nwords\n\nmore").is_empty());
         // `$$` inside a fenced code block is never math.
         assert!(math_regions("```sh\necho $$\n$$\n```").is_empty());
+    }
+
+    /// Zbook: a `$$` still being typed takes nothing from the blocks below it.
+    #[test]
+    fn a_fence_without_a_partner_is_the_odd_one_out() {
+        let sources = |text: &str| -> Vec<String> {
+            math_regions(text).into_iter().map(|r| r.source).collect()
+        };
+        assert_eq!(sources("$$\n\nwords\n\n$$\ny\n$$\n\nwords\n\n$$\nz\n$$"), ["y", "z"]);
+        assert_eq!(sources("$$\ny\n$$\n\nwords\n\n$$\nz\n$$\n\n$$"), ["y", "z"]);
+        assert_eq!(sources("$$\ny\n$$\n\n$$\n\nwords\n\n$$\nz\n$$"), ["y", "z"]);
+        assert_eq!(sources("- $$\n  x\n  $$\n- b\n\n$$\ny\n$$"), ["y"]);
+        // A closed block keeps its blank lines: they appear while it is typed.
+        assert_eq!(sources("$$\n\n$$"), [""]);
+        assert_eq!(sources("$$\na\n\n$$\nwords\n$$\ny\n$$"), ["a\n", "y"]);
+        let whole = "$$\na\n\nb\n$$\nwords\n".repeat(4);
+        assert_eq!(sources(&whole), ["a\n\nb"; 4]);
+        // Code between two fences keeps them apart.
+        assert_eq!(sources("$$\n```\n$$\n```\n$$\ny\n$$"), ["y"]);
+    }
+
+    /// Zbook: a `$` in a code span or an address is only a character.
+    #[test]
+    fn literal_dollars_are_not_math() {
+        assert!(inline_math_spans("`$HOME` and `$PATH`").is_empty());
+        assert!(inline_math_spans("``a ` $x$`` [t](https://x.vn/$id$/a)").is_empty());
+        assert_eq!(inline_math_spans("$5 `$a$` b$"), [0..11]);
+        // LaTeX quotes are not code.
+        assert_eq!(inline_math_spans(r"$\text{`a'}$ $\text{``b''}$").len(), 2);
+        // A lone backtick opens nothing.
+        assert_eq!(inline_math_spans("a ` $x$"), [4..7]);
+        assert_eq!(inline_math_spans("[$x$](y) $z$"), [1..4, 9..12]);
     }
 
     #[test]
@@ -3114,6 +3256,30 @@ pub(crate) mod tests {
         assert!(html_block("  <span>indented"));
         assert!(!html_block("< 5 items"));
         assert!(!html_block("text <b>inline</b>"));
+    }
+
+    /// Zbook: LaTeX shows every character, whatever it means in markdown.
+    #[test]
+    fn math_source_is_verbatim() {
+        let shown = |line: &str| {
+            let (disp, ..) = hidden_runs(
+                line,
+                &gpui::font("Helvetica"),
+                hsla(0., 0., 0., 1.),
+                &[],
+                &DiagnosticStyle::default(),
+                None,
+                None,
+                0,
+                0,
+                false,
+                &test_style(),
+            );
+            disp
+        };
+        let line = r"a $x\,y*z*w \{t\}$ b $$_a_ \\ c$$";
+        assert_eq!(shown(line), line);
+        assert_eq!(shown(r"**đậm $a*b*c$** \* *x*"), "đậm $a*b*c$ * x");
     }
 
     #[test]

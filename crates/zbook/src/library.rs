@@ -197,6 +197,11 @@ impl Backend {
         self.with_ingest(|i| i.set_views(views));
     }
 
+    /// AI đang nạp hoặc đang trả lời: chưa OCR trang mới.
+    pub fn set_ai_busy(&self, busy: bool) {
+        self.with_ingest(|i| i.set_ai_busy(busy));
+    }
+
     fn with_ingest(&self, f: impl FnOnce(&Ingest)) {
         if let Some(ingest) = &*lock(&self.ingest) {
             f(ingest);

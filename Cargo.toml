@@ -29,6 +29,15 @@ gpui = "=0.3.0"
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
 
+# Công thức trong ghi chú. Bộ font KaTeX nằm sẵn trong `ratex-katex-fonts`.
+ratex-font = "=0.1.16"
+ratex-katex-fonts = "=0.1.16"
+ratex-layout = "=0.1.16"
+ratex-parser = "=0.1.16"
+ratex-types = "=0.1.16"
+tiny-skia = "0.12"
+ttf-parser = "0.25"
+
 # Lõi
 anyhow = "1"
 arrayvec = { version = "0.7", features = ["serde"] }

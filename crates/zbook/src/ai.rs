@@ -180,7 +180,7 @@ impl StoreAi {
     }
 }
 
-/// Nhớ bậc chạy được, và báo giao diện mỗi khi trạng thái server đổi.
+/// Nhớ bậc chạy được, bắt OCR nhường máy, và báo giao diện mỗi khi trạng thái server đổi.
 async fn follow(inner: Arc<Inner>) {
     let mut status = inner.server.status();
     let inner = {
@@ -188,9 +188,17 @@ async fn follow(inner: Arc<Inner>) {
         drop(inner);
         weak
     };
+    let mut busy = false;
     while status.changed().await.is_ok() {
         let now: ServerStatus = status.borrow_and_update().clone();
         let Some(inner) = inner.upgrade() else { return };
+        let works = matches!(
+            now.state,
+            ServerState::Starting { .. } | ServerState::Busy { .. }
+        );
+        if std::mem::replace(&mut busy, works) != works {
+            inner.backend.set_ai_busy(works);
+        }
         let changed = {
             let mut state = lock(&inner.state);
             let id = state.model.map(|m| m.id.clone());

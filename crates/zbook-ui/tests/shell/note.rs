@@ -772,15 +772,20 @@ fn typing_at_the_end_keeps_the_caret_in_view(cx: &mut TestAppContext) {
 }
 
 /// Ghi chú khoảng 5.000 dòng, có đủ kiểu khối.
+/// 5.000 dòng, mọi mục có công thức riêng để không cái nào dùng lại hình của cái khác.
 pub fn long_note() -> String {
     let part = "## Tính chất\n\n\
         Nếu **E|X|** hữu hạn thì luật lặp đúng, và kỳ vọng có điều kiện là phép chiếu trực giao \
         lên không gian con đóng, xem [bảng tra](https://vi.wikipedia.org).\n\n\
+        Cho $X_{SỐ}$ khả tích thì $\\mathbb{E}[X_{SỐ} \\mid \\mathcal{G}]$ đo được theo $\\mathcal{G}_{SỐ}$.\n\n\
+        $$\n\\operatorname{Var}(X_{SỐ}) = \\frac{1}{n} \\sum_{i=1}^n (x_i - \\mu)^2\n$$\n\n\
         - Tuyến tính\n- *Lấy phần đã biết* ra ngoài\n- [ ] Làm bài 12, chú ý `Var(X|Y)`\n\n\
         > Kỳ vọng của kỳ vọng có điều kiện\n> bằng kỳ vọng.\n\n\
         | Phân phối | Kỳ vọng |\n|---|---|\n| Nhị thức | np |\n\n\
         ```python\ndef ky_vong(xs):\n    return sum(xs) / len(xs)\n```\n\n";
-    format!("# Dài\n\n{}", part.repeat(5000 / part.lines().count() + 1))
+    let count = 5000 / part.lines().count() + 1;
+    let parts = (0..count).map(|i| part.replace("SỐ", &i.to_string()));
+    format!("# Dài\n\n{}", parts.collect::<String>())
 }
 
 /// Ngưỡng S4: ghi chú 5.000 dòng, từ lúc bấm phím tới lúc vẽ xong dưới 16 ms ở p95.
@@ -833,7 +838,7 @@ fn a_composition_left_behind_is_kept(cx: &mut TestAppContext) {
 }
 
 /// Một phím như ngoài đời: khung hình chỉ vẽ sau khi mọi hệ quả của phím đã chạy.
-fn press_as_user(w: &Writing, key: &'static str, cx: &mut TestAppContext) {
+pub fn press_as_user(w: &Writing, key: &'static str, cx: &mut TestAppContext) {
     let key = gpui::Keystroke::parse(key).unwrap();
     w.app
         .on(cx, |window, cx| window.dispatch_keystroke(key, cx));

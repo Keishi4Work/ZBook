@@ -5,6 +5,8 @@ mod check;
 mod drag;
 mod files;
 mod harness;
+mod math;
+mod math_edits;
 mod note;
 mod panes;
 mod pdf;
