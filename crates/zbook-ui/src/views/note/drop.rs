@@ -24,7 +24,13 @@ impl NoteView {
                 width: column.size.width,
                 gaps: gaps(editor),
             });
-            geometry.borrow_mut().note = area;
+            let mut geometry = geometry.borrow_mut();
+            let (old, new) = (&geometry.note, &area);
+            let still = matches!((old, new), (Some(old), Some(new)) if old.agrees(new));
+            geometry.note = area;
+            if let Some(layer) = geometry.layer.filter(|_| !still) {
+                cx.defer(move |cx| App::notify(cx, layer));
+            }
         };
         Some(canvas(|_, _, _| (), paint).absolute().size_full())
     }

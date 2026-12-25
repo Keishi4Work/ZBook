@@ -15,7 +15,7 @@ use gpui::{
 };
 use std::path::Path;
 use std::time::Instant;
-use zbook_core::workspace::Side;
+use zbook_core::workspace::{Side, TabKind};
 
 pub struct DragLayer {
     models: Models,
@@ -30,6 +30,7 @@ pub struct DragLayer {
 
 impl DragLayer {
     pub fn new(models: Models, cx: &mut Context<Self>) -> Self {
+        models.geometry.borrow_mut().layer = Some(cx.entity_id());
         cx.observe(&models.drag, |this, drag, cx| {
             if drag.read(cx).active.is_none() {
                 this.drop = None;
@@ -59,12 +60,27 @@ impl DragLayer {
         matches!(&pane.tabs[..], [tab] if Some(tab.kind) == source.kind())
     }
 
-    /// Tính lại đích từ vị trí con trỏ.
     fn aim(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.at = at;
+        self.retarget(cx);
+        cx.notify();
+    }
+
+    /// Tính lại đích từ vị trí con trỏ.
+    fn retarget(&mut self, cx: &App) {
+        let at = self.at;
         let drag = self.models.drag.read(cx);
         let Some(active) = &drag.active else { return };
-        let geometry = self.models.geometry.borrow();
+        let mut geometry = self.models.geometry.borrow_mut();
+        // Ghi chú vừa bị tab khác che thì không vẽ nữa, nên cũng không tự gỡ các khe của nó
+        let layout = self.models.layout.read(cx);
+        let shown = |note| {
+            let open = (0..layout.panes().len()).filter_map(|pane| layout.active_in(pane));
+            !geometry.home && open.into_iter().any(|tab| tab.kind == TabKind::Note(note))
+        };
+        if geometry.note.as_ref().is_some_and(|area| !shown(area.note)) {
+            geometry.note = None;
+        }
         let drop = geometry.drop_at(at, &active.source, self.alone(&active.source, cx));
         let area = drop.and_then(|d| geometry.zone(d));
         std::mem::drop(geometry);
@@ -79,7 +95,6 @@ impl DragLayer {
             };
             self.drop = drop;
         }
-        cx.notify();
     }
 
     /// Con trỏ sát mép trên hoặc dưới của ghi chú: cuộn ở từng khung hình, tới khi rời ra, hết chỗ hoặc thả.
@@ -402,7 +417,12 @@ impl Render for DragLayer {
         if self.zone.as_ref().is_some_and(|z| !z.done(now)) {
             window.request_animation_frame();
         }
-        let dragging = self.models.drag.read(cx).active.is_some();
+        let drag = self.models.drag.read(cx);
+        let dragging = drag.active.is_some();
+        if drag.quoting() {
+            // Ghi chú có thể vừa cuộn hay vừa đổi dưới con trỏ đứng yên
+            self.retarget(cx);
+        }
         let view = cx.entity();
         let listen = canvas(
             |_, _, _| (),

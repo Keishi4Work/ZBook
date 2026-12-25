@@ -1,5 +1,6 @@
 //! Dấu ở lề trái tại những chỗ đã trích vào ghi chú (NOTE-06).
 
+use super::select::selected_text;
 use super::source::QuoteMark;
 use super::{PdfView, Selection, line_rects};
 use crate::actions::OpenNoteQuote;
@@ -14,7 +15,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, accesskit::Role, div, point, px,
 };
 use gpui_kit::TestSupportExt;
-use zbook_core::anchor::TextPos;
+use zbook_core::PageIx;
 
 #[derive(Default)]
 pub(super) struct Quotes {
@@ -63,11 +64,7 @@ impl PdfView {
             if !library.has(ItemId::Note(mark.note)) {
                 continue;
             }
-            let selection = Selection {
-                anchor: mark.start,
-                head: mark.end,
-            };
-            let Some((left, middle)) = self.beside(selection) else {
+            let Some((left, middle)) = self.beside(mark.into()) else {
                 continue;
             };
             let top = middle - size::HIT_MIN / 2.0;
@@ -89,15 +86,28 @@ impl PdfView {
     /// Chỗ đặt dấu ở lề cho một đoạn: mép trái, và giữa dòng đầu theo chiều dọc, tính từ góc pane. Nằm bên trái
     /// cột chữ và mọi chữ ngang hàng, nên không đè lên cột bên cạnh. `None` khi dòng đó ngoài vùng nhìn.
     pub(super) fn beside(&self, selection: Selection) -> Option<(f32, f32)> {
-        let page = selection.ordered().0.page;
-        let whole = self.page_bounds(page)?;
-        if !whole.intersects(&self.view) {
-            return None;
-        }
-        let text = self.chars(page)?;
-        let len = text.chars.len() as u32;
-        let own = line_rects(text, selection.on_page(page, len)?);
+        let (start, end) = selection.ordered();
+        let sees = |page| self.page_bounds(page).filter(|b| b.intersects(&self.view));
+        let mut page = start.page;
+        // Đoạn có thể bắt đầu ngay chỗ xuống dòng cuối trang: chữ đầu tiên nằm ở trang sau
+        let (whole, text, own) = loop {
+            let (seen, next) = (sees(page), PageIx(page.0 + 1));
+            if seen.is_none() && (page == end.page || sees(next).is_none()) {
+                return None;
+            }
+            let text = self.chars(page)?;
+            let range = selection.on_page(page, text.chars.len() as u32);
+            let own = range.map_or_else(Vec::new, |range| line_rects(text, range));
+            if !own.is_empty() {
+                break (seen?, text, own);
+            }
+            if page == end.page {
+                return None;
+            }
+            page = next;
+        };
         let first = own.first()?;
+        let len = text.chars.len() as u32;
         let y = |v: f32| f32::from(whole.origin.y - self.view.origin.y + whole.size.height * v);
         let middle = y((first[1] + first[3]) / 2.0);
         if middle < -size::HIT_MIN || middle > self.height() as f32 + size::HIT_MIN {
@@ -111,6 +121,7 @@ impl PdfView {
     pub(super) fn quote_layer(
         &self,
         spots: Vec<QuoteSpot>,
+        stops: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         // Dấu nằm trên giấy, nên theo màu giấy chứ không theo màu app
@@ -130,6 +141,7 @@ impl PdfView {
                 .role(Role::Button)
                 .aria_label(label.clone())
                 .tab_index(0)
+                .tab_stop(stops)
                 .absolute()
                 .left(px(left))
                 .top(px(top))
@@ -191,15 +203,12 @@ impl PdfView {
             let item = MenuItem::new(IconName::NotebookPen, title, open(mark));
             // Cùng một ghi chú thì phân biệt bằng chữ đã trích
             let same = marks.iter().filter(|m| m.note == mark.note).count() > 1;
-            Some(
-                match self
-                    .first_words(mark.start, metrics::QUOTE_HEAD)
-                    .filter(|_| same)
-                {
-                    Some(words) => item.meta(words).into(),
-                    None => item.into(),
-                },
-            )
+            let words = || self.first_words((*mark).into(), metrics::QUOTE_HEAD);
+            Some(if same {
+                item.meta(words()).into()
+            } else {
+                item.into()
+            })
         });
         let entries = entries.collect();
         let at = self.view.origin + point(px(left), px(top + size::HIT_MIN + space::S4));
@@ -207,13 +216,20 @@ impl PdfView {
     }
 
     /// Mấy chữ đầu của một đoạn, gọn thành một dòng.
-    pub(super) fn first_words(&self, at: TextPos, most: usize) -> Option<String> {
-        let text = self.chars(at.page)?.chars.get(at.ch as usize..)?;
-        let words: String = text.iter().take(most).collect();
-        Some(format!(
-            "{}…",
-            words.split_whitespace().collect::<Vec<_>>().join(" ")
-        ))
+    pub(super) fn first_words(&self, selection: Selection, most: usize) -> String {
+        let text = selected_text(selection, |page| self.chars(page));
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        match words.char_indices().nth(most) {
+            Some((cut, _)) => format!("{}…", words[..cut].trim_end()),
+            None => words,
+        }
+    }
+}
+
+impl From<&QuoteMark> for Selection {
+    fn from(mark: &QuoteMark) -> Self {
+        let (anchor, head) = (mark.start, mark.end);
+        Self { anchor, head }
     }
 }
 

@@ -191,7 +191,7 @@ pub struct NoteView {
     placed: bool,
     slash: Option<Slash>,
     /// Đoạn trích tới lúc file còn đang đọc, hoặc đang ghép dấu.
-    quotes: Vec<(String, QuoteAt)>,
+    quotes: Vec<quote::Waiting>,
     /// Giữ view tới khi đọc xong file, để đóng tab ngay thì đoạn trích đang chờ vẫn vào ghi chú.
     held: Option<Entity<Self>>,
     window: AnyWindowHandle,

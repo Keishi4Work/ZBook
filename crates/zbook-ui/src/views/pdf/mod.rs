@@ -1157,8 +1157,10 @@ impl Render for PdfView {
         let overlay = self.bars(cx);
         let undrawn = self.undrawn(cx);
         let quotes = self.quote_spots(cx);
-        let cards = self.card_layer(&quotes, cx);
-        let quotes = self.quote_layer(quotes, cx);
+        // Đang có thanh nổi thì `Tab` phải vào thanh, không dừng ở các dấu trên lề
+        let stops = overlay.is_none();
+        let cards = self.card_layer(&quotes, stops, cx);
+        let quotes = self.quote_layer(quotes, stops, cx);
         let t = theme(cx);
         let (sunken, edge, read) = (t.bg_sunken, t.border_subtle, t.read);
         let bg = paper_bg(self.models.prefs.read(cx).paper(t.dark));

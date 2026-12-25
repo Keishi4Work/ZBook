@@ -351,11 +351,12 @@ impl Library {
                 let Some(p) = self.current.as_mut().filter(|_| current == Some(project)) else {
                     return false;
                 };
+                // Kể cả ghi chú vừa tạo, hàng của nó sắp được thêm: đoạn trích đầu tiên nằm trong đó
+                self.notes_version += 1;
                 match p.notes.iter_mut().find(|n| n.id == item.id) {
                     Some(old) => *old = item,
                     None => return false,
                 }
-                self.notes_version += 1;
             }
             AppEvent::Notes {
                 project,

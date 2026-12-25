@@ -101,6 +101,8 @@ pub struct Geometry {
     pub home: bool,
     /// Ghi chú đang hiện, chỉ có trong lúc kéo một đoạn PDF.
     pub note: Option<NoteArea>,
+    /// Lớp kéo: vẽ lại khi các khe của ghi chú xê dịch mà con trỏ đứng yên.
+    pub layer: Option<EntityId>,
 }
 
 #[derive(Clone, Debug)]
@@ -116,15 +118,29 @@ pub struct NoteArea {
 }
 
 impl NoteArea {
+    /// Vạch của cùng ghi chú đó, ở cùng chỗ.
+    pub fn agrees(&self, other: &Self) -> bool {
+        let same = |((y, at), (other_y, other_at)): (&(Pixels, usize), &(Pixels, usize))| {
+            at == other_at && (*y - *other_y).abs() < px(0.5)
+        };
+        self.note == other.note
+            && self.gaps.len() == other.gaps.len()
+            && self.gaps.iter().zip(&other.gaps).all(same)
+    }
+
+    fn sees(&self, y: Pixels) -> bool {
+        let view = self.scroll.bounds();
+        y >= view.top() && y <= view.bottom()
+    }
+
     /// Khe gần con trỏ nhất trong những khe đang thấy.
     fn gap_near(&self, at: Point<Pixels>) -> Option<usize> {
-        let view = self.scroll.bounds();
-        if !view.contains(&at) {
+        if !self.scroll.bounds().contains(&at) {
             return None;
         }
         let far = |y: Pixels| f32::from((y - at.y).abs());
         (self.gaps.iter())
-            .filter(|(y, _)| *y >= view.top() && *y <= view.bottom())
+            .filter(|(y, _)| self.sees(*y))
             .min_by(|a, b| far(a.0).total_cmp(&far(b.0)))
             .map(|(_, gap)| *gap)
     }
@@ -296,7 +312,7 @@ impl Geometry {
     pub fn quote_line(&self, at: usize) -> Option<(Point<Pixels>, Pixels)> {
         let area = self.note.as_ref()?;
         let (y, _) = area.gaps.iter().find(|(_, gap)| *gap == at)?;
-        Some((point(area.left, *y), area.width))
+        area.sees(*y).then_some((point(area.left, *y), area.width))
     }
 
     /// Vạch chèn trong dải tab: đỉnh của vạch.
@@ -465,6 +481,7 @@ mod tests {
             has_project: true,
             home: false,
             note: None,
+            layer: None,
         }
     }
 

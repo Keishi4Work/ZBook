@@ -376,6 +376,7 @@ impl PdfView {
     pub(super) fn card_layer(
         &self,
         quotes: &[QuoteSpot],
+        stops: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         if !self.models.ai.read(cx).shown() {
@@ -415,13 +416,19 @@ impl PdfView {
                     top = near + size::HIT_MIN + space::S4;
                 }
                 dots.push(top);
-                out.push(self.dot(at, left, top, cx));
+                out.push(self.dot(at, (left, top), stops, cx));
             }
         }
         out
     }
 
-    fn dot(&self, at: usize, left: f32, top: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn dot(
+        &self,
+        at: usize,
+        (left, top): (f32, f32),
+        stops: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = theme(cx);
         let kind = self.cards.list[at].card.read(cx).kind();
         let (hover, ring) = (t.bg_hover, t.focus_ring());
@@ -431,6 +438,7 @@ impl PdfView {
             .role(Role::Button)
             .aria_label(kind.label())
             .tab_index(0)
+            .tab_stop(stops)
             .absolute()
             .left(px(left))
             .top(px(top))
@@ -455,7 +463,7 @@ impl PdfView {
     }
 }
 
-fn too_long(selection: Selection) -> bool {
+pub(super) fn too_long(selection: Selection) -> bool {
     let (start, end) = selection.ordered();
     end.page.0 - start.page.0 >= ANCHOR_MAX_PAGES
 }

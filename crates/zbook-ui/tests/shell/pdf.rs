@@ -41,6 +41,10 @@ pub struct Pages {
 }
 
 impl Pages {
+    pub fn painted(&self) -> usize {
+        self.marks.borrow().len()
+    }
+
     fn written<T>(&self, value: T) -> Task<anyhow::Result<T>>
     where
         T: 'static,

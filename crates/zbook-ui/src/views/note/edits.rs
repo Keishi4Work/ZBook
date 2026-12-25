@@ -183,7 +183,7 @@ pub struct Gap {
     pub next: Option<usize>,
 }
 
-/// Các khe giữa hai khối, từ trên xuống. Trên tiêu đề đầu tiên thì không chèn được.
+/// Các khe giữa hai khối, từ trên xuống. Trên tiêu đề đầu tiên và phần `---` đầu file thì không chèn được.
 pub fn gaps(text: &str) -> Vec<Gap> {
     let mut ends: Vec<usize> = block_stops(text)
         .filter(|(_, blank)| !blank)
@@ -194,7 +194,7 @@ pub fn gaps(text: &str) -> Vec<Gap> {
         ends.push(text.len());
     }
     let first = text.lines().find(|l| !l.trim().is_empty());
-    if first.is_none_or(|l| after_hashes(l).is_none()) {
+    if front_matter(text) == 0 && first.is_none_or(|l| after_hashes(l).is_none()) {
         ends.insert(0, 0);
     }
     let next = |at: usize| {
@@ -228,10 +228,14 @@ fn block_stops(text: &str) -> impl Iterator<Item = (Range<usize>, bool)> {
     // Dòng này thuộc một danh sách; dòng trước là dòng trống
     let (mut list, mut gap) = (false, false);
     let mut next_start = 0;
+    let head = front_matter(text);
     text.split('\n').filter_map(move |line| {
         let start = next_start;
         let end = start + line.len();
         next_start = end + 1;
+        if end < head {
+            return None;
+        }
         let blank = empty(line);
         if fence.is_none() && !blank {
             let trimmed = line.trim_start();
@@ -249,6 +253,27 @@ fn block_stops(text: &str) -> impl Iterator<Item = (Range<usize>, bool)> {
         let last = [line, next].iter().any(|l| after_hashes(l).is_some());
         (blank || last || empty(next) && !goes_on()).then_some((start..end, blank))
     })
+}
+
+/// Hết phần khai báo giữa hai dòng `---` ở đầu file; 0 khi không có. App khác chỉ nhận ra nó ở byte đầu tiên.
+/// `---` rồi tới dòng trống là một đường kẻ, như Pandoc.
+fn front_matter(text: &str) -> usize {
+    let mut lines = text.split_inclusive('\n').peekable();
+    let Some(first) = lines.next().filter(|l| l.trim_end() == "---") else {
+        return 0;
+    };
+    if lines.peek().is_none_or(|l| l.trim().is_empty()) {
+        return 0;
+    }
+    let mut start = first.len();
+    for line in lines {
+        let mark = line.trim_end();
+        if matches!(mark, "---" | "...") {
+            return start + mark.len();
+        }
+        start += line.len();
+    }
+    0
 }
 
 pub fn on_blank_line(text: &str, at: usize) -> bool {
@@ -800,6 +825,9 @@ mod tests {
             "|một|\n# B|\nhai|\n",
             "# A|\n\n- a\n- b\n\n  vẫn b|\n\n> t\n> u|\n\n```\nx\n\n# y\n```|\n\nz|",
             "# A|\n\n```\nchưa đóng\n\nx|",
+            "---\ntags: x\n\nb: 1\n---|\n\n# A|\n\nmột|",
+            "---\na: 1\n---\nmột|",
+            "|---|\n\nmột|\n\n---|",
         ] {
             let text = marked.replace('|', "");
             let mut out = text.clone();

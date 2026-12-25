@@ -2,7 +2,7 @@
 
 use crate::harness::{DISTRIBUTIONS, EXPECTATION, TEXTBOOK};
 use crate::note::{self, Writing};
-use crate::pdf::{self, LINE, Pages};
+use crate::pdf::{self, LINE, Pages, sweep};
 use gpui::{Bounds, Pixels, TestAppContext};
 use gpui_kit::test::TestWindowExt;
 use std::rc::Rc;
@@ -70,6 +70,37 @@ fn sees(w: &Writing, pane: usize, at: usize, cx: &mut TestAppContext) -> bool {
     let row = w.editor(cx, |e, _, _| e.bounds_for_offset(at));
     let pane = w.app.pane(pane, cx);
     row.is_some_and(|r| r.top() >= pane.top() && r.bottom() <= pane.bottom())
+}
+
+/// Đoạn bắt đầu ngay chỗ xuống dòng cuối trang, còn chữ thì ở trang sau.
+#[gpui::test]
+fn a_quote_over_a_page_break_has_a_mark(cx: &mut TestAppContext) {
+    let page = 10 * (LINE.len() + 1);
+    let mut link = target(0, 0);
+    link.start.ch = page as u32 - 1;
+    link.end = TextPos {
+        page: PageIx(1),
+        ch: LINE.len() as u32,
+    };
+    let (w, _) = reading("", vec![mark(EXPECTATION, link, 1)], cx);
+    let mut seen = 0;
+    for _ in 0..24 {
+        seen += usize::from(spot(&w, 0, cx).is_some());
+        w.app.press("down", cx);
+        w.wait(300, cx);
+    }
+    assert!(seen > 0, "không có dấu nào ở cả hai trang");
+}
+
+/// `Tab` sau khi bôi đen vào thanh, không dừng ở các dấu trên lề (docs/ui/pdf.md mục 8).
+#[gpui::test]
+fn tab_goes_to_the_selection_bar_first(cx: &mut TestAppContext) {
+    let (w, source) = reading("", vec![mark(EXPECTATION, target(3, 0), 1)], cx);
+    sweep(&w.app, 0, 7, cx);
+    assert!(spot(&w, 0, cx).is_some());
+    w.app.press("tab", cx);
+    w.app.press("enter", cx);
+    assert_eq!((w.app.focused(cx), source.painted()), (0, 1));
 }
 
 /// Kho vừa lưu xong một ghi chú.
@@ -202,4 +233,24 @@ fn marks_follow_the_notes(cx: &mut TestAppContext) {
     source.quotes.replace(Vec::new());
     saved(&w, cx);
     assert_eq!(spot(&w, 0, cx), None);
+    // Ghi chú vừa tạo: tin đã lưu tới trước khi hàng của nó có trong danh sách
+    source
+        .quotes
+        .replace(vec![mark(ItemId::Note(NoteId(99)), link, 1)]);
+    w.app.on(cx, |_, cx| {
+        let library = w.app.shell.read(cx).models.library.clone();
+        library.update(cx, |library, cx| {
+            let mut item = library.note(NoteId(1)).cloned().unwrap();
+            item.id = NoteId(99);
+            let project = ProjectId(1);
+            library.apply(AppEvent::Note {
+                project,
+                item: item.clone(),
+            });
+            library.current.as_mut().unwrap().notes.push(item);
+            cx.notify();
+        })
+    });
+    w.app.settle(cx);
+    assert!(spot(&w, 0, cx).is_some());
 }
