@@ -72,6 +72,12 @@ impl Turn {
         self.lines.is_empty()
     }
 
+    /// AI vừa nói một điều về nội dung, không chỉ gợi ý hay hỏi lại.
+    pub fn explains(&self) -> bool {
+        let told = |l: &TurnEvent| matches!(l, TurnEvent::Sentence { .. } | TurnEvent::General(_));
+        self.lines.iter().any(told)
+    }
+
     /// Mọi câu gốc đang hiện trong thẻ.
     pub fn sources(&self) -> Vec<&Cited> {
         let mut out: Vec<&Cited> = Vec::new();

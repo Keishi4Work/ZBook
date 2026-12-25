@@ -6,7 +6,9 @@ mod compare;
 mod drop;
 mod edits;
 mod flash;
+mod format;
 mod found;
+mod marks;
 mod math;
 mod quote;
 mod slash;
@@ -27,6 +29,7 @@ use crate::views::placeholder::{ContentProvider, QuoteAt, TabContent};
 use check::Check;
 use compare::{Compare, Subject};
 use flash::Flash;
+use format::Bar;
 use found::Found;
 use gpui::{
     AnyWindowHandle, App, AppContext, Context, Entity, FocusHandle, Focusable, FutureExt,
@@ -36,10 +39,12 @@ use math::{Drawn, Formulas, draw_all};
 use slash::Slash;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zbook_core::NoteId;
+use zbook_core::anchor::starts_ai_block;
 use zbook_core::workspace::{Tab, TabKind};
 use zorite_editor::{EditorEvent, EditorState};
 
@@ -54,8 +59,11 @@ pub fn init(cx: &mut App) {
     style::init();
     zorite_editor::bind_keys(cx);
     cx.bind_keys([
-        KeyBinding::new("ctrl-k", NoteLink, EDITOR),
-        KeyBinding::new("ctrl-m", NoteMath, EDITOR),
+        KeyBinding::new(keys::LINK, NoteLink, EDITOR),
+        KeyBinding::new(keys::BOLD, NoteFormat(TextMark::Bold), EDITOR),
+        KeyBinding::new(keys::ITALIC, NoteFormat(TextMark::Italic), EDITOR),
+        KeyBinding::new(keys::CODE, NoteFormat(TextMark::Code), EDITOR),
+        KeyBinding::new(keys::MATH, NoteFormat(TextMark::Math), EDITOR),
         KeyBinding::new(keys::CONFIRM_BESIDE, NoteCheck, EDITOR),
         KeyBinding::new(keys::CONFIRM_BESIDE, NoteCheck, Some(CHECK_BLOCK)),
         KeyBinding::new("up", ListUp, SLASH),
@@ -190,6 +198,10 @@ pub struct NoteView {
     /// Người dùng đã đặt con trỏ hoặc gõ từ lúc mở.
     placed: bool,
     slash: Option<Slash>,
+    format: Option<Bar>,
+    /// Chuột đang nhấn từ trong ghi chú, và vùng chọn lúc nhấn.
+    pressed: Option<Range<usize>>,
+    sources: style::Sources,
     /// Đoạn trích tới lúc file còn đang đọc, hoặc đang ghép dấu.
     quotes: Vec<quote::Waiting>,
     /// Giữ view tới khi đọc xong file, để đóng tab ngay thì đoạn trích đang chờ vẫn vào ghi chú.
@@ -227,9 +239,11 @@ impl NoteView {
         let held = scroll.clone();
         let (formulas, wanted) = Formulas::new();
         let drawn = formulas.clone();
+        let mut sources = style::Sources::default();
+        sources.update(models.library.read(cx).links());
         let editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx).with_placeholder(s::NOTE_HINT);
-            editor.set_markdown_style(style::syntax(theme(cx)), cx);
+            editor.set_markdown_style(style::syntax(theme(cx), &sources), cx);
             editor.set_diagnostic_style(style::wrong_words(theme(cx)), cx);
             editor.set_labels(style::labels(), cx);
             editor.set_scroll_compensator(move |by, _, _| {
@@ -237,6 +251,7 @@ impl NoteView {
                 held.set_offset(point(at.x, at.y - by));
             });
             editor.set_math_as_text();
+            editor.set_block_paste(starts_ai_block);
             editor.set_block_math_provider(move |latex, display, size| {
                 drawn.get(latex, display, size * metrics::MATH_SCALE)
             });
@@ -262,10 +277,10 @@ impl NoteView {
         cx.subscribe_in(
             &editor,
             window,
-            |this, _, event: &EditorEvent, window, cx| {
-                if let EditorEvent::OpenLink(url) = event {
-                    this.open_link(url, window, cx);
-                }
+            |this, _, event: &EditorEvent, window, cx| match event {
+                EditorEvent::OpenLink(url) => this.open_link(url, window, cx),
+                EditorEvent::PasteBlock(block) => this.paste_block(block, cx),
+                _ => {}
             },
         )
         .detach();
@@ -288,8 +303,9 @@ impl NoteView {
         })
         .detach();
         cx.observe_global_in::<Theme>(window, |this, _, cx| {
+            let style = style::syntax(theme(cx), &this.sources);
             this.editor.update(cx, |editor, cx| {
-                editor.set_markdown_style(style::syntax(theme(cx)), cx);
+                editor.set_markdown_style(style, cx);
                 editor.set_diagnostic_style(style::wrong_words(theme(cx)), cx);
             });
         })
@@ -302,7 +318,14 @@ impl NoteView {
         })
         .detach();
         cx.observe(&models.layout, |_, _, cx| cx.notify()).detach();
-        cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.library, |this, library, cx| {
+            if this.sources.update(library.read(cx).links()) {
+                let style = style::syntax(theme(cx), &this.sources);
+                (this.editor).update(cx, |editor, cx| editor.set_markdown_style(style, cx));
+            }
+            cx.notify();
+        })
+        .detach();
         cx.observe(&models.ai, |this, _, cx| this.place_check(cx))
             .detach();
         cx.observe(&models.search, |this, _, cx| this.follow_search(cx))
@@ -349,6 +372,9 @@ impl NoteView {
             caret: 0,
             placed: false,
             slash: None,
+            format: None,
+            pressed: None,
+            sources,
             quotes: Vec::new(),
             held: None,
             window: window.window_handle(),
@@ -455,6 +481,7 @@ impl NoteView {
         if generation != self.sent || caret != self.caret {
             self.follow_slash(typed, cx);
         }
+        self.follow_format(cx);
         if generation != self.sent {
             self.sent = generation;
             self.text_changed(cx);
@@ -668,22 +695,35 @@ impl NoteView {
 
     fn insert_link(&mut self, _: &NoteLink, _: &mut Window, cx: &mut Context<Self>) {
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
-        self.wrap(|chosen| edits::wrap_link(chosen, copied.as_deref()), cx);
+        let editor = self.editor.read(cx);
+        let mut range = editor.selection();
+        if !range.is_empty() {
+            match marks::for_link(editor.text(), &range) {
+                Some(marks::LinkSpot::Words(words)) => range = words,
+                Some(marks::LinkSpot::Address(at)) if !editor.is_composing() => {
+                    return (self.editor).update(cx, |editor, cx| editor.set_cursor(at, cx));
+                }
+                _ => return,
+            }
+        }
+        self.wrap(
+            range,
+            |chosen| edits::wrap_link(chosen, copied.as_deref()),
+            cx,
+        );
     }
 
-    fn insert_math(&mut self, _: &NoteMath, _: &mut Window, cx: &mut Context<Self>) {
-        self.wrap(edits::wrap_math, cx);
-    }
-
-    fn wrap(&mut self, wrap: impl FnOnce(&str) -> (String, usize), cx: &mut Context<Self>) {
+    fn wrap(
+        &mut self,
+        range: Range<usize>,
+        wrap: impl FnOnce(&str) -> (String, usize),
+        cx: &mut Context<Self>,
+    ) {
         self.editor.update(cx, |editor, cx| {
-            let range = editor.selection();
-            let chosen = &editor.text()[range.clone()];
-            // Liên kết và công thức nằm trên một dòng
-            if editor.is_composing() || chosen.contains('\n') {
+            if editor.is_composing() {
                 return;
             }
-            let (text, at) = wrap(chosen);
+            let (text, at) = wrap(&editor.text()[range.clone()]);
             let start = range.start;
             editor.replace_range(range, &text, cx);
             editor.set_cursor(start + at, cx);

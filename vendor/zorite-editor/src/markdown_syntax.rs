@@ -90,7 +90,51 @@ pub struct SyntaxStyle {
     /// Zbook: offer text and highlight colors, written as HTML, in the
     /// selection's menu.
     pub color_menu: bool,
+    /// Zbook: links drawn as a chip. `None` leaves every link as colored text.
+    pub chips: Option<ChipStyle>,
+    /// Zbook: `> [!ai]` blocks drawn as a card. `None` gives them the bar and
+    /// label of the other alerts.
+    pub aside: Option<AsideStyle>,
 }
+
+/// Zbook: the chip for a link's address, or `None` for a plain link.
+pub type ChipFn = std::rc::Rc<dyn Fn(&str) -> Option<Chip>>;
+
+/// Zbook: which links are chips and what a chip looks like.
+#[derive(Clone)]
+pub struct ChipStyle {
+    pub of: ChipFn,
+    /// Bumped by the host when `of` starts to answer differently.
+    pub generation: u64,
+    pub font: Font,
+    /// Text size of a line that holds nothing but chips, relative to the body.
+    pub scale: f32,
+    pub radius: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chip {
+    pub color: Hsla,
+    pub bg: Hsla,
+    pub strike: bool,
+}
+
+/// Zbook: the card behind a `> [!ai]` block.
+#[derive(Clone)]
+pub struct AsideStyle {
+    pub bg: Hsla,
+    pub icon: SharedString,
+    pub title_weight: FontWeight,
+    /// Text sizes relative to the body.
+    pub title_scale: f32,
+    pub body_scale: f32,
+    pub radius: f32,
+}
+
+/// Zbook: the empty room inside a chip, left and right of its label. It stands
+/// in for the hidden brackets, so the text around a chip makes way for it, and
+/// it never breaks a line.
+pub(crate) const CHIP_ROOM: &str = "\u{a0}\u{a0}";
 
 impl Style {
     /// `self` layered over `base` (the enclosing construct's style): the
@@ -129,6 +173,8 @@ struct Style {
     mono: bool,
     color: Option<Hsla>,
     bg: Option<Hsla>,
+    /// Zbook: a chip's label, set in the chip font.
+    chip: bool,
     /// A syntax marker (`**`, `#`, `[`, …) — dimmed when shown, and removed
     /// entirely when the line's markers are hidden (W6, reveal-on-caret).
     hide: bool,
@@ -210,10 +256,7 @@ pub(crate) fn styled_runs(
             .filter(|(r, _)| r.start <= a && a < r.end)
             .map(|(_, h)| *h);
 
-        let mut font = match style {
-            Some(s) if s.mono => md.map_or_else(|| base_font.clone(), |m| m.mono.clone()),
-            _ => base_font.clone(),
-        };
+        let mut font = font_for(style, base_font, md);
         if let Some(s) = style {
             if s.bold {
                 font.weight = FontWeight::BOLD;
@@ -250,6 +293,15 @@ pub(crate) fn styled_runs(
     runs
 }
 
+fn font_for(style: Option<&Style>, base: &Font, md: Option<&SyntaxStyle>) -> Font {
+    let font = match (style, md) {
+        (Some(s), Some(md)) if s.mono => Some(&md.mono),
+        (Some(s), Some(md)) if s.chip => md.chips.as_ref().map(|c| &c.font),
+        _ => None,
+    };
+    font.unwrap_or(base).clone()
+}
+
 /// Build a `TextRun` of byte length `len` from a scanned span's style (or the
 /// base style when `None`). Shared by the hidden-line renderer.
 fn run_for(
@@ -261,10 +313,7 @@ fn run_for(
     diag: Option<&DiagnosticStyle>,
     hover: Option<&LinkHoverStyle>,
 ) -> TextRun {
-    let mut font = match style {
-        Some(s) if s.mono => md.map_or_else(|| base_font.clone(), |m| m.mono.clone()),
-        _ => base_font.clone(),
-    };
+    let mut font = font_for(style, base_font, md);
     if let Some(s) = style {
         if s.bold {
             font.weight = FontWeight::BOLD;
@@ -350,7 +399,14 @@ pub(crate) fn hidden_runs(
     reveal_inline: bool,
     md: &SyntaxStyle,
 ) -> (String, Vec<TextRun>, Vec<usize>) {
-    let mut spans = scan(line, md);
+    // Zbook: a space typed at the end of bold words would undo the bold until the
+    // next letter, since a mark after a space closes nothing. Read it as a letter.
+    let typed = caret_col
+        .filter(|c| line[*c..].starts_with(['*', '_', '~', '=']))
+        .map(|c| (line[..c].trim_end_matches(' ').len(), c))
+        .filter(|(from, to)| from < to)
+        .map(|(from, to)| format!("{}{}{}", &line[..from], "a".repeat(to - from), &line[to..]));
+    let mut spans = scan(typed.as_deref().unwrap_or(line), md);
     spans.sort_by_key(|s| s.range.start);
 
     // The construct (a maximal run of adjacent spans: its markers + body) the
@@ -549,6 +605,7 @@ fn scan_styled_body(
     st: &SyntaxStyle,
     out: &mut Vec<Span>,
     style: Style,
+    stars: &[(usize, usize, usize)],
     depth: u8,
     next_id: &mut u16,
 ) {
@@ -560,7 +617,7 @@ fn scan_styled_body(
         return;
     }
     let before = out.len();
-    scan_inline(text, s, e, st, out, &style, depth + 1, next_id);
+    scan_inline(text, s, e, st, out, &style, stars, depth + 1, next_id);
     // Fill the gaps between the inner constructs with the body style.
     let mut covered: Vec<Range<usize>> = out[before..].iter().map(|sp| sp.range.clone()).collect();
     covered.sort_by_key(|r| r.start);
@@ -619,6 +676,7 @@ fn apply_heading(
         st,
         out,
         bold.clone(),
+        &stars_in(text, marker_end..body_end),
         0,
         &mut next_id,
     );
@@ -711,7 +769,18 @@ fn scan_line(text: &str, start: usize, end: usize, st: &SyntaxStyle, out: &mut V
         }
     }
     let mut next_id = 1u16;
-    scan_inline(text, i, end, st, out, &Style::default(), 0, &mut next_id);
+    let stars = stars_in(text, i..end);
+    scan_inline(
+        text,
+        i,
+        end,
+        st,
+        out,
+        &Style::default(),
+        &stars,
+        0,
+        &mut next_id,
+    );
 }
 
 /// The inline scanning loop, recursive so formatting constructs NEST: a
@@ -727,6 +796,8 @@ fn scan_inline(
     st: &SyntaxStyle,
     out: &mut Vec<Span>,
     base: &Style,
+    // The line's pairs, see [`star_pairs`]
+    stars: &[(usize, usize, usize)],
     depth: u8,
     next_id: &mut u16,
 ) {
@@ -736,6 +807,8 @@ fn scan_inline(
     } else {
         Vec::new()
     };
+    // No `~~` from here on closes anything
+    let mut unstruck = false;
     let mut i = start;
     while i < end {
         let c = b[i];
@@ -812,60 +885,34 @@ fn scan_inline(
             i += n;
             continue;
         }
-        // Bold: **text** (check before single-* italic). A `\*` (escaped)
-        // opener or closer is literal text, matching the reader's CommonMark.
+        // Bold `**text**` and italic `*text*`, paired up front for the line
+        // (see [`star_pairs`]). A star with no partner is literal text.
         if c == b'*'
-            && !is_backslash_escaped(b, i)
-            && i + 1 < end
-            && b[i + 1] == b'*'
-            && let Some(close) = find2_unescaped(b, i + 2, end, b'*', b'*')
+            && let Ok(at) = stars.binary_search_by_key(&i, |pair| pair.0)
+            && let (_, close, width) = stars[at]
+            && close + width <= end
         {
             let id = *next_id;
             *next_id += 1;
-            fmt_marker(out, i..i + 2, st.marker, id);
+            fmt_marker(out, i..i + width, st.marker, id);
             scan_styled_body(
                 text,
-                i + 2,
+                i + width,
                 close,
                 st,
                 out,
                 Style {
-                    bold: true,
+                    bold: width == 2,
+                    italic: width == 1,
                     ..Default::default()
                 }
                 .over(base),
+                stars,
                 depth,
                 next_id,
             );
-            fmt_marker(out, close..close + 2, st.marker, id);
-            i = close + 2;
-            continue;
-        }
-        // Italic: *text* — escaped `\*` stays literal.
-        if c == b'*'
-            && !is_backslash_escaped(b, i)
-            && let Some(close) = find1_unescaped(b, i + 1, end, b'*')
-            && close > i + 1
-        {
-            let id = *next_id;
-            *next_id += 1;
-            fmt_marker(out, i..i + 1, st.marker, id);
-            scan_styled_body(
-                text,
-                i + 1,
-                close,
-                st,
-                out,
-                Style {
-                    italic: true,
-                    ..Default::default()
-                }
-                .over(base),
-                depth,
-                next_id,
-            );
-            fmt_marker(out, close..close + 1, st.marker, id);
-            i = close + 1;
+            fmt_marker(out, close..close + width, st.marker, id);
+            i = close + width;
             continue;
         }
         // Underscore emphasis (__bold__ / _italic_), CommonMark's flanking
@@ -896,6 +943,7 @@ fn scan_inline(
                         ..Default::default()
                     }
                     .over(base),
+                    stars,
                     depth,
                     next_id,
                 );
@@ -922,6 +970,7 @@ fn scan_inline(
                         ..Default::default()
                     }
                     .over(base),
+                    stars,
                     depth,
                     next_id,
                 );
@@ -952,6 +1001,7 @@ fn scan_inline(
                     ..Default::default()
                 }
                 .over(base),
+                stars,
                 depth,
                 next_id,
             );
@@ -964,7 +1014,7 @@ fn scan_inline(
             && !is_backslash_escaped(b, i)
             && i + 1 < end
             && b[i + 1] == b'~'
-            && let Some(close) = find2_unescaped(b, i + 2, end, b'~', b'~')
+            && let Some(close) = strike_close(b, i + 2, end, &mut unstruck)
         {
             let id = *next_id;
             *next_id += 1;
@@ -980,6 +1030,7 @@ fn scan_inline(
                     ..Default::default()
                 }
                 .over(base),
+                stars,
                 depth,
                 next_id,
             );
@@ -1142,19 +1193,30 @@ fn scan_inline(
         // bare unhidden `!`.
         if c == b'['
             && !is_backslash_escaped(b, i)
-            && let Some(rb) = find1_unescaped(b, i + 1, end, b']')
-            && rb + 1 < end
-            && b[rb + 1] == b'('
-            && let Some(rp) = find1(b, rb + 2, end, b')')
+            && let Some((rb, rp)) = inline_link(b, i, end)
         {
             let marker_start = if i > start && b[i - 1] == b'!' {
                 i - 1
             } else {
                 i
             };
-            marker(out, marker_start..i + 1, st.marker);
+            let chip = (marker_start == i)
+                .then(|| st.chip(&text[rb + 2..rp]))
+                .flatten();
+            let edge = |range| Span {
+                range,
+                style: Style {
+                    color: Some(st.marker),
+                    hide: true,
+                    replace: chip.map(|_| CHIP_ROOM.into()),
+                    ..Default::default()
+                },
+            };
+            out.push(edge(marker_start..i + 1));
             let label = Style {
-                color: Some(st.link),
+                color: Some(chip.map_or(st.link, |c| c.color)),
+                chip: chip.is_some(),
+                strike: chip.is_some_and(|c| c.strike),
                 ..Default::default()
             }
             .over(base);
@@ -1169,7 +1231,7 @@ fn scan_inline(
                 }
             }
             push(out, from..rb, label);
-            marker(out, rb..rp + 1, st.marker);
+            out.push(edge(rb..rp + 1));
             i = rp + 1;
             continue;
         }
@@ -1227,7 +1289,17 @@ fn scan_inline(
                     ..Default::default()
                 },
             };
-            scan_styled_body(text, body, close, st, out, style.over(base), depth, next_id);
+            scan_styled_body(
+                text,
+                body,
+                close,
+                st,
+                out,
+                style.over(base),
+                stars,
+                depth,
+                next_id,
+            );
             fmt_marker(out, close..close + close_len, st.marker, id);
             i = close + close_len;
             continue;
@@ -1308,6 +1380,235 @@ fn find2(b: &[u8], from: usize, end: usize, c1: u8, c2: u8) -> Option<usize> {
 fn find2_unescaped(b: &[u8], from: usize, end: usize, c1: u8, c2: u8) -> Option<usize> {
     (from..end.saturating_sub(1))
         .find(|&k| b[k] == c1 && b[k + 1] == c2 && !is_backslash_escaped(b, k))
+}
+
+/// The `]` and the `)` of the `[text](url)` that opens at `i`.
+fn inline_link(b: &[u8], i: usize, end: usize) -> Option<(usize, usize)> {
+    let rb = find1_unescaped(b, i + 1, end, b']')?;
+    if rb + 1 >= end || b[rb + 1] != b'(' {
+        return None;
+    }
+    Some((rb, find1(b, rb + 2, end, b')')?))
+}
+
+/// Zbook: the `~~` that closes the one before `from`. Like the stars, one next
+/// to a space on the inside is literal: `a ~~ b ~~ c`. `none` keeps that nothing
+/// is left to close with, so a line of openers is searched once.
+fn strike_close(b: &[u8], from: usize, end: usize, none: &mut bool) -> Option<usize> {
+    let space = |k: usize| b[k].is_ascii_whitespace();
+    if *none || from >= end || space(from) {
+        return None;
+    }
+    let mut at = from;
+    while let Some(close) = find2_unescaped(b, at, end, b'~', b'~') {
+        if !space(close - 1) {
+            return Some(close);
+        }
+        at = close + 1;
+    }
+    *none = true;
+    None
+}
+
+/// Zbook: where the construct at `i` ends, when markdown inside it means nothing:
+/// an escaped character, a formula, code, a link, an HTML tag or a bare URL.
+fn atom_end(text: &str, i: usize, line: &Range<usize>, math: &[Range<usize>]) -> Option<usize> {
+    let end = line.end;
+    let b = &text.as_bytes()[..end];
+    match b[i] {
+        b'\\' if b.get(i + 1).is_some_and(u8::is_ascii_punctuation) => Some(i + 2),
+        b'$' => {
+            let at = math.binary_search_by_key(&i, |m| m.start).ok()?;
+            Some(math[at].end)
+        }
+        b'`' => code_span_end(b, i),
+        b'[' => inline_link(b, i, end).map(|(_, rp)| rp + 1),
+        b'<' => zorite_markdown::syntax::html_tag_end(&text[..end], i),
+        b'h' if i == line.start || !is_word(b[i - 1]) => {
+            let url = b[i..].starts_with(b"http://") || b[i..].starts_with(b"https://");
+            url.then(|| i + zorite_markdown::syntax::url_end(&text[i..end], 0))
+        }
+        _ => None,
+    }
+}
+
+/// Zbook: the `*` and `**` pairs of a line, as (opener, closer, width), by opener.
+/// CommonMark's delimiter algorithm, so marks nest (`*a **b***`, `***a** b*`) and
+/// stars between spaces (`2 ** 3 ** 4`) stay text. Looser than CommonMark in one
+/// way: `**` also closes after a closing bracket or quote, or opens before an
+/// opening one, when a letter is on its other side (`**“a”**b`).
+fn star_pairs(text: &str, line: Range<usize>, math: &[Range<usize>]) -> Vec<(usize, usize, usize)> {
+    struct Run {
+        at: usize,
+        left: usize,
+        len: usize,
+        both: bool,
+        loose: bool,
+    }
+    let b = text.as_bytes();
+    let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    // Accents of decomposed letters belong to the letter
+    let letter = |c: char| c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c);
+    let sign = |c: Option<char>| c.is_some_and(|c| !letter(c) && !c.is_whitespace());
+    let mut open: Vec<Run> = Vec::new();
+    let mut pairs = Vec::new();
+    let mut i = line.start;
+    while i < line.end {
+        if let Some(end) = atom_end(text, i, &line, math) {
+            i = end;
+            continue;
+        }
+        if b[i] != b'*' {
+            i += 1;
+            continue;
+        }
+        let len = b[i..line.end].iter().take_while(|c| **c == b'*').count();
+        let next = text[i + len..line.end].chars().next();
+        let prev = text[line.start..i].chars().next_back();
+        let opens = !space(next) && (!sign(next) || space(prev) || sign(prev));
+        let closes = !space(prev) && (!sign(prev) || space(next) || sign(next));
+        let both = opens && closes;
+        let loose = |c: Option<char>, kinds: &str| len == 2 && c.is_some_and(|c| kinds.contains(c));
+        let loose_open = !opens && loose(next, "([{“‘«\"'");
+        let loose_close = !closes && loose(prev, ")]}”’»\"'.,;:!?%…");
+        let (mut at, mut left) = (i, len);
+        while (closes || loose_close) && left > 0 {
+            let fits = |o: &Run| {
+                if loose_close || o.loose {
+                    return !(loose_close && o.loose) && o.left == 2 && left == 2;
+                }
+                // A run that can do both must not pair up into a multiple of three
+                !(both || o.both)
+                    || !(o.len + len).is_multiple_of(3)
+                    || (o.len.is_multiple_of(3) && len.is_multiple_of(3))
+            };
+            let Some(from) = open.iter().rposition(fits) else {
+                break;
+            };
+            open.truncate(from + 1);
+            let opener = &mut open[from];
+            let width = if left >= 2 && opener.left >= 2 { 2 } else { 1 };
+            opener.left -= width;
+            pairs.push((opener.at + opener.left, at, width));
+            at += width;
+            left -= width;
+            if opener.left == 0 {
+                open.pop();
+            }
+        }
+        if (opens || loose_open) && left > 0 {
+            open.push(Run {
+                at,
+                left,
+                len,
+                both,
+                loose: loose_open,
+            });
+        }
+        i += len;
+    }
+    pairs.sort_unstable();
+    pairs
+}
+
+/// [`star_pairs`] for a line that may have none.
+fn stars_in(text: &str, line: Range<usize>) -> Vec<(usize, usize, usize)> {
+    if !text.as_bytes()[line.clone()].contains(&b'*') {
+        return Vec::new();
+    }
+    let math = if text[line.clone()].contains('$') {
+        inline_math_spans(&text[..line.end])
+    } else {
+        Vec::new()
+    };
+    star_pairs(text, line, &math)
+}
+
+/// Zbook: the opening and closing mark of everything on a line that has them, as
+/// this editor reads it: emphasis, strikethrough, highlight, code, inline HTML,
+/// formulas, and links (`[` or `![`, then `](address)`). For a host that adds and
+/// removes marks.
+pub fn line_marks(line: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    thread_local! {
+        static PLAIN: SyntaxStyle = plain_style();
+    }
+    let mut marks = PLAIN.with(|st| fmt_marker_pairs(line, st));
+    // The scan above looks inside a tag before it looks for formulas and links
+    // that reach past its end, so such a one is not there
+    let mut add = |open: Range<usize>, close: Range<usize>| {
+        let nests = marks.iter().all(|(a, b)| {
+            b.end <= open.start
+                || close.end <= a.start
+                || a.end <= open.start && close.end <= b.start
+                || open.end <= a.start && b.end <= close.start
+        });
+        if nests {
+            marks.push((open, close));
+        }
+    };
+    let math = if line.contains('$') {
+        inline_math_spans(line)
+    } else {
+        Vec::new()
+    };
+    for m in &math {
+        let width = if line[m.clone()].starts_with("$$") {
+            2
+        } else {
+            1
+        };
+        add(m.start..m.start + width, m.end - width..m.end);
+    }
+    if line.contains("](") {
+        let b = line.as_bytes();
+        let whole = 0..b.len();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'['
+                && let Some((rb, rp)) = inline_link(b, i, b.len())
+            {
+                let bang = i > 0 && b[i - 1] == b'!';
+                add(i - usize::from(bang)..i + 1, rb..rp + 1);
+            }
+            i = atom_end(line, i, &whole, &math).unwrap_or(i + 1);
+        }
+    }
+    marks
+}
+
+fn plain_style() -> SyntaxStyle {
+    let c = Hsla::default();
+    SyntaxStyle {
+        block_label: None,
+        block_label_gen: 0,
+        block_ref_count: None,
+        marker: c,
+        code: c,
+        code_bg: c,
+        link: c,
+        tag: c,
+        quote: c,
+        alert_note: c,
+        alert_tip: c,
+        alert_important: c,
+        alert_warning: c,
+        alert_caution: c,
+        alert_icons: None,
+        rule: c,
+        mark_bg: c,
+        popover_bg: c,
+        popover_border: c,
+        popover_fg: c,
+        popover_hover: c,
+        popover_divider: c,
+        popover_danger: c,
+        mono: gpui::font("monospace"),
+        property_icon: None,
+        pages: false,
+        color_menu: false,
+        chips: None,
+        aside: None,
+    }
 }
 
 /// A "word" byte for `_`-emphasis flanking: ASCII alphanumerics, plus any
@@ -1494,6 +1795,7 @@ impl AlertIcons {
             AlertKind::Important => self.important.clone(),
             AlertKind::Warning => self.warning.clone(),
             AlertKind::Caution => self.caution.clone(),
+            AlertKind::Ai => self.note.clone(),
         }
     }
 }
@@ -1507,7 +1809,36 @@ impl SyntaxStyle {
             AlertKind::Important => self.alert_important,
             AlertKind::Warning => self.alert_warning,
             AlertKind::Caution => self.alert_caution,
+            AlertKind::Ai => self.quote,
         }
+    }
+
+    pub(crate) fn chip(&self, url: &str) -> Option<Chip> {
+        (self.chips.as_ref()?.of)(url.trim())
+    }
+
+    /// Zbook: [`line_scale`], and smaller text for a line of chips.
+    pub(crate) fn scale(&self, line: &str) -> f32 {
+        match &self.chips {
+            Some(chips) if self.only_chips(line) => chips.scale,
+            _ => line_scale(line),
+        }
+    }
+
+    fn only_chips(&self, line: &str) -> bool {
+        let mut rest = line[blockquote_prefix(line).unwrap_or(0)..].trim();
+        if !rest.starts_with('[') {
+            return false;
+        }
+        while let Some((range, zorite_markdown::syntax::LinkHit::Url(url))) =
+            links(rest).into_iter().next()
+        {
+            if range.start != 0 || self.chip(&url).is_none() {
+                return false;
+            }
+            rest = rest[range.end..].trim_start();
+        }
+        rest.is_empty()
     }
 }
 
@@ -1526,7 +1857,8 @@ pub(crate) fn alert_fold_regions(content: &str) -> Vec<(Range<usize>, bool)> {
     // `Some(fold)` when the line is an alert marker; fold = its fold char.
     fn marker_fold(line: &str) -> Option<Option<bool>> {
         let p = blockquote_prefix(line)?;
-        alert_prefix(&line[p..]).map(|(_, _, fold)| fold)
+        // Zbook: an AI card has no chevron to open it again
+        alert_prefix(&line[p..]).map(|(kind, _, fold)| fold.filter(|_| kind != AlertKind::Ai))
     }
     let lines: Vec<&str> = content.split('\n').collect();
     let mut out = Vec::new();
@@ -1547,6 +1879,52 @@ pub(crate) fn alert_fold_regions(content: &str) -> Vec<(Range<usize>, bool)> {
         }
     }
     out
+}
+
+/// Zbook: what a copy that starts inside a `> [!ai]` card needs in front, so that
+/// its lines still read as the AI's. Empty for a copy within one line, or one that
+/// has the card's marker.
+pub(crate) fn ai_lead(content: &str, range: &Range<usize>) -> &'static str {
+    if !content[range.clone()].contains('\n') {
+        return "";
+    }
+    let start = content[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = range.start + content[range.start..].find('\n').unwrap_or(0);
+    let kind = |line: &str| {
+        let body = &line[blockquote_prefix(line)?..];
+        Some(alert_kind(body))
+    };
+    let line = &content[start..end];
+    match kind(line) {
+        Some(Some(AlertKind::Ai)) if range.start > start => {
+            let quote = start + blockquote_prefix(line).unwrap_or(0);
+            return match range.start.cmp(&quote) {
+                std::cmp::Ordering::Less => "",
+                std::cmp::Ordering::Equal => "> ",
+                std::cmp::Ordering::Greater => "> [!ai] ",
+            };
+        }
+        Some(None) => {}
+        _ => return "",
+    }
+    // Only the line's end, then other text
+    let below = content[end + 1..].split('\n').next().map(kind);
+    if content[range.start..end].trim().is_empty() && !matches!(below, Some(Some(None))) {
+        return "";
+    }
+    let above = content[..start].trim_end_matches('\n');
+    if start - above.len() != 1 {
+        return "";
+    }
+    let title = above
+        .rsplit('\n')
+        .map(kind)
+        .find(|k| !matches!(k, Some(None)));
+    match title {
+        Some(Some(Some(AlertKind::Ai))) if range.start == start => "> [!ai]\n",
+        Some(Some(Some(AlertKind::Ai))) => "> [!ai]\n> ",
+        _ => "",
+    }
 }
 
 pub(crate) fn blockquote_prefix(line: &str) -> Option<usize> {
@@ -2919,7 +3297,10 @@ pub(crate) mod tests {
         let sources = |text: &str| -> Vec<String> {
             math_regions(text).into_iter().map(|r| r.source).collect()
         };
-        assert_eq!(sources("$$\n\nwords\n\n$$\ny\n$$\n\nwords\n\n$$\nz\n$$"), ["y", "z"]);
+        assert_eq!(
+            sources("$$\n\nwords\n\n$$\ny\n$$\n\nwords\n\n$$\nz\n$$"),
+            ["y", "z"]
+        );
         assert_eq!(sources("$$\ny\n$$\n\nwords\n\n$$\nz\n$$\n\n$$"), ["y", "z"]);
         assert_eq!(sources("$$\ny\n$$\n\n$$\n\nwords\n\n$$\nz\n$$"), ["y", "z"]);
         assert_eq!(sources("- $$\n  x\n  $$\n- b\n\n$$\ny\n$$"), ["y"]);
@@ -3229,6 +3610,8 @@ pub(crate) mod tests {
             property_icon: None,
             pages: true,
             color_menu: true,
+            chips: None,
+            aside: None,
         }
     }
 
@@ -3687,6 +4070,61 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn zbook_chips() {
+        let chip = Chip {
+            color: hsla(0.1, 1., 0.5, 1.),
+            bg: hsla(0.1, 1., 0.5, 0.1),
+            strike: true,
+        };
+        let st = SyntaxStyle {
+            chips: Some(ChipStyle {
+                of: std::rc::Rc::new(move |url| url.starts_with("zbook:").then_some(chip)),
+                generation: 0,
+                font: gpui::font("Chip"),
+                scale: 0.75,
+                radius: 4.,
+            }),
+            pages: false,
+            ..test_style()
+        };
+        let show = |line: &str, caret| {
+            let (font, c) = (gpui::font("Body"), hsla(0., 0., 0., 1.));
+            let diag = DiagnosticStyle::default();
+            let (text, runs, map) =
+                hidden_runs(line, &font, c, &[], &diag, None, caret, 0, 0, false, &st);
+            assert_eq!(map.len(), text.len() + 1);
+            assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), text.len());
+            let label = runs.iter().find(|r| r.font.family == "Chip");
+            (text, label.map(|r| (r.color, r.strikethrough.is_some())))
+        };
+        let look = Some((chip.color, true));
+        let line = "a [b](zbook:1) c";
+        assert_eq!(
+            show(line, None),
+            (format!("a {CHIP_ROOM}b{CHIP_ROOM} c"), look)
+        );
+        assert_eq!(show(line, Some(4)), (line.to_owned(), look));
+        assert_eq!(show("a [b](https://x) c", None), ("a b c".to_owned(), None));
+        assert_eq!(
+            show("![b](zbook:1)", None).1,
+            None,
+            "an image is not a chip"
+        );
+        for (line, scale) in [
+            ("> [a](zbook:1)", 0.75),
+            ("[a](zbook:1) [b\\]](zbook:2) ", 0.75),
+            ("> [a](zbook:1) b", 1.),
+            ("[a](zbook:1)[b](https://x)", 1.),
+            ("[a](https://x)", 1.),
+            ("[a] b", 1.),
+            ("# [a](zbook:1)", line_scale("# a")),
+            ("", 1.),
+        ] {
+            assert_eq!(st.scale(line), scale, "{line:?}");
+        }
+    }
+
+    #[test]
     fn blockquote_prefix_and_hidden() {
         assert_eq!(blockquote_prefix("> quote"), Some(2));
         assert_eq!(blockquote_prefix(">no space"), Some(1));
@@ -3835,6 +4273,174 @@ pub(crate) mod tests {
         assert_eq!(disp, "*bold*");
     }
 
+    /// Zbook: every pair of stars as `‹…›`, the inner text left as it is.
+    #[test]
+    fn zbook_stars_pair_like_commonmark() {
+        for (line, want) in [
+            ("**a *b* c**", "‹a ‹b› c›"),
+            ("*a **b** c*", "‹a ‹b› c›"),
+            ("*a **b***", "‹a ‹b››"),
+            ("***a** b*", "‹‹a› b›"),
+            ("***a* b**", "‹‹a› b›"),
+            ("***a***", "‹‹a››"),
+            ("**a** và **b**", "‹a› và ‹b›"),
+            ("**một**hai", "‹một›hai"),
+            ("**“a”**b", "‹“a”›b"),
+            ("b**(a)**", "b‹(a)›"),
+            ("một (*x*)**hai** ba", "một (‹x›)‹hai› ba"),
+            ("*một (x)**hai** ba*", "‹một (x)‹hai› ba›"),
+            // Marks inside brackets and quotes
+            ("**Kỳ vọng (*expectation*)**", "‹Kỳ vọng (‹expectation›)›"),
+            ("*xem (**quan trọng**) nhé*", "‹xem (‹quan trọng›) nhé›"),
+            ("**“*hai*” ba**", "‹“‹hai›” ba›"),
+            ("**a/*b* c**", "‹a/‹b› c›"),
+            ("*2 ~~**hai**~~ ba*", "‹2 ~~‹hai›~~ ba›"),
+            ("5*(3+2)*4", "5*(3+2)*4"),
+            ("*e\u{302}\u{301}*b", "‹e\u{302}\u{301}›b"),
+            // Stars between spaces, or without a partner, are text
+            ("2 * 3 * 4", "2 * 3 * 4"),
+            ("2 ** 3 ** 4", "2 ** 3 ** 4"),
+            ("*a", "*a"),
+            ("a*", "a*"),
+            ("**a*", "*‹a›"),
+            ("*foo**bar*", "‹foo**bar›"),
+            // Nothing in code, formulas or addresses pairs up
+            ("*a `*` b*", "‹a `*` b›"),
+            ("*a $x*y$ b*", "‹a $x*y$ b›"),
+            ("*a [b*](c*d) e*", "‹a [b*](c*d) e›"),
+            (r"*a \* b*", r"‹a \* b›"),
+            ("*a https://b.c/x*y d*", "‹a https://b.c/x*y d›"),
+            ("**https://a.b/c**.", "‹https://a.b/c›."),
+            ("1234****5678 ****", "1234****5678 ****"),
+        ] {
+            let math = inline_math_spans(line);
+            let mut cuts: Vec<(usize, usize, char)> = Vec::new();
+            for (open, close, width) in star_pairs(line, 0..line.len(), &math) {
+                cuts.push((open, width, '‹'));
+                cuts.push((close, width, '›'));
+            }
+            cuts.sort_unstable();
+            let mut got = line.to_owned();
+            for (at, width, sign) in cuts.into_iter().rev() {
+                got.replace_range(at..at + width, sign.encode_utf8(&mut [0; 4]));
+            }
+            assert_eq!(got, want, "{line:?}");
+        }
+        let struck = |line: &str| strike_close(line.as_bytes(), 2, line.len(), &mut false);
+        assert_eq!(struck("~~a ~~ b~~"), Some(8));
+        assert_eq!(struck("~~ a~~"), None);
+    }
+
+    /// Zbook: a space typed at the end of bold words leaves them bold.
+    #[test]
+    fn zbook_a_trailing_space_keeps_the_mark() {
+        let st = test_style();
+        let shown = |line: &str, caret: usize| {
+            let (font, c) = (gpui::font("body"), hsla(0., 0., 0., 1.));
+            let diag = DiagnosticStyle::default();
+            let caret = Some(caret);
+            hidden_runs(line, &font, c, &[], &diag, None, caret, 0, 0, false, &st).0
+        };
+        assert_eq!(shown("**một ** hai", 8), "một  hai");
+        assert_eq!(shown("**một  **", 9), "một  ");
+        assert_eq!(shown("~~một ~~", 8), "một ");
+        // Elsewhere on the line, or without a mark that opens, it is text
+        assert_eq!(shown("**một ** hai", 0), "**một ** hai");
+        assert_eq!(shown("2 * 3 * 4", 6), "2 * 3 * 4");
+    }
+
+    #[test]
+    fn zbook_line_marks() {
+        let marks = |line: &str| {
+            let mut found: Vec<_> = (line_marks(line).into_iter())
+                .map(|(open, close)| (line[open.clone()].to_owned(), line[close].to_owned(), open))
+                .collect();
+            found.sort_by_key(|(_, _, open)| open.start);
+            let texts = found
+                .into_iter()
+                .map(|(open, close, _)| open + "…" + &close);
+            texts.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            marks("> **a `b`** ~~c~~ $x$ và $$y$$ ==d=="),
+            ["**…**", "`…`", "~~…~~", "$…$", "$$…$$", "==…=="]
+        );
+        assert_eq!(
+            marks("x ![](a.png) **[b *c*](d)** `[e](f)`"),
+            ["![…](a.png)", "**…**", "[…](d)", "`…`"]
+        );
+        assert!(marks("a ** b ** c [d] $5").is_empty());
+
+        // Two pairs are apart or one inside the other, whatever the line
+        let parts = [
+            "a",
+            " ",
+            "ế",
+            "**",
+            "*",
+            "~~",
+            "`",
+            "$",
+            "_",
+            "__",
+            "[a](b)",
+            "[",
+            "](",
+            ")",
+            "\\",
+            "==",
+            "$$",
+            "<u>",
+            "</u>",
+            "http://a.b/",
+            "> ",
+            "- ",
+        ];
+        let mut seed = 7u64;
+        let mut random = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        for _ in 0..100_000 {
+            let line: String = (0..random(10) + 1)
+                .map(|_| parts[random(parts.len())])
+                .collect();
+            let all = line_marks(&line);
+            for (i, (a, b)) in all.iter().enumerate() {
+                assert!(a.end <= b.start, "{line:?} {all:?}");
+                for (c, d) in &all[i + 1..] {
+                    let apart = b.end <= c.start || d.end <= a.start;
+                    let nested = a.end <= c.start && d.end <= b.start
+                        || c.end <= a.start && b.end <= d.start;
+                    assert!(apart || nested, "{line:?} {all:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zbook_copy_keeps_ai_words_marked() {
+        let text = "a\n\n> [!ai] Từ AI\n> một\n> hai\n\n> [!NOTE] x\n> y\n> z";
+        let from = |start: &str, end: &str| {
+            let range = text.find(start).unwrap()..text.find(end).unwrap() + end.len();
+            ai_lead(text, &range).to_owned() + &text[range]
+        };
+        assert_eq!(from("Từ", "một"), "> [!ai] Từ AI\n> một");
+        assert_eq!(from("> một", "hai"), "> [!ai]\n> một\n> hai");
+        assert_eq!(from("ột", "hai"), "> [!ai]\n> ột\n> hai");
+        // Whole, within a line, or not the AI's
+        assert_eq!(from("> [!ai]", "một"), "> [!ai] Từ AI\n> một");
+        assert_eq!(from("ộ", "t"), "ột");
+        assert_eq!(from("a", "một"), "a\n\n> [!ai] Từ AI\n> một");
+        assert_eq!(from("> y", "z"), "> y\n> z");
+        let last = text.find("hai").unwrap() + 3;
+        assert_eq!(ai_lead(text, &(last..text.len())), "");
+        let title = text.find("[!ai]").unwrap();
+        assert_eq!(ai_lead(text, &(title..last)), "> ");
+    }
+
     #[test]
     fn nested_inline_styles_layer() {
         let st = test_style();
@@ -3889,7 +4495,8 @@ pub(crate) mod tests {
             vec![(0..2, 3..5), (5..7, 8..10)]
         );
         // An empty pair (post-delete state) is still a pair.
-        assert_eq!(fmt_marker_pairs("****", &st), vec![(0..2, 2..4)]);
+        // Zbook: CommonMark reads this as four stars
+        assert_eq!(fmt_marker_pairs("****", &st), vec![]);
         // Structural markers (links) aren't formatting pairs.
         assert_eq!(fmt_marker_pairs("[t](u)", &st), vec![]);
         assert_eq!(fmt_marker_pairs("<u>x</u>", &st), vec![(0..3, 4..8)]);

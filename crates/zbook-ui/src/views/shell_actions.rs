@@ -1554,6 +1554,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let (from, project) = (action.from, self.project(cx));
+        let whole_page = action.link.is_page();
         let task = (self.models.service).quote_source(action.link, action.quote.clone(), cx);
         self.run(task, window, cx, move |this, found, window, cx| {
             if this.project(cx) != project {
@@ -1561,7 +1562,9 @@ impl Shell {
             }
             let library = this.models.library.read(cx);
             let Some(source) = found.filter(|f| library.has(ItemId::Pdf(f.doc))) else {
-                return this.say(Toast::error(s::QUOTE_NO_SOURCE), cx);
+                // Thêm lại đúng file đó thì chip sáng lại, vì liên kết giữ hash của file
+                let said = Toast::error(s::QUOTE_NO_SOURCE).action(s::FIND_AGAIN, AddPdfs);
+                return this.say(said, cx);
             };
             this.peek = false;
             let models = this.models.clone();
@@ -1578,7 +1581,9 @@ impl Shell {
                 None => {
                     let (kind, page) = (TabKind::Pdf(source.doc), Some(source.page));
                     models.open_page(kind, page, Target::Other, cx);
-                    this.say(Toast::new(s::QUOTE_MOVED), cx);
+                    if !whole_page {
+                        this.say(Toast::new(s::QUOTE_MOVED), cx);
+                    }
                 }
             }
             this.focus_main(window, cx);

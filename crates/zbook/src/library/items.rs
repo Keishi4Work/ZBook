@@ -98,6 +98,7 @@ fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<Pd
         |of: fn(&PageRead) -> bool| ranges(pages.iter().filter(|p| of(p)).map(|p| p.page.0));
     Ok(PdfItem {
         id,
+        link: d.doc.hash.prefix(),
         title: d.doc.title.into(),
         path: d.path.unwrap_or_default(),
         sort_key: d.sort_key,

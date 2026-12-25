@@ -2,12 +2,12 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (25/12/2026, 03:30 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; bật và chọn file model trong Cài đặt. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-10 (dựng từ `1f8a6ef`, có AI, chưa có công thức) đã gửi Keishi.
+**Đang ở (25/12/2026, 05:00 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối, bôi đen bằng chuột thì có thanh định dạng, liên kết về PDF hiện thành chip. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; bật và chọn file model trong Cài đặt. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Lời giải nghĩa của AI chép được sang ghi chú, thành khối "Từ AI" nhìn khác lời của mình. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-10 (dựng từ `1f8a6ef`, có AI, chưa có công thức) đã gửi Keishi.
 
 **Làm tiếp theo thứ tự này:**
 
 1. Phần còn lại của AI: tải model ngay trong app, "Đánh dấu còn vướng", nhật ký lượt AI (`ai_turn`, `attempt`), "Tóm tắt" có giao diện.
-2. Phần còn lại của ghi chú (`docs/ui/note.md`): hình chip của liên kết, thanh định dạng, khối "Từ AI".
+2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, đậm nghiêng, liên kết và công thức hiện đúng kiểu trong ô bảng (hiện còn thấy dấu markdown), nút xóa trên khối "Từ AI".
 3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 4. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
 5. `xtask gen-corpus`, `bench`.
@@ -26,7 +26,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: tải model trong app, giao diện của Tóm tắt, "Đánh dấu còn vướng", nhật ký lượt, chạy với GPU |
 | M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-10 (kèm llama.cpp Vulkan) cài, mở, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
-| M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút, phím và kéo thả, bấm trích dẫn về nguồn, dấu ở lề PDF, menu `/`. Còn: hình chip, thanh định dạng; gõ tay trên Fedora |
+| M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút, phím và kéo thả, bấm trích dẫn về nguồn, dấu ở lề PDF, menu `/`, thanh định dạng, chip nguồn, khối "Từ AI". Còn: gõ tay trên Fedora |
 | M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: chạy trên kho thật. Nhớ chỗ đang đọc và mức zoom của từng PDF. Còn: thử tay trên Fedora |
 
 ## Tiêu chí
@@ -210,6 +210,20 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | `Backspace`, `Delete` (cả với `Ctrl`) giữa dòng chữ và dấu `$$` | Chỉ đưa con trỏ qua, vì nối chữ vào `$$` là hỏng khối. Dòng trống thì xóa như thường |
 | `$$` chưa có dấu đóng | Không lấy chữ bên dưới làm công thức, các khối khác giữ nguyên. Khi số dấu `$$` lẻ, dấu bị coi là thừa là dấu mà bỏ nó đi thì các khối còn lại ít dòng trống nhất |
 | Màu công thức trong khối trích và việc đã xong | Như chữ thường, chưa mờ theo |
+| Thanh định dạng hiện khi nào | Chỉ khi bôi đen bằng chuột, lúc thả chuột. Chọn bằng phím thì dùng phím tắt. `Esc` ẩn thanh, chữ vẫn chọn |
+| Định dạng một vùng chọn qua nhiều dòng | Mỗi dòng một cặp dấu, vì markdown không nối đậm nghiêng qua đoạn. Dấu đầu dòng, khối code, bảng, đường kẻ và phần khai báo đầu file giữ nguyên |
+| Chọn nửa chừng một cụm đã có dấu | Nới ra cho trọn cụm. Chọn một từ nằm trong cụm đậm rồi bấm Đậm thì chỉ từ đó hết đậm. Chọn chữ trong nhãn liên kết thì cả liên kết mang dấu. Chọn chữ sát một cụm cùng kiểu thì nối vào cụm đó |
+| Kiểu không đặt được ở chỗ đang chọn | Nút không làm gì, thay vì để lại dấu lẻ: code hay công thức ôm một liên kết, công thức trong code |
+| Nút liên kết khi đang chọn trong một liên kết | Đưa con trỏ tới địa chỉ của nó để sửa |
+| Dấu `*`, `**`, `~~` đứng giữa hai dấu cách | Là chữ, hiện đủ, như CommonMark: `2 * 3 * 4` không thành chữ nghiêng |
+| Chip nguồn nằm ở đâu | Đúng dòng của liên kết. Dưới khối trích thì chip ở dòng riêng, không nối vào cuối câu trích như hình vẽ. Con trỏ vào chip thì hiện mã liên kết |
+| Cỡ chip | Dòng chỉ có chip dùng cỡ chữ nhãn (12 trên 16). Chip nằm giữa câu theo cỡ của câu |
+| Chip của PDF không có trong project | Xám, gạch ngang. Bấm vào thì báo, kèm nút "Tìm lại" để thêm file: đúng file cũ thì chip sáng lại, vì liên kết giữ hash |
+| Chép lời AI | Mục "Copy lời giải nghĩa" hoặc "Copy lời giải thích" trong menu của thẻ. Câu dẫn và câu hỏi của AI không có mục này |
+| Chép lại lời AI từ ghi chú | Lấy từ hai dòng trở lên của khối "Từ AI" thì chữ dán ra vẫn mang nhãn đó, để không bị nhầm là chữ của PDF |
+| Lời AI trong khay nhớ | Là chính khối `> [!ai]`, có tên từ được giải nghĩa và chip trang nguồn. Dán ở app khác cũng còn nhãn "Từ AI" |
+| Dán lời AI vào giữa một câu | Thành khối riêng dưới đoạn đó, con trỏ xuống dòng trống mời viết lại. Đang chọn chữ thì chữ đó còn nguyên. Đang ghép dấu thì chờ chốt từ rồi mới chèn |
+| Kiểm tra ý hiểu khi có lời AI xen giữa | Đoạn viết dưới khối "Từ AI" vẫn được so với trích dẫn PDF ở trên khối đó |
 | AI đang nạp hoặc đang trả lời | Nhận dạng chữ trang quét dừng sau trang đang làm, xong thì chạy tiếp |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa

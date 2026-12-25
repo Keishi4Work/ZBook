@@ -152,6 +152,12 @@ impl Library {
         self.current.as_ref()?.pdfs.iter().find(|p| p.id == id)
     }
 
+    /// Các PDF mà liên kết trong ghi chú tới được, xem [`PdfItem::link`]. `None`: chưa đọc xong project.
+    pub fn links(&self) -> Option<Vec<[u8; 8]>> {
+        let pdfs = &self.current.as_ref()?.pdfs;
+        Some(pdfs.iter().map(|p| p.link).collect())
+    }
+
     pub fn note(&self, id: NoteId) -> Option<&NoteItem> {
         self.current.as_ref()?.notes.iter().find(|n| n.id == id)
     }

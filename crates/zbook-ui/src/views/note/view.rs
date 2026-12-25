@@ -2,7 +2,7 @@
 
 use super::quote::invitation;
 use super::{DraftChoice, Load, NEW_TEXT, NoteView, OpenError, SaveState};
-use crate::actions::{Cancel, ListConfirm, ListDown, ListUp};
+use crate::actions::{Cancel, ListConfirm, ListDown, ListUp, NoteFormat};
 use crate::strings as s;
 use crate::theme::tokens::{self, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
@@ -81,6 +81,18 @@ impl NoteView {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_margin))
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                let left = event.button == MouseButton::Left;
+                this.pressed = left.then(|| this.editor.read(cx).selection());
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.released(window, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.released(window, cx)),
+            )
             .child(
                 div().w_full().flex().justify_center().child(
                     div()
@@ -285,6 +297,9 @@ impl Render for NoteView {
         if self.slash.is_some() {
             cx.defer_in(window, |this, _, cx| this.place_slash(cx));
         }
+        if self.format.is_some() {
+            cx.defer_in(window, |this, _, cx| this.place_format(cx));
+        }
         (self.formulas).set_ink(theme(cx).text_primary.into(), window.scale_factor());
         let editing = matches!(self.load, Load::Ready) && self.compare.is_none();
         let title = self.title(cx);
@@ -296,6 +311,7 @@ impl Render for NoteView {
             (Load::Ready, None) => self.page(cx).into_any_element(),
         };
         let menu = editing.then(|| self.slash_menu(cx)).flatten();
+        let bar = editing.then(|| self.format_bar(window, cx)).flatten();
         let banner = editing.then(|| self.banner(cx)).flatten();
         div()
             .id("content")
@@ -309,7 +325,7 @@ impl Render for NoteView {
             .size_full()
             .v_stack()
             .on_action(cx.listener(Self::insert_link))
-            .on_action(cx.listener(Self::insert_math))
+            .on_action(cx.listener(|this, format: &NoteFormat, _, cx| this.format(format.0, cx)))
             .on_action(cx.listener(Self::check_here))
             .when(self.slash.is_some(), |d| {
                 d.key_context(super::SLASH_OPEN)
@@ -322,6 +338,8 @@ impl Render for NoteView {
             .on_action(cx.listener(|this, _: &Cancel, window, cx| {
                 if this.slash.is_some() {
                     this.close_slash(cx);
+                } else if this.format.take().is_some() {
+                    cx.notify();
                 } else if !this.fold_check(window, cx) {
                     cx.propagate();
                 }
@@ -336,7 +354,8 @@ impl Render for NoteView {
                     .when(!editing, |d| d.track_focus(&focus))
                     .relative()
                     .child(content)
-                    .children(menu),
+                    .children(menu)
+                    .children(bar),
             )
     }
 }

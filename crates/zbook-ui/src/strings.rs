@@ -110,8 +110,8 @@ pub const NUMBERS: &str = "Danh sách số";
 pub const TODO: &str = "Việc cần làm";
 pub const QUOTE: &str = "Trích dẫn";
 pub const CALLOUT: &str = "Khung lưu ý";
-pub const CODE_BLOCK: &str = "Code";
-pub const MATH_BLOCK: &str = "Công thức";
+pub const CODE: &str = "Code";
+pub const MATH: &str = "Công thức";
 pub const ROW_ABOVE: &str = "Thêm hàng phía trên";
 pub const ROW_BELOW: &str = "Thêm hàng phía dưới";
 pub const ROW_COPY: &str = "Nhân đôi hàng";
@@ -279,6 +279,11 @@ pub const SELECTION_BAR: &str = "Thao tác với đoạn chọn";
 pub const HIGHLIGHT_BAR: &str = "Sửa highlight";
 
 pub const SLASH_MENU: &str = "Đổi kiểu khối";
+pub const FORMAT_BAR: &str = "Định dạng chữ đang chọn";
+pub const BOLD: &str = "Đậm";
+pub const ITALIC: &str = "Nghiêng";
+pub const STRIKE: &str = "Gạch ngang";
+pub const LINK: &str = "Liên kết";
 pub const QUOTE_OWN_WORDS: &str = "Viết lại bằng lời của bạn";
 pub const QUOTE_REFUSED: &str = "ghi chú chưa nhận được đoạn trích";
 pub const QUOTE_NO_SOURCE: &str = "PDF của trích dẫn này không có trong project";
@@ -923,6 +928,9 @@ pub const EXPLAIN_STEP: &str = "Giải thích bước này";
 pub const NEXT_STEP: &str = "Giải thích bước sau";
 pub const REWRITE: &str = "Viết lại một câu";
 pub const COPY_QUOTE: &str = "Copy câu trích";
+pub const COPY_MEANING: &str = "Copy lời giải nghĩa";
+pub const COPY_EXPLANATION: &str = "Copy lời giải thích";
+pub const EXPLANATION: &str = "Giải thích";
 pub const YOU_WROTE: &str = "Bạn đã viết";
 pub const NOT_MATCHED: &str = "Ý này chưa khớp với câu gốc.";
 pub const NOT_JUDGED: &str =
@@ -1034,6 +1042,16 @@ pub fn quoted(text: &str) -> String {
 
 pub fn supported_models(names: &str) -> String {
     format!("Dùng được: {names} (file .gguf).")
+}
+
+/// Nhãn của lời AI trong ghi chú, ví dụ `Từ AI, Giải nghĩa “kỳ vọng”`.
+pub fn from_ai(what: &str, of: Option<&str>) -> String {
+    let of = of.map(|of| format!(" {}", quoted(of))).unwrap_or_default();
+    format!("Từ AI, {what}{of}")
+}
+
+pub fn general_knowledge(text: &str) -> String {
+    format!("{GENERAL_KNOWLEDGE}: {text}")
 }
 
 pub fn this_step(step: &str) -> String {

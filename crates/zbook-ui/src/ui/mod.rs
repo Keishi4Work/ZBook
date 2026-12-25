@@ -1,5 +1,6 @@
 //! Mảnh giao diện dùng lại ở nhiều view. Tên theo `design/zb.py`.
 
+pub mod bar;
 pub mod button;
 pub mod field;
 pub mod glow;

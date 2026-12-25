@@ -32,6 +32,13 @@ Khác bản gốc:
   - Bên trong `$…$` và `$$` không đọc markdown: `\,`, `*`, `_` hiện đủ, `Enter` không tạo thêm dấu đầu dòng, xóa không gỡ dấu markdown, `Tab` không thụt cả dòng. `$` trong code và trong địa chỉ của liên kết là chữ thường.
   - `math_fences`: `$$` chưa có dấu đóng thì chưa là khối, và không làm lệch cách ghép các khối khác.
   - `Backspace` và `Delete` (cả với `Ctrl`) không nối dòng chữ vào dấu `$$`, chỉ đưa con trỏ qua. Mũi tên trái phải và lên xuống đi vào mã, không nhảy qua.
+  - `SyntaxStyle::chips`: nơi dùng cho biết địa chỉ nào vẽ thành chip và màu của nó. Dấu ngoặc đang ẩn thành khoảng trống hai đầu chip; dòng chỉ có chip dùng cỡ chữ nhỏ hơn. Con trỏ vào thì hiện mã như liên kết thường.
+  - `AlertKind::Ai` (`> [!ai] tiêu đề`, nhận ở `zorite-markdown`) và `SyntaxStyle::aside`: vẽ khối đó thành thẻ có nền, icon và cỡ chữ riêng. Mọi hàm biết `CodeBg` là khối code thì phân biệt bằng `CodeBg::aside`.
+    Khối này không gập được bằng `[!ai]-`, vì thẻ không có mũi tên để mở lại.
+  - `star_pairs`: ghép dấu `*` và `**` theo CommonMark thay cho cách tìm dấu đóng gần nhất, nên `*a **b***` và `***a** b*` lồng nhau đúng, còn `2 * 3 * 4` và `****` hiện đủ dấu sao. Rộng hơn CommonMark ở `**“a”**b`. `~~` sát dấu cách cũng là chữ. Dấu cách vừa gõ ở cuối cụm đậm thì không làm cụm đó hết đậm. Địa chỉ web không ăn dấu sao ở sau nó (`url_end`).
+  - `line_marks`: cho nơi dùng biết trên một dòng đâu là dấu markdown, đúng như trình soạn đọc.
+  - Chép hay cắt một phần của khối `[!ai]` qua nhiều dòng thì chữ vẫn mang `> [!ai]`; cắt trọn một khối như vậy từ đầu tiêu đề thì cả dấu đang ẩn đi theo.
+  - `set_block_paste` và `EditorEvent::PasteBlock`: chữ dán là một khối thì không chèn vào con trỏ mà giao cho nơi dùng.
 - `gpui_platform_linux`: giữ chữ chốt khi cửa sổ mất focus lúc đang ghép dấu. Dùng qua `[patch.crates-io]`.
 
 Hai bản vá dạng file và phép thử nằm ở `prototypes/linux-ime-gpui/`. Mỗi lần sửa mã ở đây thì ghi thêm một dòng vào danh sách trên. Giữ nguyên file giấy phép.

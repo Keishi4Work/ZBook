@@ -98,7 +98,8 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             health_every: Duration::from_millis(200),
-            start_timeout: Duration::from_secs(60),
+            // Đọc 6 GB từ ổ cứng quay, hoặc ổ đang bận, mất hơn một phút
+            start_timeout: Duration::from_secs(180),
             idle: Duration::from_secs(600),
             first_chunk: Duration::from_secs(300),
             next_chunk: Duration::from_secs(60),

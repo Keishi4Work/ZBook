@@ -14,15 +14,19 @@ pub enum AlertKind {
     Important,
     Warning,
     Caution,
+    /// Zbook: words copied from the app's AI, `> [!ai] title`.
+    Ai,
 }
 
 /// `(kind, marker text)` for each alert, in matching order.
-pub const ALERT_MARKERS: [(AlertKind, &str); 5] = [
+pub const ALERT_MARKERS: [(AlertKind, &str); 7] = [
     (AlertKind::Note, "[!NOTE]"),
     (AlertKind::Tip, "[!TIP]"),
     (AlertKind::Important, "[!IMPORTANT]"),
     (AlertKind::Warning, "[!WARNING]"),
     (AlertKind::Caution, "[!CAUTION]"),
+    (AlertKind::Ai, "[!ai]"),
+    (AlertKind::Ai, "[!AI]"),
 ];
 
 impl AlertKind {
@@ -34,6 +38,7 @@ impl AlertKind {
             Self::Important => "Important",
             Self::Warning => "Warning",
             Self::Caution => "Caution",
+            Self::Ai => "AI",
         }
     }
 }
@@ -505,7 +510,8 @@ pub fn is_word_char(c: u8) -> bool {
 }
 
 /// Where a bare URL starting at `start` ends: consumes to whitespace or a
-/// wrapping delimiter, then backs off trailing punctuation (GFM-ish).
+/// wrapping delimiter, then backs off trailing punctuation (GFM-ish), the marks
+/// around it included: `**https://a.b**`.
 pub fn url_end(line: &str, start: usize) -> usize {
     let b = line.as_bytes();
     let mut j = start;
@@ -518,7 +524,7 @@ pub fn url_end(line: &str, start: usize) -> usize {
     while j > start
         && matches!(
             b[j - 1],
-            b'.' | b',' | b';' | b':' | b'!' | b'?' | b')' | b']'
+            b'.' | b',' | b';' | b':' | b'!' | b'?' | b')' | b']' | b'*' | b'_' | b'~'
         )
     {
         j -= 1;
@@ -1624,7 +1630,10 @@ mod tests {
         let line = r"> [Sách \[2023\], tr. 2](zbook://doc/1?p=2) và \[x](https://a.io)";
         let hits = links(line);
         assert_eq!(hits[0].1, LinkHit::Url("zbook://doc/1?p=2".into()));
-        assert_eq!(&line[hits[0].0.clone()], r"[Sách \[2023\], tr. 2](zbook://doc/1?p=2)");
+        assert_eq!(
+            &line[hits[0].0.clone()],
+            r"[Sách \[2023\], tr. 2](zbook://doc/1?p=2)"
+        );
         assert_eq!(links(r"\[x](y)"), vec![]);
         // Opaque: code spans, images, footnotes, glued #.
         assert!(links("`https://x.io` ![a](i.png) [^1] word#no").is_empty());

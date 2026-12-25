@@ -28,7 +28,7 @@ use zbook_ai::tutor::{
     TurnStream, Tutor,
 };
 use zbook_core::DocId;
-use zbook_core::anchor::TextPos;
+use zbook_core::anchor::{PageLink, TextPos, ai_block};
 use zbook_core::gate::{AskAnyway, SourceRef};
 use zbook_core::guide::{self, ExplainButton, Stop};
 use zbook_core::verdict::Label;
@@ -117,6 +117,8 @@ enum Trouble {
 enum More {
     Explain,
     SaveWords,
+    /// Lời giải nghĩa hoặc giải thích của AI.
+    CopyWords,
     CopyQuote,
 }
 
@@ -715,6 +717,9 @@ impl Card {
         if self.kind == Kind::Check && self.note.is_none() && self.turn.outcome.is_some() {
             more.push(More::SaveWords);
         }
+        if self.turn.outcome.is_some() && self.turn.explains() {
+            more.push(More::CopyWords);
+        }
         if !self.turn.sources().is_empty() {
             more.push(More::CopyQuote);
         }
@@ -728,6 +733,10 @@ impl Card {
         match chosen {
             Some(More::Explain) => self.run(Step::Ask(AskEvent::ExplainStep), window, cx),
             Some(More::SaveWords) => self.save_words(cx),
+            Some(More::CopyWords) => {
+                let block = self.for_note(cx);
+                cx.write_to_clipboard(ClipboardItem::new_string(block));
+            }
             Some(More::CopyQuote) => {
                 let quotes = self.turn.sources();
                 let quotes: Vec<_> = quotes.iter().map(|q| s::quoted(q.text())).collect();
@@ -736,6 +745,36 @@ impl Card {
             None => {}
         }
         cx.notify();
+    }
+
+    /// Lời của AI ở lượt này, thành khối "Từ AI" khi dán vào ghi chú. Câu dẫn không phải kiến thức nên không có ở đây.
+    fn for_note(&self, cx: &App) -> String {
+        let term = (self.selected.as_ref()).filter(|_| self.kind == Kind::Define);
+        let term = term.map(|s| &*s.term).filter(|t| is_term(t));
+        let what = match self.kind {
+            Kind::Define => s::DEFINE,
+            _ => s::EXPLANATION,
+        };
+        let library = self.models.library.read(cx);
+        let (mut lines, mut pages) = (Vec::new(), Vec::new());
+        for event in &self.turn.lines {
+            match event {
+                TurnEvent::Step(step) => lines.push(s::this_step(step.text())),
+                TurnEvent::General(general) => lines.push(s::general_knowledge(general.text())),
+                TurnEvent::Sentence { source, text } => {
+                    lines.push(text.text().to_owned());
+                    let at = source.source();
+                    let page = library.pdf(at.doc).map(|pdf| PageLink {
+                        doc_prefix: pdf.link,
+                        title: pdf.title.to_string(),
+                        page: at.page,
+                    });
+                    pages.extend(page.filter(|page| !pages.contains(page)));
+                }
+                _ => {}
+            }
+        }
+        ai_block(&s::from_ai(what, term), &lines, &pages)
     }
 
     fn save_words(&self, cx: &mut Context<Self>) {
@@ -775,7 +814,11 @@ impl Card {
                 let (icon, label) = match more {
                     More::Explain => (IconName::TextQuote, s::EXPLAIN_STEP),
                     More::SaveWords => (IconName::NotebookPen, s::SAVE_MY_WORDS),
-                    More::CopyQuote => (IconName::Copy, s::COPY_QUOTE),
+                    More::CopyWords if self.kind == Kind::Define => {
+                        (IconName::Copy, s::COPY_MEANING)
+                    }
+                    More::CopyWords => (IconName::Copy, s::COPY_EXPLANATION),
+                    More::CopyQuote => (IconName::Quote, s::COPY_QUOTE),
                 };
                 MenuItem::new(icon, label, ListConfirm).into()
             })
@@ -1088,7 +1131,7 @@ impl Card {
         let mut id = 0;
         let term = self.selected.as_ref().map(|s| &s.term);
         if self.kind == Kind::Define
-            && let Some(term) = term.filter(|t| t.chars().count() <= TERM_SHOWN)
+            && let Some(term) = term.filter(|t| is_term(t))
         {
             out.push(div().semibold().child(term.clone()).into_any_element());
         }
@@ -1398,6 +1441,10 @@ const OPENING: usize = 5;
 const WHY_WORDS: usize = 4;
 /// Đoạn bôi đen dài hơn mức này thì không phải một thuật ngữ, không nhắc lại ở đầu thẻ.
 const TERM_SHOWN: usize = 80;
+
+fn is_term(words: &str) -> bool {
+    words.chars().count() <= TERM_SHOWN
+}
 
 fn waiting_line(line: String, cx: &App) -> impl IntoElement + use<> {
     let ink = theme(cx).text_secondary;

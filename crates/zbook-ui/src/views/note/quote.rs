@@ -31,9 +31,19 @@ impl NoteView {
         if self.refuses_quotes() {
             return false;
         }
+        if !self.puts_off(block, at, cx) {
+            let typing = self.editor.focus_handle(cx).is_focused(window);
+            self.insert_quote(block, at, typing, cx);
+        }
+        true
+    }
+
+    /// `true`: chưa chèn được, để dành.
+    fn puts_off(&mut self, block: &str, at: QuoteAt, cx: &Context<Self>) -> bool {
         let loading = matches!(self.load, Load::Loading);
         // Đang ghép dấu thì bộ gõ còn gửi lại cả từ: chèn lúc này là nhân đôi từ đó
-        if loading || self.editor.read(cx).is_composing() {
+        let wait = loading || self.editor.read(cx).is_composing();
+        if wait {
             let editor = self.editor.read(cx);
             let tail = match at {
                 QuoteAt::Gap(gap) if !loading && gap >= editor.cursor() => {
@@ -44,11 +54,19 @@ impl NoteView {
             let block = block.to_owned();
             self.quotes.push(Waiting { block, at, tail });
             self.held = loading.then(|| cx.entity());
-        } else {
-            let typing = self.editor.focus_handle(cx).is_focused(window);
-            self.insert_quote(block, at, typing, cx);
         }
-        true
+        wait
+    }
+
+    /// Dán lời của AI: thành khối riêng dưới khối có con trỏ, không chen vào giữa câu của người học.
+    pub(super) fn paste_block(&mut self, block: &str, cx: &mut Context<Self>) {
+        if self.refuses_quotes() {
+            return self.say_refused(cx);
+        }
+        self.placed = true;
+        if !self.puts_off(block, QuoteAt::Caret, cx) {
+            self.insert_quote(block, QuoteAt::Caret, false, cx);
+        }
     }
 
     fn refuses_quotes(&self) -> bool {

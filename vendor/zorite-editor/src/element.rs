@@ -2,6 +2,7 @@
 //! from `lib.rs`.
 
 use super::*;
+use markdown_syntax::AlertKind;
 
 /// The custom element that lays out + paints the editor's wrapped lines, cursor,
 /// and selection, and wires the input handler. Height is content-driven via a
@@ -65,6 +66,9 @@ pub(crate) struct PrepaintState {
     /// Pointer-cursor hitboxes over inline links (`[[wiki]]` / `#tag` /
     /// `[text](url)`), so hovering a clickable link shows a hand.
     link_grips: Vec<Hitbox>,
+    /// Zbook: chips to paint behind their labels: line, one box per wrapped
+    /// row, background, corner radius.
+    link_chips: Vec<(usize, Vec<Bounds<Pixels>>, Hsla, Pixels)>,
     /// The links' boxes + targets + source byte ranges, committed to the
     /// editor for hover → `HoverLink` and the hover style.
     link_rects: Vec<(
@@ -81,6 +85,7 @@ pub(crate) struct PrepaintState {
     /// Icon asset paths for alert marker lines, cloned from the style so the
     /// paint can draw them next to the labels.
     alert_icons: Option<markdown_syntax::AlertIcons>,
+    aside_icon: Option<SharedString>,
     /// Per-table hover zones (the grid plus pill reach) — repaint gating.
     table_zones: Vec<(Bounds<Pixels>, usize)>,
     table_thumbs: Vec<(TableThumb, Hitbox)>,
@@ -648,7 +653,7 @@ impl Element for EditorElement {
                     .width()
             };
             for (i, bg) in backgrounds.iter().enumerate() {
-                let Some(cb) = bg.as_ref().filter(|cb| cb.top) else {
+                let Some(cb) = bg.as_ref().filter(|cb| cb.top && cb.aside.is_none()) else {
                     continue;
                 };
                 // The card's full bounds (for hover tracking): first body line's
@@ -785,12 +790,14 @@ impl Element for EditorElement {
             zorite_markdown::syntax::LinkHit,
             Range<usize>,
         )> = Vec::new();
+        let mut link_chips = Vec::new();
         let mut inline_image_grips = Vec::new();
         if editor.markdown_style.is_some() && !editor.content.is_empty() {
             let starts = editor.line_starts();
             for (i, line_shaped) in wrapped.iter().enumerate() {
+                let in_code = |bg: &CodeBg| bg.aside.is_none();
                 if widgets.get(i).and_then(Option::as_ref).is_some()
-                    || backgrounds.get(i).and_then(Option::as_ref).is_some()
+                    || (backgrounds.get(i).and_then(Option::as_ref)).is_some_and(in_code)
                     || tables.get(i).and_then(Option::as_ref).is_some()
                 {
                     continue;
@@ -842,6 +849,56 @@ impl Element for EditorElement {
                     let origin = point(bounds.origin.x + inset, bounds.origin.y + line_tops[i]);
                     let hit_ref = hit;
                     let source = start + range.start..start + range.end;
+                    // Zbook: a chip whose brackets are showing is being edited,
+                    // and reads as an ordinary link until the caret leaves it.
+                    let chip = match &hit_ref {
+                        Some(zorite_markdown::syntax::LinkHit::Url(url)) => {
+                            (editor.markdown_style.as_ref())
+                                .and_then(|st| st.chip(url).zip(st.chips.as_ref()))
+                        }
+                        _ => None,
+                    }
+                    .filter(|_| {
+                        let shown = line_shaped.text.get(d1..d2).unwrap_or_default();
+                        shown.starts_with(markdown_syntax::CHIP_ROOM)
+                    });
+                    if let Some((chip, style)) = chip {
+                        let (size_of, rtl) = (line_shaped.unwrapped_layout.font_size, bidi(i));
+                        let height = (size_of * CHIP_HEIGHT).min(*lh);
+                        let mut rows: Vec<(Pixels, Pixels, Pixels)> = Vec::new();
+                        for (at, _) in line_shaped.text[d1..d2]
+                            .char_indices()
+                            .chain([(d2 - d1, ' ')])
+                        {
+                            let Some(p) = line_pos(line_shaped, rtl, d1 + at, *lh) else {
+                                continue;
+                            };
+                            match rows.last_mut() {
+                                Some((y, left, right)) if *y == p.y => {
+                                    *left = (*left).min(p.x);
+                                    *right = (*right).max(p.x);
+                                }
+                                // The wrap point itself is reported on the row above
+                                Some(_) if rtl.is_none() => rows.push((p.y, px(0.), p.x)),
+                                _ => rows.push((p.y, p.x, p.x)),
+                            }
+                        }
+                        let boxes: Vec<_> = (rows.into_iter())
+                            .map(|(y, left, right)| {
+                                let top = y + (*lh - height) / 2.;
+                                let at = point(origin.x + left, origin.y + top);
+                                Bounds::new(at, size(right - left, height))
+                            })
+                            .collect();
+                        for at in &boxes {
+                            link_grips.push(window.insert_hitbox(*at, HitboxBehavior::Normal));
+                            if let Some(h) = hit_target(&hit_ref) {
+                                link_rects.push((*at, h, source.clone()));
+                            }
+                        }
+                        link_chips.push((i, boxes, chip.bg, px(style.radius)));
+                        continue;
+                    }
                     if p1.y == p2.y {
                         // An RTL link ends to the LEFT of where it starts, so
                         // the box spans min→max x rather than p1→p2.
@@ -1500,6 +1557,7 @@ impl Element for EditorElement {
             heading_fold_grips,
             heading_row_rects,
             link_grips,
+            link_chips,
             link_rects,
             prop_pill_grips,
             inline_image_grips,
@@ -1507,6 +1565,9 @@ impl Element for EditorElement {
                 .markdown_style
                 .as_ref()
                 .and_then(|st| st.alert_icons.clone()),
+            aside_icon: (editor.markdown_style.as_ref())
+                .and_then(|st| st.aside.as_ref())
+                .map(|aside| aside.icon.clone()),
             table_zones,
             table_thumbs,
             row_aff,
@@ -1695,8 +1756,13 @@ impl Element for EditorElement {
             // for it (see `code_pads`), so the caret geometry stays text-height and
             // the box never overlaps an adjacent line.
             if let Some(cb) = prepaint.backgrounds.get(i).copied().flatten() {
-                let r = px(6.);
+                let r = px(cb.aside.unwrap_or(6.));
                 let z = px(0.);
+                let width = if cb.aside.is_some() {
+                    content_w
+                } else {
+                    cb.width
+                };
                 let (top_pad, bot_pad) = code_pads(Some(cb));
                 let corners = Corners {
                     top_left: if cb.top { r } else { z },
@@ -1705,14 +1771,16 @@ impl Element for EditorElement {
                     bottom_right: if cb.bottom { r } else { z },
                 };
                 let box_origin = point(origin.x, origin.y - top_pad);
-                let box_size = size(cb.width, advance + top_pad + bot_pad);
+                let box_size = size(width, advance + top_pad + bot_pad);
                 window.paint_quad(
                     fill(Bounds::new(box_origin, box_size), cb.color).corner_radii(corners),
                 );
             }
             // Blockquote: a muted 2px left border down the line (the body is inset
             // past it by QUOTE_INSET).
-            if let Some(LineMark::Quote { bar, .. }) = prepaint.marks.get(i).copied().flatten() {
+            if let Some(LineMark::Quote { bar: Some(bar), .. }) =
+                prepaint.marks.get(i).copied().flatten()
+            {
                 // RTL: the rule belongs on the right, where the text starts —
                 // the reader's `border_r_2` (see `zorite-markdown`'s blockquote).
                 let bx = origin.x + rtl.map_or(px(0.), |_| content_w - px(2.));
@@ -1721,6 +1789,25 @@ impl Element for EditorElement {
                     Bounds::new(point(bx, origin.y), size(px(2.), advance)),
                     bar,
                 ));
+            }
+            // Zbook: the title line of a `> [!ai]` card.
+            if let Some(LineMark::Aside { icon, color }) = prepaint.marks.get(i).copied().flatten()
+                && let Some(path) = &prepaint.aside_icon
+            {
+                let at = point(origin.x + px(QUOTE_INSET), origin.y + (*lh - icon) / 2.);
+                let _ = window.paint_svg(
+                    Bounds::new(at, size(icon, icon)),
+                    path.clone(),
+                    None,
+                    gpui::TransformationMatrix::unit(),
+                    color,
+                    cx,
+                );
+            }
+            for (_, boxes, bg, radius) in prepaint.link_chips.iter().filter(|c| c.0 == i) {
+                for at in boxes {
+                    window.paint_quad(fill(*at, *bg).corner_radii(*radius));
+                }
             }
             // Heading fold chevron (hovered or folded headings only): painted
             // past the heading text, muted; clicking toggles the fold (rects
@@ -1893,9 +1980,7 @@ impl Element for EditorElement {
                     strikethrough: None,
                 };
                 let size = font_size * HEADING_MARK_SCALE;
-                let shaped = window
-                    .text_system()
-                    .shape_line(glyph, size, &[run], None);
+                let shaped = window.text_system().shape_line(glyph, size, &[run], None);
                 let x = shaped.width() + px(LIST_TEXT_GAP);
                 let x = if rtl.is_some() {
                     content_w + px(LIST_TEXT_GAP)
@@ -2646,11 +2731,23 @@ fn image_display_size(w: &BlockImg, resize: Option<ImageResize>, line: usize) ->
 /// fenced code block, else the gutter mark's inset (blockquote/list), else zero.
 /// At most one applies per line.
 fn row_inset(bg: Option<CodeBg>, mark: Option<LineMark>) -> Pixels {
-    if bg.is_some() {
-        px(CODE_INSET)
-    } else {
-        mark.map_or(px(0.), LineMark::inset)
+    match bg {
+        Some(CodeBg { aside: None, .. }) => px(CODE_INSET),
+        // A title showing its raw `> [!ai]` has no mark, but is still in the card
+        Some(_) => mark.map_or(px(QUOTE_INSET), LineMark::inset),
+        None => mark.map_or(px(0.), LineMark::inset),
     }
+}
+
+/// The width a row's text wraps at. A gutter mark insets the left only, a
+/// `> [!ai]` card both sides.
+fn text_width(
+    width: Option<Pixels>,
+    mark: Option<LineMark>,
+    aside: Option<CodeBg>,
+) -> Option<Pixels> {
+    let right = aside.map_or(px(0.), |_| px(QUOTE_INSET));
+    width.map(|w| (w - row_inset(aside, mark) - right).max(px(0.)))
 }
 
 /// The reserved vertical gap above (`.0`) and below (`.1`) a row, from its
@@ -2659,10 +2756,13 @@ fn row_inset(bg: Option<CodeBg>, mark: Option<LineMark>) -> Pixels {
 /// space and never overlaps adjacent lines.
 fn code_pads(bg: Option<CodeBg>) -> (Pixels, Pixels) {
     match bg {
-        Some(cb) => (
-            if cb.top { px(CODE_PAD) } else { px(0.) },
-            if cb.bottom { px(CODE_PAD) } else { px(0.) },
-        ),
+        Some(cb) => {
+            let (top, bottom) = cb.aside.map_or((CODE_PAD, CODE_PAD), |_| ASIDE_PADS);
+            (
+                if cb.top { px(top) } else { px(0.) },
+                if cb.bottom { px(bottom) } else { px(0.) },
+            )
+        }
         None => (px(0.), px(0.)),
     }
 }
@@ -3080,7 +3180,11 @@ fn shape_document(
                 .filter(|r| caret_row.is_none_or(|cr| cr <= r.start || cr >= r.end)),
         );
     }
-    let folded = |row| alert_folds.iter().any(|r| r.contains(&row) && row != r.start);
+    let folded = |row| {
+        alert_folds
+            .iter()
+            .any(|r| r.contains(&row) && row != r.start)
+    };
     caches
         .gap_folded
         .set(caches.gap.get().is_some_and(|(row, _)| folded(row)));
@@ -3220,7 +3324,7 @@ fn shape_document(
     // Active GitHub alert run (`> [!NOTE]` …): set by a marker line, carried
     // while blockquote lines continue, cleared by anything else — so every
     // line of the alert gets the kind's bar color.
-    let mut alert_run: Option<Hsla> = None;
+    let mut alert_run: Option<AlertKind> = None;
     let mut y_acc = px(0.);
     // Per list/task line: (source prefix length, painted text inset), so a
     // continuation line below can sit under its item's text.
@@ -3247,7 +3351,7 @@ fn shape_document(
             } else {
                 (px(0.), None)
             };
-            out.push_placeholder(h, widget, None, 1);
+            out.push_placeholder(h, widget, None, None, 1);
             line_start = line_end + 1;
             alert_run = None;
             continue;
@@ -3259,7 +3363,7 @@ fn shape_document(
             && (start_row..=end_row).contains(&idx)
         {
             let h = if idx == start_row { gap_h } else { px(0.) };
-            out.push_placeholder(h, None, None, 1);
+            out.push_placeholder(h, None, None, None, 1);
             line_start = line_end + 1;
             alert_run = None;
             continue;
@@ -3281,7 +3385,7 @@ fn shape_document(
             } else {
                 (px(0.), None)
             };
-            out.push_placeholder(h, widget, None, 1);
+            out.push_placeholder(h, widget, None, None, 1);
             line_start = line_end + 1;
             alert_run = None;
             continue;
@@ -3296,7 +3400,7 @@ fn shape_document(
             && let Some(inner) = zorite_markdown::syntax::embed_line(line)
             && let Some(h) = embed_view.and_then(|f| f(inner).map(|(_, h)| h))
         {
-            out.push_placeholder(h, None, None, 1);
+            out.push_placeholder(h, None, None, None, 1);
             line_start = line_end + 1;
             continue;
         }
@@ -3305,7 +3409,7 @@ fn shape_document(
         // falls through to normal handling, painting the label + chevron. The
         // caret entering the region reveals it (filtered above).
         if folded(idx) {
-            out.push_placeholder(px(0.), None, None, 1);
+            out.push_placeholder(px(0.), None, None, None, 1);
             line_start = line_end + 1;
             continue;
         }
@@ -3319,7 +3423,7 @@ fn shape_document(
             } else {
                 (px(0.), None)
             };
-            out.push_placeholder(h, widget, None, 1);
+            out.push_placeholder(h, widget, None, None, 1);
             line_start = line_end + 1;
             alert_run = None;
             continue;
@@ -3332,22 +3436,25 @@ fn shape_document(
         let is_fence = md.is_some() && line.trim_start().starts_with("```");
         // Zbook: a `$$` block showing its source is code too. LaTeX read as
         // markdown lost characters and turned `- b` into a list.
-        while scan.math.get(next_source).is_some_and(|r| r.range.end <= idx) {
+        while scan
+            .math
+            .get(next_source)
+            .is_some_and(|r| r.range.end <= idx)
+        {
             next_source += 1;
         }
         let is_math = (block_math.is_some())
             && (scan.math.get(next_source)).is_some_and(|r| r.range.contains(&idx));
         let is_code = md.is_some() && (in_fence || is_fence || is_math);
-        // This line's alert membership: `(color, is_marker_line)`.
-        let alert_line: Option<(Hsla, bool)> = if let Some(st) = md.filter(|_| !is_code) {
+        // This line's alert membership: `(kind, is_marker_line)`.
+        let alert_line: Option<(AlertKind, bool)> = if md.is_some() && !is_code {
             match markdown_syntax::blockquote_prefix(line) {
                 Some(plen) => {
                     if let Some(kind) = markdown_syntax::alert_kind(&line[plen..]) {
-                        let c = st.alert_color(kind);
-                        alert_run = Some(c);
-                        Some((c, true))
+                        alert_run = Some(kind);
+                        Some((kind, true))
                     } else {
-                        alert_run.map(|c| (c, false))
+                        alert_run.map(|kind| (kind, false))
                     }
                 }
                 None => {
@@ -3359,6 +3466,22 @@ fn shape_document(
             alert_run = None;
             None
         };
+        // Zbook: the card this line of a `> [!ai]` block sits in, and whether it
+        // is the title.
+        let aside = match alert_line {
+            Some((AlertKind::Ai, title)) => (md.and_then(|st| st.aside.as_ref())).zip(Some(title)),
+            _ => None,
+        };
+        let aside_bg = aside.map(|(style, title)| CodeBg {
+            color: style.bg,
+            width: px(0.), // as wide as the text column
+            top: title,
+            bottom: lines.get(idx + 1).is_none_or(|next| {
+                let body = markdown_syntax::blockquote_prefix(next).map(|p| &next[p..]);
+                body.is_none_or(|body| markdown_syntax::alert_kind(body).is_some())
+            }),
+            aside: Some(style.radius),
+        });
         if is_fence {
             in_fence = !in_fence;
         }
@@ -3395,7 +3518,13 @@ fn shape_document(
         let fs = if is_code {
             base_font_size
         } else {
-            base_font_size * md.map_or(1.0, |_| markdown_syntax::line_scale(line))
+            base_font_size
+                * match (aside, md) {
+                    (Some((style, true)), _) => style.title_scale,
+                    (Some((style, false)), _) => style.body_scale,
+                    (None, Some(st)) => st.scale(line),
+                    (None, None) => 1.0,
+                }
         };
 
         // Block widget (non-code): a standalone `![](src)` line that isn't the
@@ -3558,7 +3687,14 @@ fn shape_document(
             !is_code && table.is_none() && (widget.is_none() || img_inset > px(0.))
         }) {
             if let Some(plen) = markdown_syntax::blockquote_prefix(line) {
-                if let Some((kind, mlen, fold)) = markdown_syntax::alert_prefix(&line[plen..]) {
+                let alert = markdown_syntax::alert_prefix(&line[plen..]);
+                if let (Some(_), Some((_, mlen, _))) = (aside, alert) {
+                    let mark = LineMark::Aside {
+                        icon: (fs * ASIDE_ICON).round(),
+                        color: st.quote,
+                    };
+                    Some((plen + mlen, mark))
+                } else if let Some((kind, mlen, fold)) = alert {
                     // The alert's marker line: hide `> [!NOTE] ` (the scan
                     // does the same) and paint a bold label in its place; a
                     // same-line body insets past the label's measured width.
@@ -3598,8 +3734,9 @@ fn shape_document(
                     // Continuation lines of an alert keep its colored bar with
                     // normal body text; plain quotes are muted throughout.
                     let (bar, text) = match alert_line {
-                        Some((c, _)) => (c, None),
-                        None => (st.quote, Some(st.quote)),
+                        Some(_) if aside.is_some() => (None, Some(st.quote)),
+                        Some((kind, _)) => (Some(st.alert_color(kind)), None),
+                        None => (Some(st.quote), Some(st.quote)),
                     };
                     Some((plen, LineMark::Quote { bar, text }))
                 }
@@ -3757,6 +3894,7 @@ fn shape_document(
         // its bullet is muted).
         let line_base = match mark {
             Some(LineMark::Quote { text, .. }) => text.unwrap_or(base_color),
+            _ if let Some(st) = md.filter(|_| aside.is_some()) => st.quote,
             _ => muted_line.unwrap_or(base_color),
         };
         // Inline `$…$` formulas spliced into this line (populated by the hidden-markers branch).
@@ -3834,6 +3972,7 @@ fn shape_document(
                     width: px(0.), // back-patched to the block's widest line
                     top,
                     bottom: false,
+                    aside: None,
                 }),
                 None,
             )
@@ -3895,10 +4034,7 @@ fn shape_document(
             // band). Never skipped: lines with inline math/images (height
             // depends on async raster providers, not just the text) and
             // collapsed lines (fold state isn't in the key).
-            let line_wrap_plain = match mark {
-                Some(m) => wrap_width.map(|w| (w - m.inset()).max(px(0.))),
-                None => wrap_width,
-            };
+            let line_wrap_plain = text_width(wrap_width, mark, aside_bg);
             let skip_key = (!line.contains('$')
                 && !line.contains("![")
                 && !collapse_fence
@@ -3926,7 +4062,7 @@ fn shape_document(
                     if y_acc > hi || y_acc + total < lo {
                         // The REAL mark: paint's nesting-guide bookkeeping
                         // walks offscreen ancestors' marks.
-                        out.push_placeholder(lh_c, None, mark, wr_c);
+                        out.push_placeholder(lh_c, None, mark, aside_bg, wr_c);
                         line_start = line_end + 1;
                         continue;
                     }
@@ -3942,9 +4078,13 @@ fn shape_document(
             let (disp, runs, m) = match cached {
                 Some(v) => v,
                 None => {
+                    let mut font = base_font.clone();
+                    if let Some((style, true)) = aside {
+                        font.weight = style.title_weight;
+                    }
                     let (disp, runs, m) = markdown_syntax::hidden_runs(
                         line,
-                        base_font,
+                        &font,
                         line_base,
                         &line_diags,
                         diagnostic_style,
@@ -4077,11 +4217,10 @@ fn shape_document(
             None
         } else if is_code {
             wrap_width.map(|w| (w - px(2. * CODE_INSET)).max(px(0.)))
-        } else if let Some(m) = mark {
-            wrap_width.map(|w| (w - m.inset()).max(px(0.)))
         } else {
-            wrap_width
+            text_width(wrap_width, mark, aside_bg)
         };
+        let bg = bg.or(aside_bg);
         let shaped = shape_runs(window, &shaped_text, fs, &runs, line_wrap);
         if let Some(wl) = shaped.into_iter().next() {
             let h = if collapse_fence || collapse_marker {
@@ -4197,7 +4336,7 @@ fn shape_document(
             // unspaced CJK would wrap poorly. Lines without any RTL keep gpui's
             // wrapping, so plain CJK is untouched.
             let has_rtl = line_rtl || zorite_markdown::syntax::contains_rtl(line);
-            let rtl_rows = (bg.is_none() && widget.is_none() && table.is_none() && has_rtl)
+            let rtl_rows = (!is_code && widget.is_none() && table.is_none() && has_rtl)
                 .then(|| {
                     gpui_bidi::paragraph::layout_rows(&shaped_text, &runs, line_wrap, fs, window)
                 })

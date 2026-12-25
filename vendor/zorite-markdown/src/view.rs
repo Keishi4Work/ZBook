@@ -163,6 +163,7 @@ impl AlertKindExt for AlertKind {
             Self::Important => c.important,
             Self::Warning => c.warning,
             Self::Caution => c.caution,
+            Self::Ai => c.note,
         }
     }
 
@@ -173,6 +174,7 @@ impl AlertKindExt for AlertKind {
             Self::Important => i.important.clone(),
             Self::Warning => i.warning.clone(),
             Self::Caution => i.caution.clone(),
+            Self::Ai => i.note.clone(),
         }
     }
 }
