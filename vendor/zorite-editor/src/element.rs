@@ -866,7 +866,9 @@ impl Element for EditorElement {
                         let (size_of, rtl) = (line_shaped.unwrapped_layout.font_size, bidi(i));
                         let height = (size_of * CHIP_HEIGHT).min(*lh);
                         let mut rows: Vec<(Pixels, Pixels, Pixels)> = Vec::new();
-                        for (at, _) in line_shaped.text[d1..d2].char_indices().chain([(d2 - d1, ' ')])
+                        for (at, _) in line_shaped.text[d1..d2]
+                            .char_indices()
+                            .chain([(d2 - d1, ' ')])
                         {
                             let Some(p) = line_pos(line_shaped, rtl, d1 + at, *lh) else {
                                 continue;
@@ -1756,7 +1758,11 @@ impl Element for EditorElement {
             if let Some(cb) = prepaint.backgrounds.get(i).copied().flatten() {
                 let r = px(cb.aside.unwrap_or(6.));
                 let z = px(0.);
-                let width = if cb.aside.is_some() { content_w } else { cb.width };
+                let width = if cb.aside.is_some() {
+                    content_w
+                } else {
+                    cb.width
+                };
                 let (top_pad, bot_pad) = code_pads(Some(cb));
                 let corners = Corners {
                     top_left: if cb.top { r } else { z },
@@ -1974,9 +1980,7 @@ impl Element for EditorElement {
                     strikethrough: None,
                 };
                 let size = font_size * HEADING_MARK_SCALE;
-                let shaped = window
-                    .text_system()
-                    .shape_line(glyph, size, &[run], None);
+                let shaped = window.text_system().shape_line(glyph, size, &[run], None);
                 let x = shaped.width() + px(LIST_TEXT_GAP);
                 let x = if rtl.is_some() {
                     content_w + px(LIST_TEXT_GAP)
@@ -3176,7 +3180,11 @@ fn shape_document(
                 .filter(|r| caret_row.is_none_or(|cr| cr <= r.start || cr >= r.end)),
         );
     }
-    let folded = |row| alert_folds.iter().any(|r| r.contains(&row) && row != r.start);
+    let folded = |row| {
+        alert_folds
+            .iter()
+            .any(|r| r.contains(&row) && row != r.start)
+    };
     caches
         .gap_folded
         .set(caches.gap.get().is_some_and(|(row, _)| folded(row)));
@@ -3428,7 +3436,11 @@ fn shape_document(
         let is_fence = md.is_some() && line.trim_start().starts_with("```");
         // Zbook: a `$$` block showing its source is code too. LaTeX read as
         // markdown lost characters and turned `- b` into a list.
-        while scan.math.get(next_source).is_some_and(|r| r.range.end <= idx) {
+        while scan
+            .math
+            .get(next_source)
+            .is_some_and(|r| r.range.end <= idx)
+        {
             next_source += 1;
         }
         let is_math = (block_math.is_some())

@@ -34,6 +34,10 @@ Khác bản gốc:
   - `Backspace` và `Delete` (cả với `Ctrl`) không nối dòng chữ vào dấu `$$`, chỉ đưa con trỏ qua. Mũi tên trái phải và lên xuống đi vào mã, không nhảy qua.
   - `SyntaxStyle::chips`: nơi dùng cho biết địa chỉ nào vẽ thành chip và màu của nó. Dấu ngoặc đang ẩn thành khoảng trống hai đầu chip; dòng chỉ có chip dùng cỡ chữ nhỏ hơn. Con trỏ vào thì hiện mã như liên kết thường.
   - `AlertKind::Ai` (`> [!ai] tiêu đề`, nhận ở `zorite-markdown`) và `SyntaxStyle::aside`: vẽ khối đó thành thẻ có nền, icon và cỡ chữ riêng. Mọi hàm biết `CodeBg` là khối code thì phân biệt bằng `CodeBg::aside`.
+    Khối này không gập được bằng `[!ai]-`, vì thẻ không có mũi tên để mở lại.
+  - `star_pairs`: ghép dấu `*` và `**` theo CommonMark thay cho cách tìm dấu đóng gần nhất, nên `*a **b***` và `***a** b*` lồng nhau đúng, còn `2 * 3 * 4` hiện đủ dấu sao. `~~` sát dấu cách cũng là chữ.
+  - `line_marks`: cho nơi dùng biết trên một dòng đâu là dấu markdown, đúng như trình soạn đọc.
+  - Chép hay cắt một phần của khối `[!ai]` qua nhiều dòng thì chữ vẫn mang `> [!ai]`; chọn từ đầu tiêu đề của một khối như vậy thì cả dấu đang ẩn đi theo.
   - `set_block_paste` và `EditorEvent::PasteBlock`: chữ dán là một khối thì không chèn vào con trỏ mà giao cho nơi dùng.
 - `gpui_platform_linux`: giữ chữ chốt khi cửa sổ mất focus lúc đang ghép dấu. Dùng qua `[patch.crates-io]`.
 

@@ -2,7 +2,8 @@
 
 use crate::note::Writing;
 use gpui::{MouseButton, TestAppContext, point, px};
-use gpui_kit::test::{TestEventExt, TestWindowExt};
+use gpui_kit::test::{ClickOptions, TestEventExt, TestWindowExt};
+use zbook_ui::actions;
 
 const TEXT: &str = "# Kỳ vọng\n\nKhi biết Y thì tính trung bình\n\nhai";
 
@@ -134,5 +135,54 @@ fn the_bar_stays_in_the_pane(cx: &mut TestAppContext) {
             bar.bottom() <= row.top() || bar.top() >= row.bottom(),
             "đè lên chữ đang chọn"
         );
+    }
+}
+
+/// Chọn bằng bàn phím rồi bấm chuột ở chỗ khác của app: không phải bôi đen, cả khi đã quay lại ghi chú.
+#[gpui::test]
+fn a_click_elsewhere_does_not_bring_the_bar(cx: &mut TestAppContext) {
+    let w = Writing::on("một hai\n\nba", cx);
+    w.put_caret(0, cx);
+    w.app.press("shift-end", cx);
+    for (x, y) in [(100.0, 700.0), (400.0, 300.0), (700.0, 890.0)] {
+        w.app
+            .click(point(px(x), px(y)), ClickOptions::default(), cx);
+        w.app.act(actions::FocusRightPane, cx);
+        assert!(!shown(&w, cx), "{x} {y}");
+    }
+}
+
+/// Đang ở trong một liên kết thì nút liên kết đưa con trỏ tới địa chỉ, không bọc thêm lần nữa.
+#[gpui::test]
+fn the_link_button_on_a_link_goes_to_its_address(cx: &mut TestAppContext) {
+    let text = "xem [bảng](http://a.b) nhé";
+    let w = Writing::on(text, cx);
+    let at = text.find("bảng").unwrap();
+    w.editor(cx, |e, _, cx| e.set_selection(at..at + 3, cx));
+    w.app.press("ctrl-k", cx);
+    assert_eq!(w.text(cx), text);
+    assert_eq!(w.caret(cx), text.find(')').unwrap());
+}
+
+/// Dấu sao giữa hai dấu cách là phép nhân, phải hiện ra.
+#[gpui::test]
+fn stars_between_spaces_are_shown(cx: &mut TestAppContext) {
+    let text = "đầu\n2 * 3 * 4 và *một **hai***";
+    let w = Writing::on(text, cx);
+    w.put_caret(0, cx);
+    let mut width = |at: usize, len: usize| {
+        let mut x = |at| {
+            w.editor(cx, |e, _, _| e.bounds_for_offset(at))
+                .unwrap()
+                .left()
+        };
+        x(at + len) - x(at)
+    };
+    let first = text.find('*').unwrap();
+    assert!(width(first, 1) > px(3.0));
+    for mark in ["*một", "**hai", "***"] {
+        let at = text.find(mark).unwrap();
+        let len = mark.len() - mark.trim_start_matches('*').len();
+        assert!(width(at, len) < px(0.5), "{mark}");
     }
 }

@@ -251,7 +251,7 @@ fn block_stops(text: &str) -> impl Iterator<Item = (Range<usize>, bool)> {
 
 /// Hết phần khai báo giữa hai dòng `---` ở đầu file; 0 khi không có. App khác chỉ nhận ra nó ở byte đầu tiên.
 /// `---` rồi tới dòng trống là một đường kẻ, như Pandoc.
-fn front_matter(text: &str) -> usize {
+pub(super) fn front_matter(text: &str) -> usize {
     let mut lines = text.split_inclusive('\n').peekable();
     let Some(first) = lines.next().filter(|l| l.trim_end() == "---") else {
         return 0;

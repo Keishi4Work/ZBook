@@ -39,11 +39,12 @@ use math::{Drawn, Formulas, draw_all};
 use slash::Slash;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zbook_core::NoteId;
-use zbook_core::anchor::is_ai_block;
+use zbook_core::anchor::starts_ai_block;
 use zbook_core::workspace::{Tab, TabKind};
 use zorite_editor::{EditorEvent, EditorState};
 
@@ -198,6 +199,8 @@ pub struct NoteView {
     placed: bool,
     slash: Option<Slash>,
     format: Option<Bar>,
+    /// Chuột đang nhấn từ trong ghi chú.
+    pressed: bool,
     sources: style::Sources,
     /// Đoạn trích tới lúc file còn đang đọc, hoặc đang ghép dấu.
     quotes: Vec<quote::Waiting>,
@@ -248,7 +251,7 @@ impl NoteView {
                 held.set_offset(point(at.x, at.y - by));
             });
             editor.set_math_as_text();
-            editor.set_block_paste(is_ai_block);
+            editor.set_block_paste(starts_ai_block);
             editor.set_block_math_provider(move |latex, display, size| {
                 drawn.get(latex, display, size * metrics::MATH_SCALE)
             });
@@ -370,6 +373,7 @@ impl NoteView {
             placed: false,
             slash: None,
             format: None,
+            pressed: false,
             sources,
             quotes: Vec::new(),
             held: None,
@@ -691,18 +695,35 @@ impl NoteView {
 
     fn insert_link(&mut self, _: &NoteLink, _: &mut Window, cx: &mut Context<Self>) {
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
-        self.wrap(|chosen| edits::wrap_link(chosen, copied.as_deref()), cx);
+        let editor = self.editor.read(cx);
+        let mut range = editor.selection();
+        if !range.is_empty() {
+            match marks::for_link(editor.text(), &range) {
+                Some(marks::LinkSpot::Words(words)) => range = words,
+                Some(marks::LinkSpot::Address(at)) if !editor.is_composing() => {
+                    return (self.editor).update(cx, |editor, cx| editor.set_cursor(at, cx));
+                }
+                _ => return,
+            }
+        }
+        self.wrap(
+            range,
+            |chosen| edits::wrap_link(chosen, copied.as_deref()),
+            cx,
+        );
     }
 
-    fn wrap(&mut self, wrap: impl FnOnce(&str) -> (String, usize), cx: &mut Context<Self>) {
+    fn wrap(
+        &mut self,
+        range: Range<usize>,
+        wrap: impl FnOnce(&str) -> (String, usize),
+        cx: &mut Context<Self>,
+    ) {
         self.editor.update(cx, |editor, cx| {
-            let range = editor.selection();
-            let chosen = &editor.text()[range.clone()];
-            // Liên kết và công thức nằm trên một dòng
-            if editor.is_composing() || chosen.contains('\n') {
+            if editor.is_composing() {
                 return;
             }
-            let (text, at) = wrap(chosen);
+            let (text, at) = wrap(&editor.text()[range.clone()]);
             let start = range.start;
             editor.replace_range(range, &text, cx);
             editor.set_cursor(start + at, cx);

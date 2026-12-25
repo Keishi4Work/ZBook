@@ -215,12 +215,17 @@ pub fn ai_block(label: &str, lines: &[String], sources: &[PageLink]) -> String {
     out
 }
 
+/// Dán `text` là dán lời của AI: nó mở đầu bằng một khối `> [!ai]`, sau đó có thể còn chữ khác.
+pub fn starts_ai_block(text: &str) -> bool {
+    let (depth, body) = strip_quote_marks(text.trim_start().lines().next().unwrap_or(""));
+    depth == 1 && marks_ai(body)
+}
+
 /// `text` là đúng một khối `> [!ai]`, không kèm chữ nào khác.
 pub fn is_ai_block(text: &str) -> bool {
-    let mut lines = text.trim().lines();
-    let head = lines.next().map(strip_quote_marks);
-    head.is_some_and(|(depth, body)| depth == 1 && marks_ai(body))
-        && lines.all(|line| line.starts_with('>') && !strip_quote_marks(line).1.starts_with("[!"))
+    let callout = |line| strip_quote_marks(line).1.trim_start().starts_with("[!");
+    starts_ai_block(text)
+        && (text.trim().lines().skip(1)).all(|line| line.starts_with('>') && !callout(line))
 }
 
 /// Dòng đầu của một khối `[!ai]`, đã bỏ dấu `>`.
@@ -272,6 +277,8 @@ fn escape_into(out: &mut String, line: &[char], in_label: bool) {
             '\\' => next.is_ascii_punctuation(),
             '*' | '`' | '$' => true,
             '[' | ']' if in_label => true,
+            // `[!…](…)` ở đầu dòng trích là callout, `[^…]` là chú thích
+            '!' | '^' if in_label => i == 0,
             // `E[X](t)` không phải liên kết, `[[X]]` không phải wikilink, `[!…]` không phải callout
             '(' => prev == ']',
             '[' => next == '[' || (i == 0 && next == '!'),
@@ -351,7 +358,7 @@ pub fn scan_note(markdown: &str) -> Vec<NoteLink> {
             fence = Some((c, len, depth));
             continue;
         }
-        if depth > 0 && body.starts_with("[!") {
+        if depth > 0 && body.trim_start().starts_with("[!") {
             from_ai = marks_ai(body);
             continue;
         }
@@ -1129,6 +1136,83 @@ mod tests {
             assert!(!is_ai_block(other), "{other:?}");
         }
         assert!(is_ai_block("> [!AI]-") && is_ai_block(">[!ai]\n>x"));
+        assert!(starts_ai_block("\n> [!ai] x\n\ny") && !starts_ai_block("y\n> [!ai] x"));
+        // Thêm dấu cách thì mọi chỗ vẫn đọc như nhau
+        let spaced = ">  [!ai] x\n> y\n> [A](zbook://doc/3f9a1c0be27d4418?p=1&s=1&e=2&r=1)";
+        assert!(is_ai_block(spaced) && scan_note(spaced)[0].quote.is_empty());
+        // Tên file hay có `!` ở đầu để đứng trên cùng
+        let first = PageLink {
+            title: "!Đề".into(),
+            ..source(0)
+        };
+        let block = ai_block("Từ AI", &[], &[first]);
+        assert!(is_ai_block(&block) && scan_note(&block).len() == 1);
         assert_eq!(ai_block("Từ AI", &[], &[]), "> [!ai] Từ AI");
+    }
+
+    /// Lời AI và tên PDF có đủ thứ ký hiệu: vẫn là một khối, và không chữ nào của nó thành chữ của PDF.
+    #[test]
+    fn ai_words_cannot_break_out_of_their_block() {
+        let parts = [
+            "\n",
+            "\r\n",
+            "\u{2028}",
+            ">",
+            "> ",
+            "[!NOTE] ",
+            "[!ai]",
+            "[",
+            "]",
+            "(",
+            ")",
+            "](zbook://doc/3f9a1c0be27d4418?p=2)",
+            "](http://a.b)",
+            "$",
+            "$$",
+            "`",
+            "```",
+            "~~~",
+            "|",
+            "\\",
+            "<!--",
+            "#",
+            "- ",
+            "chữ",
+            " ",
+            "*",
+            "_",
+            "---",
+            "!",
+            "^",
+            "\t",
+            "\u{a0}",
+            "\0",
+        ];
+        let mut seed = 3u64;
+        let mut random = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let quote = "> trích\n> [A](zbook://doc/3f9a1c0be27d4418?p=1&s=1&e=2&r=1)";
+        for _ in 0..30_000 {
+            let mut some = || -> String {
+                let n = random(7);
+                (0..n).map(|_| parts[random(parts.len())]).collect()
+            };
+            let source = PageLink {
+                doc_prefix: [1; 8],
+                title: some(),
+                page: PageIx(3),
+            };
+            let block = ai_block(&some(), &[some(), some()], &[source]);
+            assert!(is_ai_block(&block), "{block:?}");
+            assert_eq!(block.lines().count(), 4, "{block:?}");
+            let links = scan_note(&format!("đầu\n\n{block}\n\n{quote}\n\ncuối"));
+            let (last, own) = links.split_last().unwrap();
+            assert_eq!(last.quote, "trích", "{block:?}");
+            assert!(own.iter().all(|l| l.quote.is_empty()), "{block:?}");
+        }
     }
 }

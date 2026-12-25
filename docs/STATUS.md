@@ -7,7 +7,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 **Làm tiếp theo thứ tự này:**
 
 1. Phần còn lại của AI: tải model ngay trong app, "Đánh dấu còn vướng", nhật ký lượt AI (`ai_turn`, `attempt`), "Tóm tắt" có giao diện.
-2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, công thức trong ô bảng, nút xóa trên khối "Từ AI".
+2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, đậm nghiêng, liên kết và công thức hiện đúng kiểu trong ô bảng (hiện còn thấy dấu markdown), nút xóa trên khối "Từ AI".
 3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 4. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
 5. `xtask gen-corpus`, `bench`.
@@ -211,13 +211,18 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | `$$` chưa có dấu đóng | Không lấy chữ bên dưới làm công thức, các khối khác giữ nguyên. Khi số dấu `$$` lẻ, dấu bị coi là thừa là dấu mà bỏ nó đi thì các khối còn lại ít dòng trống nhất |
 | Màu công thức trong khối trích và việc đã xong | Như chữ thường, chưa mờ theo |
 | Thanh định dạng hiện khi nào | Chỉ khi bôi đen bằng chuột, lúc thả chuột. Chọn bằng phím thì dùng phím tắt. `Esc` ẩn thanh, chữ vẫn chọn |
-| Định dạng một vùng chọn qua nhiều dòng | Mỗi dòng một cặp dấu, vì markdown không nối đậm nghiêng qua đoạn. Dấu đầu dòng, khối code và bảng giữ nguyên |
+| Định dạng một vùng chọn qua nhiều dòng | Mỗi dòng một cặp dấu, vì markdown không nối đậm nghiêng qua đoạn. Dấu đầu dòng, khối code, bảng, đường kẻ và phần khai báo đầu file giữ nguyên |
+| Chọn nửa chừng một cụm đã có dấu | Nới ra cho trọn cụm. Chọn một từ nằm trong cụm đậm rồi bấm Đậm thì chỉ từ đó hết đậm. Chọn chữ trong nhãn liên kết thì cả liên kết mang dấu |
+| Kiểu không đặt được ở chỗ đang chọn | Nút không làm gì, thay vì để lại dấu lẻ: code hay công thức ôm một liên kết, công thức trong code |
+| Nút liên kết khi đang chọn trong một liên kết | Đưa con trỏ tới địa chỉ của nó để sửa |
+| Dấu `*`, `**`, `~~` đứng giữa hai dấu cách | Là chữ, hiện đủ, như CommonMark: `2 * 3 * 4` không thành chữ nghiêng |
 | Chip nguồn nằm ở đâu | Đúng dòng của liên kết. Dưới khối trích thì chip ở dòng riêng, không nối vào cuối câu trích như hình vẽ. Con trỏ vào chip thì hiện mã liên kết |
 | Cỡ chip | Dòng chỉ có chip dùng cỡ chữ nhãn (12 trên 16). Chip nằm giữa câu theo cỡ của câu |
 | Chip của PDF không có trong project | Xám, gạch ngang. Bấm vào thì báo, kèm nút "Tìm lại" để thêm file: đúng file cũ thì chip sáng lại, vì liên kết giữ hash |
 | Chép lời AI | Mục "Copy lời giải nghĩa" hoặc "Copy lời giải thích" trong menu của thẻ. Câu dẫn và câu hỏi của AI không có mục này |
+| Chép lại lời AI từ ghi chú | Lấy từ hai dòng trở lên của khối "Từ AI" thì chữ dán ra vẫn mang nhãn đó, để không bị nhầm là chữ của PDF |
 | Lời AI trong khay nhớ | Là chính khối `> [!ai]`, có tên từ được giải nghĩa và chip trang nguồn. Dán ở app khác cũng còn nhãn "Từ AI" |
-| Dán lời AI vào giữa một câu | Thành khối riêng dưới đoạn đó, con trỏ xuống dòng trống mời viết lại. Đang chọn chữ thì chữ đó còn nguyên |
+| Dán lời AI vào giữa một câu | Thành khối riêng dưới đoạn đó, con trỏ xuống dòng trống mời viết lại. Đang chọn chữ thì chữ đó còn nguyên. Đang ghép dấu thì chờ chốt từ rồi mới chèn |
 | Kiểm tra ý hiểu khi có lời AI xen giữa | Đoạn viết dưới khối "Từ AI" vẫn được so với trích dẫn PDF ở trên khối đó |
 | AI đang nạp hoặc đang trả lời | Nhận dạng chữ trang quét dừng sau trang đang làm, xong thì chạy tiếp |
 

@@ -49,7 +49,7 @@ mod markdown_syntax;
 use markdown_syntax::line_height_ratio;
 pub use markdown_syntax::{
     AlertIcons, AsideStyle, Chip, ChipFn, ChipStyle, MathAlign, PropertyIconFn, SyntaxStyle,
-    TypeScale, set_type_scale,
+    TypeScale, line_marks, set_type_scale,
 };
 
 mod tables;
@@ -2305,7 +2305,10 @@ impl EditorState {
             };
             let start = self.line_starts()[row];
             let inside = |s: &Range<usize>| start + s.start < step && step < start + s.end;
-            if markdown_syntax::inline_math_spans(self.line_str(row)).iter().any(inside) {
+            if markdown_syntax::inline_math_spans(self.line_str(row))
+                .iter()
+                .any(inside)
+            {
                 return step;
             }
         }
@@ -3566,15 +3569,7 @@ impl EditorState {
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
-            let range = self.copy_range();
-            // Ordered markers copy at their DISPLAYED positions (still digit
-            // markdown), so a paste counts the way the screen did.
-            let text = if self.markdown_style.is_some() {
-                markdown_syntax::renumber_copy(&self.content, range)
-            } else {
-                self.content[range].to_string()
-            };
-            self.write_clipboard(text, cx);
+            self.write_clipboard(self.copied(), cx);
         }
     }
 
@@ -3583,14 +3578,20 @@ impl EditorState {
     /// menu's "Copy as Markdown"). Same selection/renumber rules as `copy`.
     pub fn copy_plain(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
-            let range = self.copy_range();
-            let text = if self.markdown_style.is_some() {
-                markdown_syntax::renumber_copy(&self.content, range)
-            } else {
-                self.content[range].to_string()
-            };
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.write_to_clipboard(ClipboardItem::new_string(self.copied()));
         }
+    }
+
+    /// The selection as Copy and Cut give it. Ordered markers copy at their
+    /// DISPLAYED positions (still digit markdown), so a paste counts the way the
+    /// screen did.
+    fn copied(&self) -> String {
+        let range = self.copy_range();
+        if self.markdown_style.is_none() {
+            return self.content[range].to_string();
+        }
+        let lead = markdown_syntax::ai_lead(&self.content, &range);
+        lead.to_owned() + &markdown_syntax::renumber_copy(&self.content, range)
     }
 
     /// Route a Copy/Cut payload through the host's clipboard writer when one
@@ -3624,7 +3625,11 @@ impl EditorState {
         let prefix_len = markdown_syntax::task_prefix(line)
             .map(|(l, ..)| l)
             .or_else(|| markdown_syntax::list_prefix(line).map(|(l, ..)| l))
-            .or_else(|| markdown_syntax::blockquote_prefix(line));
+            .or_else(|| {
+                let quote = markdown_syntax::blockquote_prefix(line)?;
+                let alert = markdown_syntax::alert_prefix(&line[quote..]);
+                Some(quote + alert.map_or(0, |(_, len, _)| len))
+            });
         match prefix_len {
             Some(plen) if start == line_start + plen => line_start..end,
             _ => start..end,
@@ -3760,7 +3765,15 @@ impl EditorState {
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
-            self.write_clipboard(self.content[self.selected_range.clone()].to_string(), cx);
+            self.write_clipboard(self.copied(), cx);
+            // Zbook: a card cut from its title on goes with its hidden marker
+            let range = self.copy_range();
+            let title = self.content[range.clone()].lines().next().unwrap_or("");
+            if markdown_syntax::blockquote_prefix(title)
+                .is_some_and(|p| markdown_syntax::alert_kind(&title[p..]).is_some())
+            {
+                self.selected_range = range;
+            }
             self.replace_text_in_range(None, "", window, cx);
         }
     }
@@ -8464,56 +8477,120 @@ mod tests {
     fn zbook_vietnamese_input(cx: &mut gpui::TestAppContext) {
         fn base(c: char) -> char {
             for (b, set) in [
-                ('a', "áàảãạăắằẳẵặâấầẩẫậ"), ('e', "éèẻẽẹêếềểễệ"), ('i', "íìỉĩị"),
-                ('o', "óòỏõọôốồổỗộơớờởỡợ"), ('u', "úùủũụưứừửữự"), ('y', "ýỳỷỹỵ"), ('d', "đ"),
-                ('D', "Đ"), ('A', "ÁÀẢÃẠĂÂẤẦẨẪẬ"), ('K', "K"),
-            ] { if set.contains(c) { return b; } }
+                ('a', "áàảãạăắằẳẵặâấầẩẫậ"),
+                ('e', "éèẻẽẹêếềểễệ"),
+                ('i', "íìỉĩị"),
+                ('o', "óòỏõọôốồổỗộơớờởỡợ"),
+                ('u', "úùủũụưứừửữự"),
+                ('y', "ýỳỷỹỵ"),
+                ('d', "đ"),
+                ('D', "Đ"),
+                ('A', "ÁÀẢÃẠĂÂẤẦẨẪẬ"),
+                ('K', "K"),
+            ] {
+                if set.contains(c) {
+                    return b;
+                }
+            }
             c
         }
         let text = "Tiếng Việt đường nghiêng khuỷu tay, quyển sách Đại số: kỳ vọng có điều kiện hội tụ hầu chắc chắn.";
-        let ctxs = [("", ""), ("trước ", " sau"), ("# ", ""), ("**đậm ", "**"), ("*", "*"), ("- [ ] ", ""),
-            ("> ", ""), ("[", "](zbook://doc/3f?p=42)"), ("`", "`"), ("==", "=="), ("| a | ", " |\n|---|---|\n| b | c |"),
-            ("một\n\n", "\n\n## hai"), ("$x$ ", " $y$")];
+        let ctxs = [
+            ("", ""),
+            ("trước ", " sau"),
+            ("# ", ""),
+            ("**đậm ", "**"),
+            ("*", "*"),
+            ("- [ ] ", ""),
+            ("> ", ""),
+            ("[", "](zbook://doc/3f?p=42)"),
+            ("`", "`"),
+            ("==", "=="),
+            ("| a | ", " |\n|---|---|\n| b | c |"),
+            ("một\n\n", "\n\n## hai"),
+            ("$x$ ", " $y$"),
+        ];
         let mut bad = vec![];
-        for ime in [false, true] { for (pre, post) in ctxs {
-            let window = cx.add_window(|window, cx| EditorState::new(window, cx).with_text(format!("{pre}{post}")));
-            window.update(cx, |e, w, cx| {
-                e.set_markdown_style(crate::markdown_syntax::tests::test_style(), cx);
-                e.focus(w, cx);
-                e.set_cursor(pre.len(), cx);
-            }).unwrap();
-            paint(window, cx);
-            for word in text.split_inclusive(' ') {
-                let w: Vec<char> = word.chars().collect();
-                let plain: Vec<char> = w.iter().map(|c| base(*c)).collect();
-                let first = w.iter().zip(&plain).position(|(a, b)| a != b).unwrap_or(w.len());
-                let end = w.iter().rposition(|c| *c != ' ').map_or(0, |i| i + 1);
-                if ime {
-                    for n in 1..=end {
-                        let s: String = plain[..n].iter().collect();
-                        window.update(cx, |e, win, cx| e.replace_and_mark_text_in_range(None, &s, Some(n..n), win, cx)).unwrap();
-                        paint(window, cx);
-                    }
-                    let s: String = w[..end].iter().collect();
-                    window.update(cx, |e, win, cx| e.replace_text_in_range(None, &s, win, cx)).unwrap();
-                } else {
-                    for c in &plain[..end] {
-                        window.update(cx, |e, win, cx| e.replace_text_in_range(None, &c.to_string(), win, cx)).unwrap();
-                        paint(window, cx);
-                    }
-                    if first < end {
-                        for _ in first..end { window.update(cx, |e, win, cx| e.backspace(&super::Backspace, win, cx)).unwrap(); }
-                        for c in &w[first..end] {
-                            window.update(cx, |e, win, cx| e.replace_text_in_range(None, &c.to_string(), win, cx)).unwrap();
+        for ime in [false, true] {
+            for (pre, post) in ctxs {
+                let window = cx.add_window(|window, cx| {
+                    EditorState::new(window, cx).with_text(format!("{pre}{post}"))
+                });
+                window
+                    .update(cx, |e, w, cx| {
+                        e.set_markdown_style(crate::markdown_syntax::tests::test_style(), cx);
+                        e.focus(w, cx);
+                        e.set_cursor(pre.len(), cx);
+                    })
+                    .unwrap();
+                paint(window, cx);
+                for word in text.split_inclusive(' ') {
+                    let w: Vec<char> = word.chars().collect();
+                    let plain: Vec<char> = w.iter().map(|c| base(*c)).collect();
+                    let first = w
+                        .iter()
+                        .zip(&plain)
+                        .position(|(a, b)| a != b)
+                        .unwrap_or(w.len());
+                    let end = w.iter().rposition(|c| *c != ' ').map_or(0, |i| i + 1);
+                    if ime {
+                        for n in 1..=end {
+                            let s: String = plain[..n].iter().collect();
+                            window
+                                .update(cx, |e, win, cx| {
+                                    e.replace_and_mark_text_in_range(None, &s, Some(n..n), win, cx)
+                                })
+                                .unwrap();
+                            paint(window, cx);
+                        }
+                        let s: String = w[..end].iter().collect();
+                        window
+                            .update(cx, |e, win, cx| e.replace_text_in_range(None, &s, win, cx))
+                            .unwrap();
+                    } else {
+                        for c in &plain[..end] {
+                            window
+                                .update(cx, |e, win, cx| {
+                                    e.replace_text_in_range(None, &c.to_string(), win, cx)
+                                })
+                                .unwrap();
+                            paint(window, cx);
+                        }
+                        if first < end {
+                            for _ in first..end {
+                                window
+                                    .update(cx, |e, win, cx| {
+                                        e.backspace(&super::Backspace, win, cx)
+                                    })
+                                    .unwrap();
+                            }
+                            for c in &w[first..end] {
+                                window
+                                    .update(cx, |e, win, cx| {
+                                        e.replace_text_in_range(None, &c.to_string(), win, cx)
+                                    })
+                                    .unwrap();
+                            }
                         }
                     }
+                    paint(window, cx);
+                    if end < w.len() {
+                        window
+                            .update(cx, |e, win, cx| e.replace_text_in_range(None, " ", win, cx))
+                            .unwrap();
+                        paint(window, cx);
+                    }
                 }
-                paint(window, cx);
-                if end < w.len() { window.update(cx, |e, win, cx| e.replace_text_in_range(None, " ", win, cx)).unwrap(); paint(window, cx); }
+                let want = format!("{pre}{text}{post}");
+                window
+                    .update(cx, |e, _, _| {
+                        if e.content != want {
+                            bad.push(format!("ime={ime} ctx={pre:?}: {:?}", e.content));
+                        }
+                    })
+                    .unwrap();
             }
-            let want = format!("{pre}{text}{post}");
-            window.update(cx, |e, _, _| if e.content != want { bad.push(format!("ime={ime} ctx={pre:?}: {:?}", e.content)); }).unwrap();
-        }}
+        }
         assert!(bad.is_empty(), "{} hỏng:\n{}", bad.len(), bad.join("\n"));
     }
 

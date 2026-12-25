@@ -16,6 +16,8 @@ use std::ops::Range;
 /// Thanh đang mở cho đoạn này. Vùng chọn đổi thì thanh đóng.
 pub(super) struct Bar {
     range: Range<usize>,
+    /// Các kiểu đang bật.
+    on: Vec<TextMark>,
     /// Hai đầu đoạn trên màn hình. Có sau khi khung hình đã vẽ xong.
     ends: Option<[Bounds<Pixels>; 2]>,
 }
@@ -59,12 +61,24 @@ const BUTTONS: [(&str, IconName, &str, TextMark, Option<&str>); 5] = [
 ];
 
 impl NoteView {
-    /// Vừa nhả chuột. Chọn bằng bàn phím thì tay đang ở phím tắt, thanh chỉ che chữ.
-    pub(super) fn chosen(&mut self, cx: &mut Context<Self>) {
+    /// Nhả chuột, ở trong hay ngoài ghi chú. Chọn bằng bàn phím rồi bấm chuột ở chỗ khác thì không phải bôi đen.
+    pub(super) fn released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.pressed) {
+            // Trình soạn chốt vùng chọn ở chính lần nhả này, nên chờ nó xong
+            cx.defer_in(window, |this, _, cx| this.chosen(cx));
+        }
+    }
+
+    /// Vừa bôi đen xong. Chọn bằng bàn phím thì tay đang ở phím tắt, thanh chỉ che chữ.
+    fn chosen(&mut self, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);
         let range = editor.selection();
-        if !editor.is_composing() && marks::any(editor.text(), &range) {
-            self.format = Some(Bar { range, ends: None });
+        if editor.is_composing() {
+            return;
+        }
+        if let Some(on) = marks::active(editor.text(), &range) {
+            let ends = None;
+            self.format = Some(Bar { range, on, ends });
             cx.notify();
         }
     }
@@ -86,7 +100,7 @@ impl NoteView {
         }
         if range.is_empty() {
             if mark == TextMark::Math {
-                self.wrap(|_| ("$$".into(), 1), cx);
+                self.wrap(range, |_| ("$$".into(), 1), cx);
             }
             return;
         }
@@ -106,8 +120,7 @@ impl NoteView {
             }
         });
         if open && !formula {
-            let (range, ends) = (new.selection, None);
-            self.format = Some(Bar { range, ends });
+            self.chosen(cx);
         }
     }
 
@@ -126,10 +139,7 @@ impl NoteView {
     }
 
     pub(super) fn format_bar(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        let (range, mut ends) = self
-            .format
-            .as_ref()
-            .and_then(|b| Some((&b.range, b.ends?)))?;
+        let (on, mut ends) = self.format.as_ref().and_then(|b| Some((&b.on, b.ends?)))?;
         let editor = self.editor.read(cx);
         if !editor.focus_handle(cx).is_focused(window) {
             return None;
@@ -150,7 +160,7 @@ impl NoteView {
             .map(|(id, icon, label, mark, key)| {
                 let view = view.clone();
                 let button = IconButton::new(id, icon, label)
-                    .on(marks::is_on(editor.text(), range, mark))
+                    .on(on.contains(&mark))
                     .on_click(move |_, _, cx| view.update(cx, |this, cx| this.format(mark, cx)));
                 match key {
                     Some(key) => button.key(key),

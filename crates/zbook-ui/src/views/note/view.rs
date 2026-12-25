@@ -81,18 +81,16 @@ impl NoteView {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_margin))
-            // Trình soạn chốt vùng chọn ở chính lần nhả này, nên chờ nó xong
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
+                this.pressed = event.button == MouseButton::Left;
+            }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|_, _, window, cx| {
-                    cx.defer_in(window, |this, _, cx| this.chosen(cx));
-                }),
+                cx.listener(|this, _, window, cx| this.released(window, cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|_, _, window, cx| {
-                    cx.defer_in(window, |this, _, cx| this.chosen(cx));
-                }),
+                cx.listener(|this, _, window, cx| this.released(window, cx)),
             )
             .child(
                 div().w_full().flex().justify_center().child(
