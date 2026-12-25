@@ -418,7 +418,10 @@ impl NoteService {
             let _ = self.drafts.send(DraftMsg::Flush(tx));
             let _ = rx.recv_timeout(self.timing.flush_wait);
         }
+        // Bản đã đóng mà chữ đã vào file thì không còn gì để nói; nó chỉ đang chờ `io-drafts` gỡ khỏi danh sách
+        let done = |s: &Shared| s.closed.load(Ordering::Acquire) && s.in_file();
         list.iter()
+            .filter(|s| !done(s))
             .map(|s| {
                 let rev = s.latest.load().rev;
                 let at = if s.in_file() {

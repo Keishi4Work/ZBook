@@ -169,11 +169,13 @@ impl Backend {
                     }
                 }
             })?;
+        // Đọc trước khi ai kịp thêm file: file thêm ở lần chạy này không phải là việc dở
+        let left = backend.store.read(import::pending).recv()?;
         let resume = backend.clone();
         std::thread::Builder::new()
             .name("resume".into())
             .spawn(move || {
-                if let Err(e) = resume.resume_work() {
+                if let Err(e) = resume.resume_work(left) {
                     resume.log.line(&format!("làm tiếp việc dở: {e:#}"));
                 }
             })?;
@@ -967,7 +969,8 @@ impl LibraryService for StoreLibrary {
 
 /// Hàng đợi việc nền: xem [`import`]. Tạm dừng OCR còn hiệu lực qua lần mở sau.
 impl Backend {
-    fn resume_work(self: &Arc<Self>) -> Result<()> {
+    /// `left`: các file nhập dở của lần chạy trước.
+    fn resume_work(self: &Arc<Self>, left: Vec<import::Pending>) -> Result<()> {
         if self.store.read(meta::ocr_paused).recv()? {
             self.with_ingest(Ingest::pause);
         }
@@ -988,7 +991,7 @@ impl Backend {
         }
         let docs = self.store.read(import::unfinished).recv()?;
         self.queue_now(docs)?;
-        self.resume_import()?;
+        self.resume_import(left)?;
         // Ghi chú có thể đã được sửa bằng app khác trong lúc Zbook tắt
         for p in self.store.read(project::list).recv()? {
             if p.folder.is_dir()

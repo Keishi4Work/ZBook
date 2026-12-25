@@ -3,7 +3,7 @@
 use super::card::{Card, Step};
 use super::look;
 use crate::actions::{MarkPages, SearchContent};
-use crate::ai::{AiService, Section};
+use crate::ai::{AiService, Section, Selected};
 use crate::model::Models;
 use crate::service::{DocStatus, Mark, PageMark};
 use crate::strings as s;
@@ -13,7 +13,7 @@ use crate::ui::{Button, IconButton, field, link};
 use crate::views::ai::CardEvent;
 use gpui::{
     AnyElement, App, AppContext, Context, Div, Entity, IntoElement, ParentElement, Styled,
-    Subscription, Window, div, prelude::FluentBuilder, px,
+    Subscription, Task, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
 use std::ops::Range;
@@ -21,6 +21,7 @@ use std::rc::Rc;
 use zbook_ai::backend::AiError;
 use zbook_ai::tutor::{AskEvent, Opened, Outcome, SummaryTarget, TurnEvent, asks_for_summary};
 use zbook_core::PageIx;
+use zbook_core::anchor::TextPos;
 use zbook_core::gate::{AskAnyway, ReadScope, SourceRef};
 use zbook_core::guide;
 use zbook_core::text::normalize::{Form, normalize_str};
@@ -159,7 +160,7 @@ impl Card {
         if self.typed.as_ref().is_some_and(Typed::is_summary) {
             self.start_over(cx);
             self.sum_up(false, window, cx);
-        } else if self.span.is_some() {
+        } else if self.has_passage() {
             // Người học đang ở ngay đoạn đó nên không qua cổng
             if let Some(typed) = self.typed.as_mut() {
                 typed.stage = Stage::Open {
@@ -219,22 +220,27 @@ impl Card {
         let Some(summary) = &typed.summary else {
             return;
         };
-        let section = match self.span {
-            None => {
+        let of_passage = |(start, end): (TextPos, TextPos), selected: &Selected| Section {
+            title: None,
+            pages: start.page.0..end.page.0 + 1,
+            target: SummaryTarget {
+                outline: Vec::new(),
+                pages: selected.passages.passages().to_vec(),
+            },
+        };
+        let section = match (self.span, self.gone) {
+            (Some(span), _) => {
+                let selected = service.selected(self.doc(), span, cx);
+                cx.background_spawn(async move { Ok(of_passage(span, &selected.await?)) })
+            }
+            // Đoạn không còn trong bản mới: chữ đã đọc từ bản cũ vẫn là đoạn người học hỏi
+            (None, Some(span)) => match &self.selected {
+                Some(selected) => Task::ready(Ok(of_passage(span, selected))),
+                None => return self.give_up(s::PASSAGE_MISSING, window, cx),
+            },
+            (None, None) => {
                 let question = typed.asked.clone().unwrap_or_default();
                 service.section(self.doc(), summary.here, question, cx)
-            }
-            Some((start, end)) => {
-                let selected = service.selected(self.doc(), (start, end), cx);
-                cx.background_spawn(async move {
-                    let pages = selected.await?.passages.passages().to_vec();
-                    let outline = Vec::new();
-                    Ok(Section {
-                        title: None,
-                        pages: start.page.0..end.page.0 + 1,
-                        target: SummaryTarget { outline, pages },
-                    })
-                })
             }
         };
         self.follow(window, cx, async move |this, cx| {
@@ -583,7 +589,7 @@ impl Card {
     pub(super) fn summary_buttons(&self, cx: &mut Context<Self>) -> Option<Vec<Button>> {
         if self.has_outline() {
             // Đang bôi đen một đoạn thì người học ở ngay đó, không qua cổng
-            let here = self.span.is_some();
+            let here = self.has_passage();
             let anyway = Button::new("sum-up", s::SUM_UP_ANYWAY).ghost();
             let anyway = anyway.on_click(cx.listener(move |card, _, window, cx| match here {
                 true => card.ask_anyway(AskAnyway::from_click(), window, cx),
@@ -610,16 +616,16 @@ impl Card {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.span {
-            Some(_) => self.ask_anyway(pass, window, cx),
-            None => self.sum_up(true, window, cx),
+        match self.has_passage() {
+            true => self.ask_anyway(pass, window, cx),
+            false => self.sum_up(true, window, cx),
         }
     }
 
     /// Phần sách đang nói tới, ngay dưới câu hỏi.
     fn part(&self, cx: &App) -> Option<AnyElement> {
         let summary = self.typed.as_ref()?.summary.as_ref();
-        let (title, pages) = summary.filter(|_| self.span.is_none())?.part.as_ref()?;
+        let (title, pages) = summary.filter(|_| !self.has_passage())?.part.as_ref()?;
         let line = s::part(title.as_deref(), pages);
         let line = div().text_color(theme(cx).text_secondary).child(line);
         Some(line.into_any_element())

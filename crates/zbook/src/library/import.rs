@@ -26,7 +26,7 @@ const WINDOW_FOR_ONE: Duration = Duration::from_secs(10);
 
 /// Một file người dùng đã thả nhưng chưa vào kho.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Pending {
+pub(super) struct Pending {
     project: i64,
     path: PathBuf,
 }
@@ -97,7 +97,7 @@ pub fn preview(paths: Vec<PathBuf>) -> ImportPreview {
     }
 }
 
-fn pending(c: &Connection) -> zbook_store::Result<Vec<Pending>> {
+pub(super) fn pending(c: &Connection) -> zbook_store::Result<Vec<Pending>> {
     // Không đọc được thì coi như không còn việc dở: cùng lắm người dùng thả lại file
     Ok(meta::get(c, meta::PENDING_IMPORT)?
         .and_then(|json| serde_json::from_str(&json).ok())
@@ -181,7 +181,7 @@ fn job(
     Ok(Some((d, doc::paths(c, id)?, job)))
 }
 
-fn mtime(m: &Metadata) -> i64 {
+pub(super) fn mtime(m: &Metadata) -> i64 {
     let since = m.modified().map(|t| t.duration_since(UNIX_EPOCH));
     since.map_or(0, |t| match t {
         Ok(d) => d.as_millis() as i64,
@@ -261,9 +261,8 @@ impl Backend {
         Ok(report)
     }
 
-    /// Các file bị bỏ dở ở lần chạy trước.
-    pub(super) fn resume_import(self: &Arc<Self>) -> Result<()> {
-        let mut left = self.store.read(pending).recv()?;
+    /// Thêm nốt các file bị bỏ dở ở lần chạy trước.
+    pub(super) fn resume_import(self: &Arc<Self>, mut left: Vec<Pending>) -> Result<()> {
         while let Some(first) = left.first().map(|p| p.project) {
             let (mine, rest) = left.into_iter().partition(|p| p.project == first);
             left = rest;

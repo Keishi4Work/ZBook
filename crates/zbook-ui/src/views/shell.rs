@@ -33,15 +33,16 @@ use gpui::{
     AnyView, App, AppContext, Bounds, Context, CursorStyle, DismissEvent, Entity, EntityId,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    ScrollEvent, StyleRefinement, Styled, Subscription, Task, Window, anchored, canvas, deferred,
-    div, point, prelude::FluentBuilder, px, rgba,
+    ScrollEvent, SharedString, StyleRefinement, Styled, Subscription, Task, Window, anchored,
+    canvas, deferred, div, point, prelude::FluentBuilder, px, rgba,
 };
 use gpui_kit::TestSupportExt;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use zbook_core::ProjectId;
 use zbook_core::reading::ReadEvent;
+use zbook_core::{NoteId, ProjectId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
@@ -125,6 +126,8 @@ pub struct Shell {
     pub(super) quitting: Option<Task<()>>,
     /// Thời gian đọc chưa ghi được, thử lại ở nhịp sau.
     pub(super) unsaved_reading: Vec<ReadEvent>,
+    /// Tên ghi chú của các project đã rời: ghi chú chưa lưu được vẫn còn trong bộ nhớ, và lúc thoát phải gọi đúng tên.
+    pub(super) left_notes: HashMap<NoteId, SharedString>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -286,6 +289,7 @@ impl Shell {
             refreshing: None,
             quitting: None,
             unsaved_reading: Vec::new(),
+            left_notes: HashMap::new(),
             _subscriptions: subscriptions,
         };
         this.start(window, cx);
@@ -335,7 +339,7 @@ impl Shell {
         .detach();
     }
 
-    fn record(&mut self, events: Vec<ReadEvent>, cx: &App) -> Option<Recording> {
+    pub(super) fn record(&mut self, events: Vec<ReadEvent>, cx: &App) -> Option<Recording> {
         if events.is_empty() {
             return None;
         }

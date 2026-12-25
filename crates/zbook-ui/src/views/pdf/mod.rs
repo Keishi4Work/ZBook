@@ -1,5 +1,6 @@
 //! Màn hình đọc PDF (07 mục 7). Bố cục có trước, ảnh tới sau: trang chưa vẽ là khung trống đúng cỡ nên không nhảy.
 
+mod about;
 mod bar;
 mod cache;
 mod cards;
@@ -519,7 +520,6 @@ impl PdfView {
                         this.laid_zoom = 0.0;
                         this.pending.clear();
                         this.failed.clear();
-                        this.keep_passages_inside();
                         Load::Ready
                     }
                     Err(error) => Load::Failed(error),
@@ -564,6 +564,7 @@ impl PdfView {
         self.texts.retain(|_, t| t.ready().is_some());
         // Lượt đang đọc có thể chưa thấy thay đổi này.
         self.text_tasks.clear();
+        self.seek_passages(cx);
         if swapped || changed && status == DocStatus::Ready {
             self.stale.extend(self.texts.keys());
             self.find_pages(cx);

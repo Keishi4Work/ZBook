@@ -201,8 +201,10 @@ pub struct Card {
     kind: Kind,
     doc: DocId,
     note: Option<InNote>,
-    /// `None`: câu tự gõ, không về đoạn nào.
+    /// `None`: câu tự gõ, không về đoạn nào; hoặc đoạn đã mất, xem `gone`.
     pub(super) span: Option<(TextPos, TextPos)>,
+    /// Chỗ cũ của đoạn, khi bản mới của file không còn nó.
+    pub(super) gone: Option<(TextPos, TextPos)>,
     pub(super) typed: Option<Typed>,
     pub(super) models: Models,
     focus: FocusHandle,
@@ -404,6 +406,7 @@ impl Card {
             doc,
             note: None,
             span,
+            gone: None,
             typed: None,
             ready: models.ai.read(cx).info().state.can_ask(),
             models,
@@ -435,9 +438,19 @@ impl Card {
         }
     }
 
-    /// Đoạn này đã dời chỗ trong file. `None`: không còn thấy nó.
-    pub fn move_to(&mut self, span: Option<(TextPos, TextPos)>) {
+    /// Đoạn này đã dời chỗ trong file. `None`: chưa thấy nó trong chữ hiện tại.
+    pub fn move_to(&mut self, span: Option<(TextPos, TextPos)>, cx: &mut Context<Self>) {
+        self.gone = match span {
+            None => self.span.or(self.gone),
+            Some(_) => None,
+        };
         self.span = span;
+        cx.notify();
+    }
+
+    /// Thẻ nói về một đoạn đã chọn, dù đoạn đó còn thấy trong file hay không.
+    pub(super) fn has_passage(&self) -> bool {
+        self.span.is_some() || self.gone.is_some()
     }
 
     pub fn kind(&self) -> Kind {
@@ -1284,7 +1297,7 @@ impl Card {
     fn chip(&self, source: &Cited, id: &mut usize, cx: &mut Context<Self>) -> Div {
         *id += 1;
         // Đoạn đang chọn thì người học đang đọc nó, không cần nhắc
-        let unread = self.span.is_none() && !source.source().is_read;
+        let unread = !self.has_passage() && !source.source().is_read;
         let label = self.place(*source.source(), cx);
         let (view, source) = (cx.weak_entity(), source.clone());
         let chip = look::chip(("source", *id), label, cx, move |_, cx| {
@@ -1473,7 +1486,7 @@ impl Card {
                 .child(look::small(s::LINK_IDEAS, cx))
                 .child(question.text().to_owned()),
             // Đoạn đang bôi đen thì người học đang nhìn thấy cả đoạn
-            TurnEvent::Outline(items) if self.span.is_none() => self.outline(items, cx),
+            TurnEvent::Outline(items) if !self.has_passage() => self.outline(items, cx),
             TurnEvent::Status(_)
             | TurnEvent::Done(_)
             | TurnEvent::Outline(_)
@@ -1911,6 +1924,8 @@ impl Render for Card {
         let (head, menu) = (self.head(cx), self.menu(cx));
         let foot = self.typed_foot(cx);
         let t = theme(cx);
+        let gone = (self.gone).map(|_| ("card-gone", IconName::TriangleAlert, s::PASSAGE_MISSING));
+        let slow = slow.map(|why| ("card-slow", IconName::Gauge, why));
         let flat = self.note.is_some();
         // Trong ghi chú thì khối phẳng, và cuộn chuột trên nó là cuộn ghi chú
         let block = if flat {
@@ -1942,8 +1957,10 @@ impl Render for Card {
             .when(!flat, |d| d.max_h_full())
             .text(text::UI)
             .child(head)
-            .children(slow.map(|why| {
+            .children(gone.into_iter().chain(slow).map(|(id, sign, why)| {
                 div()
+                    .id(id)
+                    .test_support()
                     .flex_none()
                     .h_row()
                     .gap(px(space::S8))
@@ -1951,7 +1968,7 @@ impl Render for Card {
                     .py(px(space::S8))
                     .bg(t.warning_soft)
                     .text(text::LABEL)
-                    .child(icon(IconName::Gauge, size::ICON, t.warning))
+                    .child(icon(sign, size::ICON, t.warning))
                     .child(div().flex_1().min_w_0().child(why))
             }))
             .child(

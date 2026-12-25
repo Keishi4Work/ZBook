@@ -710,10 +710,7 @@ fn folded_cards_wait_in_the_margin(cx: &mut TestAppContext) {
     // Mở thẻ khác thì thẻ trước thành chấm
     assert!(r.asks(cx).is_none());
     let calls = r.ai.calls();
-    let dot = (r.app()).on(cx, |window, _| {
-        window.find(("card-dot", 0usize)).bounds().center()
-    });
-    r.app().click(dot, ClickOptions::default(), cx);
+    reopen(&r, cx);
     assert!(r.asks(cx).is_some());
     assert_eq!(r.ai.calls(), calls, "mở lại không gọi model");
     assert!(r.has("send", cx));
@@ -1404,6 +1401,14 @@ fn swap(r: &Reading, text: &str, cx: &mut TestAppContext) {
     assert!(r.card(cx, |_| ()).is_none(), "thẻ thu lại");
 }
 
+/// Bấm chấm của thẻ đầu tiên đang thu.
+fn reopen(r: &Reading, cx: &mut TestAppContext) {
+    let dot = (r.app()).on(cx, |window, _| {
+        window.find(("card-dot", 0usize)).bounds().center()
+    });
+    r.app().click(dot, ClickOptions::default(), cx);
+}
+
 #[gpui::test]
 fn a_card_quotes_its_passage_where_the_new_file_has_it(cx: &mut TestAppContext) {
     let r = reading(Ai::new(vec![(Op::Summary, SUMMARY)]), cx);
@@ -1437,4 +1442,60 @@ fn a_card_whose_passage_is_gone_keeps_the_words(cx: &mut TestAppContext) {
     r.app().settle(cx);
     assert_eq!(r.w.text(cx), before, "không trích nhầm đoạn khác");
     assert_eq!(r.turn(cx).0.as_deref(), Some("ý của tôi"), "thẻ vẫn mở");
+}
+
+#[gpui::test]
+fn a_card_can_be_reopened_when_the_new_page_has_no_text(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(first_turn()), cx);
+    r.open(0, "ask", cx);
+    r.app().typed("đang nghĩ dở", cx);
+    let input = r.card(cx, |c| c.input().clone()).unwrap();
+    swap(&r, "", cx);
+    r.app().press("home", cx);
+    reopen(&r, cx);
+    let words = r.app().on(cx, |_, cx| input.read(cx).value().to_string());
+    assert_eq!(words, "đang nghĩ dở");
+}
+
+#[gpui::test]
+fn a_summary_never_switches_to_another_part(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![(Op::Summary, SUMMARY); 3]), cx);
+    r.ai.shelf
+        .put(3, true, "CHƯƠNG KHÁC HẲN nói về ma trận nghịch đảo.");
+    sweep(r.app(), 0, 7, cx);
+    r.ask("Tóm tắt đoạn này", cx);
+    let first = r.ai.llm.requests().len();
+    swap(&r, "chương này đã viết lại", cx);
+    r.app().press("ctrl-j", cx);
+    r.app().typed("ý của tôi", cx);
+    r.app().press("enter", cx);
+    r.app().settle(cx);
+    let asked = r.ai.llm.requests();
+    assert!(asked.len() > first, "nút tóm tắt phải còn chạy");
+    assert!(!format!("{asked:?}").contains("ma trận"));
+}
+
+/// Đoạn đã mất thì lần diễn đạt không có chỗ nào để ghi, và người học phải biết điều đó.
+#[gpui::test]
+fn a_check_on_a_lost_passage_says_it_is_not_recorded(cx: &mut TestAppContext) {
+    for gone in [false, true] {
+        let turns = vec![
+            (Op::KeyPoints, POINTS),
+            (Op::CheckClaims, BOTH),
+            (Op::CheckCoverage, COVERED),
+        ];
+        let r = reading(Ai::new(turns), cx);
+        r.open(0, "check", cx);
+        if gone {
+            swap(&r, "chương này đã viết lại", cx);
+            r.app().press("home", cx);
+            reopen(&r, cx);
+        }
+        r.app().service.forget_calls();
+        r.app().typed(SAID, cx);
+        r.app().press("ctrl-enter", cx);
+        r.app().settle(cx);
+        let saved = (r.app().service.calls()).contains(&"save_attempt".to_owned());
+        assert_eq!((saved, r.has("card-gone", cx)), (!gone, gone));
+    }
 }

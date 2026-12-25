@@ -1,5 +1,6 @@
 //! Thẻ AI neo vào đoạn đang đọc (docs/ui/ai.md mục 2). Mỗi pane mở một thẻ, thẻ khác thu thành chấm ở lề.
 
+use super::about::About;
 use super::quotes::free_top;
 use super::source::PageText;
 use super::{PageChars, PdfView, Selection, ViewAnchor, line_rects};
@@ -50,51 +51,6 @@ struct Pinned {
     about: About,
     card: Entity<Card>,
     _events: Subscription,
-}
-
-/// Đoạn mà một thẻ nói về. Chữ của trang có thể đổi khi file có bản mới hay trang được nhận dạng lại, nên đoạn được
-/// tìm lại bằng chính chữ của nó.
-struct About {
-    at: Selection,
-    /// Phần của đoạn nằm trên trang đầu.
-    text: String,
-    /// Chưa thấy đoạn trong chữ hiện tại. Thẻ vẫn mở được từ chấm ở đầu trang.
-    lost: bool,
-}
-
-impl About {
-    fn place(&self) -> Option<Selection> {
-        (!self.lost).then_some(self.at)
-    }
-
-    fn page(&self) -> PageIx {
-        self.at.ordered().0.page
-    }
-
-    /// Chữ của trang vừa được đọc. `true`: đoạn đã dời chỗ, tìm lại được, hoặc không còn.
-    fn follow(&mut self, page: PageIx, chars: &[char]) -> bool {
-        let near = self.at.ordered().0.ch;
-        let now = on_first_page(self.at, chars);
-        if self.page() != page || !self.lost && (now == self.text || self.text.is_empty()) {
-            return false;
-        }
-        let was = self.lost;
-        let found = find_quote(chars, &self.text, near);
-        self.lost = found.is_none();
-        let at = |ch| TextPos { page, ch };
-        let place = found.unwrap_or(0..1);
-        (self.at.anchor, self.at.head) = (at(place.start), at(place.end));
-        if !self.lost {
-            self.text = on_first_page(self.at, chars);
-        }
-        !(was && self.lost)
-    }
-}
-
-fn on_first_page(at: Selection, chars: &[char]) -> String {
-    let range = at.on_page(at.ordered().0.page, chars.len() as u32);
-    let range = range.map_or(0..0, |r| r.start as usize..r.end as usize);
-    chars[range].iter().collect()
 }
 
 impl Cards {
@@ -158,7 +114,7 @@ fn spot(passage: (f32, f32), column: (f32, f32), pane: (f32, f32)) -> Spot {
 }
 
 /// Chỗ của một câu trích trên trang, bỏ qua khoảng trắng và chỗ xuống dòng. Câu lặp lại thì lấy lần gần `near` nhất.
-fn find_quote(chars: &[char], quote: &str, near: u32) -> Option<Range<u32>> {
+pub(super) fn find_quote(chars: &[char], quote: &str, near: u32) -> Option<Range<u32>> {
     let want: Vec<char> = quote.chars().filter(|c| !c.is_whitespace()).collect();
     let solid = |(i, c): (usize, &char)| (!c.is_whitespace()).then_some(i);
     let solid: Vec<usize> = chars.iter().enumerate().filter_map(solid).collect();
@@ -168,6 +124,14 @@ fn find_quote(chars: &[char], quote: &str, near: u32) -> Option<Range<u32>> {
     let range = |at: usize| solid[at] as u32..solid[at + end] as u32 + 1;
     let away = |r: &Range<u32>| r.start.saturating_sub(near) + (near + 1).saturating_sub(r.end);
     (0..=last).filter(here).map(range).min_by_key(away)
+}
+
+/// Dòng có chữ đầu tiên của trang.
+fn first_line(chars: &[char]) -> Option<Range<u32>> {
+    let start = chars.iter().position(|c| c.is_alphanumeric())?;
+    let len = (chars[start..].iter()).position(|c| *c == '\n');
+    let end = len.map_or(chars.len(), |len| start + len);
+    Some(start as u32..end as u32)
 }
 
 /// Chỗ của một câu gốc trong chữ của trang chứa nó.
@@ -310,19 +274,25 @@ impl PdfView {
     }
 
     fn about(&self, at: Selection) -> About {
-        let chars = self.chars(at.ordered().0.page);
-        About {
-            at,
-            text: chars.map_or_else(String::new, |text| on_first_page(at, &text.chars)),
-            lost: false,
-        }
+        About::new(at, |page| self.chars(page).map(|text| &*text.chars))
     }
 
     /// File có bản mới: các đoạn chờ được tìm lại trong chữ mới. Chữ người học đã viết trong thẻ thì giữ nguyên.
     pub(super) fn lose_passages(&mut self, cx: &mut Context<Self>) {
         for (about, card) in self.cards.about() {
-            about.lost = true;
-            card.update(cx, |card, _| card.move_to(None));
+            about.lose();
+            card.update(cx, |card, cx| card.move_to(None, cx));
+        }
+    }
+
+    /// Đọc chữ của những trang còn phải tìm đoạn, kể cả khi trang đó không hiện.
+    pub(super) fn seek_passages(&mut self, cx: &mut Context<Self>) {
+        let pages: Vec<_> = (self.cards.about())
+            .flat_map(|(about, _)| about.missing().collect::<Vec<_>>())
+            .collect();
+        let count = self.page_count();
+        for page in pages.into_iter().filter(|page| page.0 < count) {
+            self.load_text(page, cx);
         }
     }
 
@@ -334,20 +304,23 @@ impl PdfView {
         for (about, card) in self.cards.about() {
             if about.follow(page, &text.chars) {
                 let span = about.place().map(Selection::ordered);
-                card.update(cx, |card, _| card.move_to(span));
+                card.update(cx, |card, cx| card.move_to(span, cx));
             }
         }
     }
 
-    /// Bản mới có thể ngắn hơn: thẻ của trang không còn thì về trang cuối.
-    pub(super) fn keep_passages_inside(&mut self) {
-        let last = PageIx(self.page_count().saturating_sub(1));
-        for (about, _) in self.cards.about() {
-            if about.page() > last {
-                let at = |ch| TextPos { page: last, ch };
-                (about.at.anchor, about.at.head, about.lost) = (at(0), at(1), true);
-            }
+    /// Chỗ đặt chấm của một thẻ đã thu. Chưa thấy đoạn thì chấm ở góc trên trang cũ của nó: thẻ có thể còn chữ
+    /// người học đang viết, nên luôn phải mở lại được.
+    fn dot_place(&self, about: &About) -> Option<(f32, f32)> {
+        if let Some(at) = about.place() {
+            return self.beside(at);
         }
+        let last = self.page_count().checked_sub(1)?;
+        let whole = self.page_bounds(PageIx(about.page().0.min(last)))?;
+        let corner = whole.origin - self.view.origin;
+        let (left, middle) = (f32::from(corner.x), f32::from(corner.y) + size::HIT_MIN);
+        let seen = (-size::HIT_MIN..self.height() as f32 + size::HIT_MIN).contains(&middle);
+        seen.then_some((left.max(0.0) + space::S4, middle))
     }
 
     fn card_event(
@@ -401,14 +374,19 @@ impl PdfView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let quote = card.read(cx).turn().first_quote(self.doc);
+        let turn = card.read(cx).turn();
+        let (quote, cited) = (turn.first_quote(self.doc), !turn.sources().is_empty());
         let Some((page, quote)) = quote.filter(|(page, _)| page.0 < self.page_count()) else {
             return self.not_found(&said, window, cx);
         };
         let text = self.source.text(self.doc, page, cx);
         cx.spawn_in(window, async move |this, cx| {
             let text = text.await.ok().flatten();
-            let place = text.and_then(|text| find_quote(&text.chars, &quote, 0));
+            // Tên mục trong mục lục có thể khác dòng trên trang: khi đó trích dòng đầu của trang ấy
+            let place = text.and_then(|text| {
+                find_quote(&text.chars, &quote, 0)
+                    .or_else(|| (!cited).then(|| first_line(&text.chars)).flatten())
+            });
             let to_note = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 let Some(place) = place else {
                     return this.not_found(&said, window, cx);
@@ -573,7 +551,7 @@ impl PdfView {
                 // Đoạn đã ra khỏi vùng trang còn giữ chữ: thẻ vẫn phải thấy được
                 let spot = outline.map_or(Spot::Docked, |(p, c)| spot(p, c, pane));
                 out.push(place(spot, pane, pinned.card.clone()));
-            } else if let Some((left, middle)) = self.beside(pinned.about.at) {
+            } else if let Some((left, middle)) = self.dot_place(&pinned.about) {
                 out.push(self.dot(at, (left, free_top(taken, (left, middle))), stops, cx));
             }
         }
@@ -723,34 +701,6 @@ mod tests {
         // Đoạn cao gần bằng pane
         let tall = spot((10.0, 700.0), (100.0, 580.0), (650.0, 800.0));
         assert_eq!(tall, Spot::Docked);
-    }
-
-    #[test]
-    fn a_card_follows_its_passage() {
-        let page = |s: &str| s.chars().collect::<Vec<_>>();
-        let at = |page, ch| TextPos {
-            page: PageIx(page),
-            ch,
-        };
-        let mut about = About {
-            at: Selection {
-                anchor: at(2, 4),
-                head: at(2, 11),
-            },
-            text: "Hai câu".into(),
-            lost: false,
-        };
-        // Trang khác, hoặc chữ vẫn ở chỗ cũ
-        assert!(!about.follow(PageIx(1), &page("khác hẳn")));
-        assert!(!about.follow(PageIx(2), &page("Một Hai câu ở đây")));
-        assert!(about.follow(PageIx(2), &page("Thêm vào. Một Hai\ncâu ở đây")));
-        let place = about.place().unwrap().ordered();
-        assert_eq!((place.0.ch, place.1.ch), (14, 21));
-        assert!(about.follow(PageIx(2), &page("bỏ rồi")));
-        assert_eq!(about.place(), None);
-        assert!(!about.follow(PageIx(2), &page("vẫn không có")));
-        assert!(about.follow(PageIx(2), &page("Hai câu")));
-        assert!(about.place().is_some());
     }
 
     #[test]

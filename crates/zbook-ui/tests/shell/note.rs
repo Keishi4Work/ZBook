@@ -1087,3 +1087,24 @@ fn the_question_never_cuts_a_word(cx: &mut TestAppContext) {
     assert!(w.shows("note-compare", cx));
     assert_eq!(w.text(cx), "ghi việc");
 }
+
+#[gpui::test]
+fn quitting_at_home_still_names_the_unsaved_note(cx: &mut TestAppContext) {
+    let w = Writing::on("chữ", cx);
+    let names = |cx: &mut TestAppContext| {
+        (w.app).on(cx, |_, cx| {
+            w.app.shell.read(cx).note_names(&[NoteId(1)], cx)
+        })
+    };
+    let title = names(cx).pop().expect("đang mở project của nó");
+    w.fake.disk().nowhere = vec![NoteId(1)];
+    w.app.press("alt-home", cx);
+    w.app.settle(cx);
+    w.app.act(actions::Quit, cx);
+    assert!(w.shows("dialog", cx));
+    let name = names(cx).pop().expect("vẫn phải gọi được tên");
+    assert!(
+        name.starts_with(&*title) && name.contains("project"),
+        "{name}"
+    );
+}

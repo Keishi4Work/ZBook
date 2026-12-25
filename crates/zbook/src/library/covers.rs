@@ -1,6 +1,7 @@
 //! Bìa sách cho trang chủ: vẽ trang đầu một lần rồi giữ trong `covers/`, tên file là hash của PDF.
 
 use super::Backend;
+use super::import::mtime;
 use crate::pdf::{Pdfium, texture};
 use anyhow::Result;
 use gpui::{App, AppContext, RenderImage, Task};
@@ -76,7 +77,8 @@ async fn find(backend: &Backend, id: DocId) -> Result<Found> {
         return Ok(Found::Nothing);
     }
     let same = |p: &doc::DocPath| {
-        std::fs::metadata(&p.path).is_ok_and(|m| m.is_file() && m.len() == p.size)
+        let now = std::fs::metadata(&p.path).ok().filter(|m| m.is_file());
+        now.is_some_and(|m| (m.len(), mtime(&m)) == (p.size, p.mtime))
     };
     Ok(match paths.into_iter().find(same) {
         Some(p) => Found::Draw { from: p.path, to },

@@ -22,7 +22,7 @@ use crate::theme::{IconName, metrics};
 use crate::ui::menu::{MenuEntry, MenuItem};
 use gpui::{
     App, AppContext, Context, Div, Entity, Focusable, InteractiveElement, PathPromptOptions,
-    Stateful, Window,
+    SharedString, Stateful, Window,
 };
 use std::path::PathBuf;
 use zbook_core::anchor::TextPos;
@@ -732,8 +732,37 @@ impl Shell {
         .detach();
     }
 
-    /// Ghi nốt bố cục của project sắp rời đi.
+    /// Tên các ghi chú, kể cả ghi chú của project đã rời.
+    pub fn note_names(&self, notes: &[NoteId], cx: &App) -> Vec<SharedString> {
+        let library = self.models.library.read(cx);
+        let name = |id: &NoteId| {
+            let here = library.title(ItemId::Note(*id));
+            here.or_else(|| self.left_notes.get(id).cloned())
+        };
+        notes.iter().filter_map(name).collect()
+    }
+
+    /// Ghi nốt bố cục, chỗ đang đọc và thời gian đọc của project sắp rời đi.
     fn leave_project(&mut self, cx: &mut Context<Self>) {
+        if let Some(project) = &self.models.library.read(cx).current {
+            let name = |n: &NoteItem| s::note_in(&n.title, &project.summary.name).into();
+            let notes = project.notes.iter().map(|n| (n.id, name(n)));
+            self.left_notes.extend(notes);
+        }
+        let mut events = std::mem::take(&mut self.unsaved_reading);
+        events.extend(self.models.reading.update(cx, |r, _| r.flush()));
+        if let Some((project, events, read)) = self.record(events, cx) {
+            cx.spawn(async move |this, cx| {
+                let result = read.await;
+                this.update(cx, |this, cx| match result {
+                    Ok(items) => this.show_pdfs(project, items, cx),
+                    // Ghi lại ở nhịp sau, như lúc đang đọc
+                    Err(_) => drop(this.unsaved_reading.splice(0..0, events)),
+                })
+                .ok();
+            })
+            .detach();
+        }
         // Đang xem trước kết quả tìm: bố cục cần lưu là bố cục trước đó
         if let Some(panel) = self.sidebar.read(cx).search_panel().cloned() {
             panel.update(cx, |panel, cx| panel.leave_project(cx));
@@ -1179,10 +1208,7 @@ impl Shell {
                     cx.quit();
                     return;
                 }
-                let library = this.models.library.read(cx);
-                let names = (unsaved.iter())
-                    .map(|id| library.tab_title(TabKind::Note(*id)))
-                    .collect();
+                let names = this.note_names(&unsaved, cx);
                 this.ask(Ask::Unsaved(names), window, cx);
             })
             .ok();
