@@ -1,5 +1,6 @@
 //! Nối [`PdfView`](zbook_ui::views::pdf::PdfView) với luồng `pdf-render`.
 
+use crate::library::quotes::capture;
 use crate::log::Log;
 use gpui::{App, AppContext, RenderImage, SharedString, Task};
 use image::{Frame, RgbaImage};
@@ -7,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use zbook_core::anchor::{Anchor, LinkTarget, TextPos, first_ink, resolve};
+use zbook_core::anchor::{LinkTarget, TextPos, first_ink, resolve};
 use zbook_core::{DocId, PageIx};
 use zbook_ingest::View;
 use zbook_pdf::{Bitmap, DrawMark, PaperTone, Priority, RenderSpec, RenderThread, Strip};
@@ -247,11 +248,7 @@ impl PdfSource for Pdfium {
         let store = self.store.clone();
         cx.background_spawn(async move {
             let anchor = store
-                .read(move |conn| {
-                    let hash = doc::get(conn, doc)?.ok_or(Error::NotFound("PDF"))?.hash;
-                    Anchor::capture(&DocTexts::new(conn, doc)?, hash, start, end)
-                        .ok_or(Error::NotFound("đoạn chữ vừa chọn"))
-                })
+                .read(move |conn| capture(conn, doc, (start, end)))
                 .await?;
             let mark = store
                 .user(move |conn| {

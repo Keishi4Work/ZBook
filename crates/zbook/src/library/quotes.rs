@@ -1,15 +1,27 @@
 //! Trích đoạn PDF vào ghi chú, và từ liên kết trong ghi chú tìm lại đoạn đó (07 mục 3.5).
 
+use super::reading::stuck_at;
 use super::{Backend, lock};
 use anyhow::{Context, Result};
-use zbook_core::anchor::{self, LinkTarget, Resolved, TextPos, resolve};
+use zbook_core::anchor::{self, Anchor, LinkTarget, Resolved, TextPos, resolve};
 use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_store::notes::Inserted;
 use zbook_store::notes::service::wait;
 use zbook_store::page::DocTexts;
 use zbook_store::progress::{self, ReadSource};
-use zbook_store::{Error, doc, now_ms};
-use zbook_ui::service::{Excerpt, QuoteSource, Quoted};
+use zbook_store::{Connection, Error, doc, now_ms, passage};
+use zbook_ui::service::{Attempt, Excerpt, QuoteSource, Quoted, SavedAttempt};
+
+/// Neo cho đoạn đang chọn trên trang.
+pub(crate) fn capture(
+    c: &Connection,
+    id: DocId,
+    (start, end): (TextPos, TextPos),
+) -> zbook_store::Result<Anchor> {
+    let hash = doc::get(c, id)?.ok_or(Error::NotFound("PDF"))?.hash;
+    Anchor::capture(&DocTexts::new(c, id)?, hash, start, end)
+        .ok_or(Error::NotFound("đoạn chữ vừa chọn"))
+}
 
 impl Backend {
     pub(super) async fn excerpt(
@@ -36,6 +48,57 @@ impl Backend {
             block,
             changed: self.changed(project, vec![id]),
         })
+    }
+
+    /// `quote` khác rỗng thì đoạn là câu đó, tìm từ `start`.
+    pub(super) async fn mark_stuck(
+        &self,
+        id: DocId,
+        (start, end): (TextPos, TextPos),
+        quote: String,
+    ) -> Result<i64> {
+        let place = self.store.read(move |c| {
+            let mut span = (start, end);
+            if !quote.is_empty() {
+                let texts = DocTexts::new(c, id)?;
+                let found = resolve(&texts, start, end, u32::MAX, &quote, "", "");
+                span = found
+                    .passage()
+                    .ok_or(Error::NotFound("câu này trên trang"))?;
+            }
+            Ok((capture(c, id, span)?, stuck_at(c, id, span)?))
+        });
+        let (anchor, old) = place.await?;
+        if let Some(old) = old {
+            return Ok(old);
+        }
+        let marked = self
+            .store
+            .user(move |c| passage::mark_stuck(c, &anchor, now_ms()));
+        Ok(marked.await?)
+    }
+
+    pub(super) async fn save_attempt(
+        &self,
+        project: ProjectId,
+        attempt: Attempt,
+    ) -> Result<SavedAttempt> {
+        let Attempt { doc, span, .. } = attempt;
+        let anchor = self.store.read(move |c| capture(c, doc, span)).await?;
+        let saved = self.store.user(move |c| {
+            let attempt = passage::Attempt {
+                anchor,
+                said: attempt.said,
+                parent: attempt.parent,
+                note: attempt.note,
+                headline: attempt.headline,
+                result: attempt.result,
+            };
+            let id = passage::say(c, &attempt, now_ms())?;
+            let expressed = passage::expressed(c, project)?;
+            Ok(SavedAttempt { id, expressed })
+        });
+        Ok(saved.await?)
     }
 
     pub(super) async fn quote_to_companion(

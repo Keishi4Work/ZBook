@@ -9417,6 +9417,7 @@ dependencies = [
  "ratex-parser",
  "ratex-types",
  "serde",
+ "serde_json",
  "tiny-skia",
  "ttf-parser",
  "unicode-normalization",

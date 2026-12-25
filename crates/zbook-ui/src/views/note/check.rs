@@ -201,8 +201,8 @@ impl NoteView {
             return;
         };
         let (words, models) = (text[own.at.clone()].to_owned(), self.models.clone());
-        let said = words.clone();
-        let card = cx.new(|cx| Card::in_note(doc, span, said, models, window, cx));
+        let said = (self.note, words.clone());
+        let card = cx.new(|cx| Card::in_note((doc, span), said, models, window, cx));
         let events = [
             cx.observe(&card, |this, _, cx| this.place_check(cx)),
             cx.subscribe_in(&card, window, |this, _, event, window, cx| {

@@ -67,6 +67,15 @@ impl Library {
         }
     }
 
+    /// Một lần diễn đạt vừa được lưu; `expressed` là số đoạn đã diễn đạt của project.
+    pub fn said(&mut self, project: ProjectId, expressed: u32) {
+        self.passages_version += 1;
+        let same = |p: &&mut ProjectData| p.summary.id == project;
+        if let Some(data) = self.current.as_mut().filter(same) {
+            data.expressed = expressed;
+        }
+    }
+
     /// Đổi project đang mở.
     pub fn show(&mut self, project: Option<ProjectData>) {
         self.current = project;

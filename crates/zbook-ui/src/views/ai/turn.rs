@@ -1,5 +1,6 @@
 //! Những gì một lượt đã nói, dựng từ luồng sự kiện của `Tutor`.
 
+use serde_json::{Value, json};
 use std::ops::Range;
 use zbook_ai::tutor::{ClaimResult, Outcome, Status, TurnEvent};
 use zbook_core::verdict::{Headline, Label};
@@ -112,6 +113,29 @@ impl Turn {
             TurnEvent::Headline(line) => Some(*line),
             _ => None,
         })
+    }
+
+    /// Nhận xét từng ý, để giữ cùng lần diễn đạt. `None`: người học tự so, không có nhận xét nào.
+    pub fn result(&self) -> Option<Value> {
+        self.headline()?;
+        let said = self.said.as_deref().unwrap_or_default();
+        let claims = self.claims().map(|c| {
+            json!({
+                "said": said.get(c.span.clone()),
+                "label": c.label.code(),
+                "source": c.source.as_ref().map(Cited::text),
+                "wrong": c.wrong.clone().and_then(|w| said.get(w)),
+                "why": c.why.as_ref().map(|w| w.text()),
+            })
+        });
+        let missing = self.lines.iter().flat_map(|l| match l {
+            TurnEvent::Missing(sources) => sources.as_slice(),
+            _ => &[],
+        });
+        Some(json!({
+            "claims": claims.collect::<Vec<_>>(),
+            "missing": missing.map(Cited::text).collect::<Vec<_>>(),
+        }))
     }
 
     /// Phần cần chọn sẵn khi bấm "Sửa và kiểm lại": cụm lệch đầu tiên.

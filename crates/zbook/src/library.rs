@@ -7,7 +7,7 @@ mod import;
 mod items;
 mod notes;
 mod open_notes;
-mod quotes;
+pub(crate) mod quotes;
 mod reading;
 mod rows;
 mod sink;
@@ -785,6 +785,34 @@ impl LibraryService for StoreLibrary {
 
     fn set_stuck(&self, id: i64, stuck: bool, cx: &App) -> Task<Result<()>> {
         self.write(cx, move |c| passage::set_stuck(c, id, stuck, now_ms()))
+    }
+
+    fn mark_stuck(
+        &self,
+        doc: DocId,
+        span: (TextPos, TextPos),
+        quote: String,
+        cx: &App,
+    ) -> Task<Result<i64>> {
+        self.go(
+            cx,
+            move |b| async move { b.mark_stuck(doc, span, quote).await },
+        )
+    }
+
+    fn stuck(&self, doc: DocId, cx: &App) -> Task<Result<Vec<StuckMark>>> {
+        self.read(cx, move |c| reading::stuck(c, doc))
+    }
+
+    fn save_attempt(
+        &self,
+        project: ProjectId,
+        attempt: Attempt,
+        cx: &App,
+    ) -> Task<Result<SavedAttempt>> {
+        self.go(cx, move |b| async move {
+            b.save_attempt(project, attempt).await
+        })
     }
 
     /// Bảng tìm và `Ctrl+F` cùng gọi hàm này, nên lượt mới không được hủy lượt của bên kia: mọi lượt dùng chung một

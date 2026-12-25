@@ -1,6 +1,6 @@
 //! Thẻ AI neo vào đoạn đang đọc (docs/ui/ai.md mục 2). Mỗi pane mở một thẻ, thẻ khác thu thành chấm ở lề.
 
-use super::quotes::QuoteSpot;
+use super::quotes::free_top;
 use super::source::PageText;
 use super::{PdfView, Selection, line_rects};
 use crate::actions::OpenCompanion;
@@ -372,10 +372,10 @@ impl PdfView {
         ))
     }
 
-    /// Thẻ đang mở, ngoặc ở lề, và chấm của các thẻ đã thu. Chấm nhường chỗ cho dấu trích.
+    /// Thẻ đang mở, ngoặc ở lề, và chấm của các thẻ đã thu. Chấm nhường chỗ cho dấu đã có ở lề.
     pub(super) fn card_layer(
         &self,
-        quotes: &[QuoteSpot],
+        taken: &mut Vec<(f32, f32)>,
         stops: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -384,7 +384,6 @@ impl PdfView {
         }
         let mut out = Vec::new();
         let (accent, pane) = (theme(cx).accent, self.pane());
-        let mut dots: Vec<f32> = quotes.iter().map(|q| q.top).collect();
         let bracket = |(passage, column): ((f32, f32), (f32, f32))| {
             div()
                 .absolute()
@@ -411,12 +410,7 @@ impl PdfView {
                 let spot = outline.map_or(Spot::Docked, |(p, c)| spot(p, c, pane));
                 out.push(place(spot, pane, pinned.card.clone()));
             } else if let Some((left, middle)) = self.beside(pinned.selection) {
-                let mut top = middle - size::HIT_MIN / 2.0;
-                while let Some(near) = dots.iter().find(|d| (**d - top).abs() < size::HIT_MIN) {
-                    top = near + size::HIT_MIN + space::S4;
-                }
-                dots.push(top);
-                out.push(self.dot(at, (left, top), stops, cx));
+                out.push(self.dot(at, (left, free_top(taken, (left, middle))), stops, cx));
             }
         }
         out
@@ -457,6 +451,7 @@ impl PdfView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |v, _, window, cx| {
                 cx.stop_propagation();
+                v.models.enter_tab(v.tab.id, cx);
                 v.show_card(Open::Pinned(at), window, cx)
             }))
             .into_any_element()

@@ -11,8 +11,9 @@ use crate::theme::tokens::{Colors, radius, size, space};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::{MenuItem, Tip, icon};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, Task, Window, accesskit::Role, div, point, px,
+    AnyElement, Context, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, accesskit::Role,
+    div, point, px,
 };
 use gpui_kit::TestSupportExt;
 use zbook_core::PageIx;
@@ -36,6 +37,27 @@ pub(super) struct QuoteSpot {
     pub left: f32,
     pub top: f32,
     marks: Vec<usize>,
+}
+
+/// Một nút ở lề trang.
+pub(super) struct MarginMark {
+    pub id: ElementId,
+    /// Góc trên trái, tính từ góc pane.
+    pub at: (f32, f32),
+    pub icon: IconName,
+    pub tint: fn(&Colors) -> Hsla,
+    pub label: SharedString,
+}
+
+/// Đỉnh của một dấu có giữa ở `middle`, dời xuống dưới các dấu đã đặt trong cùng lề. `taken` là góc trên trái.
+pub(super) fn free_top(taken: &mut Vec<(f32, f32)>, (left, middle): (f32, f32)) -> f32 {
+    let near = |a: f32, b: f32| (a - b).abs() < size::HIT_MIN;
+    let mut top = middle - size::HIT_MIN / 2.0;
+    while let Some((_, over)) = (taken.iter()).find(|(x, y)| near(*x, left) && near(*y, top)) {
+        top = over + size::HIT_MIN + space::S4;
+    }
+    taken.push((left, top));
+    top
 }
 
 impl PdfView {
@@ -123,6 +145,30 @@ impl PdfView {
         stops: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let draw = |(id, spot): (usize, QuoteSpot)| {
+            let QuoteSpot { left, top, marks } = spot;
+            let mark = MarginMark {
+                id: ("quote-mark", id).into(),
+                at: (left, top),
+                icon: IconName::Quote,
+                tint: |c| c.kind_note,
+                label: self.quoted_in(&marks, cx),
+            };
+            self.margin_mark(mark, stops, cx, move |this, window, cx| {
+                this.open_quotes(&marks, (left, top), window, cx)
+            })
+        };
+        spots.into_iter().enumerate().map(draw).collect()
+    }
+
+    /// Nút của một dấu ở lề.
+    pub(super) fn margin_mark(
+        &self,
+        mark: MarginMark,
+        stops: bool,
+        cx: &mut Context<Self>,
+        click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
         // Dấu nằm trên giấy, nên theo màu giấy chứ không theo màu app
         let paper = self.models.prefs.read(cx).paper(theme(cx).dark);
         let colors = match paper {
@@ -130,42 +176,37 @@ impl PdfView {
             PaperTheme::Original | PaperTheme::Soft => Colors::light(),
         };
         let ring = theme(cx).focus_ring();
-        let draw = |(id, spot): (usize, QuoteSpot)| {
-            let QuoteSpot { left, top, marks } = spot;
-            let label = self.quoted_in(&marks, cx);
-            let (hover, line, ring) = (colors.bg_hover, colors.accent, ring.clone());
-            div()
-                .id(("quote-mark", id))
-                .test_support()
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .tab_index(0)
-                .tab_stop(stops)
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .size(px(size::HIT_MIN))
-                .h_row()
-                .justify_center()
-                .rounded(px(radius::ROW))
-                .border_2()
-                .hover(move |d| d.bg(hover).border_color(line))
-                .focus_visible(move |d| d.shadow(ring))
-                .child(icon(IconName::Quote, metrics::ICON_SM, colors.kind_note))
-                .tooltip(Tip::build(label, None))
-                .block_mouse_except_scroll()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.open_quotes(&marks, (left, top), window, cx)
-                }))
-                .into_any_element()
-        };
-        spots.into_iter().enumerate().map(draw).collect()
+        let (hover, line) = (colors.bg_hover, colors.accent);
+        div()
+            .id(mark.id)
+            .test_support()
+            .role(Role::Button)
+            .aria_label(mark.label.clone())
+            .tab_index(0)
+            .tab_stop(stops)
+            .absolute()
+            .left(px(mark.at.0))
+            .top(px(mark.at.1))
+            .size(px(size::HIT_MIN))
+            .h_row()
+            .justify_center()
+            .rounded(px(radius::ROW))
+            .border_2()
+            .hover(move |d| d.bg(hover).border_color(line))
+            .focus_visible(move |d| d.shadow(ring))
+            .child(icon(mark.icon, metrics::ICON_SM, (mark.tint)(&colors)))
+            .tooltip(Tip::build(mark.label, None))
+            .block_mouse_except_scroll()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                click(this, window, cx)
+            }))
+            .into_any_element()
     }
 
     /// Lời của dấu: tên ghi chú, hoặc số chỗ trích.
-    fn quoted_in(&self, marks: &[usize], cx: &Context<Self>) -> gpui::SharedString {
+    fn quoted_in(&self, marks: &[usize], cx: &Context<Self>) -> SharedString {
         let note = |at: &usize| self.quotes.list[*at].note;
         let mut titles = marks.iter().map(note);
         let first = titles.next();

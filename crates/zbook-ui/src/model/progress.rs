@@ -2,6 +2,7 @@
 
 use gpui::SharedString;
 use std::ops::Range;
+use zbook_core::anchor::LinkTarget;
 use zbook_core::{DocId, PageIx};
 
 /// Mục cấp 1 của mục lục PDF.
@@ -17,6 +18,8 @@ pub struct Passage {
     pub id: i64,
     pub doc: DocId,
     pub page: PageIx,
+    /// Chỗ của đoạn, để bấm vào là tới đúng nó.
+    pub link: LinkTarget,
     /// Chữ trong sách.
     pub text: SharedString,
     /// Lời người học đã diễn đạt.

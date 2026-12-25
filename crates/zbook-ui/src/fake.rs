@@ -38,6 +38,9 @@ struct State {
     failed: Vec<(DocId, PageIx)>,
     /// Đoạn đã bấm "Đã rõ".
     cleared: Vec<i64>,
+    /// Đoạn được đánh dấu còn vướng trong phiên này.
+    marked: Vec<(DocId, StuckMark)>,
+    attempts: Vec<Attempt>,
 }
 
 pub struct MemoryLibrary {
@@ -169,6 +172,11 @@ impl MemoryLibrary {
     /// Tên các hàm ghi đã được gọi, theo thứ tự.
     pub fn calls(&self) -> Vec<String> {
         self.state.borrow().calls.clone()
+    }
+
+    /// Các lần diễn đạt đã lưu.
+    pub fn attempts(&self) -> Vec<Attempt> {
+        self.state.borrow().attempts.clone()
     }
 
     /// Giả một sự kiện nền. Hàng PDF trong sự kiện cũng là hàng trong kho, như kho thật.
@@ -306,6 +314,21 @@ fn known_pages(title: &str) -> Option<u32> {
     SAMPLE_PDFS.iter().find(|p| p.0 == title).map(|p| p.1)
 }
 
+/// Kho giả lấy `id` của PDF làm hash.
+fn link_to(doc: DocId, (start, end): (TextPos, TextPos)) -> LinkTarget {
+    LinkTarget {
+        doc_prefix: doc.0.to_be_bytes(),
+        start,
+        end,
+        text_rev: 1,
+    }
+}
+
+/// Mấy chữ đầu của trang.
+fn page_start(page: PageIx) -> (TextPos, TextPos) {
+    (TextPos { page, ch: 0 }, TextPos { page, ch: 20 })
+}
+
 fn sample_progress() -> ProgressData {
     let mut at = 0;
     let chapters = [
@@ -374,6 +397,7 @@ fn sample_progress() -> ProgressData {
         id: id as i64 + 1,
         doc: DocId(doc),
         page: PageIx(page - 1),
+        link: link_to(DocId(doc), page_start(PageIx(page - 1))),
         text: SharedString::default(),
         said: None,
         stuck: false,
@@ -1213,10 +1237,75 @@ impl LibraryService for MemoryLibrary {
         if state.projects[0].summary().read_pages == 0 {
             data.passages.clear();
         }
+        let added = |id: i64, doc, span: (TextPos, TextPos), said: Option<&str>| Passage {
+            id,
+            doc,
+            page: span.0.page,
+            link: link_to(doc, span),
+            text: "Đoạn vừa chọn".into(),
+            said: said.map(|s| s.to_owned().into()),
+            stuck: said.is_none(),
+        };
+        let marked = state.marked.iter();
+        data.passages
+            .extend(marked.map(|(doc, m)| added(m.id, *doc, (m.start, m.end), None)));
+        let attempts = state.attempts.iter().zip(1..);
+        data.passages
+            .extend(attempts.map(|(a, id)| added(-id, a.doc, a.span, Some(&a.said))));
         for passage in &mut data.passages {
             passage.stuck &= !state.cleared.contains(&passage.id);
         }
         Task::ready(Ok(data))
+    }
+
+    fn mark_stuck(
+        &self,
+        doc: DocId,
+        (start, end): (TextPos, TextPos),
+        quote: String,
+        _: &App,
+    ) -> Task<Result<i64>> {
+        self.write("mark_stuck", |s| {
+            let ch = start.ch + quote.chars().count() as u32;
+            let end = if quote.is_empty() {
+                end
+            } else {
+                TextPos { ch, ..start }
+            };
+            let same = |m: &&(DocId, StuckMark)| m.0 == doc && (m.1.start, m.1.end) == (start, end);
+            if let Some((_, old)) = s.marked.iter().find(same) {
+                s.cleared.retain(|id| *id != old.id);
+                return Ok(old.id);
+            }
+            s.next_id += 1;
+            let id = s.next_id;
+            let mark = StuckMark {
+                id,
+                start,
+                end,
+                quote,
+            };
+            s.marked.push((doc, mark));
+            Ok(id)
+        })
+    }
+
+    fn stuck(&self, doc: DocId, _: &App) -> Task<Result<Vec<StuckMark>>> {
+        let state = self.state.borrow();
+        let marks = (state.marked.iter())
+            .filter(|(d, m)| *d == doc && !state.cleared.contains(&m.id))
+            .map(|(_, m)| m.clone());
+        Task::ready(Ok(marks.collect()))
+    }
+
+    fn save_attempt(&self, _: ProjectId, attempt: Attempt, _: &App) -> Task<Result<SavedAttempt>> {
+        self.write("save_attempt", |s| {
+            s.attempts.push(attempt);
+            Ok(SavedAttempt {
+                id: s.attempts.len() as i64,
+                expressed: 22 + s.attempts.len() as u32,
+            })
+        })
     }
 
     fn set_stuck(&self, passage: i64, stuck: bool, _: &App) -> Task<Result<()>> {

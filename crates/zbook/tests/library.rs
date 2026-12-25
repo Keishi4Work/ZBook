@@ -755,6 +755,73 @@ async fn a_quote_reaches_the_note_and_leads_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn stuck_passages_and_own_words_survive_a_restart(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let new = home.project("Vướng", vec![home.pdf("chu-viet.pdf")]);
+    let made = ask!(cx, app, create_project(new)).unwrap();
+    let (project, pdf) = (made.summary.id, made.pdfs[0].id);
+    app.until_pdf(pdf, &DocStatus::Ready);
+    let at = |ch| TextPos {
+        page: PageIx(0),
+        ch,
+    };
+    let span = (at(0), at(20));
+    let id = ask!(cx, app, mark_stuck(pdf, span, String::new())).unwrap();
+    let marks = ask!(cx, app, stuck(pdf)).unwrap();
+    let [mark] = &marks[..] else {
+        panic!("{marks:?}")
+    };
+    assert_eq!((mark.id, (mark.start, mark.end)), (id, span));
+    // Câu mà thẻ đã dẫn: tìm trong trang, ra đúng đoạn đó nên vẫn là một dấu
+    let Excerpt { block, .. } = ask!(cx, app, excerpt(project, pdf, span)).unwrap();
+    let quote = scan_note(&block)[0].quote.clone();
+    assert!(mark.quote.split_whitespace().eq(quote.split_whitespace()));
+    let start = (at(0), at(0));
+    assert_eq!(ask!(cx, app, mark_stuck(pdf, start, quote)).unwrap(), id);
+    let none = "không có câu này ở đâu cả".to_owned();
+    assert!(ask!(cx, app, mark_stuck(pdf, start, none)).is_err());
+
+    let note = ask!(cx, app, create_note(project, "Của tôi".into())).unwrap();
+    let words = |said: &str, parent| Attempt {
+        doc: pdf,
+        span,
+        said: said.into(),
+        parent,
+        note: Some(note.id),
+        headline: Some("conflict"),
+        result: Some(r#"{"claims":[]}"#.into()),
+    };
+    let first = ask!(cx, app, save_attempt(project, words("lần đầu", None))).unwrap();
+    let again = words("lần sau", Some(first.id));
+    let again = ask!(cx, app, save_attempt(project, again)).unwrap();
+    assert_ne!(first.id, again.id);
+    assert_eq!((first.expressed, again.expressed), (1, 1), "cùng một đoạn");
+    app.backend.close();
+    drop(app);
+
+    let app = home.open(cx);
+    let opened = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(opened.expressed, 1);
+    let data = ask!(cx, app, progress(project)).unwrap();
+    let [passage] = &data.passages[..] else {
+        panic!("{:?}", data.passages)
+    };
+    assert_eq!(passage.said.as_deref(), Some("lần sau"));
+    assert!(passage.stuck);
+    // Bấm vào đó thì về đúng đoạn
+    let (link, text) = (passage.link, passage.text.to_string());
+    let source = ask!(cx, app, quote_source(link, text)).unwrap().unwrap();
+    assert_eq!((source.doc, source.passage), (pdf, Some(span)));
+    ask!(cx, app, set_stuck(passage.id, false)).unwrap();
+    assert!(ask!(cx, app, stuck(pdf)).unwrap().is_empty());
+    app.backend.close();
+}
+
+#[gpui::test]
 async fn search_and_progress_use_the_real_store(cx: &mut TestAppContext) {
     if !runtime_ready() {
         return;

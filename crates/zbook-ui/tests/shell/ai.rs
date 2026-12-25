@@ -100,7 +100,7 @@ impl Ai {
         Self::with(Scripted::new(replies))
     }
 
-    fn with(llm: Scripted) -> Rc<Self> {
+    pub fn with(llm: Scripted) -> Rc<Self> {
         let (say, hear) = flume::unbounded();
         Rc::new(Self {
             info: RefCell::new(AiInfo {
@@ -121,6 +121,11 @@ impl Ai {
     pub fn set(&self, state: AiState) {
         self.info.borrow_mut().state = state;
         self.say.send(()).unwrap();
+    }
+
+    /// Trang tìm được cho câu tự gõ; `page` đếm từ 0.
+    pub fn put(&self, page: u32, is_read: bool, text: &str) {
+        self.shelf.put(page, is_read, text);
     }
 
     pub fn calls(&self) -> usize {
@@ -214,7 +219,7 @@ pub struct Reading {
 }
 
 /// Giáo trình ở pane trái, ghi chú ở pane phải, bàn phím ở PDF.
-fn reading(ai: Rc<Ai>, cx: &mut TestAppContext) -> Reading {
+pub fn reading(ai: Rc<Ai>, cx: &mut TestAppContext) -> Reading {
     reading_beside("# Kỳ vọng\n\nmột", ai, cx)
 }
 
@@ -246,7 +251,7 @@ impl Reading {
         self.w.press_button(button, cx);
     }
 
-    fn card<T>(&self, cx: &mut TestAppContext, f: impl FnOnce(&Card) -> T) -> Option<T> {
+    pub fn card<T>(&self, cx: &mut TestAppContext, f: impl FnOnce(&Card) -> T) -> Option<T> {
         let view = self.seen.borrow().as_ref()?.upgrade()?;
         self.app().on(cx, |_, cx| {
             let card = view.read(cx).card()?.clone();
@@ -298,7 +303,7 @@ impl Reading {
     }
 }
 
-fn first_turn() -> Vec<(Op, &'static str)> {
+pub fn first_turn() -> Vec<(Op, &'static str)> {
     vec![
         (Op::AskPoint, POINT),
         (Op::Solve, SOLVE),

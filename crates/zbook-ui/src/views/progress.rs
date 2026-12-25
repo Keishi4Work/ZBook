@@ -945,7 +945,8 @@ impl ProgressView {
         let t = theme(cx);
         let library = self.models.library.read(cx);
         let title = library.title(ItemId::Pdf(passage.doc)).unwrap_or_default();
-        let (id, doc, page) = (passage.id, passage.doc, passage.page);
+        let (id, page) = (passage.id, passage.page);
+        let (link, quote) = (passage.link, passage.text.clone());
         // Lời của người học dùng chữ giao diện, chữ trong sách dùng chữ đọc
         let own = passage.said.clone().filter(|_| self.said);
         let (family, step) = if own.is_some() {
@@ -974,10 +975,10 @@ impl ProgressView {
                     .text(step)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // Ở pane kia: danh sách cần còn đó, giống liên kết trong ghi chú
-                        let action = OpenPage {
-                            item: ItemId::Pdf(doc),
-                            page: Some(page),
-                            place: Place::Beside,
+                        let action = OpenQuoteSource {
+                            from: this.tab,
+                            link,
+                            quote: quote.to_string(),
                         };
                         this.models.dispatch(action, window, cx);
                     }))

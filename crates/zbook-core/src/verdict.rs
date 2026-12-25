@@ -13,6 +13,18 @@ pub enum Label {
     Unsure,
 }
 
+impl Label {
+    /// Tên lưu trong kho, không đổi theo giao diện.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Match => "match",
+            Self::Conflict => "conflict",
+            Self::NotInSource => "not_in_source",
+            Self::Unsure => "unsure",
+        }
+    }
+}
+
 /// Hạ nhãn thiếu căn cứ. `has_source`: câu gốc model trỏ tới có thật.
 /// `on_topic`: có câu gốc nào nói cùng chủ đề (`verify::shares_topic`).
 pub fn ground(label: Label, has_source: bool, has_why: bool, on_topic: bool) -> Label {
@@ -60,6 +72,19 @@ enum Line {
 impl Headline {
     pub fn is_correct(self) -> bool {
         self.0 == Line::Correct
+    }
+
+    /// Tên lưu trong kho (`attempt.headline`).
+    pub fn code(self) -> &'static str {
+        match self.0 {
+            Line::CannotTell => "unverifiable",
+            Line::Conflicts(_) => "conflict",
+            Line::SomeUnsure { .. } => "unsure",
+            Line::AllElsewhere | Line::SomeElsewhere(_) => "extra",
+            Line::Missing(_) => "missing",
+            Line::MaybeMissing => "coverage_unknown",
+            Line::Correct => "match",
+        }
     }
 }
 

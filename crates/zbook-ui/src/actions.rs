@@ -180,6 +180,15 @@ pub struct MarkPages {
     pub said: SharedString,
 }
 
+/// Đánh dấu một đoạn PDF còn vướng. `quote` khác rỗng thì đoạn là câu đó, tìm từ `span`.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct MarkStuck {
+    pub doc: DocId,
+    pub span: (TextPos, TextPos),
+    pub quote: String,
+}
+
 /// Gỡ hoặc đặt lại dấu "còn vướng" của một đoạn.
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = zbook, no_json)]

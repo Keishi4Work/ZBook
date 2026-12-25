@@ -47,7 +47,8 @@ impl PdfView {
                 view.update(cx, |v, cx| v.highlight_selection(window, cx))
             })
         };
-        let compact = f32::from(self.view.size.width) < metrics::CARD_DOCK;
+        let marked = (self.selection).is_some_and(|s| self.stuck.at(s).is_some());
+        let compact = f32::from(self.view.size.width) < metrics::SELECTION_BAR_MIN_PANE;
         // Nút có chữ, hoặc chỉ còn icon khi pane hẹp
         let button = |id: &'static str,
                       name: IconName,
@@ -92,13 +93,24 @@ impl PdfView {
                 button(id, kind.icon(), label, label, None, act)
             })
             .collect();
+        let stuck = {
+            let view = view.clone();
+            let label = if marked {
+                s::UNMARK_STUCK
+            } else {
+                s::MARK_STUCK
+            };
+            IconButton::new("stuck", IconName::Flag, label)
+                .pressed(marked)
+                .on_click(move |_, window, cx| view.update(cx, |v, cx| v.toggle_stuck(window, cx)))
+        };
         let copy = {
             let view = view.clone();
             IconButton::new("copy", IconName::Copy, s::COPY)
                 .key("ctrl-c")
                 .on_click(move |_, window, cx| view.update(cx, |v, cx| v.copy(window, cx)))
         };
-        let icons = 3 + ai_buttons.len();
+        let icons = 4 + ai_buttons.len();
         let width = match (compact, ai) {
             (true, _) => (size::BUTTON + space::S2) * icons as f32 - space::S2 + line_width(),
             (false, true) => metrics::SELECTION_BAR_AI_W,
@@ -120,6 +132,7 @@ impl PdfView {
             .child(quote)
             .children(ai_buttons)
             .child(line(cx))
+            .child(stuck)
             .child(copy)
     }
 

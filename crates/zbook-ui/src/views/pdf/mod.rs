@@ -12,6 +12,7 @@ mod quotes;
 mod select;
 mod source;
 mod status;
+mod stuck;
 
 pub use cache::{Key, LIMIT, PageCache};
 pub use geometry::{Pages, ViewAnchor, fit_zoom, step_zoom};
@@ -51,6 +52,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use stuck::Stuck;
 use zbook_core::anchor::TextPos;
 use zbook_core::workspace::{Tab, TabId, TabKind};
 use zbook_core::{DocId, PageIx};
@@ -242,6 +244,7 @@ pub struct PdfView {
     bar: bool,
     highlights: Entity<Highlights>,
     quotes: Quotes,
+    stuck: Stuck,
     /// Vừa bấm vào đoạn đang chọn: rê đi là kéo, nhả ra là bỏ chọn.
     grabbed: bool,
     /// Đang kéo đoạn chọn của tab này.
@@ -380,6 +383,7 @@ impl PdfView {
             bar: false,
             highlights,
             quotes: Quotes::default(),
+            stuck: Stuck::default(),
             grabbed: false,
             carried: false,
             editing: None,
@@ -394,6 +398,7 @@ impl PdfView {
         };
         this.open_file(cx);
         this.load_quotes(cx);
+        this.load_stuck(cx);
         this.follow_search(cx);
         this
     }
@@ -450,8 +455,16 @@ impl PdfView {
             self.highlights
                 .update(cx, |marks, cx| marks.load(window, cx));
             self.load_quotes(cx);
-        } else if self.quotes.outdated(self.models.library.read(cx)) {
+            self.load_stuck(cx);
+            return;
+        }
+        let library = self.models.library.read(cx);
+        let (quotes, stuck) = (self.quotes.outdated(library), self.stuck.outdated(library));
+        if quotes {
             self.load_quotes(cx);
+        }
+        if stuck {
+            self.load_stuck(cx);
         }
     }
 
@@ -1159,7 +1172,9 @@ impl Render for PdfView {
         let quotes = self.quote_spots(cx);
         // Đang có thanh nổi thì `Tab` phải vào thanh, không dừng ở các dấu trên lề
         let stops = overlay.is_none();
-        let cards = self.card_layer(&quotes, stops, cx);
+        let mut taken = quotes.iter().map(|q| (q.left, q.top)).collect();
+        let stuck = self.stuck_layer(&mut taken, stops, cx);
+        let cards = self.card_layer(&mut taken, stops, cx);
         let quotes = self.quote_layer(quotes, stops, cx);
         let t = theme(cx);
         let (sunken, edge, read) = (t.bg_sunken, t.border_subtle, t.read);
@@ -1297,6 +1312,7 @@ impl Render for PdfView {
                     .children(ticks)
                     .children(undrawn)
                     .children(quotes)
+                    .children(stuck)
                     .children(cards)
                     .children(overlay),
             })

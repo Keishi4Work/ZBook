@@ -5,13 +5,14 @@
 use gpui::SharedString;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use zbook_core::anchor::{LinkTarget, TextPos, resolve};
 use zbook_core::query::{Hit, Query};
 use zbook_core::reading::ReadEvent;
 use zbook_core::tuning::{OCR_BLURRY_BELOW, SEARCH_FIRST_LIMIT, SEARCH_PER_DOC};
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 use zbook_pdf::OutlineItem;
 use zbook_store::index::{self, Match};
-use zbook_store::page::{self, PageState, TextSource};
+use zbook_store::page::{self, DocTexts, PageState, TextSource};
 use zbook_store::progress::{self, ReadSource};
 use zbook_store::search::{self, NoteHit};
 use zbook_store::{Connection, Fts5, PageHit, Result, Scope, doc, note, passage, project};
@@ -20,7 +21,7 @@ use zbook_ui::model::search::{
     GroupKey, HitGroup, HitPos, SearchHit, SearchRequest, SearchResults, SearchScope, SearchStep,
     search_hit,
 };
-use zbook_ui::service::{ItemId, Mark, PageMark};
+use zbook_ui::service::{ItemId, Mark, PageMark, StuckMark};
 
 /// Số ghi chú khớp tối đa mỗi lần tìm.
 const NOTES_MAX: usize = 200;
@@ -438,12 +439,43 @@ pub fn progress(c: &Connection, project: ProjectId) -> Result<ProgressData> {
             id: p.id,
             doc: p.doc,
             page: p.anchor.start.page,
+            link: LinkTarget {
+                doc_prefix: p.anchor.doc.prefix(),
+                start: p.anchor.start,
+                end: p.anchor.end,
+                text_rev: p.anchor.text_rev,
+            },
             text: p.anchor.quote.replace('\n', " ").into(),
             said: p.said.map(Into::into),
             stuck: p.stuck,
         })
         .collect();
     Ok(out)
+}
+
+/// Đoạn không còn thấy trong chữ mới của trang thì giữ chỗ cũ, như highlight.
+pub fn stuck(c: &Connection, doc: DocId) -> Result<Vec<StuckMark>> {
+    let texts = DocTexts::new(c, doc)?;
+    let marks = passage::stuck_in_doc(c, doc)?.into_iter().map(|(id, a)| {
+        let found = resolve(
+            &texts, a.start, a.end, a.text_rev, &a.quote, &a.before, &a.after,
+        );
+        let (start, end) = found.passage().unwrap_or((a.start, a.end));
+        StuckMark {
+            id,
+            start,
+            end,
+            quote: a.quote,
+        }
+    });
+    Ok(marks.collect())
+}
+
+/// Dấu còn vướng đang nằm đúng ở đoạn này, kể cả khi chữ của trang đã đổi từ lúc đánh dấu.
+pub fn stuck_at(c: &Connection, doc: DocId, span: (TextPos, TextPos)) -> Result<Option<i64>> {
+    let marks = stuck(c, doc)?;
+    let here = marks.iter().find(|m| (m.start, m.end) == span);
+    Ok(here.map(|m| m.id))
 }
 
 /// Mục cấp 1 của mục lục. Nhiều file bọc cả mục lục trong một mục mang tên sách, nên lấy cấp nông nhất có từ hai
@@ -475,7 +507,7 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::TempDir;
     use zbook_core::DocHash;
-    use zbook_core::anchor::{Anchor, TextPos};
+    use zbook_core::anchor::Anchor;
     use zbook_store::doc::NewDoc;
     use zbook_store::mark::{self, MarkKind};
     use zbook_store::page::{OcrReason, PageContent};
@@ -804,5 +836,22 @@ mod tests {
 
         let one = [item("Chỉ một", 0, Some(1))];
         assert_eq!(super::chapters(&one, 5)[0].pages, 1..5);
+    }
+
+    #[test]
+    fn a_stuck_passage_is_known_after_its_page_is_read_again() {
+        let db = Db::new();
+        let p = db.project("p");
+        let d = db.doc(p, "a", &["mot hai ba bon nam sau"]);
+        let at = |ch| TextPos {
+            page: PageIx(0),
+            ch,
+        };
+        let texts = DocTexts::new(&db.read, d).unwrap();
+        let hai = Anchor::capture(&texts, hash("a"), at(4), at(7)).unwrap();
+        let id = passage::mark_stuck(&db.user, &hai, NOW).unwrap();
+        db.write(d, 0, "xyz mot hai ba bon nam sau", None);
+        let on = |from, to| stuck_at(&db.read, d, (at(from), at(to))).unwrap();
+        assert_eq!((on(4, 7), on(8, 11)), (None, Some(id)));
     }
 }

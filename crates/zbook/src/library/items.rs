@@ -67,15 +67,12 @@ pub fn project(c: &Connection, id: ProjectId) -> Result<ProjectData> {
     let layout = projects::layout(c, id)?
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default();
-    let said = (passage::in_project(c, id)?.iter())
-        .filter(|p| p.said.is_some())
-        .count();
     Ok(ProjectData {
         rev,
         summary: summary(c, p)?,
         pdfs,
         notes,
-        expressed: said as u32,
+        expressed: passage::expressed(c, id)?,
         layout,
         last_session: last_session(c, id)?,
     })
