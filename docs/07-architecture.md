@@ -137,6 +137,7 @@ config.json   theme, cỡ chữ, data_dir, ai_enabled, model, đường dẫn .g
   text.db       chữ trích, tọa độ, chỉ mục, cache; dựng lại được
   backups/      zbook-<ngày-giờ>-v<schema>.db và userdata.json
   drafts/       bản nháp note chưa vào được file .md, mỗi bản một file (8.2)
+  covers/       bìa sách ở trang chủ, vẽ lại được, tên file là hash của PDF
   models/       file .gguf, file .part khi đang tải
   logs/         xoay vòng, tối đa 20 MB, không ghi nội dung tài liệu hay câu hỏi
 <thư mục project>
@@ -189,6 +190,10 @@ CREATE TABLE doc_path(                  -- một nội dung có thể nằm ở 
   PRIMARY KEY(doc_id, path)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX doc_path_by_path ON doc_path(path);
+
+CREATE TABLE doc_alias(                 -- bản 2: hash cũ của PDF đã thay bằng nội dung mới
+  hash BLOB PRIMARY KEY, doc_id INTEGER NOT NULL REFERENCES doc(id)
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE note(
   id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES project(id),
@@ -448,7 +453,7 @@ Các ngưỡng cần chỉnh bằng bộ giáo trình cũ của N24. TCVN3 và V
 
 ### 5.3 OCR
 
-- Thứ tự tìm file đi kèm (PDFium, llama.cpp, Tesseract): `<thư mục chứa binary>/../lib/zbook` (bản đã đóng gói, RPM và AppImage giống nhau), rồi `runtime/` (khi phát triển); riêng Tesseract tìm tiếp trong `PATH`. RPM khai `tesseract` và `tesseract-langpack-vie` ở mức Recommends: dnf cài kèm theo mặc định, thiếu thì app vẫn cài và chạy được. Thiếu hoặc không có `vie` trong `--list-langs`: hiện "Chưa đọc được bản scan" kèm lệnh cài; mọi thứ khác vẫn chạy.
+- Thứ tự tìm file đi kèm (PDFium, llama.cpp, Tesseract): `<thư mục chứa binary>/../lib/zbook` (bản đã đóng gói, RPM và AppImage giống nhau), rồi `runtime/` (khi phát triển); riêng Tesseract tìm tiếp trong `PATH`. RPM khai `tesseract` và `tesseract-langpack-vie` ở mức Recommends: dnf cài kèm theo mặc định, thiếu thì app vẫn cài và chạy được. Thiếu Tesseract, hoặc thiếu `vie` hay `eng` trong `--list-langs`: trang chủ và Cài đặt > Nhận dạng chữ đưa lệnh cài kèm nút "Copy", có bản quét đang chờ thì chân sidebar hiện "Chưa đọc được bản scan"; mọi thứ khác vẫn chạy. App kiểm lại mỗi khi cửa sổ được dùng lại, đủ rồi thì tự nhận dạng tiếp.
 - Lệnh: `tesseract stdin stdout -l vie+eng --psm 3 --dpi <số đã vẽ> tsv`. Ảnh xám PNM đẩy qua stdin.
 - Độ phân giải theo ảnh nhúng, kẹp trong 200 đến 300 dpi; trang không có ảnh nhúng (`outlined`, `broken_text`) thì 300 dpi (tạm chọn, chưa đo); `--dpi` truyền đúng số đã vẽ. Không phóng to ảnh gốc dưới 200 dpi để chạy lại: 5 trang đã thử không tốt hơn.
 - `quality` = trung bình độ tin cậy theo từ, có trọng số độ dài, chia 100. **Dưới 0,85 gắn nhãn "OCR mờ"; dưới 0,91 vào hàng đợi lượt kỹ** khi có lượt đó. Hai số này lấy từ 20 trang, để trong cấu hình.
@@ -684,8 +689,8 @@ Off ─► NoModel ─► Downloading ─► Stopped ─► Starting ─► Read
                                    └───────────────────── Stopped
 ```
 
-- Khởi động ở lần gọi AI đầu tiên của phiên. Câu hỏi đã gõ nằm trong thẻ, tự chạy khi `Ready`.
-- Rảnh 10 phút thì app **dừng tiến trình** để trả VRAM. Không dùng `--sleep-idle-seconds`: một cơ chế, một trạng thái, dễ test hơn.
+- **Nạp sẵn** (Keishi, 25/12): 2 giây sau khi cửa sổ hiện, app nạp model ở nền để câu hỏi đầu tiên không phải chờ. Có công tắc trong Cài đặt, mặc định bật, chỉ khi đã có model. Tắt thì khởi động ở lần gọi AI đầu tiên. Câu hỏi gõ trước khi xong nằm trong thẻ, tự chạy khi `Ready`.
+- Rảnh 10 phút thì app **dừng tiến trình** để trả VRAM. Đang nạp sẵn thì cửa sổ còn được dùng là chưa rảnh: 10 phút tính từ lúc chuyển sang cửa sổ khác, quay lại thì nạp lại (`LlamaServer::keep`, `Inner::warm`). Không dùng `--sleep-idle-seconds`: một cơ chế, một trạng thái, dễ test hơn.
 - `/health` được hỏi mỗi 200 ms khi khởi động, quá 60 giây là lỗi.
 - Tiến trình chết sau khi đã `Ready`: giữ yêu cầu hiện tại, khởi động lại, chạy lại **một** lần. Quá 2 lần trong 10 phút thì `Failed`, thẻ hiện "AI đang tắt" và "Thử lại". Xuống bậc VRAM lúc khởi động **không** tính vào 2 lần này, để luôn tới được bậc CPU.
 
@@ -706,7 +711,7 @@ Không tự đổi sang model kia. Bậc chạy được gần nhất được n
 llama-server -m <gguf> --host 127.0.0.1 --port <trống>
   --device <GPU rời> -ngl <bậc> -c <bậc> --fit off -np 1 -ctk f16 -ctv f16
   --jinja --no-ui --offline --cache-ram 512
-  --ctx-checkpoints 8 --checkpoint-min-step 0
+  -b 512 --ctx-checkpoints 8 --checkpoint-min-step 0
 ```
 
 - **Tắt suy nghĩ ở mọi yêu cầu bằng cả hai tham số**: `chat_template_kwargs: {"enable_thinking": false}` và `thinking_budget_tokens: 0`. Thiếu tham số sau, Bolt vẫn suy nghĩ khi có schema và trả `content` rỗng **[Đo: `ai-eval/README.md`]**. `GenRequest` đặt sẵn cả hai, không cho nơi gọi bỏ qua.
@@ -716,6 +721,7 @@ llama-server -m <gguf> --host 127.0.0.1 --port <trống>
 - **Cần driver NVIDIA chính thức** (Fedora: `akmod-nvidia` từ RPM Fusion). Có `/proc/driver/nvidia/version` là có driver này; nhánh 595 vẫn hỗ trợ GTX 1650 ([NVIDIA](https://www.nvidia.com/en-us/drivers/details/265870/)). Không có thì máy dùng driver mở của Mesa: vẫn chạy bản Vulkan, nhưng báo "Model sẽ chậm vì máy chưa cài driver NVIDIA".
 - Đặt `LD_LIBRARY_PATH` tới thư mục của gói llama khi tạo tiến trình, không đặt cho cả app.
 - **`--checkpoint-min-step` mặc định là 8.192 token** [Nguồn: README llama-server], dài hơn mọi prompt của Zbook. Đặt 0 để checkpoint có tác dụng, rồi xác nhận bằng `timings` trong phản hồi: ở câu thứ hai cùng đoạn, số token phải đọc lại chỉ nên xấp xỉ độ dài câu hỏi.
+- **Đọc prompt lâu không phải là treo.** `return_progress` cùng `-b 512` làm server báo sau mỗi 512 token; app chỉ tắt server khi 5 phút không có báo nào. Trước đó, CPU chậm đọc một mục dài quá 5 phút thì bị tắt rồi làm lại mãi.
 - Đặt `-ngl` và `-c` bằng số đã đo thay cho `--fit`, để cùng một máy luôn ra cùng một cấu hình.
 - Tên cờ thay đổi theo bản. Ghim một build (`03` đã thử b12939), và có một test chạy `--help` để xác nhận đủ cờ.
 
@@ -1021,7 +1027,7 @@ Mỗi crate có `enum Error` riêng bằng `thiserror`. Lỗi tới UI được 
 | `zbook.db` hỏng | Mở bản sao lưu gần nhất, báo rõ mất từ thời điểm nào, giữ file hỏng |
 | Hết đĩa | Dừng OCR và tải model; ưu tiên chỗ cho note. Cả file note lẫn `drafts\` đều không ghi được: xem 8.2, bước 5 |
 | PDF bị dời | `doc_path` sai: hiện "Không tìm thấy file". Tự thử lại khi cửa sổ lấy focus. "Tìm lại" so hash |
-| File cùng đường dẫn đổi nội dung | So kích thước và giờ sửa, rồi băm. Hỏi trước khi thay; đồng ý thì tạo `doc` mới, chép tiến độ theo số trang, nối lại highlight bằng `anchor::resolve` |
+| File cùng đường dẫn đổi nội dung | So kích thước và giờ sửa, rồi băm. Hỏi trước khi thay; đồng ý thì chính `doc` đó mang hash mới, tiến độ giữ theo số trang, highlight tìm lại bằng `anchor::resolve`, hash cũ vào `doc_alias` để link trong ghi chú còn dẫn tới. Hash mới đã là một `doc` khác thì nhập hai `doc` làm một |
 | Luồng dịch vụ panic | Bắt tại ranh giới luồng, ghi log, khởi động lại luồng; panic ở luồng UI có thể kết thúc ngay tiến trình, nên panic hook chỉ ghi các bản chụp đang chờ ra `drafts\` bằng file thường, không đọc Entity, không đụng SQLite, không chờ khóa (`try_lock`) |
 
 **Sao lưu:** mỗi ngày một lần và trước mỗi migration, `VACUUM INTO` ra file tạm rồi đổi tên. Tên có ngày giờ và số schema, vì lệnh này báo lỗi nếu file đã tồn tại. Giữ 7 bản hằng ngày và 3 bản trước migration, đếm riêng; kèm `userdata.json` (highlight, tiến độ, lần diễn đạt, khóa theo hash) để đọc được cả khi không có app.

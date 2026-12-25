@@ -1,7 +1,9 @@
 //! Việc của từng action. Phím, menu, bảng lệnh, kéo thả và test đều tới đây.
 
+use super::clear_book::ClearDialog;
 use super::commands::State;
 use super::dialogs::{Ask, AskDialog, Confirmed, NameDialog, RangeDialog};
+use super::jobs::JobsView;
 use super::pdf::PdfView;
 use super::placeholder::QuoteAt;
 use super::popup::Place as Spot;
@@ -12,14 +14,15 @@ use super::shell::{PopupKind, Shell, Undo};
 use super::toast::Toast;
 use crate::actions::*;
 use crate::model::drag::{Drop, Dropped, Source};
-use crate::model::library::Group;
-use crate::service::{AddReport, ItemId, Mark, NoteItem, PageMark};
+use crate::model::library::{Cleared, Group};
+use crate::service::{AddReport, BookClear, ItemId, Mark, NoteItem, PageMark};
 use crate::strings as s;
+use crate::theme::tokens::space;
 use crate::theme::{IconName, metrics};
 use crate::ui::menu::{MenuEntry, MenuItem};
 use gpui::{
     App, AppContext, Context, Div, Entity, Focusable, InteractiveElement, PathPromptOptions,
-    Stateful, Window,
+    SharedString, Stateful, Window,
 };
 use std::path::PathBuf;
 use zbook_core::anchor::TextPos;
@@ -63,10 +66,15 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         SplitLeft => split_left,
         SplitRight => split_right,
         GoHome => go_home,
+        OpenLibrary => open_library,
         ContinueReading => continue_reading,
         OpenProgress => open_progress,
         ToggleTheme => toggle_theme,
         OpenSettings => open_settings,
+        OpenJobs => open_jobs,
+        PauseOcr => pause_ocr,
+        RetryPages => retry_pages,
+        RetryJobs => retry_jobs,
         AskTyped => ask_typed,
         ToggleOutline => toggle_outline,
         GoToPage => go_to_page,
@@ -94,6 +102,8 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         MarkFinished => mark_finished,
         MarkUnfinished => mark_unfinished,
         MarkPages => mark_pages,
+        ClearBook => ask_clear,
+        ClearShownBook => ask_clear_shown,
         MarkRange => mark_range,
         MarkStuck => mark_stuck,
         SetStuck => set_stuck,
@@ -103,6 +113,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         OpenNoteQuote => open_note_quote,
         SetSearchScope => set_search_scope,
         LocatePdf => locate_pdf,
+        UseNewFile => use_new_file,
         ShowSkipped => show_skipped,
         ShowError => show_error,
         Quit => quit,
@@ -142,6 +153,7 @@ pub(super) fn item_menu(item: ItemId) -> Vec<MenuEntry> {
             MenuItem::new(IconName::X, s::REMOVE_PDF, RemoveItem(item))
                 .key(keys::REMOVE)
                 .into(),
+            clear_entry(id),
         ],
         ItemId::Note(_) => vec![
             beside.into(),
@@ -154,6 +166,13 @@ pub(super) fn item_menu(item: ItemId) -> Vec<MenuEntry> {
                 .into(),
         ],
     }
+}
+
+/// Mở hộp chọn phần dữ liệu để xóa.
+pub(super) fn clear_entry(id: DocId) -> MenuEntry {
+    MenuItem::new(IconName::Eraser, s::CLEAR_BOOK, ClearBook(id))
+        .danger()
+        .into()
 }
 
 impl Shell {
@@ -255,6 +274,20 @@ impl Shell {
         let models = self.models.clone();
         models.open_page(action.item.into(), action.page, target, cx);
         self.focus_main(window, cx);
+    }
+
+    /// Trang lỗi ở project khác: project đó vừa mở xong thì tới đúng trang.
+    pub(super) fn land_page(&mut self, cx: &mut Context<Self>) {
+        let library = &self.models.library;
+        let Some((project, doc, page)) = library.update(cx, |library, _| library.landing.take())
+        else {
+            return;
+        };
+        let library = library.read(cx);
+        if library.project_id() == Some(project) && library.has(ItemId::Pdf(doc)) {
+            let models = self.models.clone();
+            models.open_page(TabKind::Pdf(doc), Some(page), Target::Focused, cx);
+        }
     }
 
     /// Kết quả tìm ở project khác: project đó vừa mở xong thì tới đúng chỗ.
@@ -574,6 +607,33 @@ impl Shell {
         );
     }
 
+    fn open_jobs(&mut self, action: &OpenJobs, window: &mut Window, cx: &mut Context<Self>) {
+        let models = self.models.clone();
+        let view = cx.new(|cx| JobsView::new(models, action.failed, cx));
+        // Không để bảng tràn khỏi mép phải
+        let most = f32::from(window.viewport_size().width) - metrics::JOBS_W - space::S8;
+        let left = action.left.unwrap_or(space::S8).min(most).max(space::S8);
+        self.show(view, PopupKind::Jobs, Spot::Foot { left }, window, cx);
+        self.sidebar.update(cx, |sidebar, cx| {
+            sidebar.jobs_open = action.left.is_none();
+            cx.notify();
+        });
+    }
+
+    fn pause_ocr(&mut self, action: &PauseOcr, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self.models.service.pause_ocr(action.0, cx);
+        self.run(task, window, cx, |_, (), _, _| {});
+    }
+
+    fn retry_pages(&mut self, action: &RetryPages, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self.models.service.retry_pages(action.0, cx);
+        self.run(task, window, cx, |_, (), _, _| {});
+    }
+
+    fn retry_jobs(&mut self, _: &RetryJobs, _: &mut Window, _: &mut Context<Self>) {
+        self.models.service.retry_jobs();
+    }
+
     /// Esc đóng lớp trên cùng: kéo, nới, bảng nổi, ô sửa tên, sidebar nổi, thông báo.
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         let drag = self.models.drag.update(cx, |drag, cx| drag.cancel(cx));
@@ -672,8 +732,37 @@ impl Shell {
         .detach();
     }
 
-    /// Ghi nốt bố cục của project sắp rời đi.
+    /// Tên các ghi chú, kể cả ghi chú của project đã rời.
+    pub fn note_names(&self, notes: &[NoteId], cx: &App) -> Vec<SharedString> {
+        let library = self.models.library.read(cx);
+        let name = |id: &NoteId| {
+            let here = library.title(ItemId::Note(*id));
+            here.or_else(|| self.left_notes.get(id).cloned())
+        };
+        notes.iter().filter_map(name).collect()
+    }
+
+    /// Ghi nốt bố cục, chỗ đang đọc và thời gian đọc của project sắp rời đi.
     fn leave_project(&mut self, cx: &mut Context<Self>) {
+        if let Some(project) = &self.models.library.read(cx).current {
+            let name = |n: &NoteItem| s::note_in(&n.title, &project.summary.name).into();
+            let notes = project.notes.iter().map(|n| (n.id, name(n)));
+            self.left_notes.extend(notes);
+        }
+        let mut events = std::mem::take(&mut self.unsaved_reading);
+        events.extend(self.models.reading.update(cx, |r, _| r.flush()));
+        if let Some((project, events, read)) = self.record(events, cx) {
+            cx.spawn(async move |this, cx| {
+                let result = read.await;
+                this.update(cx, |this, cx| match result {
+                    Ok(items) => this.show_pdfs(project, items, cx),
+                    // Ghi lại ở nhịp sau, như lúc đang đọc
+                    Err(_) => drop(this.unsaved_reading.splice(0..0, events)),
+                })
+                .ok();
+            })
+            .detach();
+        }
         // Đang xem trước kết quả tìm: bố cục cần lưu là bố cục trước đó
         if let Some(panel) = self.sidebar.read(cx).search_panel().cloned() {
             panel.update(cx, |panel, cx| panel.leave_project(cx));
@@ -720,6 +809,25 @@ impl Shell {
                 this.show_project(Some(project), home, window, cx);
             }
         });
+    }
+
+    /// Về trang chủ. Bố cục của project đang mở được ghi lại như khi đổi project.
+    fn open_library(&mut self, _: &OpenLibrary, window: &mut Window, cx: &mut Context<Self>) {
+        // Project đang mở dở thì thôi
+        self.opening += 1;
+        self.entering = false;
+        self.close_popup(window, cx);
+        if self.project(cx).is_none() {
+            return self.focus_main(window, cx);
+        }
+        self.leave_project(cx);
+        self.show_library(window, cx);
+    }
+
+    fn show_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.peek = false;
+        self.show_project(None, true, window, cx);
+        self.refresh_projects(cx);
     }
 
     fn rename_project(
@@ -812,26 +920,18 @@ impl Shell {
                 .detach();
             }
             Confirmed::Quit => cx.quit(),
+            Confirmed::Clear(doc, what) => self.clear_book(*doc, what.clone(), window, cx),
             Confirmed::Remove(id) => {
                 let id = *id;
                 let task = self.models.service.remove_project(id, cx);
                 self.run(task, window, cx, move |this, (), window, cx| {
-                    let next = this.models.library.update(cx, |library, cx| {
+                    let gone = this.models.library.update(cx, |library, cx| {
                         library.projects.retain(|p| p.id != id);
                         cx.notify();
-                        let gone = library.project_id() == Some(id);
-                        gone.then(|| {
-                            library
-                                .projects
-                                .iter()
-                                .find(|p| !p.folder_missing)
-                                .map(|p| p.id)
-                        })
+                        library.project_id() == Some(id)
                     });
-                    match next {
-                        Some(Some(next)) => this.go_to(next, true, window, cx),
-                        Some(None) => this.show_project(None, true, window, cx),
-                        None => {}
+                    if gone {
+                        this.show_library(window, cx);
                     }
                 });
             }
@@ -1108,10 +1208,7 @@ impl Shell {
                     cx.quit();
                     return;
                 }
-                let library = this.models.library.read(cx);
-                let names = (unsaved.iter())
-                    .map(|id| library.tab_title(TabKind::Note(*id)))
-                    .collect();
+                let names = this.note_names(&unsaved, cx);
                 this.ask(Ask::Unsaved(names), window, cx);
             })
             .ok();
@@ -1278,6 +1375,112 @@ impl Shell {
         self.show(view, PopupKind::Dialog, Spot::Modal { top }, window, cx);
     }
 
+    fn ask_clear_shown(&mut self, _: &ClearShownBook, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, pdf)) = self.pdf_shown(cx) {
+            let doc = pdf.read(cx).doc();
+            self.ask_clear(&ClearBook(doc), window, cx);
+        }
+    }
+
+    fn ask_clear(&mut self, action: &ClearBook, window: &mut Window, cx: &mut Context<Self>) {
+        let id = action.0;
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let task = self.models.service.book_data(project, id, cx);
+        self.run(task, window, cx, move |this, data, window, cx| {
+            if this.project(cx) != Some(project) {
+                return;
+            }
+            let Some(pdf) = this.models.library.read(cx).pdf(id) else {
+                return;
+            };
+            let title = pdf.title.clone();
+            let view = cx.new(|cx| ClearDialog::new(id, title, data, cx));
+            this.show_dialog(view, Spot::Modal { top: None }, window, cx);
+        });
+    }
+
+    fn clear_book(
+        &mut self,
+        id: DocId,
+        what: BookClear,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let library = self.models.library.read(cx);
+        let (Some(project), Some(pdf)) = (library.project_id(), library.pdf(id)) else {
+            return;
+        };
+        let title = pdf.title.clone();
+        // Đóng trước: chữ gõ thêm vào ghi chú đang bị xóa sẽ không còn chỗ nào để tìm lại
+        self.close_popup(window, cx);
+        if !what.notes.is_empty() {
+            self.models.layout.update(cx, |layout, cx| {
+                for note in &what.notes {
+                    layout.close_kind(ItemId::Note(*note), cx);
+                }
+            });
+            self.keep_row(None, window, cx);
+        }
+        // Phần đang chờ ghi mà tới kho sau lệnh xóa thì sẽ dựng lại tiến độ
+        let mut unsaved = Vec::new();
+        if what.progress {
+            self.models
+                .reading
+                .update(cx, |reading, cx| reading.forget_file(id, cx));
+            unsaved = (self.unsaved_reading)
+                .extract_if(.., |event| {
+                    let (ReadEvent::Dwell { doc, .. } | ReadEvent::PageBecameRead { doc, .. }) =
+                        event;
+                    *doc == id
+                })
+                .collect();
+        }
+        let cleared = Cleared {
+            doc: id,
+            marks: what.marks,
+            ai: what.ai,
+        };
+        let (progress, more) = (what.progress, what.marks || what.progress || what.ai);
+        let task = self.models.service.clear_book(project, id, what, cx);
+        self.run_or(
+            task,
+            window,
+            cx,
+            move |this, done, _, cx| {
+                this.models.library.update(cx, |library, cx| {
+                    if library.project_id() == Some(project) {
+                        for note in &done.trashed {
+                            library.take_note(*note);
+                        }
+                        if let Some(item) = done.item {
+                            library.replace_pdf(item);
+                        }
+                        library.sync_summary();
+                    }
+                    library.notes_version += 1;
+                    library.said(project, done.expressed);
+                    cx.emit(cleared);
+                    cx.notify();
+                });
+                if progress {
+                    // Lần nữa: giữa chừng bộ đếm còn thấy các trang này là đã đọc
+                    let reading = &this.models.reading;
+                    reading.update(cx, |reading, cx| reading.forget_file(id, cx));
+                }
+                let more = more || !done.trashed.is_empty();
+                let toast = if done.missed.is_empty() {
+                    Toast::new(s::cleared(&title))
+                } else {
+                    Toast::error(s::clear_missed(&done.missed, more))
+                };
+                this.say(toast, cx);
+            },
+            move |this, _, _| this.unsaved_reading.splice(0..0, unsaved).for_each(drop),
+        );
+    }
+
     fn mark_finished(
         &mut self,
         action: &MarkFinished,
@@ -1370,6 +1573,29 @@ impl Shell {
                 });
             },
         );
+    }
+
+    fn use_new_file(&mut self, action: &UseNewFile, window: &mut Window, cx: &mut Context<Self>) {
+        let old = action.0;
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let task = self.models.service.replace_pdf(project, old, cx);
+        self.run(task, window, cx, move |this, item, _, cx| {
+            if this.project(cx) != Some(project) {
+                return;
+            }
+            let new = item.id;
+            this.models.library.update(cx, |library, cx| {
+                library.swap_pdf(old, item);
+                cx.notify();
+            });
+            if new != old {
+                this.models.layout.update(cx, |layout, cx| {
+                    layout.swap_item(ItemId::Pdf(old), ItemId::Pdf(new), cx)
+                });
+            }
+        });
     }
 
     // Ghi chú

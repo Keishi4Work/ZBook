@@ -275,7 +275,7 @@ Ba quy tắc đi kèm:
 - **Note:** giữa đoạn 12, giữa mục danh sách 4, trước H2 28, sau H2 8. Lề pane 32, giảm còn 20 khi pane hẹp hơn 480.
 - **Bo góc:** 4 (hàng, chip), 6 (nút, ô nhập), 8 (thẻ, menu), 12 (hộp thoại). Trang PDF và pane bo 0.
 - **Đổ bóng:** chỉ cho lớp nổi. Sáng `0 4px 16px #0000001F`, tối `0 6px 20px #00000080`, cả hai kèm viền 1 px.
-- **Icon:** Lucide, giấy phép ISC [23], cỡ 16, nét 1,5. Hình gợi ý: PDF `file-text`, note `notebook-pen`, tìm `search`, chia pane `columns-2`, trích `quote`, kiểm tra ý hiểu `message-square-check`, gợi ý `lightbulb`. Nút chỉ có icon phải có tooltip kèm phím tắt. Các tên này đều có trong Lucide 1.96.0.
+- **Icon:** *(từ 25/12/2026 app dùng bộ icon riêng, xem `06` mục 7; tên file giữ như dưới đây)* Lucide, giấy phép ISC [23], cỡ 16, nét 1,5. Hình gợi ý: PDF `file-text`, note `notebook-pen`, tìm `search`, chia pane `columns-2`, trích `quote`, kiểm tra ý hiểu `message-square-check`, gợi ý `lightbulb`. Nút chỉ có icon phải có tooltip kèm phím tắt. Các tên này đều có trong Lucide 1.96.0.
 - **Focus bàn phím:** viền 2 px màu nhấn, cách 1 px.
 
 ### 5.4 Motion

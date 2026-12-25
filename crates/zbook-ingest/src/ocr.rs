@@ -39,6 +39,22 @@ pub struct Word {
     pub text: String,
 }
 
+/// Dữ liệu ngôn ngữ phải có, theo mã của Tesseract.
+pub const LANGS: [&str; 2] = ["vie", "eng"];
+
+/// Hỏi danh sách ngôn ngữ lâu hơn mức này là treo.
+const CHECK_LIMIT: Duration = Duration::from_secs(10);
+
+/// Đọc đầu ra của `--list-langs`: một dòng tiêu đề rồi mỗi dòng một mã. Trống là bản cũ in ra chỗ khác: không biết
+/// thì coi như đủ, lần nhận dạng đầu tiên sẽ nói.
+fn missing(list: &str) -> Vec<&'static str> {
+    if list.trim().is_empty() {
+        return Vec::new();
+    }
+    let has = |lang: &&str| list.lines().skip(1).any(|line| line.trim() == *lang);
+    LANGS.into_iter().filter(|lang| !has(lang)).collect()
+}
+
 #[derive(Clone, Debug)]
 pub struct Tesseract {
     program: PathBuf,
@@ -67,7 +83,7 @@ impl Tesseract {
                 std::env::split_paths(&path)
                     .map(|dir| dir.join(name))
                     .find(|p| p.is_file())
-                    .ok_or_else(|| OcrError::Unavailable("không thấy tesseract".into()))?
+                    .ok_or_else(|| OcrError::Unavailable("máy chưa có Tesseract".into()))?
             }
         };
         let tessdata = program
@@ -77,13 +93,28 @@ impl Tesseract {
         Ok(Self { program, tessdata })
     }
 
+    /// Các ngôn ngữ còn thiếu trong [`LANGS`].
+    pub fn missing_langs(&self) -> Result<Vec<&'static str>, OcrError> {
+        let mut cmd = Command::new(&self.program);
+        cmd.arg("--list-langs");
+        self.point_to_data(&mut cmd);
+        let out = run(cmd, &[], CHECK_LIMIT, &|| false)?;
+        Ok(missing(&out))
+    }
+
+    fn point_to_data(&self, cmd: &mut Command) {
+        if let Some(dir) = &self.tessdata {
+            cmd.env("TESSDATA_PREFIX", dir);
+        }
+    }
+
     fn command(&self, dpi: u32) -> Command {
         let mut cmd = Command::new(&self.program);
         cmd.args([
             "stdin",
             "stdout",
             "-l",
-            "vie+eng",
+            &LANGS.join("+"),
             "--psm",
             "3",
             "--dpi",
@@ -91,9 +122,7 @@ impl Tesseract {
             "tsv",
         ]);
         cmd.env("OMP_THREAD_LIMIT", "1");
-        if let Some(dir) = &self.tessdata {
-            cmd.env("TESSDATA_PREFIX", dir);
-        }
+        self.point_to_data(&mut cmd);
         cmd
     }
 
@@ -278,6 +307,15 @@ mod tests {
         5\t1\t1\t1\t1\t3\t300\t55\t40\t10\t95\t \n\
         5\t1\t1\t1\t2\t1\t100\t90\t50\t20\t12.5\ta\tb\n\
         rác\n";
+
+    #[test]
+    fn missing_languages_are_named() {
+        let list = |langs: &str| format!("List of available languages (3):\n{langs}");
+        assert!(missing(&list("eng\nosd\nvie\n")).is_empty());
+        assert_eq!(missing(&list("eng\r\nosd\r\n")), ["vie"]);
+        assert_eq!(missing(&list("")), ["vie", "eng"]);
+        assert!(missing("").is_empty());
+    }
 
     #[test]
     fn tsv_rows_become_words() {

@@ -1,4 +1,4 @@
-//! Icon và font đóng gói trong app.
+//! Icon, ảnh gỗ và font đóng gói trong app.
 
 use crate::theme::IconName;
 use crate::theme::tokens::size;
@@ -6,6 +6,24 @@ use gpui::{App, AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
 const PREFIX: &str = "zb/";
+
+/// Ảnh gỗ sinh bởi `design/wood.py`.
+pub mod wood {
+    pub const PANEL: &str = "zb-wood/panel.webp";
+    pub const BEAM: &str = "zb-wood/beam.webp";
+    pub const BOARD: &str = "zb-wood/board.webp";
+    pub const DESK: &str = "zb-wood/desk.webp";
+}
+
+fn wood_image(path: &str) -> Option<&'static [u8]> {
+    Some(match path {
+        wood::PANEL => include_bytes!("../../../assets/wood/panel.webp"),
+        wood::BEAM => include_bytes!("../../../assets/wood/beam.webp"),
+        wood::BOARD => include_bytes!("../../../assets/wood/board.webp"),
+        wood::DESK => include_bytes!("../../../assets/wood/desk.webp"),
+        _ => return None,
+    })
+}
 
 /// Đường dẫn icon có kèm cỡ, để nét luôn dày 1,5 px dù icon 12 hay 16.
 pub fn icon_path(name: IconName, px: f32) -> SharedString {
@@ -16,6 +34,9 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(image) = wood_image(path) {
+            return Ok(Some(Cow::Borrowed(image)));
+        }
         let Some(rest) = path.strip_prefix(PREFIX) else {
             // Icon riêng của ô nhập trong gpui-component
             return gpui_kit::assets::Assets.load(path);
@@ -83,6 +104,13 @@ mod tests {
             };
             assert!(load(12.0).contains("stroke-width=\"3\""), "{icon:?}");
             assert!(load(16.0).contains("stroke-width=\"2.25\""), "{icon:?}");
+        }
+    }
+
+    #[test]
+    fn wood_loads() {
+        for path in [wood::PANEL, wood::BEAM, wood::BOARD, wood::DESK] {
+            assert_eq!(&Assets.load(path).unwrap().unwrap()[8..12], b"WEBP");
         }
     }
 }

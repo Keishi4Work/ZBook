@@ -340,6 +340,8 @@ fn draw(
             .set_fixed_size(width as i32, full_height as i32)
             .set_origin(0, -(strip.y as i32))
             .render_annotations(annotations)
+            // Mặc định pdfium-render bắt PDFium ghi RGBA, đảo đỏ với xanh so với `BGRA` ở trên
+            .set_reverse_byte_order(false)
             .set_clear_color(PdfColor::WHITE);
         page.render_into_bitmap_with_config(&mut target, &config)?;
     }

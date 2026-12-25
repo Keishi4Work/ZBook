@@ -101,7 +101,7 @@ fn main() -> ExitCode {
         Rc::new(StoreNotes::new(backend.clone())),
         Rc::new(PdfContent::new(pdf.clone())),
     ));
-    let service = Rc::new(StoreLibrary::new(backend.clone(), events));
+    let service = Rc::new(StoreLibrary::new(backend.clone(), events).with_covers(pdf.clone()));
     // Thiếu AI thì đọc, tìm và ghi chú vẫn đủ
     let ai = match StoreAi::start(backend.clone(), &dirs, log.clone(), Site::default()) {
         Ok(ai) => Some(Rc::new(ai)),

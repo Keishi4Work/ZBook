@@ -28,6 +28,11 @@ pub struct Zbook {
 }
 
 impl Zbook {
+    /// Mở app, dừng ở trang chủ.
+    pub fn start(library: MemoryLibrary, cx: &mut TestAppContext) -> Self {
+        Self::launch(library, Options::default(), (1440.0, 900.0), cx)
+    }
+
     /// Mở app với project mẫu, đang ở trang tổng quan.
     pub fn home(cx: &mut TestAppContext) -> Self {
         Self::with(MemoryLibrary::sample(), (1440.0, 900.0), cx)
@@ -44,7 +49,27 @@ impl Zbook {
         Self::with_options(library, Options::default(), view, cx)
     }
 
+    /// Mở app rồi vào trang tổng quan của project đầu tiên, nếu có.
     pub fn with_options(
+        library: MemoryLibrary,
+        options: Options,
+        view: (f32, f32),
+        cx: &mut TestAppContext,
+    ) -> Self {
+        let this = Self::launch(library, options, view, cx);
+        let first = this.on(cx, |_, cx| {
+            let library = this.shell.read(cx).models.library.read(cx);
+            library.projects.first().map(|p| p.id)
+        });
+        if let Some(first) = first {
+            this.act(zbook_ui::actions::OpenProject(first), cx);
+            this.act(zbook_ui::actions::GoHome, cx);
+            this.service.forget_calls();
+        }
+        this
+    }
+
+    fn launch(
         library: MemoryLibrary,
         shell_options: Options,
         view: (f32, f32),

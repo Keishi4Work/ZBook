@@ -119,6 +119,123 @@ impl Colors {
             warning_soft: rgba(0x8F62_001A).into(),
         }
     }
+
+    pub fn mono() -> Self {
+        Self {
+            accent: rgba(0x1111_11FF).into(),
+            accent_on: rgba(0xFFFF_FFFF).into(),
+            accent_soft: rgba(0x1111_111A).into(),
+            bg_chrome: rgba(0xE9E9_E9FF).into(),
+            bg_hover: rgba(0x0000_000F).into(),
+            bg_pressed: rgba(0x0000_001F).into(),
+            bg_raised: rgba(0xFFFF_FFFF).into(),
+            bg_selected: rgba(0xCDCD_CDFF).into(),
+            bg_sunken: rgba(0xDFDF_DFFF).into(),
+            bg_surface: rgba(0xFFFF_FFFF).into(),
+            border_control: rgba(0x6E6E_6EFF).into(),
+            border_subtle: rgba(0xD2D2_D2FF).into(),
+            danger: rgba(0xA32A_22FF).into(),
+            danger_soft: rgba(0xA32A_2214).into(),
+            hl_blue: rgba(0xBFDD_F7FF).into(),
+            hl_green: rgba(0xBFE8_C5FF).into(),
+            hl_pink: rgba(0xF9CA_DBFF).into(),
+            hl_yellow: rgba(0xFFE2_8AFF).into(),
+            kind_note: rgba(0x5959_59FF).into(),
+            kind_pdf: rgba(0x1111_11FF).into(),
+            match_bg: rgba(0xFFE2_8AFF).into(),
+            match_current: rgba(0xFFB9_38FF).into(),
+            match_current_line: rgba(0x8F62_00FF).into(),
+            paper: rgba(0xFFFF_FFFF).into(),
+            paper_text: rgba(0x1F20_23FF).into(),
+            paper_text_2: rgba(0x5557_5CFF).into(),
+            read: rgba(0x1111_118C).into(),
+            success: rgba(0x2E2E_2EFF).into(),
+            success_soft: rgba(0x1111_110F).into(),
+            text_primary: rgba(0x1111_11FF).into(),
+            text_secondary: rgba(0x4444_44FF).into(),
+            text_tertiary: rgba(0x5959_59FF).into(),
+            warning: rgba(0x5656_56FF).into(),
+            warning_soft: rgba(0x1111_111A).into(),
+        }
+    }
+
+    pub fn mono_dark() -> Self {
+        Self {
+            accent: rgba(0xF2F2_F2FF).into(),
+            accent_on: rgba(0x1111_11FF).into(),
+            accent_soft: rgba(0xF2F2_F22E).into(),
+            bg_chrome: rgba(0x1D1D_1DFF).into(),
+            bg_hover: rgba(0xFFFF_FF12).into(),
+            bg_pressed: rgba(0xFFFF_FF21).into(),
+            bg_raised: rgba(0x2727_27FF).into(),
+            bg_selected: rgba(0x3B3B_3BFF).into(),
+            bg_sunken: rgba(0x0A0A_0AFF).into(),
+            bg_surface: rgba(0x1212_12FF).into(),
+            border_control: rgba(0x7E7E_7EFF).into(),
+            border_subtle: rgba(0x3131_31FF).into(),
+            danger: rgba(0xF08A_80FF).into(),
+            danger_soft: rgba(0xF08A_801F).into(),
+            hl_blue: rgba(0xBFDD_F7FF).into(),
+            hl_green: rgba(0xBFE8_C5FF).into(),
+            hl_pink: rgba(0xF9CA_DBFF).into(),
+            hl_yellow: rgba(0xFFE2_8AFF).into(),
+            kind_note: rgba(0xA6A6_A6FF).into(),
+            kind_pdf: rgba(0xF2F2_F2FF).into(),
+            match_bg: rgba(0xFFE2_8AFF).into(),
+            match_current: rgba(0xFFB9_38FF).into(),
+            match_current_line: rgba(0x8F62_00FF).into(),
+            paper: rgba(0xFFFF_FFFF).into(),
+            paper_text: rgba(0x1F20_23FF).into(),
+            paper_text_2: rgba(0x5557_5CFF).into(),
+            read: rgba(0xF2F2_F28C).into(),
+            success: rgba(0xDEDE_DEFF).into(),
+            success_soft: rgba(0xF2F2_F214).into(),
+            text_primary: rgba(0xE8E8_E8FF).into(),
+            text_secondary: rgba(0xB4B4_B4FF).into(),
+            text_tertiary: rgba(0x9A9A_9AFF).into(),
+            warning: rgba(0xB8B8_B8FF).into(),
+            warning_soft: rgba(0xF2F2_F21F).into(),
+        }
+    }
+
+    pub fn wood() -> Self {
+        Self {
+            accent: rgba(0xDDA9_62FF).into(),
+            accent_on: rgba(0x2116_0DFF).into(),
+            accent_soft: rgba(0xDDA9_622E).into(),
+            bg_chrome: rgba(0x3421_14FF).into(),
+            bg_hover: rgba(0xFFE3_BF12).into(),
+            bg_pressed: rgba(0xFFE3_BF21).into(),
+            bg_raised: rgba(0x3D29_19FF).into(),
+            bg_selected: rgba(0x5A3C_25FF).into(),
+            bg_sunken: rgba(0x160D_07FF).into(),
+            bg_surface: rgba(0x2116_0EFF).into(),
+            border_control: rgba(0x9A7E_64FF).into(),
+            border_subtle: rgba(0x4A33_22FF).into(),
+            danger: rgba(0xF591_7FFF).into(),
+            danger_soft: rgba(0xF591_7F1F).into(),
+            hl_blue: rgba(0xBFDD_F7FF).into(),
+            hl_green: rgba(0xBFE8_C5FF).into(),
+            hl_pink: rgba(0xF9CA_DBFF).into(),
+            hl_yellow: rgba(0xFFE2_8AFF).into(),
+            kind_note: rgba(0xA3C0_93FF).into(),
+            kind_pdf: rgba(0xEA94_78FF).into(),
+            match_bg: rgba(0xFFE2_8AFF).into(),
+            match_current: rgba(0xFFB9_38FF).into(),
+            match_current_line: rgba(0x8F62_00FF).into(),
+            paper: rgba(0xF6EE_DDFF).into(),
+            paper_text: rgba(0x3B32_26FF).into(),
+            paper_text_2: rgba(0x5E53_42FF).into(),
+            read: rgba(0xDDA9_628C).into(),
+            success: rgba(0x9CC6_87FF).into(),
+            success_soft: rgba(0x9CC6_871F).into(),
+            text_primary: rgba(0xEBDF_CEFF).into(),
+            text_secondary: rgba(0xD0BD_A6FF).into(),
+            text_tertiary: rgba(0xBCA6_8EFF).into(),
+            warning: rgba(0xEBD0_70FF).into(),
+            warning_soft: rgba(0xEBD0_701F).into(),
+        }
+    }
 }
 
 /// Màu trang PDF, độc lập với theme của app.
@@ -193,6 +310,60 @@ pub mod shadow {
             color: rgba(0x0000_001F).into(),
             offset: point(px(0.0), px(4.0)),
             blur_radius: px(16.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }
+    }
+    pub fn mono_drag() -> BoxShadow {
+        BoxShadow {
+            color: rgba(0x0000_0033).into(),
+            offset: point(px(0.0), px(8.0)),
+            blur_radius: px(24.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }
+    }
+    pub fn mono_float() -> BoxShadow {
+        BoxShadow {
+            color: rgba(0x0000_0024).into(),
+            offset: point(px(0.0), px(4.0)),
+            blur_radius: px(16.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }
+    }
+    pub fn mono_dark_drag() -> BoxShadow {
+        BoxShadow {
+            color: rgba(0x0000_00B8).into(),
+            offset: point(px(0.0), px(10.0)),
+            blur_radius: px(28.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }
+    }
+    pub fn mono_dark_float() -> BoxShadow {
+        BoxShadow {
+            color: rgba(0x0000_0099).into(),
+            offset: point(px(0.0), px(6.0)),
+            blur_radius: px(20.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }
+    }
+    pub fn wood_drag() -> BoxShadow {
+        BoxShadow {
+            color: rgba(0x0A05_02B8).into(),
+            offset: point(px(0.0), px(10.0)),
+            blur_radius: px(28.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }
+    }
+    pub fn wood_float() -> BoxShadow {
+        BoxShadow {
+            color: rgba(0x0A05_0299).into(),
+            offset: point(px(0.0), px(6.0)),
+            blur_radius: px(20.0),
             spread_radius: px(0.0),
             inset: false,
         }

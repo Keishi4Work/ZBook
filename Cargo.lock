@@ -9540,6 +9540,7 @@ dependencies = [
  "tiny-skia",
  "ttf-parser",
  "unicode-normalization",
+ "uuid",
  "windows 0.101.0",
  "zbook-ai",
  "zbook-core",

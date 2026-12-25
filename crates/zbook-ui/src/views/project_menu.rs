@@ -25,6 +25,18 @@ pub struct ProjectMenu {
     focus: FocusHandle,
 }
 
+/// Việc làm được với một project, ở menu này và ở trang chủ.
+pub fn project_actions(id: ProjectId) -> Vec<MenuEntry> {
+    vec![
+        MenuItem::new(IconName::PenLine, s::RENAME, RenameProject(id))
+            .key(keys::RENAME)
+            .into(),
+        MenuItem::new(IconName::Folder, s::REVEAL, RevealProject(id)).into(),
+        MenuEntry::Line,
+        MenuItem::new(IconName::X, s::REMOVE_FROM_ZBOOK, RemoveProject(id)).into(),
+    ]
+}
+
 impl EventEmitter<DismissEvent> for ProjectMenu {}
 
 impl Focusable for ProjectMenu {
@@ -44,31 +56,28 @@ impl ProjectMenu {
         }
     }
 
-    fn projects<'a>(&self, cx: &'a App) -> &'a [ProjectSummary] {
-        &self.models.library.read(cx).projects
+    /// Mấy project mở gần nhất. Cả danh sách nằm ở trang chủ.
+    fn projects(&self, cx: &App) -> Vec<ProjectSummary> {
+        let recent = self.models.library.read(cx).recent();
+        let few = recent.into_iter().take(metrics::PROJECTS_IN_MENU);
+        few.cloned().collect()
     }
 
     fn footer(&self, cx: &App) -> Vec<MenuEntry> {
         let mut entries = Vec::new();
-        if let Some(p) = &self.models.library.read(cx).current {
-            entries.push(
-                MenuItem::new(IconName::House, s::overview_of(&p.summary.name), GoHome).into(),
-            );
+        let library = self.models.library.read(cx);
+        let all = library.projects.len();
+        if all > metrics::PROJECTS_IN_MENU && library.current.is_some() {
+            entries.push(MenuItem::new(IconName::House, s::all_projects(all), OpenLibrary).into());
+            entries.push(MenuEntry::Line);
+        }
+        if let Some(p) = &library.current {
+            let overview = s::overview_of(&p.summary.name);
+            entries.push(MenuItem::new(IconName::BookOpen, overview, GoHome).into());
         }
         entries.push(MenuItem::new(IconName::Plus, s::CREATE_PROJECT, CreateProject).into());
         entries.push(MenuItem::new(IconName::FolderOpen, s::OPEN_FOLDER, OpenProjectFolder).into());
         entries
-    }
-
-    fn project_actions(id: ProjectId) -> Vec<MenuEntry> {
-        vec![
-            MenuItem::new(IconName::PenLine, s::RENAME, RenameProject(id))
-                .key(keys::RENAME)
-                .into(),
-            MenuItem::new(IconName::Folder, s::REVEAL, RevealProject(id)).into(),
-            MenuEntry::Line,
-            MenuItem::new(IconName::X, s::REMOVE_FROM_ZBOOK, RemoveProject(id)).into(),
-        ]
     }
 
     fn send(&mut self, action: Box<dyn Action>, window: &mut Window, cx: &mut Context<Self>) {
@@ -94,7 +103,7 @@ impl ProjectMenu {
         let (selected, len) = match &self.actions {
             Some((id, on)) => (
                 on.map_or(if by > 0 { -1 } else { 0 }, |i| i as isize),
-                menu_len(&Self::project_actions(*id)),
+                menu_len(&project_actions(*id)),
             ),
             None => (
                 self.selected as isize,
@@ -112,7 +121,7 @@ impl ProjectMenu {
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.actions {
             Some((id, Some(on))) => {
-                if let Some(action) = menu_action(&Self::project_actions(id), on) {
+                if let Some(action) = menu_action(&project_actions(id), on) {
                     self.send(action, window, cx);
                 }
             }
@@ -229,7 +238,7 @@ impl ProjectMenu {
 
 impl Render for ProjectMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let projects = self.projects(cx).to_vec();
+        let projects = self.projects(cx);
         let count = projects.len();
         let rows: Vec<_> = projects
             .iter()
@@ -264,7 +273,7 @@ impl Render for ProjectMenu {
         );
         let submenu = self.actions.and_then(|(id, on)| {
             let at = projects.iter().position(|p| p.id == id)?;
-            let entries = Self::project_actions(id);
+            let entries = project_actions(id);
             let hover = {
                 let view = view.clone();
                 move |index: usize, _: &mut Window, cx: &mut App| {

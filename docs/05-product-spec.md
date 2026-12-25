@@ -76,7 +76,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 
 **L6. Tự gõ câu hỏi.** Nhấn `Ctrl+J`, hỏi "Khác nhau giữa hội tụ theo xác suất và hầu chắc chắn?". AI trích hai định nghĩa kèm trang và hỏi một câu dẫn tới điểm khác nhau. Nếu nội dung nằm ở trang chưa đọc, AI mời đọc hoặc đoán trước; "Vẫn hỏi" vào thẳng phần dẫn đường sau một chạm.
 
-**L7. Quay lại học tiếp.** Mở app, thấy project gần nhất, tiến độ và nút "Đọc tiếp" về đúng file, đúng trang, cùng bố cục pane lần trước.
+**L7. Quay lại học tiếp.** Mở app vào trang chủ: mỗi project là một kệ sách có bìa, tiến độ và lần mở cuối, project mở gần nhất đứng đầu và có sẵn bàn phím. `Enter` là về đúng file, đúng trang, cùng bố cục pane lần trước. [K 25/12]
 
 ---
 
@@ -95,6 +95,10 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 | LIB-07 | Bảng lệnh: gõ `>` trong ô `Ctrl+P` | MVP | NC2 |
 | LIB-08 | Thứ tự file do người dùng kéo xếp | MVP | NC2 |
 | LIB-09 | Tab xem trước (chữ nghiêng), thành tab giữ lại khi đọc hoặc sửa | MVP | NC2 |
+| LIB-15 | Xóa dữ liệu của một sách theo từng phần: ghi chú riêng của sách (vào Thùng rác), highlight và đoạn còn vướng, tiến độ đọc, dữ liệu AI. File PDF giữ nguyên | MVP | K (25/12/2026) |
+| LIB-12 | Trang chủ: mọi project dạng kệ sách, tiến độ, lần mở cuối, lọc theo thời gian, tìm theo tên. App luôn mở vào đây, chưa mở project nào nên không có sidebar | MVP | K 25/12 |
+| LIB-13 | Lần đầu chạy: tạo project đầu tiên, lệnh cài Tesseract bấm là copy, chọn model AI, chọn giao diện. Còn việc chưa làm thì nhắc lại ở trang chủ, ẩn được | MVP | K 25/12 |
+| LIB-14 | Nút Home cạnh nút chuyển project; menu chuyển project chỉ liệt kê 3 project mở gần nhất | MVP | K 25/12 |
 | LIB-10 | Một cấp thư mục con trong nhóm | P1 | NC2 |
 | LIB-11 | Chế độ tập trung: ẩn sidebar, tab, thanh trạng thái | P1 | NC2 |
 
@@ -110,7 +114,8 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 **Trạng thái**
 | Tình huống | Hiển thị và hành động |
 |---|---|
-| Chưa có project | Một câu mô tả, nút "Tạo project", vùng thả PDF. Thả PDF ở đây sẽ tạo project mới và hỏi tên. |
+| Chưa có project | Một câu mô tả, vùng thả PDF, nút "Tạo project" và "Mở thư mục có sẵn", rồi các bước cài thêm (LIB-13), bước nào cũng bỏ qua được. Thả PDF ở đây sẽ tạo project mới và hỏi tên. |
+| Thiếu Tesseract, hoặc thiếu tiếng Việt hay tiếng Anh | Lệnh cài đúng với máy và nút "Copy", ở trang chủ và trong Cài đặt > Nhận dạng chữ. Cài xong quay lại cửa sổ thì app tự nhận ra và nhận dạng tiếp, không phải mở lại. Đã đủ thì không nhắc nữa |
 | Project rỗng | Vùng thả ở nhóm PDF, nút "Note mới" ở nhóm Note |
 | File gốc bị dời hoặc xóa | Icon cảnh báo, "Không tìm thấy file", nút "Tìm lại". Tiến độ, highlight, index vẫn giữ. Chọn đúng file cũ thì nối lại; khác nội dung thì hỏi trước khi thay. |
 | Ổ đĩa ngoài chưa cắm | Như trên, tự phục hồi khi file xuất hiện lại |
@@ -356,7 +361,7 @@ Người dùng chọn thao tác bằng nút; app không dùng model để đoán
 
 | Mã | Tính năng | Phạm vi | Nguồn |
 |---|---|---|---|
-| APP-01 | Theme sáng, tối, theo hệ thống | MVP | GĐ |
+| APP-01 | Bốn theme: Sáng, Tối, Đơn sắc (có bản sáng và bản tối), Gỗ (nghiêng tối, có chất gỗ); công tắc theo hệ thống đổi bản sáng và bản tối của Sáng/Tối hoặc của Đơn sắc | MVP | K |
 | APP-02 | Chuyển động mượt khi kéo thả, mở và đổi pane; tôn trọng "giảm chuyển động" của hệ điều hành | MVP | K; phần giảm chuyển động là GĐ |
 | APP-03 | Dùng được toàn bộ luồng chính bằng bàn phím | MVP | GĐ |
 | APP-04 | Trung tâm việc nền: OCR, index, tải model | MVP | GĐ |

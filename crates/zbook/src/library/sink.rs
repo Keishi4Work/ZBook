@@ -1,22 +1,24 @@
 //! Ghi kết quả của worker vào kho và báo giao diện. Chạy trên luồng `ingest`.
 
-use super::rows::Rows;
+use super::rows::{Rows, Trouble};
 use crate::log::Log;
 use crate::pdf::BlockedPages;
-use std::collections::BTreeSet;
+use gpui::SharedString;
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use zbook_core::text::quality::Lang;
 use zbook_core::tuning::PAGE_MAX_CRASHES;
-use zbook_core::{DocId, PageIx};
+use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_ingest::{
     Activity, DocProgress, IngestSink, OcrReason, OpenProblem, PageContent, SinkError, SinkResult,
     Status, TextSource,
 };
 use zbook_pdf::{OutlineItem, PageSize};
-use zbook_platform::install;
 use zbook_store::doc::DocState;
 use zbook_store::{Connection, Error, Store, doc, page};
-use zbook_ui::service::{AppEvent, JobStatus};
+use zbook_ui::service::{AppEvent, DocJob, DocStatus, JobState, Jobs, PdfItem};
 use zbook_ui::strings;
 
 pub struct StoreSink {
@@ -30,6 +32,65 @@ pub struct StoreSink {
     blocked: Option<String>,
     /// File có thay đổi không thấy được qua số trang.
     dirty: BTreeSet<DocId>,
+    /// Lần ghi gần nhất hỏng vì hết đĩa. `Cell` vì mọi lần ghi đều qua `&self`.
+    full: Cell<bool>,
+    pace: Pace,
+    listed: HashMap<DocId, Listed>,
+    /// Số trang đã nhận dạng từ đầu phiên, của file chưa xong.
+    recognized: HashMap<DocId, u32>,
+    last_done: Option<(SharedString, u32)>,
+    /// Số trang bỏ cuộc trong phiên này.
+    failures: u32,
+}
+
+/// Phần của hàng trong sidebar mà bảng Việc nền cần.
+struct Listed {
+    project: ProjectId,
+    title: SharedString,
+    ocr: Option<(u32, u32)>,
+}
+
+impl Listed {
+    fn new(project: ProjectId, item: &PdfItem) -> Self {
+        Self {
+            project,
+            title: item.title.clone(),
+            ocr: match item.status {
+                DocStatus::Ocr { done, total } => Some((done, total)),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// Nhịp nhận dạng của những trang gần đây, để đoán thời gian còn lại.
+#[derive(Default)]
+struct Pace(VecDeque<Instant>);
+
+impl Pace {
+    /// Ít hơn thì trang khó và trang dễ lệch nhau quá nhiều để đoán.
+    const LEAST: usize = 10;
+    const MOST: usize = 30;
+
+    fn page(&mut self, now: Instant) {
+        if self.0.len() > Self::MOST {
+            self.0.pop_front();
+        }
+        self.0.push_back(now);
+    }
+
+    /// Nghỉ rồi thì khoảng nghỉ không tính vào nhịp.
+    fn stop(&mut self) {
+        self.0.clear();
+    }
+
+    /// Số phút cho `pages` trang nữa, làm tròn lên.
+    fn minutes(&self, pages: u32) -> Option<u32> {
+        let steps = self.0.len().checked_sub(1).filter(|n| *n >= Self::LEAST)?;
+        let took: Duration = *self.0.back()? - *self.0.front()?;
+        let left = took.as_secs_f64() / steps as f64 * f64::from(pages);
+        Some((left / 60.0).ceil() as u32)
+    }
 }
 
 impl StoreSink {
@@ -49,6 +110,12 @@ impl StoreSink {
             last: Vec::new(),
             blocked: None,
             dirty: BTreeSet::new(),
+            full: Cell::new(false),
+            pace: Pace::default(),
+            listed: HashMap::new(),
+            recognized: HashMap::new(),
+            last_done: None,
+            failures: 0,
         }
     }
 
@@ -56,22 +123,84 @@ impl StoreSink {
         &self,
         f: impl FnOnce(&Connection) -> zbook_store::Result<()> + Send + 'static,
     ) -> SinkResult {
-        self.store.text(f).recv().map_err(failed)
+        self.store.text(f).recv().map_err(|e| self.not_written(e))
+    }
+
+    fn not_written(&self, e: Error) -> SinkError {
+        self.full.set(e.is_disk_full());
+        failed(e)
     }
 
     fn user<T: Send + 'static>(
         &self,
         f: impl FnOnce(&Connection) -> zbook_store::Result<T> + Send + 'static,
     ) -> Result<T, SinkError> {
-        self.store.user(f).recv().map_err(failed)
+        self.store.user(f).recv().map_err(|e| self.not_written(e))
     }
 
     /// Gửi hàng mới của một PDF tới mọi project đang có nó.
-    fn tell(&self, id: DocId) -> zbook_store::Result<()> {
+    fn tell(&mut self, id: DocId) -> zbook_store::Result<()> {
+        self.listed.remove(&id);
         for (project, item) in self.rows.everywhere(id)? {
+            (self.listed.entry(id)).or_insert_with(|| Listed::new(project, &item));
             let _ = self.events.send(AppEvent::Pdf { project, item });
         }
         Ok(())
+    }
+
+    fn jobs(&self, status: &Status) -> Jobs {
+        // File không mở được thì hàng của nó tự nói, không phải việc đang chờ
+        let docs = || status.docs.iter().filter(|d| !d.stuck);
+        let left = |d: &DocProgress| d.pending + d.need_ocr;
+        let pages = |d: &DocProgress| left(d) + d.ready + d.failed;
+        let state = match &status.activity {
+            Activity::Idle => JobState::Idle,
+            Activity::Checking => JobState::Checking,
+            Activity::Ocr | Activity::Paused => JobState::Ocr,
+            Activity::WaitingForAi => JobState::WaitingForAi,
+            Activity::Blocked(_) if self.full.get() => JobState::DiskFull,
+            Activity::Blocked(why) => JobState::Blocked(why.clone().into()),
+            // Cách sửa nằm ở Cài đặt > Nhận dạng chữ
+            Activity::OcrBlocked(why) => JobState::OcrBlocked(strings::sentence(why).into()),
+        };
+        let (rest, total) = docs().fold((0, 0), |(rest, total), d| {
+            (rest + left(d), total + pages(d))
+        });
+        let listed = docs().filter(|d| pages(d) == 0 || left(d) + d.failed > 0);
+        Jobs {
+            part: (state != JobState::Idle && total > 0)
+                .then_some(1.0 - rest as f32 / total as f32),
+            state,
+            paused: status.paused,
+            docs: listed
+                .filter_map(|d| {
+                    let row = self.listed.get(&d.doc)?;
+                    Some(DocJob {
+                        id: d.doc,
+                        project: row.project,
+                        title: row.title.clone(),
+                        busy: d.busy,
+                        pages: pages(d),
+                        pending: d.pending,
+                        ocr: row.ocr.unwrap_or((0, d.need_ocr)),
+                        failed: d.failed,
+                        minutes: (self.pace.minutes(d.need_ocr))
+                            .filter(|_| d.busy && d.pending == 0 && !status.paused),
+                    })
+                })
+                .collect(),
+            last_done: self.last_done.clone(),
+            failures: self.failures,
+        }
+    }
+
+    /// File vừa hết trang phải nhận dạng: tên và số trang đã nhận dạng trong phiên này.
+    fn finished(&mut self, d: &DocProgress) -> Option<(SharedString, u32)> {
+        if d.need_ocr + d.pending > 0 || d.stuck {
+            return None;
+        }
+        let pages = self.recognized.remove(&d.doc)?;
+        Some((self.listed.get(&d.doc)?.title.clone(), pages))
     }
 }
 
@@ -118,7 +247,7 @@ impl IngestSink for StoreSink {
             OpenProblem::Unreadable(why) => {
                 self.log
                     .line(&format!("không đọc được PDF {}: {why}", id.0));
-                self.rows.set_trouble(id, Some(why.clone()));
+                (self.rows).set_trouble(id, Some(Trouble::Unreadable(why.clone())));
                 self.dirty.insert(id);
                 return Ok(());
             }
@@ -134,6 +263,10 @@ impl IngestSink for StoreSink {
     }
 
     fn page_ready(&mut self, doc: DocId, page: PageIx, content: PageContent) -> SinkResult {
+        if content.source == TextSource::Ocr {
+            self.pace.page(Instant::now());
+            *self.recognized.entry(doc).or_default() += 1;
+        }
         let content = page::PageContent {
             doc,
             page,
@@ -161,8 +294,9 @@ impl IngestSink for StoreSink {
         doc: DocId,
         page: PageIx,
         error: &str,
-        _: bool,
+        gave_up: bool,
     ) -> SinkResult {
+        self.failures += u32::from(gave_up);
         self.log
             .line(&format!("PDF {} trang {}: {error}", doc.0, page.display()));
         let error = error.to_owned();
@@ -183,13 +317,26 @@ impl IngestSink for StoreSink {
     }
 
     fn status(&mut self, status: &Status) {
+        if status.ocr.is_empty() {
+            self.pace.stop();
+        }
         let mut changed = std::mem::take(&mut self.dirty);
-        for d in &status.docs {
-            if !self.last.contains(d) {
-                changed.insert(d.doc);
+        // Worker nhận việc rồi trả việc thì hàng của file chưa có gì mới
+        let docs = status
+            .docs
+            .iter()
+            .map(|d| DocProgress { busy: false, ..*d });
+        let docs: Vec<_> = docs.collect();
+        for d in &docs {
+            if self.last.contains(d) {
+                continue;
+            }
+            changed.insert(d.doc);
+            if let Some(done) = self.finished(d) {
+                self.last_done = Some(done);
             }
         }
-        self.last.clone_from(&status.docs);
+        self.last = docs;
         for id in changed {
             if let Err(e) = self.tell(id) {
                 self.log.line(&format!("báo trạng thái PDF {}: {e}", id.0));
@@ -205,41 +352,33 @@ impl IngestSink for StoreSink {
             }
             self.blocked = blocked;
         }
-        let _ = self.events.send(AppEvent::Jobs(jobs(status)));
+        let _ = self.events.send(AppEvent::Jobs(self.jobs(status)));
     }
 }
 
-/// Dòng ở chân sidebar. Phần trăm tính trên các file đang có trong hàng đợi.
-fn jobs(status: &Status) -> JobStatus {
-    let sum = |f: fn(&DocProgress) -> u32| status.docs.iter().map(f).sum::<u32>();
-    let done = sum(|d| d.ready + d.failed);
-    let total = done + sum(|d| d.pending + d.need_ocr);
-    let mut detail = None;
-    let label = match &status.activity {
-        Activity::Idle => {
-            return JobStatus {
-                label: strings::JOB_IDLE.into(),
-                detail,
-                progress: None,
-            };
-        }
-        Activity::Checking => strings::JOB_CHECKING.into(),
-        Activity::Ocr => strings::JOB_OCR.into(),
-        Activity::WaitingForAi => strings::JOB_WAITING_AI.into(),
-        Activity::Paused => strings::JOB_PAUSED.into(),
-        Activity::Blocked(why) => {
-            detail = Some(why.clone().into());
-            strings::JOB_BLOCKED.into()
-        }
-        Activity::OcrBlocked(why) => {
-            let how = install::tesseract().map(strings::install_and_reopen);
-            detail = Some(how.unwrap_or_else(|| why.clone()).into());
-            strings::JOB_OCR_BLOCKED.into()
-        }
-    };
-    JobStatus {
-        label,
-        detail,
-        progress: (total > 0).then_some(done as f32 / total as f32),
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_left_needs_a_few_pages_and_forgets_pauses() {
+        let start = Instant::now();
+        let mut pace = Pace::default();
+        let work = |pace: &mut Pace, from: u64, pages: u64| {
+            for i in 0..pages {
+                pace.page(start + Duration::from_secs(from + i * 3));
+            }
+        };
+        work(&mut pace, 0, 10);
+        assert_eq!(pace.minutes(100), None);
+        work(&mut pace, 30, 1);
+        assert_eq!(pace.minutes(100), Some(5));
+        assert_eq!(pace.minutes(1), Some(1));
+        // Nghỉ một giờ rồi chạy tiếp: nhịp tính lại từ đầu
+        pace.stop();
+        work(&mut pace, 3600, 5);
+        assert_eq!(pace.minutes(100), None);
+        work(&mut pace, 3615, 100);
+        assert_eq!(pace.minutes(100), Some(5));
     }
 }

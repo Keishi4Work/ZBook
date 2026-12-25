@@ -402,6 +402,17 @@ fn text_being_composed_is_saved_too(cx: &mut TestAppContext) {
     assert_eq!(w.last_edit().as_deref(), Some("ghi tiếng việ"));
 }
 
+/// Về trang chủ là bỏ mọi tab, nên chữ vừa gõ và chữ đang ghép phải tới chỗ lưu trước đó.
+#[gpui::test]
+fn going_home_keeps_what_was_typed(cx: &mut TestAppContext) {
+    let w = Writing::on("ghi ", cx);
+    w.put_caret(4, cx);
+    w.app.typed("chép ", cx);
+    w.compose("việ", cx);
+    w.app.act(actions::OpenLibrary, cx);
+    assert_eq!(w.last_edit().as_deref(), Some("ghi chép việ"));
+}
+
 #[gpui::test]
 fn backspace_then_insert_typing_works(cx: &mut TestAppContext) {
     let w = Writing::on("", cx);
@@ -1075,4 +1086,25 @@ fn the_question_never_cuts_a_word(cx: &mut TestAppContext) {
     w.wait(2000, cx);
     assert!(w.shows("note-compare", cx));
     assert_eq!(w.text(cx), "ghi việc");
+}
+
+#[gpui::test]
+fn quitting_at_home_still_names_the_unsaved_note(cx: &mut TestAppContext) {
+    let w = Writing::on("chữ", cx);
+    let names = |cx: &mut TestAppContext| {
+        (w.app).on(cx, |_, cx| {
+            w.app.shell.read(cx).note_names(&[NoteId(1)], cx)
+        })
+    };
+    let title = names(cx).pop().expect("đang mở project của nó");
+    w.fake.disk().nowhere = vec![NoteId(1)];
+    w.app.press("alt-home", cx);
+    w.app.settle(cx);
+    w.app.act(actions::Quit, cx);
+    assert!(w.shows("dialog", cx));
+    let name = names(cx).pop().expect("vẫn phải gọi được tên");
+    assert!(
+        name.starts_with(&*title) && name.contains("project"),
+        "{name}"
+    );
 }

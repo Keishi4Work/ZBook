@@ -183,6 +183,19 @@ impl Ai {
         }
     }
 
+    pub fn set_preload(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(service) = &self.service {
+            service.set_preload(on);
+            self.refresh(cx);
+        }
+    }
+
+    pub fn set_active(&self, active: bool) {
+        if let Some(service) = &self.service {
+            service.set_active(active);
+        }
+    }
+
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         if let Some(service) = &self.service {
             service.retry();

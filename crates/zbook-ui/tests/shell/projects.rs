@@ -120,7 +120,8 @@ fn removing_a_project_asks_first(cx: &mut TestAppContext) {
 
     app.act(RemoveProject(ProjectId(1)), cx);
     app.press("tab enter", cx);
-    assert_eq!(name(&app, cx).as_deref(), Some("Giải tích 1"));
+    // Project đang mở vừa bị gỡ: về trang chủ, không tự mở project khác
+    assert_eq!(name(&app, cx), None);
     let left = app.on(cx, |_, cx| {
         app.shell.read(cx).models.library.read(cx).projects.len()
     });

@@ -3,9 +3,10 @@ use crate::service::PaperTheme;
 use crate::strings as s;
 use crate::theme::tokens::{self, radius, size, space, text};
 use crate::theme::{Colors, IconName, StyledExt, ThemeMode, inset, metrics, theme};
-use crate::ui::{IconButton, group_title, segmented};
+use crate::ui::wood::grain;
+use crate::ui::{IconButton, Wood, group_title, segmented, switch};
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, Corners, Div, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, StyledText, accesskit::Role, div, prelude::FluentBuilder,
     px, relative,
 };
@@ -24,19 +25,28 @@ impl SettingsView {
     }
 
     fn themes(&self, cx: &Context<Self>) -> Div {
-        let current = self.models.prefs.read(cx).settings.theme;
-        let options = [
-            (ThemeMode::Light, s::LIGHT, "theme-light"),
-            (ThemeMode::Dark, s::DARK, "theme-dark"),
-            (ThemeMode::System, s::follow_system(), "theme-system"),
-        ];
         let t = theme(cx);
+        // Đang theo hệ thống thì thẻ được đánh dấu là theme đang thấy.
+        let seen = t.shown;
+        let system = self.models.prefs.read(cx).settings.theme.follows_system();
+        let options = [
+            (ThemeMode::Light, s::LIGHT, "theme-light", Colors::light()),
+            (ThemeMode::Dark, s::DARK, "theme-dark", Colors::dark()),
+            (ThemeMode::Mono, s::MONO, "theme-mono", Colors::mono()),
+            (
+                ThemeMode::MonoDark,
+                s::MONO_DARK,
+                "theme-mono-dark",
+                Colors::mono_dark(),
+            ),
+            (ThemeMode::Wood, s::WOOD, "theme-wood", Colors::wood()),
+        ];
         let ring = t.focus_ring();
-        div()
+        let cards = div()
             .flex()
-            .gap(px(space::S12 + space::S2))
-            .children(options.into_iter().map(|(mode, label, id)| {
-                let (on, ring) = (mode == current, ring.clone());
+            .gap(px(space::S8))
+            .children(options.into_iter().map(|(mode, label, id, colors)| {
+                let (on, ring) = (mode == seen, ring.clone());
                 div()
                     .id(id)
                     .test_support()
@@ -67,13 +77,7 @@ impl SettingsView {
                                     d.border_1().border_color(t.border_control)
                                 }
                             })
-                            .map(|d| match mode {
-                                ThemeMode::Light => d.child(sketch(&Colors::light(), false)),
-                                ThemeMode::Dark => d.child(sketch(&Colors::dark(), false)),
-                                ThemeMode::System => d
-                                    .child(sketch(&Colors::light(), true))
-                                    .child(sketch(&Colors::dark(), true)),
-                            }),
+                            .child(sketch(mode, &colors)),
                     )
                     .child(
                         div()
@@ -82,7 +86,39 @@ impl SettingsView {
                             .when(!on, |d| d.text_color(t.text_secondary))
                             .child(label),
                     )
-            }))
+            }));
+        let prefs = self.models.prefs.clone();
+        let follow = div()
+            .h_row()
+            .gap(px(space::S16))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .v_stack()
+                    .gap(px(space::S2))
+                    .child(div().medium().child(s::follow_system()))
+                    .child(super::hint(s::FOLLOW_SYSTEM_HINT, cx)),
+            )
+            .child(switch(
+                "theme-system",
+                s::follow_system(),
+                system,
+                cx,
+                move |on, _, cx| {
+                    let next = match on {
+                        false => seen,
+                        true if seen.is_mono() => ThemeMode::MonoSystem,
+                        true => ThemeMode::System,
+                    };
+                    prefs.update(cx, |p, cx| p.update_settings(cx, |s| s.theme = next))
+                },
+            ));
+        div()
+            .v_stack()
+            .gap(px(space::S16))
+            .child(cards)
+            .child(follow)
     }
 
     fn papers(&self, cx: &Context<Self>) -> Div {
@@ -262,7 +298,12 @@ fn sample() -> StyledText {
 }
 
 /// Khung app thu nhỏ trong thẻ chọn theme.
-fn sketch(c: &Colors, half: bool) -> Div {
+fn sketch(mode: ThemeMode, c: &Colors) -> Div {
+    let side = Corners {
+        top_left: radius::ROW,
+        bottom_left: radius::ROW,
+        ..Default::default()
+    };
     let bar = |part: f32, tall: f32, color: gpui::Hsla| {
         div()
             .w(relative(part))
@@ -270,17 +311,13 @@ fn sketch(c: &Colors, half: bool) -> Div {
             .rounded(px(space::S2 / 2.0))
             .bg(color)
     };
-    let pad = if half {
-        space::S6
-    } else {
-        space::S8 + space::S2
-    };
     let quiet = c.text_tertiary.opacity(0.5);
     let ink = c.text_secondary.opacity(0.6);
     div()
         .flex()
         .flex_1()
         .h_full()
+        .rounded(px(radius::ROW))
         .bg(c.bg_surface)
         .child(
             div()
@@ -291,9 +328,14 @@ fn sketch(c: &Colors, half: bool) -> Div {
                 .h_full()
                 .py(px(space::S8))
                 .px(px(space::S6))
+                .rounded_l(px(radius::ROW))
+                .relative()
                 .bg(c.bg_chrome)
                 .border_r_1()
                 .border_color(c.border_subtle)
+                .when(mode == ThemeMode::Wood, |d| {
+                    d.overflow_hidden().child(grain(Wood::Panel, side))
+                })
                 .child(bar(1.0, metrics::SKETCH_LINE, quiet))
                 .child(bar(1.0, metrics::SKETCH_LINE, c.accent))
                 .child(bar(0.7, metrics::SKETCH_LINE, quiet)),
@@ -304,7 +346,7 @@ fn sketch(c: &Colors, half: bool) -> Div {
                 .flex_1()
                 .gap(px(metrics::GAP_TIGHT))
                 .py(px(space::S8 + space::S2))
-                .px(px(pad))
+                .px(px(space::S8 + space::S2))
                 .child(bar(0.6, metrics::SKETCH_TITLE, c.text_primary))
                 .child(bar(1.0, metrics::SKETCH_LINE, ink))
                 .child(bar(0.8, metrics::SKETCH_LINE, ink)),

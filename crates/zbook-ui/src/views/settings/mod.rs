@@ -1,7 +1,8 @@
-//! Cài đặt: Giao diện và AI học tập. Mục Dữ liệu tới cùng tính năng của nó.
+//! Cài đặt: Giao diện, Nhận dạng chữ và AI học tập. Mục Dữ liệu tới cùng tính năng của nó.
 
 mod ai;
 mod look;
+mod ocr;
 
 use crate::actions::{Cancel, LIST, ListDown, ListUp};
 use crate::model::Models;
@@ -9,11 +10,11 @@ use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::menu::{Shut, float};
-use crate::ui::{IconButton, group_title, icon};
+use crate::ui::{IconButton, Wood, group_title, icon, wood_cut};
 use gpui::{
-    App, Context, DismissEvent, Div, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement, Styled, Window,
-    accesskit::Role, div, prelude::FluentBuilder, px, relative,
+    App, Context, Corners, DismissEvent, Div, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement,
+    Styled, Window, accesskit::Role, div, prelude::FluentBuilder, px, relative,
 };
 use gpui_kit::TestSupportExt;
 
@@ -23,12 +24,14 @@ pub enum Section {
     #[default]
     Look,
     Ai,
+    Ocr,
 }
 
 impl Section {
     fn title(self) -> &'static str {
         match self {
             Self::Look => s::LOOK,
+            Self::Ocr => s::OCR,
             Self::Ai => s::AI,
         }
     }
@@ -36,6 +39,7 @@ impl Section {
     fn icon(self) -> IconName {
         match self {
             Self::Look => IconName::Palette,
+            Self::Ocr => IconName::ScanText,
             Self::Ai => IconName::Lightbulb,
         }
     }
@@ -64,6 +68,8 @@ impl SettingsView {
     pub fn new(models: Models, cx: &mut Context<Self>) -> Self {
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.ai, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.setup, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
         Self {
             models,
             focus: cx.focus_handle(),
@@ -85,9 +91,9 @@ impl SettingsView {
 
     fn sections(&self, cx: &App) -> &'static [Section] {
         if self.models.ai.read(cx).service().is_some() {
-            &[Section::Look, Section::Ai]
+            &[Section::Look, Section::Ai, Section::Ocr]
         } else {
-            &[Section::Look]
+            &[Section::Look, Section::Ocr]
         }
     }
 
@@ -151,9 +157,20 @@ impl SettingsView {
             .h_full()
             .py(px(space::S16))
             .px(px(space::S8))
+            .relative()
+            .rounded_l(px(radius::DIALOG))
             .bg(t.bg_chrome)
             .border_r_1()
             .border_color(t.border_subtle)
+            .children(wood_cut(
+                Wood::Panel,
+                Corners {
+                    top_left: radius::DIALOG,
+                    bottom_left: radius::DIALOG,
+                    ..Default::default()
+                },
+                cx,
+            ))
             .child(
                 div()
                     .px(px(space::S8 + space::S2))
@@ -170,7 +187,7 @@ fn part(title: &'static str) -> Div {
 }
 
 /// Dòng giải thích nhỏ dưới tiêu đề hay tên một mục.
-fn hint(text: impl IntoElement, cx: &App) -> Div {
+pub(super) fn hint(text: impl IntoElement, cx: &App) -> Div {
     div()
         .text(text::LABEL)
         .text_color(theme(cx).text_secondary)
@@ -182,6 +199,7 @@ impl Render for SettingsView {
         let section = self.section(cx);
         let parts = match section {
             Section::Look => self.look(cx),
+            Section::Ocr => self.ocr(cx),
             Section::Ai => self.ai(cx),
         };
         let body: Stateful<Div> = div()

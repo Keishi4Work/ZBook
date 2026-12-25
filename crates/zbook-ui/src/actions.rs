@@ -42,7 +42,10 @@ actions!(
         SplitEven,
         SplitLeft,
         SplitRight,
+        /// Về trang tổng quan của project đang mở.
         GoHome,
+        /// Về trang chủ, nơi có mọi project.
+        OpenLibrary,
         /// Dựng lại bố cục lần trước.
         ContinueReading,
         SwitchProject,
@@ -61,10 +64,14 @@ actions!(
         /// Tab Tiến độ.
         OpenProgress,
         OpenSettings,
+        /// Chạy lại việc nền đã dừng hẳn.
+        RetryJobs,
         /// Mở hoặc đóng mục lục của PDF đang xem.
         ToggleOutline,
         /// Ô nhập số trang của PDF đang xem.
         GoToPage,
+        /// Hộp xóa dữ liệu của PDF đang xem.
+        ClearShownBook,
         AskTyped,
         UndoLast,
         /// Thoát app, sau khi mọi chữ đã nằm trên đĩa.
@@ -148,6 +155,16 @@ pub struct OpenPage {
     pub place: Place,
 }
 
+/// Mở bảng Việc nền.
+#[derive(Clone, Debug, Default, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct OpenJobs {
+    /// Mở thẳng danh sách trang lỗi của file này.
+    pub failed: Option<DocId>,
+    /// Mép trái của bảng. `None`: trên chân sidebar.
+    pub left: Option<f32>,
+}
+
 /// Trích một đoạn PDF vào ghi chú đang mở ở pane kia, không có thì vào ghi chú kèm.
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = zbook, no_json)]
@@ -219,10 +236,18 @@ item_actions! {
     MarkRead(DocId);
     MarkFinished(DocId);
     MarkUnfinished(DocId);
+    /// Hộp chọn phần dữ liệu của một PDF để xóa.
+    ClearBook(DocId);
     /// Hộp đánh dấu theo khoảng trang.
     MarkRange(DocId);
     SetSearchScope(SearchScope);
     LocatePdf(DocId);
+    /// Đọc tiếp bằng nội dung mới của một file đã đổi.
+    UseNewFile(DocId);
+    /// Làm lại các trang chưa nhận dạng được của một PDF.
+    RetryPages(DocId);
+    /// Tạm dừng (`true`) hoặc chạy tiếp việc nhận dạng chữ của mọi file.
+    PauseOcr(bool);
     OpenProject(ProjectId);
     RenameProject(ProjectId);
     RemoveProject(ProjectId);
@@ -263,6 +288,7 @@ pub mod keys {
     pub const RIGHT_PANE: &str = "ctrl-2";
     pub const NEXT_TAB: &str = "ctrl-tab";
     pub const CLOSE_TAB: &str = "ctrl-w";
+    pub const LIBRARY: &str = "alt-home";
     pub const SIDEBAR: &str = "ctrl-shift-b";
     pub const NEW_NOTE: &str = "ctrl-n";
     pub const RENAME: &str = "f2";
@@ -304,6 +330,7 @@ pub fn key_parts(binding: &str) -> Vec<String> {
             "escape" => "Esc".to_owned(),
             "enter" => "Enter".to_owned(),
             "tab" => "Tab".to_owned(),
+            "home" => "Home".to_owned(),
             other => other.to_uppercase(),
         })
         .collect()
@@ -331,6 +358,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(keys::RIGHT_PANE, FocusRightPane, shell),
         KeyBinding::new(keys::NEXT_TAB, NextRecentTab, shell),
         KeyBinding::new(keys::CLOSE_TAB, CloseTab, shell),
+        KeyBinding::new(keys::LIBRARY, OpenLibrary, shell),
         KeyBinding::new(keys::SIDEBAR, ToggleSidebar, shell),
         KeyBinding::new(keys::NEW_NOTE, NewNote, shell),
         KeyBinding::new(keys::CANCEL, Cancel, shell),

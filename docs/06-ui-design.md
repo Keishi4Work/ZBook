@@ -89,7 +89,7 @@ Mọi thread của Keishi đều sửa được canvas này. Máy chủ từ ch�
 
 Spec v0.4 là gốc cho hành vi. Khi hình ở hai tab khác nhau một chi tiết nhỏ, theo mục này.
 
-**Thanh dưới của pane PDF.** Trái: Mục lục, Đã đọc (hoặc Chưa đọc, Bỏ qua, theo trang đang xem), Hỏi, rồi trạng thái nhận dạng chữ nếu có. Giữa: số trang. Phải: zoom. Pane dưới 480 thì các nút trái chỉ còn icon có tooltip. Bản chạy thử chỉ vẽ nút bấm được, nên thanh dưới ở đó có thể ít nút hơn.
+**Thanh dưới của pane PDF.** Trái: Mục lục, Đã đọc (hoặc Chưa đọc, Bỏ qua, theo trang đang xem), Hỏi, rồi trạng thái nhận dạng chữ nếu có. Giữa: số trang. Phải: nút bàn tay (bật thì kéo chuột là kéo trang, tắt thì chọn chữ) rồi zoom. Pane dưới 480 thì các nút trái chỉ còn icon có tooltip. Bản chạy thử chỉ vẽ nút bấm được, nên thanh dưới ở đó có thể ít nút hơn.
 
 **Ba thao tác AI.** Hỏi (`messages-square`), Kiểm tra ý hiểu (`message-square-check`), Giải nghĩa (`book-a`). Trên canvas không còn tên "Gỡ khó" và "Hỏi nhanh". Nhãn: Khớp, Chưa khớp, Không có trong đoạn này, Chưa chắc, và mục Còn thiếu. Màu và icon: `VERDICT` trong `zb.py`. `kit/AiCards` lấy thẳng từ các hàm trong `ai.py`, nên sửa thẻ ở `ai.py` rồi chạy lại `ds.py`. Không có chấm đếm lượt trên thẻ.
 
@@ -114,6 +114,7 @@ Trên macOS thay Ctrl bằng Cmd, trừ `Ctrl+Tab`. Cột cuối: phím chỉ c�
 | `Ctrl+\`, `Ctrl+1`, `Ctrl+2` | Mở hoặc đóng pane thứ hai, chuyển focus pane | Mọi nơi |
 | `Ctrl+Tab`, `Ctrl+W` | Tab dùng gần nhất, đóng tab | Pane |
 | `Alt+←`, `Alt+→` | Lùi, tiến sau khi nhảy | Pane |
+| `Alt+Home` | Về trang chủ | Mọi nơi |
 | `Ctrl+Shift+B` | Ẩn hoặc hiện sidebar | Mọi nơi |
 | `Ctrl+N` | Ghi chú mới | Mọi nơi |
 | `Ctrl+J` | Hỏi, kèm đoạn chọn nếu có | Mọi nơi |
@@ -137,7 +138,7 @@ Keishi chưa duyệt các mục này. Cứ làm theo, và giữ cho dễ đổi.
 | Lựa chọn | Ghi chú |
 |---|---|
 | Tiến độ mở thành tab trong pane, không phải màn riêng | `ui/system.md` mục 1 |
-| Mở app vào trang tổng quan, focus ở "Đọc tiếp" | `ui/library.md` |
+| Mở app vào trang chủ (Keishi, 25/12), focus ở project mở gần nhất | `ui/library.md` |
 | Gỡ PDF làm ngay, có Hoàn tác 8 giây; gỡ project thì hỏi | `ui/library.md` |
 | OCR báo ở thanh dưới và góc trang, không banner | `ui/pdf.md` mục 5 |
 | Trích không tự tạo highlight | `ui/note.md` |
@@ -156,6 +157,32 @@ Keishi chưa duyệt các mục này. Cứ làm theo, và giữ cho dễ đổi.
 - **Thanh chia:** mỗi pane không dưới 360. Không đủ 720 cho hai pane thì ẩn sidebar trước.
 - **Theme và màu trang PDF độc lập:** Gốc, Dịu, Tối. Khi app ở theme tối, nên đề nghị trang Tối ở lần đầu.
 - **Tương phản:** đã tính lại bằng `src/ds.py`. Mọi màu chữ, nhấn, loại file, trạng thái đạt ít nhất 4,5:1 trên cả 4 nền. Trên `bg-selected` chỉ dùng `text-primary` và `text-secondary`.
-- **Icon:** Lucide 1.96.0, giấy phép ISC, ở `design/icons/`. File gốc có khối metadata khoảng 8 KB, nên cắt khi đóng gói.
+- **Icon:** bộ riêng của Zbook, xem mục 7.
 
 **Chưa kiểm chứng:** bản chạy thử là HTML, không chứng minh được framework Rust nào sẽ đạt cùng độ mượt. Hình vẽ nút cửa sổ kiểu Windows. Trên GNOME, app tự vẽ thanh tiêu đề, còn nút nào hiện và nằm bên nào thì theo thiết lập của desktop (`07` mục 10.2b): mặc định chỉ có nút đóng.
+
+## 7. Bộ icon và bốn theme (25/12/2026)
+
+Keishi muốn asset riêng thay icon có sẵn, và bốn theme: sáng, tối, đơn sắc, gỗ (nghiêng tối). Bộ icon Keishi đã duyệt (25/12/2026 09:20Z); đơn sắc phải có cả bản sáng và bản tối, gỗ phải có chất gỗ chứ không phẳng. Hình: `/mnt/project-files/design/theme-icon/`.
+
+**Icon.** Nguồn là `design/icons.py`. Sửa hoặc thêm hình ở đó, chạy `python3 design/icons.py`, rồi `cargo run -p xtask -- gen-theme`. Đừng sửa thẳng file SVG: lần sinh sau sẽ ghi đè, và xóa file không có trong `icons.py`.
+
+- Lưới 24, vùng vẽ 3,5 đến 20,5, nét đầu tròn, khung bo 3. App giữ nét dày 1,5 px ở mọi cỡ.
+- Tờ giấy có một góc vát 45 độ, không vẽ nếp gấp. Sách, sổ và khung có gáy là một vạch dọc bên trái.
+- Đồ vật và trạng thái có một mảng tô nhạt 13% cùng màu. Kính lúp, mũi tên, chữ và nút cửa sổ chỉ có nét.
+- Dùng các hình chung (`PAGE`, `PAGE_CUT`, `BOOK`, `FOLDER`, `RING`, `BUBBLE`, `FRAME`) trước khi vẽ mới. Xem thử ở 14 và 16 px, không chỉ ở cỡ lớn.
+- Tên file là tên ý nghĩa mà code gọi. Vẽ lại thì giữ tên.
+
+**Theme.** Màu ở `design/zbook.css`; `python3 design/tokens.py` đo tương phản và ghi `tokens.json`, rồi chạy `xtask -- gen-theme`. Test `every_theme_is_readable` giữ chữ và icon ở 4,5:1 trên mọi nền.
+
+| Theme | Ý | Trang PDF khi chưa chọn |
+|---|---|---|
+| Sáng | Giấy trắng ấm, nhấn chàm | Gốc |
+| Tối | Than trung tính, nhấn chàm nhạt | Tối |
+| Đơn sắc sáng, Đơn sắc tối | Mực trên giấy, và bản đảo. Khung không có màu; chỉ highlight, chỗ khớp và lỗi có màu. PDF và ghi chú phân biệt bằng hình icon | Gốc; bản tối thì Tối |
+| Gỗ | Óc chó sẫm, chữ kem, nhấn mật ong. Khung, bàn đọc, kệ sách có chất gỗ | Dịu |
+
+- Ảnh gỗ sinh bằng `design/wood.py` ra `assets/wood/`; script dừng nếu chữ hay icon dưới 4,5:1 trên chỗ sáng nhất của tấm nào. Đổi màu gỗ thì chạy lại.
+- Dùng gỗ qua `ui::wood`, theme khác thì hàm không vẽ gì nên view cứ gọi, không cần hỏi theme. `Panel` ván đứng (sidebar, mục của Cài đặt), `Beam` thanh tiêu đề, `Strip` dải tab, thanh dưới và mép kệ, `Board` thẻ project, `Desk` mặt bàn sau trang PDF, trang chủ và lưng kệ, `Leaf` chỗ viết và tab Tiến độ, chỉ thoáng thấy vân.
+- Chiều sâu: `wood::resting` bóng của vật đặt trên gỗ, `wood::standing` bóng của sách đứng, `wood::carved` ô khoét lõm, `wood::rounded_face` mặt nút hơi cong. Hộp thoại, menu và thẻ AI giữ phẳng.
+- View không hỏi "đang là theme nào". Cần rẽ nhánh thì dùng `theme.dark`, hoặc `theme.shown` khi buộc phải biết đúng bản; Gỗ cũng là nền tối.

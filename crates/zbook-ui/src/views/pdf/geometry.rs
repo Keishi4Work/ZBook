@@ -46,9 +46,10 @@ impl Pages {
         self.rows.get(page.0 as usize).copied()
     }
 
+    /// Trang không còn (file thay bằng bản ngắn hơn) thì là cuối file.
     pub fn offset(&self, at: ViewAnchor) -> f64 {
         self.row(at.page)
-            .map_or(0.0, |(top, height)| top + height * at.y_frac)
+            .map_or(self.total, |(top, height)| top + height * at.y_frac)
     }
 
     pub fn anchor(&self, offset: f64) -> ViewAnchor {

@@ -2,9 +2,10 @@
 
 use serde_json::{Value, json};
 use std::ops::Range;
-use zbook_ai::tutor::{ClaimResult, Outcome, Status, TurnEvent};
+use zbook_ai::tutor::{ClaimResult, Outcome, OutlineItem, Status, TurnEvent};
 use zbook_core::verdict::{Headline, Label};
 use zbook_core::verify::Cited;
+use zbook_core::{DocId, PageIx};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Turn {
@@ -80,6 +81,20 @@ impl Turn {
     }
 
     /// Mọi câu gốc đang hiện trong thẻ.
+    /// Chỗ đáng trích nhất trong file này: câu gốc đầu tiên, không thì tên mục đầu tiên của dàn ý.
+    pub fn first_quote(&self, doc: DocId) -> Option<(PageIx, String)> {
+        let sources = self.sources();
+        let cited = (sources.iter()).map(|c| (*c.source(), c.text().to_owned()));
+        let outline = self.lines.iter().find_map(|l| match l {
+            TurnEvent::Outline(items) => items.first(),
+            _ => None,
+        });
+        let title = outline.map(|item| (item.source, item.title.clone()));
+        let mut all = cited.chain(title);
+        all.find(|(at, _)| at.doc == doc)
+            .map(|(at, quote)| (at.page, quote))
+    }
+
     pub fn sources(&self) -> Vec<&Cited> {
         let mut out: Vec<&Cited> = Vec::new();
         for line in &self.lines {
@@ -136,6 +151,57 @@ impl Turn {
             "claims": claims.collect::<Vec<_>>(),
             "missing": missing.map(Cited::text).collect::<Vec<_>>(),
         }))
+    }
+
+    /// Những gì người học đã thấy, cho nhật ký. Đáp án của model không có trong [`TurnEvent`] nên không lọt vào đây.
+    pub fn record(&self) -> Value {
+        let source = |c: &Cited| json!({ "page": c.source().page.0, "quote": c.text() });
+        let said = |span: &Range<usize>| self.said.as_ref().and_then(|said| said.get(span.clone()));
+        let lines = self.lines.iter().filter_map(|line| {
+            Some(match line {
+                TurnEvent::Quote(c) => json!({ "quote": source(c) }),
+                TurnEvent::OnTrack(r) => {
+                    json!({ "on_track": r.why.text(), "source": source(&r.source) })
+                }
+                TurnEvent::OffTrack(r) => {
+                    json!({ "off_track": r.why.text(), "source": source(&r.source) })
+                }
+                TurnEvent::Hint(text) => json!({ "hint": text.text() }),
+                TurnEvent::Question(text) => json!({ "question": text.text() }),
+                TurnEvent::Step(text) => json!({ "step": text.text() }),
+                TurnEvent::Sentence { source: c, text } => {
+                    json!({ "sentence": text.text(), "source": source(c) })
+                }
+                TurnEvent::General(text) => json!({ "general": text.text() }),
+                TurnEvent::Outline(items) => {
+                    let item =
+                        |i: &OutlineItem| json!({ "title": i.title, "page": i.source.page.0 });
+                    json!({ "outline": items.iter().map(item).collect::<Vec<_>>() })
+                }
+                TurnEvent::Claim(c) => json!({
+                    "said": said(&c.span),
+                    "label": c.label.code(),
+                    "source": c.source.as_ref().map(source),
+                    "wrong": c.wrong.as_ref().and_then(said),
+                    "why": c.why.as_ref().map(|w| w.text()),
+                }),
+                TurnEvent::Missing(sources) => {
+                    json!({ "missing": sources.iter().map(source).collect::<Vec<_>>() })
+                }
+                TurnEvent::Beside { span, source: c } => {
+                    json!({ "said": said(span), "source": source(c) })
+                }
+                TurnEvent::Headline(line) => json!({ "headline": line.code() }),
+                TurnEvent::LinkQuestion(text) => json!({ "link_question": text.text() }),
+                TurnEvent::AlsoUnread(pages) => {
+                    json!({ "also_unread": pages.iter().map(|p| p.page.0).collect::<Vec<_>>() })
+                }
+                TurnEvent::Rechecking(_) | TurnEvent::Status(_) | TurnEvent::Done(_) => {
+                    return None;
+                }
+            })
+        });
+        Value::Array(lines.collect())
     }
 
     /// Phần cần chọn sẵn khi bấm "Sửa và kiểm lại": cụm lệch đầu tiên.

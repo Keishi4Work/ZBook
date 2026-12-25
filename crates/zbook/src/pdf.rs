@@ -7,6 +7,7 @@ use image::{Frame, RgbaImage};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::anchor::{LinkTarget, TextPos, first_ink, resolve};
 use zbook_core::{DocId, PageIx};
@@ -44,6 +45,11 @@ impl BlockedPages {
 
     fn remove(&self, doc: DocId, page: PageIx) -> bool {
         lock(&self.0).remove(&(doc, page))
+    }
+
+    /// File đã thay bằng bản khác.
+    pub fn clear(&self, doc: DocId) {
+        lock(&self.0).retain(|(d, _)| *d != doc);
     }
 }
 
@@ -98,6 +104,44 @@ impl Pdfium {
             blocked,
             removed: Arc::default(),
         }
+    }
+
+    /// Vẽ nhỏ trang đầu của một file, sau mọi trang người dùng đang xem. `None`: file có mật khẩu, trang bị chặn, hoặc
+    /// cao hơn `tallest` lần bề rộng.
+    pub async fn first_page(
+        self: Rc<Self>,
+        doc: DocId,
+        path: PathBuf,
+        width: u32,
+        tallest: f32,
+    ) -> anyhow::Result<Option<Bitmap>> {
+        let page = PageIx(0);
+        if self.blocked.has(doc, page) {
+            return Ok(None);
+        }
+        let opened = match &*self.thread.borrow() {
+            Ok(thread) => thread.open(doc, path, None),
+            Err(_) => return Ok(None),
+        };
+        let layout = match opened.recv().await {
+            Ok(layout) => layout,
+            Err(zbook_pdf::Error::PasswordRequired) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let first = layout.pages.first();
+        if first.is_none_or(|p| p.height > p.width * tallest) {
+            return Ok(None);
+        }
+        let spec = RenderSpec {
+            page,
+            width,
+            strip: None,
+        };
+        let drawn = match &*self.thread.borrow() {
+            Ok(thread) => thread.render(doc, spec, Priority::Thumbnail),
+            Err(_) => return Ok(None),
+        };
+        Ok(Some(drawn.recv().await?.bitmap))
     }
 
     /// Dừng luồng vẽ. Gọi trước khi đóng kho.
@@ -368,12 +412,17 @@ fn quote_marks(conn: &Connection, id: DocId) -> zbook_store::Result<Vec<QuoteMar
     let Some(doc) = doc::get(conn, id)? else {
         return Ok(Vec::new());
     };
-    let doc_prefix = doc.hash.prefix();
     let texts = DocTexts::new(conn, id)?;
-    let links = note::backlinks(conn, doc_prefix)?;
+    // Ghi chú viết trước lần thay file còn mang hash cũ
+    let mut links = Vec::new();
+    for hash in doc::old_hashes(conn, id)?.into_iter().chain([doc.hash]) {
+        let found = note::backlinks(conn, hash.prefix())?;
+        links.extend(found.into_iter().map(|l| (hash.prefix(), l)));
+    }
     // Liên kết đứng một mình hay của khối "Từ AI" thì không phải trích dẫn
-    let quotes = links.into_iter().filter(|l| !l.anchor.quote.is_empty());
-    let marks = quotes.map(|l| {
+    links.retain(|(_, l)| !l.anchor.quote.is_empty());
+    links.sort_by_key(|(_, l)| l.anchor.start.page);
+    let marks = links.into_iter().map(|(doc_prefix, l)| {
         let a = l.anchor;
         let found = resolve(&texts, a.start, a.end, a.text_rev, &a.quote, "", "");
         let (start, end) = found.passage().unwrap_or((a.start, a.end));
@@ -397,7 +446,7 @@ fn quote_marks(conn: &Connection, id: DocId) -> zbook_store::Result<Vec<QuoteMar
 }
 
 /// GPUI nhận BGRA, đúng thứ tự PDFium vẽ ra.
-fn texture(part: Bitmap) -> anyhow::Result<Arc<RenderImage>> {
+pub(crate) fn texture(part: Bitmap) -> anyhow::Result<Arc<RenderImage>> {
     let buffer = RgbaImage::from_raw(part.width, part.height, part.data)
         .ok_or_else(|| anyhow::anyhow!("dải ảnh sai cỡ"))?;
     Ok(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))

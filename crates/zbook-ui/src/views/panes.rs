@@ -1,7 +1,7 @@
 use super::find::{FindBar, FindClosed};
 use super::pdf::PdfView;
 use super::placeholder::{ContentProvider, QuoteAt, TabContent};
-use crate::actions::{GoBack, LocatePdf, RemoveItem, key_label, keys};
+use crate::actions::{GoBack, LocatePdf, RemoveItem, UseNewFile, key_label, keys};
 use crate::model::drag::{PaneArea as PaneGeometry, SharedGeometry};
 use crate::model::layout::PaneBox;
 use crate::model::{Layout, Models};
@@ -10,7 +10,7 @@ use crate::strings as s;
 use crate::theme::tokens::{size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::menu::{MenuEntry, float};
-use crate::ui::{Button, KeepFocus, icon};
+use crate::ui::{Button, KeepFocus, Wood, icon, wood};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, CursorStyle, Entity, EventEmitter,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -290,6 +290,7 @@ impl PaneArea {
                             .justify_center()
                             .overflow_hidden()
                             .relative()
+                            .children(wood(Wood::Leaf, cx))
                             .child(div().flex_none().w(px(at.content)).h_full().children(body))
                             .children(find)
                             .children(chip),
@@ -298,8 +299,10 @@ impl PaneArea {
                         div()
                             .flex_none()
                             .w_full()
+                            .relative()
                             .h(px(size::STATUSBAR))
                             .bg(t.bg_chrome)
+                            .children(wood(Wood::Strip, cx))
                             .border_t_1()
                             .border_color(t.border_subtle)
                             .children(status),
@@ -328,28 +331,35 @@ impl PaneArea {
                     pdf.last_page.map(|p| p.display()),
                 ),
             ),
+            DocStatus::Changed => (
+                IconName::TriangleAlert,
+                t.warning,
+                s::FILE_CHANGED.to_owned(),
+                s::file_changed_body(&pdf.path.display().to_string()),
+            ),
             _ => return None,
         };
         let missing = pdf.status == DocStatus::Missing;
-        let locate = Button::new(
-            "locate",
-            if missing {
-                s::FIND_AGAIN
-            } else {
-                s::FIND_ELSEWHERE
-            },
-        )
-        .icon(IconName::FolderOpen)
-        .on_click(
-            cx.listener(move |this, _, window, cx| this.models.dispatch(LocatePdf(id), window, cx)),
-        );
+        let changed = pdf.status == DocStatus::Changed;
+        let find = match pdf.status {
+            DocStatus::Missing => s::FIND_AGAIN,
+            DocStatus::Changed => s::FIND_OLD_FILE,
+            _ => s::FIND_ELSEWHERE,
+        };
+        let locate = Button::new("locate", find)
+            .icon(IconName::FolderOpen)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.models.dispatch(LocatePdf(id), window, cx)
+            }));
         Some(
             div()
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
+                .relative()
                 .bg(t.bg_sunken)
+                .children(wood(Wood::Desk, cx))
                 .child(
                     div()
                         .v_stack()
@@ -384,7 +394,15 @@ impl PaneArea {
                                         }),
                                     ))
                                 })
-                                .child(if missing { locate.primary() } else { locate }),
+                                .child(if missing { locate.primary() } else { locate })
+                                .when(changed, |d| {
+                                    let replace = Button::new("use-new", s::USE_NEW_FILE);
+                                    d.child(replace.primary().on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            this.models.dispatch(UseNewFile(id), window, cx)
+                                        },
+                                    )))
+                                }),
                         ),
                 )
                 .into_any_element(),

@@ -16,10 +16,16 @@ pub const USER_DB: &str = "zbook.db";
 pub const TEXT_DB: &str = "text.db";
 
 /// Các bước của `zbook.db`. Thêm bước mới ở cuối, không sửa bước cũ.
-pub const USER_MIGRATIONS: &[Migration] = &[Migration {
-    to: 1,
-    sql: include_str!("sql/zbook_v1.sql"),
-}];
+pub const USER_MIGRATIONS: &[Migration] = &[
+    Migration {
+        to: 1,
+        sql: include_str!("sql/zbook_v1.sql"),
+    },
+    Migration {
+        to: 2,
+        sql: include_str!("sql/zbook_v2.sql"),
+    },
+];
 
 /// Các bước của `text.db`.
 pub const TEXT_MIGRATIONS: &[Migration] = &[Migration {

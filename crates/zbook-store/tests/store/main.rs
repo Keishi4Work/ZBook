@@ -2,12 +2,15 @@
 
 mod backup;
 mod bench;
+mod clear;
 mod crash;
 mod evidence;
 mod library;
 mod pages;
 mod passage;
 mod reconcile;
+mod replace;
 mod search;
 mod service;
 mod support;
+mod turn;

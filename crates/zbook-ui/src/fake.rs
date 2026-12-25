@@ -36,11 +36,16 @@ struct State {
     recent: Vec<SharedString>,
     /// Trang không nhận dạng được chữ.
     failed: Vec<(DocId, PageIx)>,
+    /// Số trang đã bỏ cuộc từ lúc mở app.
+    failures: u32,
+    paused: bool,
     /// Đoạn đã bấm "Đã rõ".
     cleared: Vec<i64>,
     /// Đoạn được đánh dấu còn vướng trong phiên này.
     marked: Vec<(DocId, StuckMark)>,
     attempts: Vec<Attempt>,
+    /// Dữ liệu của giáo trình mà bản giả không giữ ở chỗ nào khác, xem [`LibraryService::book_data`].
+    book: BookData,
 }
 
 pub struct MemoryLibrary {
@@ -58,6 +63,14 @@ pub struct MemoryLibrary {
     pub appended: RefCell<Vec<String>>,
     /// Chữ của PDF đã khác: chỉ còn tìm được trang của đoạn trích.
     pub quote_lost: Cell<bool>,
+    /// Nội dung mới của file vừa đổi đã là PDF này.
+    pub same_as: Cell<Option<DocId>>,
+    /// Ghi chú không vào được Thùng rác.
+    pub untrashable: Cell<Option<NoteId>>,
+    /// Số lần cửa sổ hỏi lại file trên đĩa.
+    pub checks: Cell<u32>,
+    /// Máy có Tesseract chưa.
+    pub ocr: RefCell<OcrSetup>,
 }
 
 impl MemoryLibrary {
@@ -78,12 +91,18 @@ impl MemoryLibrary {
             companion_open: Cell::new(false),
             appended: RefCell::default(),
             quote_lost: Cell::new(false),
+            same_as: Cell::new(None),
+            untrashable: Cell::new(None),
+            checks: Cell::new(0),
+            ocr: RefCell::new(ocr_setup(OcrState::Missing)),
         }
     }
 
     /// Project "Xác suất" với 6 PDF, 4 ghi chú, và ba project khác trong menu.
     pub fn sample() -> Self {
         let this = Self::empty();
+        *this.ocr.borrow_mut() = ocr_setup(OcrState::Ready);
+        this.state.borrow_mut().book = sample_book();
         this.state.borrow_mut().projects = vec![
             sample_project(),
             small_project(
@@ -119,6 +138,7 @@ impl MemoryLibrary {
     pub fn recognize(&self, id: DocId, done: u32, failed: &[PageIx]) {
         let mut state = self.state.borrow_mut();
         state.failed = failed.iter().map(|page| (id, *page)).collect();
+        state.failures += failed.len() as u32;
         let Ok(item) = state.doc(id) else { return };
         let total = item.page_count.unwrap_or(done);
         item.status = if done < total {
@@ -127,11 +147,13 @@ impl MemoryLibrary {
             DocStatus::Ready
         };
         let item = item.clone();
+        let jobs = state.jobs();
         drop(state);
         self.send(AppEvent::Pdf {
             project: ProjectId(1),
             item,
         });
+        self.send(AppEvent::Jobs(jobs));
     }
 
     /// Đổi cài đặt ban đầu trước khi mở app.
@@ -169,9 +191,19 @@ impl MemoryLibrary {
         go
     }
 
+    /// Giáo trình có chừng này ghi chú riêng.
+    pub fn many_notes(&self, n: i64) {
+        let note = |i| (NoteId(i), format!("Ghi chú {i}").into());
+        self.state.borrow_mut().book.notes = (1..=n).map(note).collect();
+    }
+
     /// Tên các hàm ghi đã được gọi, theo thứ tự.
     pub fn calls(&self) -> Vec<String> {
         self.state.borrow().calls.clone()
+    }
+
+    pub fn forget_calls(&self) {
+        self.state.borrow_mut().calls.clear();
     }
 
     /// Các lần diễn đạt đã lưu.
@@ -206,6 +238,47 @@ impl MemoryLibrary {
 }
 
 impl State {
+    /// Chỉ PDF đầu tiên còn trang chờ là đang được nhận dạng.
+    fn jobs(&self) -> Jobs {
+        let mut docs = Vec::new();
+        for (project, pdf) in (self.projects.iter())
+            .flat_map(|p| p.data.pdfs.iter().map(|pdf| (p.data.summary.id, pdf)))
+        {
+            let ocr = match pdf.status {
+                DocStatus::Ocr { done, total } => (done, total),
+                DocStatus::Queued => (0, pdf.page_count.unwrap_or(1)),
+                _ => (0, 0),
+            };
+            let failed = self.failed.iter().filter(|(doc, _)| *doc == pdf.id).count() as u32;
+            if ocr.1 == 0 && failed == 0 {
+                continue;
+            }
+            docs.push(DocJob {
+                id: pdf.id,
+                project,
+                title: pdf.title.clone(),
+                busy: ocr.1 > 0 && docs.iter().all(|d: &DocJob| !d.busy),
+                pages: pdf.page_count.unwrap_or(1),
+                pending: 0,
+                ocr,
+                failed,
+                minutes: None,
+            });
+        }
+        let busy = docs.iter().find(|d| d.busy);
+        Jobs {
+            state: match busy {
+                Some(_) => JobState::Ocr,
+                None => JobState::Idle,
+            },
+            paused: self.paused,
+            part: busy.map(|d| d.ocr.0 as f32 / d.ocr.1 as f32),
+            docs,
+            last_done: None,
+            failures: self.failures,
+        }
+    }
+
     fn project(&mut self, id: ProjectId) -> Result<&mut Project> {
         self.projects
             .iter_mut()
@@ -236,6 +309,7 @@ impl State {
         PdfItem {
             id,
             link: link_of(id),
+            old_links: Vec::new(),
             page_count: known_pages(&title),
             title,
             path: path.to_owned(),
@@ -259,6 +333,7 @@ impl Project {
         s.note_count = d.notes.len();
         s.read_pages = d.pdfs.iter().map(PdfItem::read_pages).sum();
         s.total_pages = d.pdfs.iter().filter_map(PdfItem::counted_pages).sum();
+        s.books = d.pdfs.iter().take(SHELF_BOOKS).map(Book::from).collect();
         s
     }
 
@@ -268,6 +343,14 @@ impl Project {
         data.pdfs.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
         data.notes.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
         data
+    }
+}
+
+/// Phần nhận dạng chữ trên một máy Fedora.
+pub fn ocr_setup(state: OcrState) -> OcrSetup {
+    OcrSetup {
+        state,
+        install: Some("sudo dnf install tesseract tesseract-langpack-vie".into()),
     }
 }
 
@@ -630,6 +713,22 @@ fn link_of(id: DocId) -> [u8; 8] {
     id.0.to_be_bytes()
 }
 
+fn sample_book() -> BookData {
+    BookData {
+        highlights: 12,
+        stuck: 3,
+        attempts: 5,
+        turns: 8,
+        notes: vec![
+            (NoteId(1), "Kỳ vọng có điều kiện".into()),
+            (NoteId(3), "Luật số lớn".into()),
+        ],
+        kept_notes: vec!["Các phân phối hay gặp".into()],
+        elsewhere: vec!["Giải tích 1".into()],
+        ..BookData::default()
+    }
+}
+
 fn sample_project() -> Project {
     let folder = PathBuf::from("Documents/Zbook/Xác suất");
     let pdfs: Vec<PdfItem> = SAMPLE_PDFS
@@ -639,6 +738,7 @@ fn sample_project() -> Project {
         .map(|(i, ((title, pages, read, last), sort_key))| PdfItem {
             id: DocId(i as i64 + 1),
             link: link_of(DocId(i as i64 + 1)),
+            old_links: Vec::new(),
             title: (*title).into(),
             path: PathBuf::from(format!("D:/Tài liệu/{title}.pdf")),
             sort_key,
@@ -702,6 +802,7 @@ fn sample_project() -> Project {
                 read_pages: 0,
                 total_pages: 0,
                 opened_ms: Some(NOW_MS - 11 * HOUR_MS),
+                books: Vec::new(),
             },
             pdfs,
             notes,
@@ -740,6 +841,7 @@ pub fn sample_pdf(pages: u32, read: &[Range<u32>]) -> PdfItem {
     PdfItem {
         id: DocId(1),
         link: link_of(DocId(1)),
+        old_links: Vec::new(),
         title: "Mẫu".into(),
         path: PathBuf::from("mau.pdf"),
         sort_key: "a".to_owned(),
@@ -769,6 +871,7 @@ fn small_project(
         .map(|(i, (&(title, pages, read), sort_key))| PdfItem {
             id: DocId(id * 10 + i as i64),
             link: link_of(DocId(id * 10 + i as i64)),
+            old_links: Vec::new(),
             title: title.to_owned().into(),
             path: PathBuf::from(format!("D:/Tài liệu/{title}.pdf")),
             sort_key,
@@ -796,6 +899,7 @@ fn small_project(
                 read_pages: 0,
                 total_pages: 0,
                 opened_ms,
+                books: Vec::new(),
             },
             pdfs,
             notes: Vec::new(),
@@ -815,27 +919,10 @@ impl LibraryService for MemoryLibrary {
 
     fn startup(&self, _: &App) -> Task<Result<Startup>> {
         let state = self.state.borrow();
-        let ocr = state
-            .projects
-            .iter()
-            .flat_map(|p| &p.data.pdfs)
-            .find_map(|d| match d.status {
-                DocStatus::Ocr { done, total } => Some(done as f32 / total as f32),
-                _ => None,
-            });
         Task::ready(Ok(Startup {
             projects: state.summaries(),
-            current: state.projects.first().map(Project::data),
             settings: state.settings.clone(),
-            jobs: JobStatus {
-                label: if ocr.is_some() {
-                    crate::strings::JOB_OCR.into()
-                } else {
-                    crate::strings::JOB_IDLE.into()
-                },
-                detail: None,
-                progress: ocr,
-            },
+            jobs: state.jobs(),
             notice: None,
         }))
     }
@@ -844,9 +931,26 @@ impl LibraryService for MemoryLibrary {
         self.events.borrow_mut().take()
     }
 
+    fn projects(&self, _: &App) -> Task<Result<Vec<ProjectSummary>>> {
+        Task::ready(Ok(self.state.borrow().summaries()))
+    }
+
+    fn check_ocr(&self, _: &App) -> Task<OcrSetup> {
+        self.state.borrow_mut().calls.push("check_ocr".to_owned());
+        Task::ready(self.ocr.borrow().clone())
+    }
+
     fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>> {
         let mut state = self.state.borrow_mut();
         state.calls.push("open_project".to_owned());
+        let last = state
+            .projects
+            .iter()
+            .filter_map(|p| p.data.summary.opened_ms);
+        let now = last.max().map_or(NOW_MS, |at| (at + 1).max(NOW_MS));
+        if let Ok(project) = state.project(id) {
+            project.data.summary.opened_ms = Some(now);
+        }
         let project = state.project(id).map(|p| p.data());
         match self.slow_open.borrow_mut().take() {
             Some(go) => cx.background_executor().spawn(async move {
@@ -1017,6 +1121,25 @@ impl LibraryService for MemoryLibrary {
         })
     }
 
+    fn replace_pdf(&self, project: ProjectId, id: DocId, _: &App) -> Task<Result<PdfItem>> {
+        let same_as = self.same_as.get();
+        self.write("replace_pdf", |s| {
+            if let Some(kept) = same_as {
+                s.project(project)?.data.pdfs.retain(|p| p.id != id);
+                return s.doc(kept).cloned();
+            }
+            let item = s.doc(id)?;
+            item.old_links.push(item.link);
+            item.link[0] += 1;
+            item.status = DocStatus::Ready;
+            Ok(item.clone())
+        })
+    }
+
+    fn check_files(&self) {
+        self.checks.set(self.checks.get() + 1);
+    }
+
     fn mark_pages(&self, _: ProjectId, marks: Vec<Mark>, _: &App) -> Task<Result<Vec<PdfItem>>> {
         self.write("mark_pages", |s| {
             let mut docs: Vec<DocId> = Vec::new();
@@ -1166,6 +1289,62 @@ impl LibraryService for MemoryLibrary {
             page: link.start.page,
             passage: (!self.quote_lost.get()).then_some((link.start, link.end)),
         })))
+    }
+
+    fn book_data(&self, _: ProjectId, doc: DocId, _: &App) -> Task<Result<BookData>> {
+        let mut state = self.state.borrow_mut();
+        let mut data = if doc == DocId(1) {
+            state.book.clone()
+        } else {
+            BookData::default()
+        };
+        Task::ready(state.doc(doc).map(|pdf| {
+            data.read_pages = pdf.read_pages();
+            data.progress = pdf.last_page.is_some();
+            data
+        }))
+    }
+
+    fn clear_book(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        what: BookClear,
+        _: &App,
+    ) -> Task<Result<BookCleared>> {
+        let stays = self.untrashable.get();
+        self.write("clear_book", |s| {
+            let book = &mut s.book;
+            if what.marks {
+                (book.highlights, book.stuck) = (0, 0);
+                s.marked.retain(|(d, _)| *d != doc);
+            }
+            if what.ai {
+                (book.attempts, book.turns) = (0, 0);
+                s.attempts.retain(|a| a.doc != doc);
+            }
+            let (missed, trashed): (Vec<_>, Vec<_>) =
+                (what.notes.into_iter()).partition(|id| Some(*id) == stays);
+            book.notes.retain(|(id, _)| !trashed.contains(id));
+            let notes = &mut s.project(project)?.data.notes;
+            let missed = (notes.iter().filter(|n| missed.contains(&n.id)))
+                .map(|n| n.title.clone())
+                .collect();
+            notes.retain(|n| !trashed.contains(&n.id));
+            let item = s.doc(doc)?;
+            if what.progress {
+                item.read.clear();
+                item.skipped.clear();
+                item.last_page = None;
+                item.finished = false;
+            }
+            Ok(BookCleared {
+                item: Some(item.clone()),
+                trashed,
+                missed,
+                expressed: if what.ai { 0 } else { 22 },
+            })
+        })
     }
 
     fn trash_note(&self, project: ProjectId, id: NoteId, _: &App) -> Task<Result<()>> {
@@ -1405,6 +1584,45 @@ impl LibraryService for MemoryLibrary {
             }
             Ok(())
         })
+    }
+
+    fn pause_ocr(&self, paused: bool, _: &App) -> Task<Result<()>> {
+        let done = self.write("pause_ocr", |state| {
+            state.paused = paused;
+            Ok(())
+        });
+        let jobs = self.state.borrow().jobs();
+        self.send(AppEvent::Jobs(jobs));
+        done
+    }
+
+    fn retry_jobs(&self) {
+        let mut state = self.state.borrow_mut();
+        state.calls.push("retry_jobs".to_owned());
+        let jobs = state.jobs();
+        drop(state);
+        self.send(AppEvent::Jobs(jobs));
+    }
+
+    fn retry_pages(&self, doc: DocId, _: &App) -> Task<Result<()>> {
+        let done = self.write("retry_pages", |state| {
+            state.failed.retain(|(id, _)| *id != doc);
+            Ok(())
+        });
+        let jobs = self.state.borrow().jobs();
+        self.send(AppEvent::Jobs(jobs));
+        done
+    }
+
+    fn failed_pages(&self, doc: DocId, _: &App) -> Task<Result<Vec<FailedPage>>> {
+        let state = self.state.borrow();
+        let failed = state.failed.iter().filter(|(id, _)| *id == doc);
+        Task::ready(Ok(failed
+            .map(|&(_, page)| FailedPage {
+                page,
+                why: crate::strings::PAGE_TOO_SLOW.into(),
+            })
+            .collect()))
     }
 
     fn save_layout(&self, project: ProjectId, layout: SavedLayout, _: &App) -> Task<Result<()>> {

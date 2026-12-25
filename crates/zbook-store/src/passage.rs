@@ -35,7 +35,7 @@ pub struct Attempt {
     pub result: Option<String>,
 }
 
-/// Ghi một lần diễn đạt, trả về `id` của nó. Ghi chú vừa bị xóa thì lời vẫn được giữ.
+/// Ghi một lần diễn đạt, trả về `id` của nó. Ghi chú hoặc lần trước vừa bị xóa thì lời vẫn được giữ.
 pub fn say(conn: &Connection, attempt: &Attempt, now: i64) -> Result<i64> {
     let a = &attempt.anchor;
     let doc = crate::doc::find_by_hash(conn, &a.doc)?.ok_or(Error::NotFound("PDF"))?;
@@ -43,7 +43,7 @@ pub fn say(conn: &Connection, attempt: &Attempt, now: i64) -> Result<i64> {
         conn,
         "INSERT INTO attempt(uuid, parent_id, doc_id, page, note_id, anchor_json, learner_text,
                              headline, result_json, created_at)
-         VALUES(?1, ?2, ?3, ?4, (SELECT id FROM note WHERE id = ?5), ?6, ?7, ?8, ?9, ?10)",
+         VALUES(?1, (SELECT id FROM attempt WHERE id = ?2), ?3, ?4, (SELECT id FROM note WHERE id = ?5), ?6, ?7, ?8, ?9, ?10)",
         (
             new_uuid(),
             attempt.parent,

@@ -558,3 +558,36 @@ fn measure() {
         bmp.clone().recolor(dark)
     });
 }
+
+/// Chữ đen trên giấy trắng không lộ ra kênh màu bị đảo, nên phải thử bằng trang có màu.
+#[test]
+fn colours_come_out_as_blue_green_red() {
+    need_runtime!();
+    let paint = "0.8 0.4 0.2 rg 0 0 20 20 re f";
+    let parts = [
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_owned(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 20 20]/Contents 4 0 R>>".to_owned(),
+        format!("<</Length {}>>stream\n{paint}\nendstream", paint.len()),
+    ];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut starts = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        starts.push(pdf.len());
+        pdf += &format!("{} 0 obj{part}endobj\n", i + 1);
+    }
+    let table = pdf.len();
+    pdf += "xref\n0 5\n0000000000 65535 f \n";
+    for at in starts {
+        pdf += &format!("{at:010} 00000 n \n");
+    }
+    pdf += &format!("trailer<</Size 5/Root 1 0 R>>\nstartxref\n{table}\n%%EOF\n");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mau.pdf");
+    std::fs::write(&path, pdf).unwrap();
+
+    let file = PdfFile::open(&path, None).unwrap();
+    let bmp = file.render(PageIx(0), 20).unwrap();
+    let middle = (10 * bmp.width as usize + 10) * 4;
+    assert_eq!(bmp.data[middle..middle + 4], [51, 102, 204, 255]);
+}

@@ -66,22 +66,24 @@ impl Prefs {
         }
     }
 
-    /// Lệnh "Đổi giao diện sáng hoặc tối": theo màu đang thấy, kể cả khi đang theo hệ thống.
+    /// Lệnh "Đổi giao diện sáng hoặc tối": theo màu đang thấy, kể cả khi đang theo hệ thống. Đơn sắc thì vẫn là
+    /// Đơn sắc; Gỗ chỉ có bản tối nên sang Sáng.
     pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        let next = if theme::theme(cx).dark {
-            ThemeMode::Light
-        } else {
-            ThemeMode::Dark
+        let next = match (self.settings.theme.is_mono(), theme::theme(cx).dark) {
+            (true, true) => ThemeMode::Mono,
+            (true, false) => ThemeMode::MonoDark,
+            (false, true) => ThemeMode::Light,
+            (false, false) => ThemeMode::Dark,
         };
         self.update_settings(cx, |s| s.theme = next);
     }
 
-    /// Màu trang cho PDF mở lần đầu. Chưa chọn gì thì theo theme.
+    /// Màu trang cho PDF mở lần đầu. Chưa chọn gì thì theo theme; Gỗ đi với giấy dịu.
     pub fn paper(&self, dark: bool) -> PaperTheme {
-        self.settings.paper.unwrap_or(if dark {
-            PaperTheme::Dark
-        } else {
-            PaperTheme::Original
+        self.settings.paper.unwrap_or(match self.settings.theme {
+            ThemeMode::Wood => PaperTheme::Soft,
+            _ if dark => PaperTheme::Dark,
+            _ => PaperTheme::Original,
         })
     }
 }

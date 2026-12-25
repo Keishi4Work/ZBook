@@ -8,9 +8,10 @@ use super::panes::{PaneArea, PanesEvent};
 use super::placeholder::{ContentProvider, Placeholders};
 use super::popup::{Place, Popup};
 use super::sidebar::{Sidebar, SidebarEvent};
+use super::start::Start;
 use super::titlebar::TitleBar;
 use super::toast::{Toast, ToastView};
-use super::welcome::{Welcome, empty_project};
+use super::welcome::empty_project;
 use crate::actions::{Quit, SHELL};
 use crate::ai::AiService;
 use crate::model::drag::{Dropped, SharedGeometry};
@@ -19,8 +20,10 @@ use crate::model::library::Library;
 use crate::model::menus::{Menus, OpenMenu};
 use crate::model::prefs::{Prefs, SaveFailed};
 use crate::model::reading::ReadPlace;
-use crate::model::{Ai, Drag, Models, Reading, Search};
-use crate::service::{AppEvent, LibraryService, PdfItem, ProjectData, SavedLayout, Settings};
+use crate::model::{Ai, Drag, Models, Reading, Search, Setup};
+use crate::service::{
+    AppEvent, JobState, LibraryService, PdfItem, ProjectData, SavedLayout, Settings,
+};
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
 use crate::theme::tween::Tween;
@@ -30,15 +33,16 @@ use gpui::{
     AnyView, App, AppContext, Bounds, Context, CursorStyle, DismissEvent, Entity, EntityId,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    ScrollEvent, StyleRefinement, Styled, Subscription, Task, Window, anchored, canvas, deferred,
-    div, point, prelude::FluentBuilder, px, rgba,
+    ScrollEvent, SharedString, StyleRefinement, Styled, Subscription, Task, Window, anchored,
+    canvas, deferred, div, point, prelude::FluentBuilder, px, rgba,
 };
 use gpui_kit::TestSupportExt;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use zbook_core::ProjectId;
 use zbook_core::reading::ReadEvent;
+use zbook_core::{NoteId, ProjectId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
@@ -47,6 +51,7 @@ pub enum PopupKind {
     QuickOpen,
     Dialog,
     Settings,
+    Jobs,
 }
 
 pub(super) struct Open {
@@ -98,7 +103,7 @@ pub struct Shell {
     pub toast: Entity<ToastView>,
     titlebar: Entity<TitleBar>,
     home: Entity<Home>,
-    welcome: Entity<Welcome>,
+    pub start: Entity<Start>,
     pub(super) popup: Option<Open>,
     pub(super) undo: Option<Undo>,
     /// Sidebar hiện nổi trên các pane khi cửa sổ không đủ chỗ.
@@ -115,10 +120,14 @@ pub struct Shell {
     /// Đã gọi mở một project mà chưa hiện nó.
     pub(super) entering: bool,
     layout_save: Option<Task<()>>,
+    /// Đang chờ đọc lại danh sách project ở trang chủ.
+    refreshing: Option<Task<()>>,
     /// Đang chờ ghi nốt chữ để thoát.
     pub(super) quitting: Option<Task<()>>,
     /// Thời gian đọc chưa ghi được, thử lại ở nhịp sau.
     pub(super) unsaved_reading: Vec<ReadEvent>,
+    /// Tên ghi chú của các project đã rời: ghi chú chưa lưu được vẫn còn trong bộ nhớ, và lúc thoát phải gọi đúng tên.
+    pub(super) left_notes: HashMap<NoteId, SharedString>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -156,6 +165,7 @@ impl Shell {
             reading,
             menus: cx.new(|_| Menus),
             ai: cx.new(|cx| Ai::new(options.ai, cx)),
+            setup: cx.new(|_| Setup::new(service.clone())),
             geometry: SharedGeometry::default(),
             service,
             root: cx.focus_handle(),
@@ -204,9 +214,18 @@ impl Shell {
                     .prefs
                     .update(cx, |prefs, cx| prefs.set_appearance(appearance, cx));
             }),
-            cx.observe_window_activation(window, |_, window, cx| {
-                if window.is_window_active() {
+            cx.observe_window_activation(window, |this, window, cx| {
+                let active = window.is_window_active();
+                this.models.ai.read(cx).set_active(active);
+                if active {
                     crate::platform::follow_reduced_motion(cx);
+                    this.models.service.check_files();
+                    // Vừa quay lại từ Terminal thì có thể đã cài xong
+                    this.models.setup.update(cx, |setup, cx| {
+                        if setup.ocr_missing() {
+                            setup.check(cx);
+                        }
+                    });
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| {
@@ -250,7 +269,7 @@ impl Shell {
         let mut this = Self {
             titlebar: cx.new(|cx| TitleBar::new(models.clone(), options.window_controls, cx)),
             home: cx.new(|cx| Home::new(models.clone(), cx)),
-            welcome: cx.new(|cx| Welcome::new(models.clone(), cx)),
+            start: cx.new(|cx| Start::new(models.clone(), window, cx)),
             drag_layer: cx.new(|cx| DragLayer::new(models.clone(), cx)),
             toast: cx.new(|_| ToastView::new(models.clone())),
             sidebar,
@@ -267,8 +286,10 @@ impl Shell {
             opening: 0,
             entering: false,
             layout_save: None,
+            refreshing: None,
             quitting: None,
             unsaved_reading: Vec::new(),
+            left_notes: HashMap::new(),
             _subscriptions: subscriptions,
         };
         this.start(window, cx);
@@ -318,7 +339,7 @@ impl Shell {
         .detach();
     }
 
-    fn record(&mut self, events: Vec<ReadEvent>, cx: &App) -> Option<Recording> {
+    pub(super) fn record(&mut self, events: Vec<ReadEvent>, cx: &App) -> Option<Recording> {
         if events.is_empty() {
             return None;
         }
@@ -396,8 +417,9 @@ impl Shell {
                 cx.notify();
             });
             this.loaded = true;
-            // Mở app: vào trang tổng quan, bố cục lần trước chờ sẵn bên dưới
-            this.show_project(startup.current, true, window, cx);
+            // Mở app là vào trang chủ, chưa mở project nào
+            this.show_project(None, true, window, cx);
+            this.models.setup.update(cx, |setup, cx| setup.check(cx));
             if let Some(notice) = startup.notice {
                 this.say(Toast::error(notice), cx);
             }
@@ -419,8 +441,13 @@ impl Shell {
                 let batch: Vec<_> = std::iter::once(first).chain(events.try_iter()).collect();
                 let alive = this.update(cx, |this, cx| {
                     for event in &batch {
-                        if let AppEvent::Failed(why) = event {
-                            this.say(Toast::error(why.clone()), cx);
+                        match event {
+                            AppEvent::Failed(why) => this.say(Toast::error(why.clone()), cx),
+                            AppEvent::Jobs(jobs) => this.recheck_ocr(&jobs.state, cx),
+                            AppEvent::Pdf { .. } | AppEvent::PdfAdded { .. } => {
+                                this.refresh_projects_soon(cx)
+                            }
+                            _ => {}
                         }
                     }
                     this.models.library.update(cx, |library, cx| {
@@ -437,6 +464,49 @@ impl Shell {
                     break;
                 }
             }
+        })
+        .detach();
+    }
+
+    /// Việc nhận dạng vừa bị chặn: có thể Tesseract vừa bị gỡ.
+    fn recheck_ocr(&self, state: &JobState, cx: &mut Context<Self>) {
+        let blocked = |state: &JobState| matches!(state, JobState::OcrBlocked(_));
+        if blocked(state) && !blocked(&self.models.library.read(cx).jobs.state) {
+            self.models.setup.update(cx, |setup, cx| setup.check(cx));
+        }
+    }
+
+    /// Đọc lại danh sách project khi đang ở trang chủ: PDF đang nhập làm số trang và bìa đổi dần.
+    fn refresh_projects_soon(&mut self, cx: &mut Context<Self>) {
+        if self.refreshing.is_some() || self.models.library.read(cx).current.is_some() {
+            return;
+        }
+        self.refreshing = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(metrics::GALLERY_REFRESH_MS))
+                .await;
+            this.update(cx, |this, cx| {
+                this.refreshing = None;
+                this.refresh_projects(cx);
+            })
+            .ok();
+        }));
+    }
+
+    pub(super) fn refresh_projects(&mut self, cx: &mut Context<Self>) {
+        let read = self.models.service.projects(cx);
+        cx.spawn(async move |this, cx| {
+            // Đọc hỏng thì giữ danh sách đang có
+            let Ok(projects) = read.await else { return };
+            this.update(cx, |this, cx| {
+                this.models.library.update(cx, |library, cx| {
+                    if library.current.is_none() && library.projects != projects {
+                        library.projects = projects;
+                        cx.notify();
+                    }
+                })
+            })
+            .ok();
         })
         .detach();
     }
@@ -482,6 +552,9 @@ impl Shell {
         self.models
             .search
             .update(cx, |search, _| search.waiting = None);
+        self.models
+            .library
+            .update(cx, |library, _| library.landing = None);
         let Some(id) = self.models.library.read(cx).project_id() else {
             return;
         };
@@ -528,13 +601,14 @@ impl Shell {
         (self.models.search).update(cx, |search, cx| search.leave_project(cx));
         (self.panes).update(cx, |panes, cx| panes.leave_project(cx));
         self.land_waiting(cx);
+        self.land_page(cx);
         self.focus_main(window, cx);
     }
 
-    /// Đưa bàn phím về phần chính: nút Đọc tiếp, nội dung đang mở, hoặc nút Tạo project.
+    /// Đưa bàn phím về phần chính: nút Đọc tiếp, nội dung đang mở, hoặc project mở gần nhất ở trang chủ.
     pub(super) fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = if self.models.library.read(cx).current.is_none() {
-            self.welcome.focus_handle(cx)
+            self.start.focus_handle(cx)
         } else if self.models.layout.read(cx).shows_home() {
             if self.models.library.read(cx).is_empty_project() {
                 self.models.root.clone()
@@ -656,7 +730,8 @@ impl Shell {
             return false;
         };
         self.sidebar.update(cx, |sidebar, cx| {
-            if sidebar.menu_for.take().is_some() {
+            let jobs = std::mem::take(&mut sidebar.jobs_open);
+            if sidebar.menu_for.take().is_some() || jobs {
                 cx.notify();
             }
         });
@@ -826,8 +901,14 @@ impl Shell {
                 .into_any_element(),
             Place::TitleLeft => div()
                 .absolute()
-                .left(px(space::S8))
+                .left(px(space::S8 + size::BUTTON + space::S2))
                 .top(px(size::TITLEBAR + space::S2))
+                .child(view)
+                .into_any_element(),
+            Place::Foot { left } => div()
+                .absolute()
+                .left(px(left))
+                .bottom(px(size::STATUSBAR + space::S4))
                 .child(view)
                 .into_any_element(),
             Place::Top => div()
@@ -942,7 +1023,7 @@ impl Render for Shell {
         let main = if !self.loaded {
             div().into_any_element()
         } else if !has_project {
-            self.welcome.clone().into_any_element()
+            self.start.clone().into_any_element()
         } else if home && empty {
             empty_project(&self.models, cx).into_any_element()
         } else if home {

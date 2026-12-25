@@ -8,7 +8,7 @@ use crate::service::{DocStatus, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme, tokens};
-use crate::ui::{IconButton, ring};
+use crate::ui::{IconButton, Wood, ring, wood};
 use gpui::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, accesskit::Role, div,
@@ -276,6 +276,7 @@ impl Placeholder {
             .relative()
             .overflow_hidden()
             .bg(t.bg_sunken)
+            .children(wood(Wood::Desk, cx))
             .child(
                 div()
                     .size_full()
@@ -283,7 +284,13 @@ impl Placeholder {
                     .items_center()
                     .gap(px(metrics::PAPER_GAP))
                     .pt(px(metrics::PAPER_GAP))
-                    .children([0, 1].map(|_| div().border_1().border_color(edge).child(page()))),
+                    .children([0, 1].map(|_| {
+                        div()
+                            .border_1()
+                            .border_color(edge)
+                            .shadow(crate::ui::wood::resting(cx))
+                            .child(page())
+                    })),
             )
             .children(read)
     }

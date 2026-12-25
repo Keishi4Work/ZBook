@@ -3,11 +3,11 @@
 
 use super::look::{self, Verdict};
 use super::turn::Turn;
-use super::typed::Typed;
+use super::typed::{Here, Typed};
 use crate::actions::{
     Cancel, LIST, ListConfirm, ListDown, ListUp, MarkStuck, SetStuck, ShowError, keys,
 };
-use crate::ai::{AiService, AiState, Loading, Selected};
+use crate::ai::{AiService, AiState, Loading, Selected, TurnLog};
 use crate::model::Models;
 use crate::model::ai::Ai;
 use crate::service::{Attempt, StuckMark};
@@ -18,22 +18,24 @@ use crate::ui::menu::{MenuEntry, MenuItem, Shut, float, menu_list};
 use crate::ui::{Button, IconButton, Tone, field, icon, progress, spinner, tag};
 use futures::StreamExt;
 use gpui::{
-    AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task, Window,
-    accesskit::Role, div, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, AsyncWindowContext, ClickEvent, ClipboardItem, Context, Div,
+    Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task,
+    WeakEntity, Window, accesskit::Role, div, prelude::FluentBuilder, px,
 };
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use std::ops::Range;
+use std::time::Instant;
+use uuid::Uuid;
 use zbook_ai::backend::AiError;
 use zbook_ai::model::{default_model, find};
 use zbook_ai::tutor::{
-    AskEvent, AskSession, CheckSession, ClaimResult, Outcome, Remark, Status, TurnEvent,
-    TurnStream, Tutor,
+    AskEvent, AskSession, CheckSession, ClaimResult, Outcome, OutlineItem, Remark, Status,
+    TurnEvent, TurnStream, Tutor,
 };
 use zbook_core::anchor::{PageLink, TextPos, ai_block};
-use zbook_core::gate::{AskAnyway, SourceRef};
+use zbook_core::gate::{AskAnyway, PassageSet, SourceRef};
 use zbook_core::guide::{self, ExplainButton, Stop};
 use zbook_core::text::normalize::{Form, normalize_str};
 use zbook_core::verdict::{Headline, Label};
@@ -76,8 +78,10 @@ pub enum CardEvent {
     ToNote(String),
     /// Làm câu này sáng lên trên trang.
     Show(Cited),
-    /// Mở một trang chưa đọc.
+    /// Mở một trang chưa đọc: thẻ thu lại, nhường chỗ cho việc đọc.
     Open(SourceRef),
+    /// Tới một trang trong dàn ý, thẻ vẫn mở.
+    Go(SourceRef),
     /// Bấm chuột vào thẻ: pane chứa nó thành pane đang dùng, như khi bấm vào chỗ khác trong pane.
     Pressed,
     /// Bàn phím về lại ghi chú, khối vẫn mở.
@@ -109,6 +113,59 @@ pub(super) enum Step {
         at: usize,
     },
     Define,
+    Summary {
+        /// `false`: chỉ đưa dàn ý, không cần model.
+        again: bool,
+        /// Ý chính người học vừa viết.
+        idea: Option<String>,
+    },
+}
+
+impl Step {
+    /// Thao tác và nút đã mở lượt này, như ghi trong nhật ký.
+    fn names(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Find { guess: None } | Self::Ask(AskEvent::Start) => ("ask", "start"),
+            Self::Find { guess: Some(_) } | Self::Ask(AskEvent::Guess(_)) => ("ask", "guess"),
+            Self::Ask(AskEvent::Attempt(_)) => ("ask", "attempt"),
+            Self::Ask(AskEvent::MoreHint) => ("ask", "more_hint"),
+            Self::Ask(AskEvent::ExplainStep) => ("ask", "explain"),
+            Self::Ask(AskEvent::NextStep) => ("ask", "next_step"),
+            Self::Ask(AskEvent::Retry) => ("ask", "retry"),
+            Self::Check { anyway: false } => ("check", "start"),
+            Self::Check { anyway: true } => ("check", "anyway"),
+            Self::Dispute { .. } => ("dispute", "start"),
+            Self::Define => ("define", "start"),
+            Self::Summary { again: false, .. } => ("summary", "start"),
+            Self::Summary { again: true, .. } => ("summary", "again"),
+        }
+    }
+}
+
+/// Cho nhật ký: các lượt của một câu hỏi, và lượt đang chạy.
+struct Session {
+    id: Uuid,
+    /// Số lượt đã chạy, để biết một việc chậm xong là của lượt nào.
+    runs: u32,
+    logged: u32,
+    started: Instant,
+    /// Các trang lượt này gửi cho model.
+    sent: Vec<SourceRef>,
+    /// Lần diễn đạt đã lưu trong lượt này.
+    attempt: Option<i64>,
+}
+
+impl Session {
+    fn new() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            runs: 0,
+            logged: 0,
+            started: Instant::now(),
+            sent: Vec::new(),
+            attempt: None,
+        }
+    }
 }
 
 /// Vì sao lượt vừa rồi không có gì để hiện.
@@ -144,13 +201,17 @@ pub struct Card {
     kind: Kind,
     doc: DocId,
     note: Option<InNote>,
-    /// `None`: câu tự gõ, không về đoạn nào.
+    /// `None`: câu tự gõ, không về đoạn nào; hoặc đoạn đã mất, xem `gone`.
     pub(super) span: Option<(TextPos, TextPos)>,
+    /// Chỗ cũ của đoạn, khi bản mới của file không còn nó.
+    pub(super) gone: Option<(TextPos, TextPos)>,
     pub(super) typed: Option<Typed>,
     pub(super) models: Models,
     focus: FocusHandle,
     pub(super) selected: Option<Selected>,
     pub(super) asking: Option<AskSession>,
+    /// Các đoạn tìm được cho câu tự gõ, làm căn cứ của `asking`.
+    pub(super) opened: Option<PassageSet>,
     checking: Option<CheckSession>,
     turn: Turn,
     /// Lượt trước lượt đang chạy: trả lại khi dừng hoặc hỏng.
@@ -173,6 +234,7 @@ pub struct Card {
     reason_for: Option<usize>,
     /// Lần diễn đạt vừa lưu: lần kiểm sau nối vào nó.
     attempt: Option<i64>,
+    session: Session,
     stuck: Stuck,
     /// Xin giải thích lúc đang viết dở: ô viết vẫn hiện, chữ đó đi theo sang ghi chú.
     drafting: bool,
@@ -215,11 +277,12 @@ impl Card {
     pub fn typed(
         doc: DocId,
         span: Option<(TextPos, TextPos)>,
+        here: Here,
         models: Models,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let typed = Typed::new(window, &models, cx);
+        let typed = Typed::new(here, window, &models, cx);
         let mut this = Self::blank(Kind::Ask, doc, span, models, window, cx);
         this.typed = Some(typed);
         this.read_selected(cx);
@@ -343,12 +406,14 @@ impl Card {
             doc,
             note: None,
             span,
+            gone: None,
             typed: None,
             ready: models.ai.read(cx).info().state.can_ask(),
             models,
             focus: cx.focus_handle(),
             selected: None,
             asking: None,
+            opened: None,
             checking: None,
             turn: Turn::default(),
             before: None,
@@ -363,6 +428,7 @@ impl Card {
             reason,
             reason_for: None,
             attempt: None,
+            session: Session::new(),
             stuck: Stuck::default(),
             drafting: false,
             menu: None,
@@ -372,8 +438,27 @@ impl Card {
         }
     }
 
+    /// Đoạn này đã dời chỗ trong file. `None`: chưa thấy nó trong chữ hiện tại.
+    pub fn move_to(&mut self, span: Option<(TextPos, TextPos)>, cx: &mut Context<Self>) {
+        self.gone = match span {
+            None => self.span.or(self.gone),
+            Some(_) => None,
+        };
+        self.span = span;
+        cx.notify();
+    }
+
+    /// Thẻ nói về một đoạn đã chọn, dù đoạn đó còn thấy trong file hay không.
+    pub(super) fn has_passage(&self) -> bool {
+        self.span.is_some() || self.gone.is_some()
+    }
+
     pub fn kind(&self) -> Kind {
         self.kind
+    }
+
+    pub(super) fn doc(&self) -> DocId {
+        self.doc
     }
 
     pub fn turn(&self) -> &Turn {
@@ -450,13 +535,14 @@ impl Card {
     }
 
     /// Có ô viết không.
-    fn writing(&self) -> bool {
+    pub(super) fn writing(&self) -> bool {
         self.is_idle()
             && self.note.is_none()
             && match self.kind {
                 Kind::Ask if self.typed.as_ref().is_some_and(|t| !t.is_open()) => {
                     self.typed.as_ref().is_some_and(Typed::is_guessing)
                 }
+                Kind::Ask if self.is_summary() => self.has_outline(),
                 Kind::Ask => match self.turn_of_guide() {
                     guide::Turn::Point | guide::Turn::Respond => true,
                     guide::Turn::Explain => self.drafting,
@@ -476,6 +562,9 @@ impl Card {
         if self.typed.as_ref().is_some_and(Typed::is_guessing) {
             return self.send_guess(words, AskAnyway::from_click(), window, cx);
         }
+        if self.is_summary() {
+            return self.send_idea(AskAnyway::from_click(), window, cx);
+        }
         let step = match self.kind {
             // Đang được giải thích thì không còn lượt thử nào để gửi
             Kind::Ask if self.drafting => return,
@@ -488,7 +577,9 @@ impl Card {
 
     /// Câu hỏi mới: bỏ các lượt của câu trước. Chữ chưa gửi trong ô viết thì giữ.
     pub(super) fn start_over(&mut self, cx: &mut Context<Self>) {
-        (self.asking, self.before, self.trouble) = (None, None, None);
+        (self.asking, self.opened) = (None, None);
+        (self.before, self.trouble) = (None, None);
+        self.session = Session::new();
         self.turn = Turn::default();
         cx.notify();
     }
@@ -497,12 +588,17 @@ impl Card {
         (self.menu, self.trouble, self.disputing) = (None, None, None);
         cx.notify();
         let ai = self.models.ai.read(cx);
-        let Some(service) = ai.service().filter(|_| ai.info().state.can_ask()) else {
+        // Dàn ý lấy thẳng từ sách
+        let free = matches!(step, Step::Summary { again: false, .. });
+        let Some(service) = (ai.service()).filter(|_| free || ai.info().state.can_ask()) else {
             self.waiting = Some(step);
             return;
         };
         self.waiting = None;
         self.last = Some(step.clone());
+        self.session.runs += 1;
+        self.session.started = Instant::now();
+        (self.session.attempt, self.session.sent) = (None, Vec::new());
         let explains = matches!(step, Step::Ask(AskEvent::ExplainStep | AskEvent::NextStep));
         self.drafting = explains && !self.words(cx).is_empty();
         let turn = match &step {
@@ -510,6 +606,7 @@ impl Card {
                 Turn::new(Some(words.clone()))
             }
             Step::Check { .. } => Turn::new(Some(self.words(cx))),
+            Step::Summary { idea, .. } => Turn::new(idea.clone()),
             Step::Dispute { .. } | Step::Ask(AskEvent::Retry) => self.turn.again(),
             _ => Turn::default(),
         };
@@ -521,9 +618,12 @@ impl Card {
         if let Step::Find { guess } = step {
             return self.search(guess, &*service, window, cx);
         }
+        if let Step::Summary { again, .. } = step {
+            return self.read_section(again, &*service, window, cx);
+        }
         let missing = self.span.filter(|_| self.selected.is_none());
         let selected = missing.map(|span| service.selected(self.doc, span, cx));
-        self.running = Some(cx.spawn_in(window, async move |this, cx| {
+        self.follow(window, cx, async move |this, cx| {
             let selected = match selected {
                 Some(selected) => selected.await.map(Some),
                 None => Ok(None),
@@ -548,7 +648,20 @@ impl Card {
                 }
                 stream
             };
-            let Ok(Some(mut stream)) = this.update_in(cx, start) else {
+            this.update_in(cx, start).ok().flatten()
+        });
+    }
+
+    /// Chạy một lượt: `open` đọc những gì cần rồi mở luồng trả lời, `None` là đã tự báo.
+    pub(super) fn follow(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: impl AsyncFnOnce(&WeakEntity<Self>, &mut AsyncWindowContext) -> Option<TurnStream>
+        + 'static,
+    ) {
+        self.running = Some(cx.spawn_in(window, async move |this, cx| {
+            let Some(mut stream) = open(&this, cx).await else {
                 return;
             };
             while let Some(event) = stream.next().await {
@@ -597,6 +710,12 @@ impl Card {
     fn start(&mut self, step: Step, tutor: &Tutor, cx: &App) -> Option<TurnStream> {
         let selected = (self.selected.as_ref()).filter(|s| !s.passages.is_empty());
         let exact = selected.map(|s| s.exact.clone());
+        let sent = match (&step, self.asking.as_ref().and(self.opened.as_ref())) {
+            (Step::Ask(_), Some(opened)) => Some(opened),
+            (Step::Check { .. } | Step::Dispute { .. }, _) => exact.as_ref(),
+            _ => selected.map(|s| &s.passages),
+        };
+        self.session.sent = sent.map(pages_of).unwrap_or_default();
         Some(match step {
             Step::Ask(event) => {
                 if self.asking.is_none() {
@@ -617,7 +736,7 @@ impl Card {
                 let reason = self.reason.read(cx).value().to_string();
                 tutor.dispute(session, at, reason)
             }
-            Step::Find { .. } => return None,
+            Step::Find { .. } | Step::Summary { .. } => return None,
         })
     }
 
@@ -633,6 +752,7 @@ impl Card {
             return;
         };
         let last = self.last.clone();
+        self.log_outcome(&outcome, cx);
         match outcome {
             Outcome::Failed(error) => self.failed(error, window, cx),
             Outcome::Unsure => {
@@ -642,6 +762,9 @@ impl Card {
                 self.stop_with(Trouble::Copied, window, cx);
             }
             Outcome::NotAllowed | Outcome::Superseded => {
+                if matches!(last, Some(Step::Summary { .. })) {
+                    self.not_read();
+                }
                 self.stop_with(Trouble::Stopped, window, cx);
                 self.trouble = None;
             }
@@ -651,7 +774,10 @@ impl Card {
                 // Người học tự so: không có kết luận, mà vẫn là đã diễn đạt (05 mục 4.6)
                 let compared = done == Outcome::SideBySide;
                 match last {
-                    Some(Step::Ask(AskEvent::Attempt(_) | AskEvent::Guess(_))) => {
+                    Some(
+                        Step::Ask(AskEvent::Attempt(_) | AskEvent::Guess(_))
+                        | Step::Summary { again: true, .. },
+                    ) => {
                         self.clear_words(window, cx);
                     }
                     Some(Step::Check { .. }) => self.earlier = before.and_then(|t| t.said),
@@ -666,6 +792,65 @@ impl Card {
                 self.keep_focus(window, cx);
             }
         }
+    }
+
+    pub(super) fn sends(&mut self, pages: Vec<SourceRef>) {
+        self.session.sent = pages;
+    }
+
+    fn log_outcome(&mut self, outcome: &Outcome, cx: &App) {
+        if matches!(outcome, Outcome::TooLong | Outcome::NotAllowed) {
+            // Bị chặn trước khi tới model
+            self.session.sent.clear();
+        }
+        let code = match outcome {
+            Outcome::Answered
+            | Outcome::Stopped(_)
+            | Outcome::SideBySide
+            | Outcome::Kept
+            | Outcome::TooLong => "answered",
+            Outcome::Unsure => "unsure",
+            Outcome::Failed(_) => "error",
+            Outcome::NotAllowed if self.is_summary() => "gated",
+            // Chưa có gì được hỏi
+            Outcome::Copied | Outcome::Superseded | Outcome::NotAllowed => return,
+        };
+        self.log(code, cx);
+    }
+
+    /// Giữ lại lượt vừa xong trên máy này. Người học không chờ và cũng không cần biết khi nó hỏng.
+    pub(super) fn log(&mut self, outcome: &'static str, cx: &App) {
+        let ai = self.models.ai.read(cx).service();
+        let project = self.models.library.read(cx).project_id();
+        let (Some(ai), Some(project), Some(step)) = (ai, project, &self.last) else {
+            return;
+        };
+        let (op, trigger) = step.names();
+        let question = || {
+            let asked = self.typed.as_ref().and_then(|t| t.asked.clone());
+            asked.or_else(|| Some(self.selected.as_ref()?.term.clone()))
+        };
+        let input = match step {
+            Step::Dispute { .. } => Some(self.reason.read(cx).value().to_string()),
+            Step::Find { guess: Some(guess) } => Some(guess.clone()),
+            _ => self.turn.said.clone().or_else(question),
+        };
+        self.session.logged += 1;
+        ai.log(TurnLog {
+            project,
+            op,
+            session: self.session.id.to_string(),
+            turn: self.session.logged,
+            trigger,
+            attempt: self.session.attempt,
+            doc: self.doc,
+            span: self.span,
+            input,
+            output: self.turn.record().to_string(),
+            outcome,
+            pages: self.session.sent.clone(),
+            took_ms: self.session.started.elapsed().as_millis() as u64,
+        });
     }
 
     /// Lời người học vừa được kiểm thì đoạn đó là "đã diễn đạt".
@@ -683,7 +868,7 @@ impl Card {
             headline: self.turn.headline().map(Headline::code),
             result: self.turn.result().map(|r| r.to_string()),
         };
-        let models = self.models.clone();
+        let (models, run) = (self.models.clone(), self.session.runs);
         let saved = models.service.save_attempt(project, attempt, cx);
         // Thẻ có thể đóng trước khi ghi xong
         cx.spawn_in(window, async move |this, cx| {
@@ -696,8 +881,13 @@ impl Card {
                     return;
                 }
             };
-            this.update(cx, |this, _| this.attempt = Some(saved.id))
-                .ok();
+            let keep = |this: &mut Self, _: &mut Context<Self>| {
+                this.attempt = Some(saved.id);
+                if this.session.runs == run {
+                    this.session.attempt = Some(saved.id);
+                }
+            };
+            this.update(cx, keep).ok();
             models.library.update(cx, |library, cx| {
                 library.said(project, saved.expressed);
                 cx.notify();
@@ -733,6 +923,7 @@ impl Card {
         if checking && self.turn.headline().is_some() {
             self.hear(TurnEvent::Done(Outcome::Answered), window, cx);
         } else {
+            self.log("cancelled", cx);
             self.stop_with(Trouble::Stopped, window, cx);
         }
     }
@@ -744,6 +935,15 @@ impl Card {
         self.trouble = Some(trouble);
         self.keep_focus(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn give_up(
+        &mut self,
+        why: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stop_with(Trouble::Other(why), window, cx);
     }
 
     /// Bàn phím đang ở trong thẻ thì đưa nó vào ô viết vừa hiện. Đang gõ ở nơi khác thì để yên.
@@ -907,6 +1107,7 @@ impl Card {
         let term = term.map(|s| &*s.term).filter(|t| is_term(t));
         let what = match self.kind {
             Kind::Define => s::DEFINE,
+            _ if self.is_summary() => s::SUMMARY,
             _ => s::EXPLANATION,
         };
         let library = self.models.library.read(cx);
@@ -971,6 +1172,7 @@ impl Card {
                     More::CopyWords if self.kind == Kind::Define => {
                         (IconName::Copy, s::COPY_MEANING)
                     }
+                    More::CopyWords if self.is_summary() => (IconName::Copy, s::COPY_SUMMARY),
                     More::CopyWords => (IconName::Copy, s::COPY_EXPLANATION),
                     More::CopyQuote => (IconName::Quote, s::COPY_QUOTE),
                     More::Stuck if self.marked().is_some() => (IconName::Flag, s::UNMARK_STUCK),
@@ -1095,7 +1297,7 @@ impl Card {
     fn chip(&self, source: &Cited, id: &mut usize, cx: &mut Context<Self>) -> Div {
         *id += 1;
         // Đoạn đang chọn thì người học đang đọc nó, không cần nhắc
-        let unread = self.span.is_none() && !source.source().is_read;
+        let unread = !self.has_passage() && !source.source().is_read;
         let label = self.place(*source.source(), cx);
         let (view, source) = (cx.weak_entity(), source.clone());
         let chip = look::chip(("source", *id), label, cx, move |_, cx| {
@@ -1283,11 +1485,35 @@ impl Card {
             TurnEvent::LinkQuestion(question) => stack()
                 .child(look::small(s::LINK_IDEAS, cx))
                 .child(question.text().to_owned()),
+            // Đoạn đang bôi đen thì người học đang nhìn thấy cả đoạn
+            TurnEvent::Outline(items) if !self.has_passage() => self.outline(items, cx),
             TurnEvent::Status(_)
             | TurnEvent::Done(_)
             | TurnEvent::Outline(_)
             | TurnEvent::AlsoUnread(_) => return None,
         })
+    }
+
+    fn outline(&self, items: &[OutlineItem], cx: &mut Context<Self>) -> Div {
+        let rows = items.iter().take(OUTLINE_SHOWN).enumerate();
+        let rows = rows.map(|(i, item)| {
+            let (view, at) = (cx.weak_entity(), item.source);
+            let chip = look::chip(("outline", i), self.place(at, cx), cx, move |_, cx| {
+                view.update(cx, |_, cx| cx.emit(CardEvent::Go(at))).ok();
+            });
+            let title = div().flex_1().min_w_0().truncate();
+            (div().h_row().gap(px(space::S8)))
+                .child(title.child(item.title.clone()))
+                .child(chip)
+        });
+        let rows: Vec<_> = rows.collect();
+        let more = items.len().saturating_sub(OUTLINE_SHOWN);
+        (div().v_stack().gap(px(space::S6)))
+            .children(rows)
+            .when(more > 0, |d| {
+                let secondary = theme(cx).text_secondary;
+                d.child(div().text_color(secondary).child(s::more_items(more)))
+            })
     }
 
     /// Phần của lượt đang hiện.
@@ -1384,6 +1610,7 @@ impl Card {
             let label = match self.kind {
                 Kind::Ask if self.typed.as_ref().is_some_and(Typed::is_guessing) => s::YOUR_GUESS,
                 Kind::Check => s::OWN_WORDS,
+                _ if self.is_summary() => s::WRITE_MAIN_IDEA,
                 _ => s::YOUR_ANSWER,
             };
             look::area(&self.input, label, window, cx).into_any_element()
@@ -1401,6 +1628,7 @@ impl Card {
             // Đang sửa câu hỏi thì lượt cũ chờ ở đó, không hiện
             if self.typed.as_ref().is_none_or(Typed::is_open) {
                 out.extend(self.told(window, cx));
+                out.extend(self.under_outline());
             }
             out.extend(words);
             out.extend(self.trouble_line(cx));
@@ -1432,6 +1660,9 @@ impl Card {
             _ if matches!(self.last, Some(Step::Find { .. })) => s::AI_SEARCHING.into(),
             Some(Status::Starting) if !self.models.ai.read(cx).info().state.is_up() => {
                 s::AI_STARTING.into()
+            }
+            _ if matches!(self.last, Some(Step::Summary { again: true, .. })) => {
+                s::AI_SUMMING_UP.into()
             }
             None | Some(Status::Starting | Status::FindingSource) => s::AI_READING.into(),
             Some(Status::CheckingHint) => s::AI_CHECKING_HINT.into(),
@@ -1606,6 +1837,9 @@ impl Card {
             })
         };
         match self.kind {
+            Kind::Ask if self.is_summary() => {
+                self.summary_buttons(cx).unwrap_or_else(|| vec![again()])
+            }
             Kind::Ask => match self.turn_of_guide() {
                 guide::Turn::New => vec![again()],
                 guide::Turn::Point => vec![
@@ -1654,8 +1888,16 @@ impl Card {
 const OPENING: usize = 5;
 /// Lời giải thích ngắn hơn mức này ("ngược lại") không nói thêm gì ngoài nhãn, nên không hiện.
 const WHY_WORDS: usize = 4;
+/// Số mục của dàn ý được kể ra.
+const OUTLINE_SHOWN: usize = 12;
 /// Đoạn bôi đen dài hơn mức này thì không phải một thuật ngữ, không nhắc lại ở đầu thẻ.
 const TERM_SHOWN: usize = 80;
+
+fn pages_of(passages: &PassageSet) -> Vec<SourceRef> {
+    let mut pages: Vec<_> = passages.passages().iter().map(|p| p.source).collect();
+    pages.dedup();
+    pages
+}
 
 fn is_term(words: &str) -> bool {
     words.chars().count() <= TERM_SHOWN
@@ -1682,6 +1924,8 @@ impl Render for Card {
         let (head, menu) = (self.head(cx), self.menu(cx));
         let foot = self.typed_foot(cx);
         let t = theme(cx);
+        let gone = (self.gone).map(|_| ("card-gone", IconName::TriangleAlert, s::PASSAGE_MISSING));
+        let slow = slow.map(|why| ("card-slow", IconName::Gauge, why));
         let flat = self.note.is_some();
         // Trong ghi chú thì khối phẳng, và cuộn chuột trên nó là cuộn ghi chú
         let block = if flat {
@@ -1713,8 +1957,10 @@ impl Render for Card {
             .when(!flat, |d| d.max_h_full())
             .text(text::UI)
             .child(head)
-            .children(slow.map(|why| {
+            .children(gone.into_iter().chain(slow).map(|(id, sign, why)| {
                 div()
+                    .id(id)
+                    .test_support()
                     .flex_none()
                     .h_row()
                     .gap(px(space::S8))
@@ -1722,7 +1968,7 @@ impl Render for Card {
                     .py(px(space::S8))
                     .bg(t.warning_soft)
                     .text(text::LABEL)
-                    .child(icon(IconName::Gauge, size::ICON, t.warning))
+                    .child(icon(sign, size::ICON, t.warning))
                     .child(div().flex_1().min_w_0().child(why))
             }))
             .child(

@@ -2,17 +2,30 @@
 //! chung, nên một PDF không hiện hai trạng thái khác nhau tùy đường báo.
 
 use super::{files, items, lock};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use zbook_core::{DocId, ProjectId};
 use zbook_store::{Result, Store, doc};
 use zbook_ui::service::{DocStatus, PdfItem, ProjectData};
 
+/// PDF có file nhưng không đọc tiếp từ file đó được.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// File ở đây khác nội dung app đã đọc. Chờ người dùng chọn: dùng bản này, hay chỉ ra bản cũ.
+    Changed(PathBuf),
+    Unreadable(String),
+}
+
 #[derive(Clone)]
 pub struct Rows {
     store: Store,
-    /// PDF có file nhưng phiên này không lấy chữ được. Không ghi vào kho, để lần mở sau thử lại.
-    troubles: Arc<Mutex<BTreeMap<DocId, String>>>,
+    /// Không ghi vào kho, để lần mở sau thử lại.
+    troubles: Arc<Mutex<BTreeMap<DocId, Trouble>>>,
+    /// PDF mà lần báo gần nhất là không thấy file.
+    absent: Arc<Mutex<HashSet<DocId>>>,
+    /// PDF mà hàng của nó đang hiện là không đọc được, kèm nút thử lại.
+    retry: Arc<Mutex<HashSet<DocId>>>,
 }
 
 impl Rows {
@@ -20,17 +33,33 @@ impl Rows {
         Self {
             store,
             troubles: Arc::default(),
+            absent: Arc::default(),
+            retry: Arc::default(),
         }
     }
 
     /// `true` khi khác lần ghi trước.
-    pub fn set_trouble(&self, id: DocId, why: Option<String>) -> bool {
+    pub fn set_trouble(&self, id: DocId, why: Option<Trouble>) -> bool {
         let mut troubles = lock(&self.troubles);
         let old = match why.clone() {
             Some(why) => troubles.insert(id, why),
             None => troubles.remove(&id),
         };
         old != why
+    }
+
+    pub fn trouble(&self, id: DocId) -> Option<Trouble> {
+        lock(&self.troubles).get(&id).cloned()
+    }
+
+    /// Lần báo gần nhất nói là không thấy file.
+    pub fn was_absent(&self, id: DocId) -> bool {
+        lock(&self.absent).contains(&id)
+    }
+
+    /// Hàng của nó đang mời người dùng thử lại.
+    pub fn has_retry(&self, id: DocId) -> bool {
+        lock(&self.retry).contains(&id)
     }
 
     pub fn pdf(&self, project: ProjectId, id: DocId) -> Result<Option<PdfItem>> {
@@ -69,15 +98,32 @@ impl Rows {
     }
 
     fn check(&self, mut item: PdfItem) -> PdfItem {
-        if !item.path.is_file() && !self.use_other_copy(&mut item) {
+        let trouble = self.trouble(item.id);
+        let (mut absent, mut retry) = (false, false);
+        if let Some(Trouble::Changed(path)) = &trouble
+            && path.is_file()
+        {
+            item.path.clone_from(path);
+            item.status = DocStatus::Changed;
+        } else if !item.path.is_file() && !self.use_other_copy(&mut item) {
+            absent = true;
             item.status = match files::drive_off(&item.path) {
                 Some(name) => DocStatus::DriveOff(name),
                 None => DocStatus::Missing,
             };
         } else if !matches!(item.status, DocStatus::Ready | DocStatus::Locked)
-            && let Some(why) = lock(&self.troubles).get(&item.id)
+            && let Some(Trouble::Unreadable(why)) = trouble
         {
-            item.status = DocStatus::Broken(why.clone().into());
+            retry = true;
+            item.status = DocStatus::Broken(why.into());
+        }
+        for (ids, now) in [(&self.absent, absent), (&self.retry, retry)] {
+            let mut ids = lock(ids);
+            if now {
+                ids.insert(item.id);
+            } else {
+                ids.remove(&item.id);
+            }
         }
         item
     }

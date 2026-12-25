@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use zbook_core::{DocId, PageIx, ProjectId};
+use zbook_ingest::{DIED, OcrError, SILENT};
 use zbook_pdf::OutlineItem;
 use zbook_store::doc::{DocState, ProjectDoc};
 use zbook_store::page::{PageCounts, TextStatus};
@@ -14,6 +15,7 @@ use zbook_store::{
     Connection, Error, Result, doc, note, page, passage, progress, project as projects,
 };
 use zbook_ui::service::*;
+use zbook_ui::strings;
 
 /// Cột `doc_view.fit`: vừa bề rộng, hoặc theo đúng mức zoom.
 pub const FIT_WIDTH: &str = "width";
@@ -38,6 +40,16 @@ pub fn summary(c: &Connection, p: Project) -> Result<ProjectSummary> {
         read_pages: total.read,
         total_pages: total.total,
         opened_ms: p.opened_at,
+        books: doc::list(c, p.id)?
+            .into_iter()
+            .take(SHELF_BOOKS)
+            .map(|d| Book {
+                id: d.doc.id,
+                link: d.doc.hash.prefix(),
+                title: d.doc.title.into(),
+                ready: d.doc.state == DocState::Ok && d.doc.page_count.is_some(),
+            })
+            .collect(),
     })
 }
 
@@ -89,20 +101,25 @@ pub fn pdf(c: &Connection, project: ProjectId, id: DocId, rev: u64) -> Result<Op
 
 fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<PdfItem> {
     let id = d.doc.id;
-    let pages = progress::pages(c, id)?;
+    // File thay bằng bản ngắn hơn thì ghi nhận của các trang thừa còn trong kho
+    let end = d.doc.page_count.unwrap_or(u32::MAX);
+    let mut pages = progress::pages(c, id)?;
+    pages.retain(|p| p.page.0 < end);
     let last = progress::view(c, id)?;
+    let old_links = doc::old_hashes(c, id)?.iter().map(|h| h.prefix()).collect();
     let having =
         |of: fn(&PageRead) -> bool| ranges(pages.iter().filter(|p| of(p)).map(|p| p.page.0));
     Ok(PdfItem {
         id,
         link: d.doc.hash.prefix(),
+        old_links,
         title: d.doc.title.into(),
         path: d.path.unwrap_or_default(),
         sort_key: d.sort_key,
         page_count: d.doc.page_count,
         read: having(|p| p.read),
         skipped: having(|p| p.skipped),
-        last_page: last.as_ref().map(|v| v.page),
+        last_page: (last.as_ref()).map(|v| PageIx(v.page.0.min(end.saturating_sub(1)))),
         last_zoom: last
             .as_ref()
             .and_then(|v| (v.fit != FIT_WIDTH).then_some(v.zoom as f32)),
@@ -121,6 +138,17 @@ fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<Pd
         finished: d.doc.finished_at.is_some(),
         rev,
     })
+}
+
+/// Lý do một trang lỗi, viết cho người đọc. Câu gốc đã nằm trong nhật ký.
+pub fn page_reason(why: &str) -> &'static str {
+    if why == SILENT || why == OcrError::TimedOut.to_string() {
+        strings::PAGE_TOO_SLOW
+    } else if why == DIED {
+        strings::PAGE_CRASHED
+    } else {
+        strings::PAGE_UNREADABLE
+    }
 }
 
 /// Gộp các trang tăng dần thành khoảng.

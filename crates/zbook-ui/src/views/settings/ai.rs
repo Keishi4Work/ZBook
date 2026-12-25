@@ -38,14 +38,49 @@ impl More {
     }
 }
 
+/// Công tắc, kèm tên và một dòng nói rõ nó làm gì.
+fn toggle(
+    id: &'static str,
+    (label, about): (&'static str, &'static str),
+    on: bool,
+    turn: impl Fn(bool, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    div()
+        .h_row()
+        .gap(px(space::S16))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .v_stack()
+                .gap(px(space::S2))
+                .child(div().medium().child(label))
+                .child(hint(about, cx)),
+        )
+        .child(switch(id, label, on, cx, move |on, _, cx| turn(on, cx)))
+}
+
 impl SettingsView {
     pub(super) fn ai(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let info = self.models.ai.read(cx).info().clone();
-        let mut parts = vec![self.ai_switch(&info, cx).into_any_element()];
+        let ai = self.models.ai.clone();
+        let on = info.state != AiState::Off;
+        let turn = move |on: bool, cx: &mut App| ai.update(cx, |ai, cx| ai.set_enabled(on, cx));
+        let mut parts =
+            vec![toggle("use-ai", (s::USE_AI, s::USE_AI_HINT), on, turn, cx).into_any_element()];
         match info.state {
             AiState::Off => {}
             AiState::NoRuntime => parts.push(hint(s::NO_RUNTIME, cx).into_any_element()),
-            _ => parts.push(self.model(&info, cx).into_any_element()),
+            _ => {
+                let ai = self.models.ai.clone();
+                let turn =
+                    move |on: bool, cx: &mut App| ai.update(cx, |ai, cx| ai.set_preload(on, cx));
+                let words = (s::PRELOAD_AI, s::PRELOAD_AI_HINT);
+                let preload = toggle("preload-ai", words, info.preload, turn, cx);
+                parts.push(preload.into_any_element());
+                parts.push(self.model(&info, cx).into_any_element());
+            }
         }
         let quiet = theme(cx).text_secondary;
         parts.push(
@@ -57,29 +92,6 @@ impl SettingsView {
                 .into_any_element(),
         );
         parts
-    }
-
-    fn ai_switch(&self, info: &AiInfo, cx: &Context<Self>) -> Div {
-        let model = self.models.ai.clone();
-        div()
-            .h_row()
-            .gap(px(space::S16))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .v_stack()
-                    .gap(px(space::S2))
-                    .child(div().medium().child(s::USE_AI))
-                    .child(hint(s::USE_AI_HINT, cx)),
-            )
-            .child(switch(
-                "use-ai",
-                s::USE_AI,
-                info.state != AiState::Off,
-                cx,
-                move |on, _, cx| model.update(cx, |ai, cx| ai.set_enabled(on, cx)),
-            ))
     }
 
     fn model(&self, info: &AiInfo, cx: &Context<Self>) -> Div {

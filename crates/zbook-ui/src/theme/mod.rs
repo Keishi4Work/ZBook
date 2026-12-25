@@ -18,12 +18,46 @@ use std::ops::Deref;
 pub enum ThemeMode {
     Light,
     Dark,
+    Mono,
+    MonoDark,
+    Wood,
+    /// Sáng hoặc Tối, theo hệ điều hành.
     #[default]
     System,
+    /// Hai bản của Đơn sắc, theo hệ điều hành.
+    MonoSystem,
+}
+
+impl ThemeMode {
+    pub fn follows_system(self) -> bool {
+        matches!(self, Self::System | Self::MonoSystem)
+    }
+
+    pub fn is_mono(self) -> bool {
+        matches!(self, Self::Mono | Self::MonoDark | Self::MonoSystem)
+    }
+
+    /// Theme thật sự hiện ra.
+    fn shown(self, system_dark: bool) -> Self {
+        match (self, system_dark) {
+            (Self::System, false) => Self::Light,
+            (Self::System, true) => Self::Dark,
+            (Self::MonoSystem, false) => Self::Mono,
+            (Self::MonoSystem, true) => Self::MonoDark,
+            (mode, _) => mode,
+        }
+    }
 }
 
 pub struct Theme {
+    /// Nền tối. Theme Gỗ cũng là nền tối.
     pub dark: bool,
+    /// Có chất gỗ (`ui/wood.rs`).
+    pub wood: bool,
+    /// Theme đang hiện, không bao giờ là một giá trị theo hệ thống.
+    pub shown: ThemeMode,
+    float: BoxShadow,
+    drag: BoxShadow,
     pub colors: Colors,
 }
 
@@ -38,32 +72,40 @@ impl Deref for Theme {
 }
 
 impl Theme {
-    fn new(dark: bool) -> Self {
-        let colors = if dark {
-            Colors::dark()
-        } else {
-            Colors::light()
+    fn new(mode: ThemeMode, system_dark: bool) -> Self {
+        use tokens::shadow::*;
+        let shown = mode.shown(system_dark);
+        let (dark, colors, float, drag) = match shown {
+            ThemeMode::Light | ThemeMode::System | ThemeMode::MonoSystem => {
+                (false, Colors::light(), light_float(), light_drag())
+            }
+            ThemeMode::Dark => (true, Colors::dark(), dark_float(), dark_drag()),
+            ThemeMode::Mono => (false, Colors::mono(), mono_float(), mono_drag()),
+            ThemeMode::MonoDark => (
+                true,
+                Colors::mono_dark(),
+                mono_dark_float(),
+                mono_dark_drag(),
+            ),
+            ThemeMode::Wood => (true, Colors::wood(), wood_float(), wood_drag()),
         };
-        Self { dark, colors }
+        Self {
+            dark,
+            wood: shown == ThemeMode::Wood,
+            shown,
+            float,
+            drag,
+            colors,
+        }
     }
 
     /// Menu, thẻ, hộp thoại: viền 1 px và bóng.
     pub fn float_shadow(&self) -> Vec<BoxShadow> {
-        let shadow = if self.dark {
-            tokens::shadow::dark_float()
-        } else {
-            tokens::shadow::light_float()
-        };
-        vec![shadow, outline(self.border_subtle, 1.0)]
+        vec![self.float.clone(), outline(self.border_subtle, 1.0)]
     }
 
     pub fn drag_shadow(&self) -> Vec<BoxShadow> {
-        let shadow = if self.dark {
-            tokens::shadow::dark_drag()
-        } else {
-            tokens::shadow::light_drag()
-        };
-        vec![shadow, outline(self.border_subtle, 1.0)]
+        vec![self.drag.clone(), outline(self.border_subtle, 1.0)]
     }
 
     /// Viền focus bàn phím: 2 px màu nhấn, cách 1 px.
@@ -106,16 +148,12 @@ pub fn theme(cx: &App) -> &Theme {
 
 /// Đặt theme theo cài đặt và giao diện của hệ điều hành, rồi đồng bộ sang ô nhập của `gpui-component`.
 pub fn apply(mode: ThemeMode, appearance: WindowAppearance, cx: &mut App) {
-    let dark = match mode {
-        ThemeMode::Light => false,
-        ThemeMode::Dark => true,
-        ThemeMode::System => matches!(
-            appearance,
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        ),
-    };
-    let next = Theme::new(dark);
-    let kit_mode = if dark {
+    let system_dark = matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    );
+    let next = Theme::new(mode, system_dark);
+    let kit_mode = if next.dark {
         gpui_kit::component::ThemeMode::Dark
     } else {
         gpui_kit::component::ThemeMode::Light
@@ -179,4 +217,61 @@ pub fn still(cx: &App) -> bool {
 /// Theo dõi giao diện sáng tối của hệ điều hành.
 pub fn appearance(window: &Window) -> WindowAppearance {
     window.appearance()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(color: Hsla) -> f32 {
+        let c = gpui::Rgba::from(color);
+        let part = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+    }
+
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// WCAG AA: chữ và icon mang nghĩa 4,5:1 trên mọi nền, viền ô nhập 3:1.
+    #[test]
+    fn every_theme_is_readable() {
+        for (name, c) in [
+            ("sáng", Colors::light()),
+            ("tối", Colors::dark()),
+            ("đơn sắc sáng", Colors::mono()),
+            ("đơn sắc tối", Colors::mono_dark()),
+            ("gỗ", Colors::wood()),
+        ] {
+            let grounds = [c.bg_chrome, c.bg_surface, c.bg_sunken, c.bg_raised];
+            let inks = [
+                c.text_primary,
+                c.text_secondary,
+                c.text_tertiary,
+                c.accent,
+                c.kind_pdf,
+                c.kind_note,
+                c.success,
+                c.warning,
+                c.danger,
+            ];
+            for (i, ink) in inks.into_iter().enumerate() {
+                for (j, ground) in grounds.into_iter().enumerate() {
+                    let got = contrast(ink, ground);
+                    assert!(got >= 4.5, "{name}: chữ {i} trên nền {j} chỉ {got:.2}");
+                }
+            }
+            assert!(contrast(c.text_primary, c.bg_selected) >= 4.5, "{name}");
+            assert!(contrast(c.text_secondary, c.bg_selected) >= 4.5, "{name}");
+            assert!(contrast(c.accent_on, c.accent) >= 4.5, "{name}");
+            assert!(contrast(c.border_control, c.bg_surface) >= 3.0, "{name}");
+        }
+    }
 }

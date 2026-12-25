@@ -114,14 +114,7 @@ pub fn add(
         let known = find_by_hash(conn, &new.hash)?;
         let id = match known {
             Some(id) => id,
-            None => {
-                exec(
-                    conn,
-                    "INSERT INTO doc(hash, title, size, added_at) VALUES(?1, ?2, ?3, ?4)",
-                    (new.hash.0, &new.title, new.size as i64, now),
-                )?;
-                DocId(conn.last_insert_rowid())
-            }
+            None => insert(conn, &new.hash, &new.title, new.size, now)?,
         };
         add_path(conn, id, &new.path, new.size, new.mtime, now)?;
         let link = first(
@@ -152,6 +145,158 @@ pub fn add(
         };
         Ok((id, added))
     })
+}
+
+pub(crate) fn insert(
+    conn: &Connection,
+    hash: &DocHash,
+    title: &str,
+    size: u64,
+    now: i64,
+) -> Result<DocId> {
+    exec(
+        conn,
+        "INSERT INTO doc(hash, title, size, added_at) VALUES(?1, ?2, ?3, ?4)",
+        (hash.0, title, size as i64, now),
+    )?;
+    let id = DocId(conn.last_insert_rowid());
+    // Bản cũ của một PDF khác giờ là PDF riêng: link mang hash này về đúng nó
+    exec(conn, "DELETE FROM doc_alias WHERE hash = ?1", [hash.0])?;
+    Ok(id)
+}
+
+/// Người dùng nhận nội dung mới ở `path` làm bản của `doc`. Tiến độ theo số trang, chỗ đã đánh dấu, lần diễn đạt
+/// và note kèm còn nguyên; hash cũ được nhớ để link trong ghi chú vẫn tìm ra.
+///
+/// Trả về PDF giữ nội dung ấy: thường là chính `doc`. Nội dung mới đã là một PDF khác thì `doc` nhập vào PDF đó.
+pub fn replace(
+    conn: &Connection,
+    doc: DocId,
+    hash: &DocHash,
+    path: &Path,
+    size: u64,
+    mtime: i64,
+    now: i64,
+) -> Result<DocId> {
+    atomic(conn, || {
+        let old = get(conn, doc)?.ok_or(Error::NotFound("PDF"))?;
+        let id = match find_by_hash(conn, hash)? {
+            Some(same) if same == doc => doc,
+            Some(other) => {
+                merge(conn, &old, other, hash)?;
+                other
+            }
+            None => {
+                exec(
+                    conn,
+                    "UPDATE doc SET hash = ?2, size = ?3, page_count = NULL, state = 'checking',
+                       broken_reason = NULL, crash_pages = '[]' WHERE id = ?1",
+                    (doc.0, hash.0, size as i64),
+                )?;
+                exec(conn, "DELETE FROM doc_path WHERE doc_id = ?1", [doc.0])?;
+                exec(conn, "DELETE FROM doc_alias WHERE hash = ?1", [hash.0])?;
+                adopt(conn, doc, doc, &old.hash, hash)?;
+                doc
+            }
+        };
+        add_path(conn, id, path, size, mtime, now)?;
+        Ok(id)
+    })
+}
+
+/// Thứ bám vào nội dung `old_hash` của `from` chuyển sang `to`, giờ mang `hash`.
+fn adopt(
+    conn: &Connection,
+    from: DocId,
+    to: DocId,
+    old_hash: &DocHash,
+    hash: &DocHash,
+) -> Result<()> {
+    for table in ["mark", "attempt", "ai_turn"] {
+        exec(
+            conn,
+            &format!(
+                "UPDATE {table} SET doc_id = ?2, anchor_json = CASE WHEN json_valid(anchor_json)
+                   THEN json_set(anchor_json, '$.doc', ?3) ELSE anchor_json END WHERE doc_id = ?1"
+            ),
+            (from.0, to.0, hash.to_hex()),
+        )?;
+    }
+    exec(
+        conn,
+        "UPDATE doc_alias SET doc_id = ?2 WHERE doc_id = ?1",
+        (from.0, to.0),
+    )?;
+    exec(
+        conn,
+        "INSERT INTO doc_alias(hash, doc_id) VALUES(?1, ?2)",
+        (old_hash.0, to.0),
+    )?;
+    Ok(())
+}
+
+/// Nhập `old` vào `to`: đứng vào chỗ của nó trong từng project, thêm những gì `to` chưa có, rồi bỏ dòng `old`.
+fn merge(conn: &Connection, old: &Doc, to: DocId, hash: &DocHash) -> Result<()> {
+    let ids = (old.id.0, to.0);
+    // Không dùng ON CONFLICT ở bảng này: nó đè lên `OR IGNORE` trong trigger của `project_file::track_changes`
+    exec(
+        conn,
+        "UPDATE project_doc AS l SET
+           companion_note_id = COALESCE(l.companion_note_id, o.companion_note_id),
+           sort_key = iif(l.removed_at IS NULL OR o.removed_at IS NOT NULL, l.sort_key, o.sort_key),
+           removed_at = iif(o.removed_at IS NULL, NULL, l.removed_at)
+         FROM project_doc o WHERE o.doc_id = ?1 AND l.doc_id = ?2 AND l.project_id = o.project_id",
+        ids,
+    )?;
+    exec(
+        conn,
+        "INSERT INTO project_doc(project_id, doc_id, sort_key, companion_note_id, removed_at)
+         SELECT project_id, ?2, sort_key, companion_note_id, removed_at FROM project_doc o
+         WHERE doc_id = ?1
+           AND NOT EXISTS(SELECT 1 FROM project_doc l WHERE l.doc_id = ?2 AND l.project_id = o.project_id)",
+        ids,
+    )?;
+    exec(
+        conn,
+        "INSERT INTO page_read(doc_id, page, dwell_ms, is_read, source, skipped, updated_at)
+         SELECT ?2, page, dwell_ms, is_read, source, skipped, updated_at FROM page_read WHERE doc_id = ?1
+         ON CONFLICT(doc_id, page) DO UPDATE SET dwell_ms = excluded.dwell_ms, is_read = excluded.is_read,
+           source = excluded.source, skipped = excluded.skipped, updated_at = excluded.updated_at
+         WHERE is_read = 0 AND skipped = 0",
+        ids,
+    )?;
+    exec(
+        conn,
+        "INSERT INTO doc_view(doc_id, page, y_frac, zoom, fit, updated_at)
+         SELECT ?2, page, y_frac, zoom, fit, updated_at FROM doc_view WHERE doc_id = ?1
+         ON CONFLICT(doc_id) DO NOTHING",
+        ids,
+    )?;
+    exec(
+        conn,
+        "UPDATE doc SET finished_at = COALESCE(finished_at, ?2) WHERE id = ?1",
+        (to.0, old.finished_at),
+    )?;
+    for table in ["project_doc", "page_read", "doc_view", "doc_path"] {
+        exec(
+            conn,
+            &format!("DELETE FROM {table} WHERE doc_id = ?1"),
+            [old.id.0],
+        )?;
+    }
+    adopt(conn, old.id, to, &old.hash, hash)?;
+    exec(conn, "DELETE FROM doc WHERE id = ?1", [old.id.0])?;
+    Ok(())
+}
+
+/// Hash cũ của PDF, những bản đã thay bằng [`replace`].
+pub fn old_hashes(conn: &Connection, doc: DocId) -> Result<Vec<DocHash>> {
+    all(
+        conn,
+        "SELECT hash FROM doc_alias WHERE doc_id = ?1 ORDER BY hash",
+        [doc.0],
+        |r| r.get(0).map(DocHash),
+    )
 }
 
 /// Gỡ khỏi project, có thể hoàn tác. File gốc, chữ đã trích và tiến độ còn nguyên.
@@ -239,16 +384,17 @@ pub fn find_by_hash(conn: &Connection, hash: &DocHash) -> Result<Option<DocId>> 
     })
 }
 
-/// Tìm PDF từ link `zbook://` trong note, vốn chỉ mang 8 byte đầu của hash.
+/// Tìm PDF từ link `zbook://` trong note, vốn chỉ mang 8 byte đầu của hash. Link cũ hơn lần đổi bản cũng tìm ra.
 pub fn find_by_prefix(conn: &Connection, prefix: [u8; 8]) -> Result<Option<DocId>> {
     let mut upper = [0xff; 32];
     upper[..8].copy_from_slice(&prefix);
-    first(
-        conn,
-        "SELECT id FROM doc WHERE hash BETWEEN ?1 AND ?2 ORDER BY hash LIMIT 1",
-        (prefix, upper),
-        |r| r.get(0).map(DocId),
-    )
+    let find = |sql| first(conn, sql, (prefix, upper), |r| r.get(0).map(DocId));
+    match find("SELECT id FROM doc WHERE hash BETWEEN ?1 AND ?2 ORDER BY hash LIMIT 1")? {
+        Some(id) => Ok(Some(id)),
+        None => {
+            find("SELECT doc_id FROM doc_alias WHERE hash BETWEEN ?1 AND ?2 ORDER BY hash LIMIT 1")
+        }
+    }
 }
 
 /// PDF đang ở `path`, theo lần thấy gần nhất.

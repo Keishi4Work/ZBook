@@ -291,8 +291,33 @@ pub const PROGRESS_H: f32 = 4.0;
 
 // Màn chưa có project
 pub const WELCOME_W: f32 = 560.0;
-pub const WELCOME_DROP_H: f32 = 220.0;
-pub const WELCOME_LIFT: f32 = 40.0;
+/// Trang chủ lần đầu, đủ rộng cho lệnh cài.
+pub const START_W: f32 = 640.0;
+pub const WELCOME_DROP_H: f32 = 156.0;
+/// Trang chủ: kệ sách của từng project.
+pub const GALLERY_W: f32 = 1080.0;
+pub const GALLERY_PAD: f32 = 32.0;
+pub const PROJECT_CARD_MIN: f32 = 300.0;
+pub const SHELF_H: f32 = 148.0;
+/// Mặt kệ các cuốn sách đứng lên.
+pub const SHELF_EDGE: f32 = 6.0;
+pub const COVER_W: f32 = 84.0;
+pub const COVER_H: f32 = 118.0;
+/// Gáy màu của bìa chữ.
+pub const COVER_SPINE: f32 = 4.0;
+pub const COVER_LINES: usize = 5;
+pub const COVER_RADIUS: f32 = 3.0;
+pub const GALLERY_SEARCH_W: f32 = 240.0;
+/// Nền che các kệ khi đang kéo file vào.
+pub const DROP_VEIL: f32 = 0.85;
+/// Từ số này trở lên mới hiện ô tìm và bộ lọc.
+pub const GALLERY_FILTER_FROM: usize = 2;
+/// PDF ở trang chủ đổi liên tục khi đang nhập: gộp lại rồi mới đọc danh sách.
+pub const GALLERY_REFRESH_MS: u64 = 1000;
+/// Số project trong menu chuyển nhanh.
+pub const PROJECTS_IN_MENU: usize = 3;
+/// Nút chép báo "Đã chép" trong chừng này.
+pub const COPIED_MS: u64 = 2000;
 pub const EMPTY_W: f32 = 440.0;
 pub const EMPTY_LIFT: f32 = 60.0;
 
@@ -321,6 +346,11 @@ pub const SWITCH_H: f32 = 18.0;
 pub const SETTINGS_W: f32 = 802.0;
 pub const SETTINGS_H: f32 = 602.0;
 pub const SETTINGS_NAV_W: f32 = 184.0;
+/// Bảng Việc nền, và phần cuộn được của nó.
+pub const JOBS_W: f32 = 360.0;
+pub const JOBS_MAX_H: f32 = 340.0;
+/// Cột "Trang 204" trong danh sách trang lỗi.
+pub const JOBS_PAGE_W: f32 = 64.0;
 pub const THEME_CARD_H: f32 = 74.0;
 pub const SKETCH_LINE: f32 = 3.0;
 pub const SKETCH_TITLE: f32 = 5.0;
@@ -343,6 +373,26 @@ pub const GAP_TIGHT: f32 = 5.0;
 pub const DIALOG_MAX_FRAC: f32 = 0.94;
 /// Bề rộng trang giấy trong hình xem trước của thẻ Đọc tiếp.
 pub const PREVIEW_PAGE_W: f32 = 0.9;
+// Theme Gỗ (`ui/wood.rs`). Cỡ ảnh trên màn hình, trước khi giãn dọc theo thớ.
+pub const WOOD_PANEL_W: f32 = 400.0;
+pub const WOOD_BEAM_W: f32 = 3600.0;
+/// Dải tab và thanh dưới lấy vân từ chỗ này của thanh gỗ.
+pub const WOOD_STRIP_X: f32 = -900.0;
+pub const WOOD_BOARD_W: f32 = 600.0;
+pub const WOOD_DESK: (f32, f32) = (1920.0, 1200.0);
+/// Bóng của thanh tiêu đề và dải tab đổ xuống tấm bên dưới; cạnh vát của thanh.
+pub const WOOD_FALL: f32 = 10.0;
+pub const WOOD_BEVEL: f32 = 5.0;
+pub const WOOD_SHINE: f32 = 0.14;
+pub const WOOD_SHADE: f32 = 0.55;
+/// Nút hơi cong: mức sáng ở đỉnh và tối ở đáy.
+pub const WOOD_FACE: f32 = 0.22;
+/// Bóng của vật đặt trên gỗ: lệch xuống, độ nhòe.
+pub const WOOD_REST: (f32, f32) = (5.0, 16.0);
+pub const WOOD_STAND: (f32, f32) = (5.0, 5.0);
+/// Độ rõ của vân ở chỗ đọc và viết.
+pub const WOOD_LEAF: f32 = 0.45;
+pub const WOOD_SHELF_EDGE: f32 = 12.0;
 /// Phần sidebar trong thẻ chọn theme.
 pub const SKETCH_SIDE: f32 = 0.26;
 

@@ -190,8 +190,8 @@ pub fn open_folder(
     })
 }
 
-/// Thêm các PDF có trong `file` mà DB chưa từng thấy ở project này, kể cả đã gỡ: DB vừa khôi phục từ bản sao lưu
-/// cũ thì `project.json` mới hơn nó.
+/// Thêm các PDF có trong `file` mà DB chưa từng thấy ở project này, kể cả đã gỡ hay đã thay bằng bản mới: DB vừa
+/// khôi phục từ bản sao lưu cũ thì `project.json` mới hơn nó.
 fn merge(conn: &Connection, p: &project::Project, file: &ProjectFile, now: i64) -> Result<()> {
     if file.id != p.uuid {
         return Ok(());
@@ -200,7 +200,8 @@ fn merge(conn: &Connection, p: &project::Project, file: &ProjectFile, now: i64) 
         let seen = first(
             conn,
             "SELECT 1 FROM project_doc l JOIN doc d ON d.id = l.doc_id
-             WHERE l.project_id = ?1 AND d.hash = ?2",
+             WHERE l.project_id = ?1 AND (d.hash = ?2
+               OR EXISTS(SELECT 1 FROM doc_alias a WHERE a.hash = ?2 AND a.doc_id = d.id))",
             (p.id.0, d.hash.0),
             |_| Ok(()),
         )?;
@@ -255,12 +256,8 @@ fn import_doc(conn: &Connection, project: ProjectId, d: &DocRef, now: i64) -> Re
             return link(conn, project, id.0);
         }
         if no_path {
-            exec(
-                conn,
-                "INSERT INTO doc(hash, title, size, added_at) VALUES(?1, ?2, ?3, ?4)",
-                (d.hash.0, &d.title, d.size as i64, now),
-            )?;
-            return link(conn, project, conn.last_insert_rowid());
+            let id = doc::insert(conn, &d.hash, &d.title, d.size, now)?;
+            return link(conn, project, id.0);
         }
     }
     let new = NewDoc {
@@ -315,7 +312,7 @@ pub(crate) fn track_changes(conn: &Connection) -> Result<()> {
            INSERT OR IGNORE INTO project_dirty VALUES(new.project_id); END;
          CREATE TEMP TRIGGER project_doc_upd AFTER UPDATE OF sort_key, removed_at ON main.project_doc BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.project_id); END;
-         CREATE TEMP TRIGGER doc_upd AFTER UPDATE OF title ON main.doc BEGIN
+         CREATE TEMP TRIGGER doc_upd AFTER UPDATE OF title, hash ON main.doc BEGIN
            INSERT OR IGNORE INTO project_dirty SELECT project_id FROM project_doc WHERE doc_id = new.id; END;
          CREATE TEMP TRIGGER doc_path_ins AFTER INSERT ON main.doc_path BEGIN
            INSERT OR IGNORE INTO project_dirty SELECT project_id FROM project_doc WHERE doc_id = new.doc_id; END;
@@ -335,9 +332,10 @@ pub(crate) fn has_changes(conn: &Connection) -> Result<bool> {
 }
 
 /// Project có ghi chú mà thư mục trống trơn: ổ của nó chưa gắn, chỉ còn điểm gắn. Không được ghi gì vào đó, cũng
-/// không được coi là người dùng đã xóa hết ghi chú.
+/// không được coi là người dùng đã xóa hết ghi chú. Thư mục không còn hoặc không đọc được cũng vậy: ổ có thể vừa
+/// tháo ra giữa lúc đang quét.
 pub fn looks_unmounted(folder: &Path) -> bool {
-    fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+    fs::read_dir(folder).map_or(true, |mut entries| entries.next().is_none())
 }
 
 /// Một `project.json` cần ghi; ba trường đầu là tham số của [`write`].
@@ -367,7 +365,9 @@ pub(crate) fn take_changes(conn: &Connection) -> Result<Vec<Change>> {
                     removed: all(
                         conn,
                         "SELECT d.hash FROM project_doc l JOIN doc d ON d.id = l.doc_id
-                         WHERE l.project_id = ?1 AND l.removed_at IS NOT NULL",
+                         WHERE l.project_id = ?1 AND l.removed_at IS NOT NULL
+                         UNION SELECT a.hash FROM project_doc l JOIN doc_alias a ON a.doc_id = l.doc_id
+                         WHERE l.project_id = ?1",
                         [id.0],
                         |r| r.get(0).map(DocHash),
                     )?,
@@ -378,4 +378,20 @@ pub(crate) fn take_changes(conn: &Connection) -> Result<Vec<Change>> {
         exec(conn, "DELETE FROM temp.project_dirty", [])?;
         Ok(out)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_is_gone_is_not_an_empty_project() {
+        let dir = std::env::temp_dir().join(format!("zbook-unmounted-{}", std::process::id()));
+        assert!(looks_unmounted(&dir));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(looks_unmounted(&dir));
+        fs::write(dir.join("Một.md"), "").unwrap();
+        assert!(!looks_unmounted(&dir));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

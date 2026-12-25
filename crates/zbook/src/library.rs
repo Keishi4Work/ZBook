@@ -2,10 +2,13 @@
 
 pub use open_notes::StoreNotes;
 
+mod clear;
+mod covers;
 mod files;
 mod import;
 mod items;
 mod notes;
+mod ocr;
 mod open_notes;
 pub(crate) mod quotes;
 mod reading;
@@ -13,25 +16,27 @@ mod rows;
 mod sink;
 
 use crate::log::Log;
-use crate::pdf::BlockedPages;
+use crate::pdf::{BlockedPages, Pdfium};
 use anyhow::{Context, Result, anyhow, bail};
-use gpui::{App, SharedString, Task};
+use gpui::{App, RenderImage, SharedString, Task};
 use rows::Rows;
 use sink::StoreSink;
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
-use zbook_ingest::{Ingest, IngestConfig, WorkerCommand};
+use zbook_ingest::{FileStamp, Ingest, IngestConfig, WorkerCommand};
 use zbook_platform::dirs::Dirs;
 use zbook_store::notes::fs::Trash;
 use zbook_store::notes::{Config, NoteEvent, NoteService, ProjectWatch, Timing, real_fs::RealFs};
 use zbook_store::{
-    Fts5, Generation, OpenReport, Store, UserDb, doc, meta, note, now_ms, passage, progress,
+    Fts5, Generation, OpenReport, Store, UserDb, doc, meta, note, now_ms, page, passage, progress,
     progress::DocView, project, project_file, search,
 };
 use zbook_ui::model::progress::ProgressData;
@@ -59,6 +64,11 @@ pub struct Backend {
     /// Ghi chú đang mở trong giao diện.
     open_notes: open_notes::OpenNotes,
     turns: AtomicU64,
+    /// Một lượt tìm hoặc thay file của PDF mỗi lúc.
+    files: Mutex<()>,
+    checking: Mutex<import::Checking>,
+    /// File PDF đã băm trong phiên này.
+    hashed: Mutex<HashMap<PathBuf, FileStamp>>,
     /// Một lượt đối chiếu hoặc đổi tên file ghi chú mỗi lúc.
     sync: Mutex<()>,
     settings: Mutex<Settings>,
@@ -132,6 +142,9 @@ impl Backend {
             current: Mutex::default(),
             open_notes,
             turns: AtomicU64::new(0),
+            files: Mutex::default(),
+            checking: Mutex::default(),
+            hashed: Mutex::default(),
             sync: Mutex::default(),
             notice: Mutex::new(notice(&report)),
         });
@@ -156,11 +169,13 @@ impl Backend {
                     }
                 }
             })?;
+        // Đọc trước khi ai kịp thêm file: file thêm ở lần chạy này không phải là việc dở
+        let left = backend.store.read(import::pending).recv()?;
         let resume = backend.clone();
         std::thread::Builder::new()
             .name("resume".into())
             .spawn(move || {
-                if let Err(e) = resume.resume_work() {
+                if let Err(e) = resume.resume_work(left) {
                     resume.log.line(&format!("làm tiếp việc dở: {e:#}"));
                 }
             })?;
@@ -219,30 +234,24 @@ impl Backend {
         }
     }
 
-    async fn startup(self: Arc<Self>, turn: u64) -> Result<Startup> {
-        let (projects, last) = self
+    async fn projects(&self) -> Result<Vec<ProjectSummary>> {
+        let projects = self
             .store
             .read(|c| {
-                let all = project::list(c)?
-                    .into_iter()
+                (project::list(c)?.into_iter())
                     .map(|p| items::summary(c, p))
-                    .collect::<zbook_store::Result<Vec<_>>>()?;
-                Ok((all, project::recent(c, 1)?.pop()))
+                    .collect::<zbook_store::Result<Vec<_>>>()
             })
             .await?;
-        let current = match last {
-            Some(p) => Some(self.clone().open_project(p.id, turn).await?),
-            None => None,
-        };
+        Ok(projects.into_iter().map(files::check_folder).collect())
+    }
+
+    async fn startup(self: Arc<Self>) -> Result<Startup> {
         Ok(Startup {
-            projects: projects.into_iter().map(files::check_folder).collect(),
-            current,
+            projects: self.projects().await?,
             settings: lock(&self.settings).clone(),
-            jobs: JobStatus {
-                label: strings::JOB_IDLE.into(),
-                detail: None,
-                progress: None,
-            },
+            // Hàng đợi tự báo ngay khi nhận được việc còn dở
+            jobs: Jobs::default(),
             notice: lock(&self.notice).take().map(Into::into),
         })
     }
@@ -307,6 +316,8 @@ impl Backend {
         }
         // PDF nằm trên ổ vừa cắm lại, hoặc vừa trở về chỗ cũ.
         self.queue(docs).await?;
+        // PDF đọc xong rồi vẫn có thể đã đổi nội dung
+        self.check_files()?;
         Ok(data)
     }
 
@@ -393,20 +404,10 @@ impl Backend {
         id: DocId,
         path: PathBuf,
     ) -> Result<PdfItem> {
-        let stamp = zbook_ingest::hash_file(&path, &Default::default())
-            .with_context(|| format!("không đọc được {}", path.display()))?;
-        self.store
-            .user(move |c| {
-                let d = doc::get(c, id)?.ok_or(zbook_store::Error::NotFound("PDF"))?;
-                if d.hash != stamp.hash {
-                    return Err(zbook_store::Error::Invalid(
-                        "file này có nội dung khác PDF cũ".into(),
-                    ));
-                }
-                doc::add_path(c, id, &path, stamp.size, stamp.mtime, now_ms())
-            })
-            .await?;
-        self.queue(vec![id]).await?;
+        if self.point_to(id, path)? {
+            self.queue(vec![id]).await?;
+        }
+        self.tell_pdf(id)?;
         self.pdf(project, id)
     }
 
@@ -485,6 +486,8 @@ pub struct StoreLibrary {
     backend: Arc<Backend>,
     events: RefCell<Option<flume::Receiver<AppEvent>>>,
     searches: Generation,
+    /// Luồng vẽ bìa sách. `None`: kệ sách dùng bìa chữ.
+    covers: Option<Rc<Pdfium>>,
 }
 
 impl StoreLibrary {
@@ -493,7 +496,13 @@ impl StoreLibrary {
             searches: backend.store.new_search(),
             backend,
             events: RefCell::new(Some(events)),
+            covers: None,
         }
+    }
+
+    pub fn with_covers(mut self, pdf: Rc<Pdfium>) -> Self {
+        self.covers = Some(pdf);
+        self
     }
 
     fn go<T, F>(&self, cx: &App, work: impl FnOnce(Arc<Backend>) -> F) -> Task<Result<T>>
@@ -532,8 +541,22 @@ impl StoreLibrary {
 
 impl LibraryService for StoreLibrary {
     fn startup(&self, cx: &App) -> Task<Result<Startup>> {
-        let turn = self.backend.turn();
-        self.go(cx, move |b| b.startup(turn))
+        self.go(cx, Backend::startup)
+    }
+
+    fn projects(&self, cx: &App) -> Task<Result<Vec<ProjectSummary>>> {
+        self.go(cx, |b| async move { b.projects().await })
+    }
+
+    fn cover(&self, doc: DocId, cx: &App) -> Task<Result<Option<Arc<RenderImage>>>> {
+        match &self.covers {
+            Some(pdf) => covers::load(self.backend.clone(), pdf, doc, cx),
+            None => Task::ready(Ok(None)),
+        }
+    }
+
+    fn check_ocr(&self, cx: &App) -> Task<OcrSetup> {
+        cx.background_executor().spawn(async { ocr::check() })
     }
 
     fn events(&self) -> Option<flume::Receiver<AppEvent>> {
@@ -620,6 +643,16 @@ impl LibraryService for StoreLibrary {
         cx: &App,
     ) -> Task<Result<PdfItem>> {
         self.go(cx, |b| b.relocate_pdf(project, id, path))
+    }
+
+    fn replace_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<PdfItem>> {
+        self.go(cx, move |b| b.replace_pdf(project, id))
+    }
+
+    fn check_files(&self) {
+        if let Err(e) = self.backend.check_files() {
+            self.backend.log.line(&format!("so file PDF: {e:#}"));
+        }
     }
 
     fn mark_pages(
@@ -740,6 +773,22 @@ impl LibraryService for StoreLibrary {
             cx,
             move |b| async move { b.quote_source(link, quote).await },
         )
+    }
+
+    fn book_data(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<BookData>> {
+        self.go(cx, move |b| async move { b.book_data(project, doc).await })
+    }
+
+    fn clear_book(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        what: BookClear,
+        cx: &App,
+    ) -> Task<Result<BookCleared>> {
+        self.go(cx, move |b| async move {
+            b.clear_book(project, doc, what).await
+        })
     }
 
     fn trash_note(&self, project: ProjectId, id: NoteId, cx: &App) -> Task<Result<()>> {
@@ -871,6 +920,40 @@ impl LibraryService for StoreLibrary {
         self.write(cx, move |c| search::forget(c, query.as_deref()))
     }
 
+    fn pause_ocr(&self, paused: bool, cx: &App) -> Task<Result<()>> {
+        self.backend.with_ingest(|i| match paused {
+            true => i.pause(),
+            false => i.resume(),
+        });
+        self.write(cx, move |c| meta::set_ocr_paused(c, paused))
+    }
+
+    fn retry_jobs(&self) {
+        self.backend.with_ingest(Ingest::unblock);
+    }
+
+    fn retry_pages(&self, doc: DocId, cx: &App) -> Task<Result<()>> {
+        self.go(cx, move |b| async move {
+            b.store
+                .text(move |c| page::retry_failed(c, doc, None))
+                .await?;
+            b.with_ingest(|i| i.retry(doc, None));
+            Ok(())
+        })
+    }
+
+    fn failed_pages(&self, doc: DocId, cx: &App) -> Task<Result<Vec<FailedPage>>> {
+        self.read(cx, move |c| {
+            let failed = page::failed(c, doc)?.into_iter();
+            Ok(failed
+                .map(|(page, why)| FailedPage {
+                    page,
+                    why: items::page_reason(&why).into(),
+                })
+                .collect())
+        })
+    }
+
     fn save_layout(&self, project: ProjectId, layout: SavedLayout, cx: &App) -> Task<Result<()>> {
         match serde_json::to_string(&layout) {
             Ok(json) => self.write(cx, move |c| project::set_layout(c, project, Some(&json))),
@@ -886,13 +969,29 @@ impl LibraryService for StoreLibrary {
 
 /// Hàng đợi việc nền: xem [`import`]. Tạm dừng OCR còn hiệu lực qua lần mở sau.
 impl Backend {
-    fn resume_work(self: &Arc<Self>) -> Result<()> {
+    /// `left`: các file nhập dở của lần chạy trước.
+    fn resume_work(self: &Arc<Self>, left: Vec<import::Pending>) -> Result<()> {
         if self.store.read(meta::ocr_paused).recv()? {
             self.with_ingest(Ingest::pause);
         }
+        let kept = (self.store.read(|c| {
+            let mut kept = HashSet::new();
+            for p in project::list(c)? {
+                kept.extend(
+                    doc::list(c, p.id)?
+                        .into_iter()
+                        .map(|d| d.doc.hash.0.to_vec()),
+                );
+            }
+            Ok(kept)
+        }))
+        .recv()?;
+        if let Err(e) = covers::prune(self, &kept) {
+            self.log.line(&format!("dọn bìa sách: {e:#}"));
+        }
         let docs = self.store.read(import::unfinished).recv()?;
         self.queue_now(docs)?;
-        self.resume_import()?;
+        self.resume_import(left)?;
         // Ghi chú có thể đã được sửa bằng app khác trong lúc Zbook tắt
         for p in self.store.read(project::list).recv()? {
             if p.folder.is_dir()

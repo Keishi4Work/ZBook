@@ -2,7 +2,9 @@
 
 use crate::ai::{Download, Loading};
 use crate::service::ProjectSummary;
+use gpui::SharedString;
 use jiff::{Timestamp, Zoned};
+use std::ops::Range;
 
 // Khung
 pub const APP: &str = "Zbook";
@@ -38,10 +40,31 @@ pub const SETTINGS: &str = "Cài đặt";
 pub const JOB_OCR: &str = "Đang nhận dạng chữ";
 pub const JOB_BLOCKED: &str = "Không lấy được chữ từ PDF";
 pub const JOB_OCR_BLOCKED: &str = "Chưa đọc được bản scan";
-pub const JOB_IDLE: &str = "Sẵn sàng";
 pub const JOB_CHECKING: &str = "Đang lấy chữ từ PDF";
 pub const JOB_PAUSED: &str = "Đã tạm dừng nhận dạng chữ";
 pub const JOB_WAITING_AI: &str = "Nhận dạng chữ chờ AI xong";
+pub const JOB_DISK_FULL: &str = "Ổ đĩa đã đầy";
+
+// Bảng Việc nền
+pub const JOBS: &str = "Việc nền";
+pub const JOBS_BACK: &str = "Quay lại việc nền";
+pub const JOBS_PAUSE_ALL: &str = "Dừng tất cả";
+pub const JOBS_RESUME_ALL: &str = "Tiếp tục tất cả";
+pub const PAUSE_OCR: &str = "Tạm dừng nhận dạng chữ";
+pub const RESUME_OCR: &str = "Nhận dạng tiếp";
+pub const JOBS_VIEWED_FIRST: &str = "Trang bạn đang xem luôn được làm trước.";
+pub const JOBS_STILL_READABLE: &str =
+    "Trang chưa nhận dạng vẫn đọc được, chỉ chưa tìm và chưa hỏi AI được.";
+pub const JOBS_ALL_FOUND: &str = "Mọi trang đều tìm được";
+pub const JOBS_NONE: &str = "Không có việc nào đang chạy";
+pub const DISK_FULL_HOW: &str =
+    "Đã dừng việc nền, phần đã xong vẫn còn. Dọn trống thêm khoảng 200 MB rồi thử lại.";
+pub const JOB_OPENING: &str = "Đang mở file";
+pub const JOB_QUEUED: &str = "Đang chờ";
+// Lý do một trang chưa nhận dạng được
+pub const PAGE_TOO_SLOW: &str = "Quá lâu chưa xong";
+pub const PAGE_CRASHED: &str = "Bộ đọc PDF dừng đột ngột ở trang này";
+pub const PAGE_UNREADABLE: &str = "Không đọc được trang này";
 
 // Menu ngữ cảnh
 pub const OPEN_BESIDE: &str = "Mở bên cạnh";
@@ -52,6 +75,7 @@ pub const RENAME_DISPLAY: &str = "Đổi tên hiển thị";
 pub const RENAME: &str = "Đổi tên";
 pub const REVEAL: &str = "Hiện trong thư mục";
 pub const REMOVE_PDF: &str = "Gỡ khỏi project";
+pub const CLEAR_BOOK: &str = "Xóa dữ liệu của sách";
 pub const TRASH_NOTE: &str = "Chuyển vào Thùng rác";
 pub const REMOVE_FROM_ZBOOK: &str = "Gỡ khỏi Zbook";
 pub const CREATE_PROJECT: &str = "Tạo project";
@@ -146,6 +170,89 @@ pub const LOCAL_ONLY: &str = "Mọi thứ chạy trên máy này. PDF gốc khô
 pub const EMPTY_BODY: &str =
     "Thả PDF vào bất kỳ đâu trong cửa sổ này. Bạn cũng có thể viết ghi chú trước rồi thêm PDF sau.";
 
+// Trang chủ
+pub const LIBRARY: &str = "Trang chủ";
+pub const YOUR_PROJECTS: &str = "Project của bạn";
+pub const FIND_PROJECT: &str = "Tìm project";
+pub const OPENED: &str = "Lọc theo lần mở gần nhất";
+pub const OPENED_ANY: &str = "Tất cả";
+pub const OPENED_WEEK: &str = "7 ngày qua";
+pub const OPENED_MONTH: &str = "30 ngày qua";
+pub const OPENED_OLDER: &str = "Lâu hơn";
+pub const NO_PROJECT_FOUND: &str = "Không có project nào như vậy";
+pub const SHOW_ALL_PROJECTS: &str = "Xem lại tất cả";
+pub const OPEN_FOLDER_SHORT: &str = "Mở thư mục có sẵn";
+pub const NO_PDF_YET: &str = "Chưa có PDF";
+
+pub fn all_projects(n: usize) -> String {
+    format!("Xem cả {n} project")
+}
+
+/// Số cuốn không đủ chỗ trên kệ.
+pub fn more_books(n: usize) -> String {
+    format!("+{n}")
+}
+
+pub fn shelf(pdfs: usize, notes: usize) -> String {
+    format!("{pdfs} PDF, {notes} ghi chú")
+}
+
+/// Nhãn cho trình đọc màn hình của một project ở trang chủ.
+pub fn project_card(p: &ProjectSummary, now: &Zoned) -> String {
+    let read = match p.total_pages {
+        0 => String::new(),
+        total => format!(", đã đọc {}%", crate::service::percent(p.read_pages, total)),
+    };
+    let books = shelf(p.pdf_count, p.note_count);
+    format!("{}, {books}{read}, {}", p.name, project_sub(p, false, now))
+}
+
+// Cài đặt lần đầu, và phần nhận dạng chữ
+pub const SETUP: &str = "Cài thêm, lúc nào cũng được";
+pub const SETUP_LEFT: &str = "Hoàn tất cài đặt";
+pub const SETUP_HIDE: &str = "Ẩn phần này";
+pub const OCR: &str = "Nhận dạng chữ";
+pub const OCR_WHAT: &str = "Đọc chữ trong sách quét";
+pub const OCR_WHY: &str = "Trang quét là ảnh. Zbook cần Tesseract để đọc chữ trong ảnh, nhờ đó bạn tìm, trích và hỏi AI được.";
+pub const OCR_READY: &str = "Đã cài đủ";
+pub const OCR_READY_HINT: &str =
+    "Tesseract có tiếng Việt và tiếng Anh. Sách quét được đọc ngay trên máy, không gửi đi đâu.";
+pub const OCR_MISSING: &str = "Chưa cài";
+pub const OCR_PARTLY: &str = "Còn thiếu";
+pub const OCR_BROKEN: &str = "Không chạy được";
+pub const OCR_CHECKING: &str = "Đang xem";
+pub const OCR_RUN: &str =
+    "Copy lệnh này, dán vào Terminal rồi nhấn Enter. Cài xong quay lại đây là Zbook tự nhận ra.";
+pub const OCR_BY_HAND: &str =
+    "Cài Tesseract kèm dữ liệu tiếng Việt (vie) và tiếng Anh (eng), rồi quay lại đây.";
+pub const OCR_HOW: &str = "Cách cài";
+pub const OCR_AUTO: &str = "Tự nhận dạng ở nền";
+pub const OCR_AUTO_HINT: &str =
+    "Khi tắt, trang quét vẫn đọc được, chỉ chưa tìm và chưa hỏi AI được.";
+pub const COPIED: &str = "Đã copy";
+pub const OCR_CHECK: &str = "Kiểm tra lại";
+pub const AI_WHAT: &str = "AI gợi ý và kiểm tra ý hiểu";
+pub const AI_WHY: &str = "Tải một model về máy, khoảng vài GB. AI chỉ gợi ý, không làm bài thay.";
+pub const AI_HAS_MODEL: &str = "Đã có model";
+pub const AI_PICK: &str = "Chọn model";
+pub const LOOK_WHY: &str = "Đổi lại bất cứ lúc nào trong Cài đặt.";
+
+/// Tên ngôn ngữ theo mã của Tesseract.
+pub fn ocr_lang(code: &str) -> &str {
+    match code {
+        "vie" => "tiếng Việt",
+        "eng" => "tiếng Anh",
+        other => other,
+    }
+}
+
+pub fn ocr_needs(langs: &[SharedString]) -> String {
+    format!(
+        "Đã có Tesseract nhưng thiếu dữ liệu {}.",
+        langs.join(" và ")
+    )
+}
+
 // Tạo và gỡ project
 pub const PROJECT_NAME: &str = "Tên project";
 pub const NAME_HINT: &str = "Gợi ý theo tên thư mục chứa các file này.";
@@ -159,6 +266,19 @@ pub const REMOVE_PROJECT_BODY: &str = "Thư mục ghi chú và các PDF vẫn n�
 pub const RENAME_PROJECT: &str = "Đổi tên project";
 pub const SKIPPED_TITLE: &str = "File bị bỏ qua";
 pub const SKIPPED_BODY: &str = "Các file này không phải PDF nên không được thêm.";
+
+// Xóa dữ liệu của sách
+pub const CLEAR_STAYS: &str = "Chọn phần muốn xóa. File PDF gốc luôn được giữ nguyên.";
+pub const CLEAR_ALL: &str = "Chọn tất cả";
+pub const CLEAR_NONE: &str = "Chưa có gì";
+pub const CLEAR_NOTES: &str = "Ghi chú";
+pub const CLEAR_NOTES_HINT: &str =
+    "Chỉ gồm ghi chú nói riêng về sách này. Vào Thùng rác, lấy lại được.";
+pub const CLEAR_MARKS: &str = "Highlight và đoạn còn vướng";
+pub const CLEAR_PROGRESS: &str = "Tiến độ đọc";
+pub const CLEAR_AI: &str = "Dữ liệu AI";
+pub const CLEAR_FOREVER: &str = "Highlight, tiến độ và dữ liệu AI đã xóa thì không lấy lại được.";
+pub const CLEAR_CHOSEN: &str = "Xóa phần đã chọn";
 
 // Trang tổng quan
 pub const SEE_PROGRESS: &str = "Xem tiến độ";
@@ -190,6 +310,7 @@ pub const CMD_ADD_PDF: &str = "Thêm PDF vào project";
 pub const CMD_HIDE_SIDEBAR: &str = "Ẩn sidebar";
 pub const CMD_SHOW_SIDEBAR: &str = "Hiện sidebar";
 pub const CMD_HOME: &str = "Về trang tổng quan của project";
+pub const CMD_LIBRARY: &str = "Về trang chủ";
 pub const CMD_THEME: &str = "Đổi giao diện sáng hoặc tối";
 pub const CMD_SETTINGS: &str = "Mở cài đặt";
 pub const CMD_FOCUS_SIDEBAR: &str = "Tới danh sách file";
@@ -230,6 +351,7 @@ pub const PREV_PAGE: &str = "Trang trước";
 pub const NEXT_PAGE: &str = "Trang sau";
 pub const ZOOM_OUT: &str = "Thu nhỏ";
 pub const ZOOM_IN: &str = "Phóng to";
+pub const HAND: &str = "Kéo trang bằng chuột";
 pub const SAVED: &str = "Đã lưu";
 pub const NOTE_HINT: &str = "Viết gì đó…";
 pub const NOTE_TITLE_HINT: &str = "Tiêu đề";
@@ -273,7 +395,11 @@ pub const PROGRESS_FOOT: &str = "Tự ghi khi bạn đọc, sửa tay được";
 pub const FILE_MISSING: &str = "Không tìm thấy file";
 pub const FILE_BROKEN: &str = "Không mở được file";
 pub const ENCRYPTION_UNSUPPORTED: &str = "Kiểu mã hóa này chưa được hỗ trợ";
-pub const FILE_CHANGED: &str = "File đã đổi nội dung từ lúc thêm vào project";
+pub const FILE_CHANGED: &str = "File đã đổi nội dung";
+/// Cho chỗ hẹp.
+pub const CHANGED: &str = "Đã đổi";
+pub const FIND_OLD_FILE: &str = "Tìm bản cũ";
+pub const USE_NEW_FILE: &str = "Dùng bản mới";
 pub const NEEDS_PASSWORD: &str = "Cần mật khẩu";
 /// Cho chỗ hẹp.
 pub const LOCKED: &str = "Có khóa";
@@ -345,6 +471,9 @@ pub fn recolor(name: &str) -> String {
 pub const AI: &str = "AI học tập";
 pub const USE_AI: &str = "Dùng AI học tập";
 pub const USE_AI_HINT: &str = "Khi tắt, mọi nút AI biến mất. Đọc, tìm và ghi chú vẫn đầy đủ.";
+pub const PRELOAD_AI: &str = "Nạp AI sẵn khi mở app";
+pub const PRELOAD_AI_HINT: &str =
+    "Câu hỏi đầu tiên không phải chờ. Model chiếm bộ nhớ GPU trong lúc bạn dùng Zbook.";
 pub const MODEL: &str = "Model";
 pub const FIRST_MODEL: &str = "Chọn một model để bắt đầu";
 pub const OWN_MODEL: &str = "Chọn file có sẵn trên máy (.gguf)";
@@ -389,6 +518,11 @@ pub const LOOK: &str = "Giao diện";
 pub const THEME: &str = "Theme";
 pub const LIGHT: &str = "Sáng";
 pub const DARK: &str = "Tối";
+pub const MONO: &str = "Đơn sắc sáng";
+pub const MONO_DARK: &str = "Đơn sắc tối";
+pub const MONO_BOTH: &str = "Đơn sắc";
+pub const WOOD: &str = "Gỗ";
+pub const FOLLOW_SYSTEM_HINT: &str = "Tự đổi bản sáng và bản tối cùng máy. Gỗ chỉ có một bản.";
 pub const PAPER_COLOR: &str = "Màu trang PDF";
 pub const PAPER_HINT: &str = "Dùng cho PDF mở lần đầu. Đổi riêng từng PDF ngay khi đọc.";
 pub const PAPER_ORIGINAL: &str = "Gốc";
@@ -698,6 +832,10 @@ pub fn pages(n: u32) -> String {
     format!("{} trang", number(n))
 }
 
+pub fn page_n(n: u32) -> String {
+    format!("Trang {n}")
+}
+
 pub fn page(n: u32) -> String {
     format!("tr. {n}")
 }
@@ -717,12 +855,67 @@ pub fn expressed(n: u32) -> String {
     format!("{n} đoạn đã diễn đạt.")
 }
 
-pub fn ocr(done: u32, total: u32) -> String {
-    format!("Nhận dạng chữ {done}/{total}")
+/// Nhãn của dòng việc nền ở chân sidebar.
+pub fn jobs(label: &str) -> String {
+    format!("{JOBS}: {label}")
 }
 
-pub fn install_and_reopen(command: &str) -> String {
-    format!("Chạy lệnh này rồi mở lại Zbook: {command}")
+fn of_pages((done, total): (u32, u32)) -> String {
+    format!("{}/{}", number(done), number(total))
+}
+
+/// Dòng dưới tên file trong bảng Việc nền.
+pub fn ocr_left(at: (u32, u32), minutes: Option<u32>) -> String {
+    let left = minutes.map(|m| format!(", {}", time_left(u64::from(m) * 60)));
+    format!("{}{}", ocr(at.0, at.1), left.unwrap_or_default())
+}
+
+pub fn ocr_paused_at(at: (u32, u32)) -> String {
+    format!("Đã tạm dừng ở {}", of_pages(at))
+}
+
+pub fn ocr_resting(at: (u32, u32)) -> String {
+    format!("Tạm nghỉ khi AI trả lời, {}", of_pages(at))
+}
+
+pub fn job_queued(at: (u32, u32)) -> String {
+    match at {
+        (0, total) => format!("{JOB_QUEUED}, {}", pages(total)),
+        at => format!("{JOB_QUEUED}, {}", of_pages(at)),
+    }
+}
+
+pub fn reading_text(done: u32, total: u32) -> String {
+    format!("Đang lấy chữ, {} trang", of_pages((done, total)))
+}
+
+pub fn pages_failed(n: u32) -> String {
+    format!("{} chưa nhận dạng được", pages(n))
+}
+
+pub fn retry_failed(n: u32) -> String {
+    format!("{RETRY} {}", pages(n))
+}
+
+pub fn rest_found(n: u32) -> String {
+    format!("{} còn lại đã tìm được.", pages(n))
+}
+
+pub fn just_recognized(title: &str, n: u32) -> String {
+    format!("{title} vừa nhận dạng xong {}", pages(n))
+}
+
+// Thanh dưới của pane PDF
+pub fn ocr_paused(at: (u32, u32)) -> String {
+    format!("Đã tạm dừng, {}", of_pages(at))
+}
+
+pub fn ocr_rests(at: (u32, u32)) -> String {
+    format!("Tạm nghỉ, {}", of_pages(at))
+}
+
+pub fn ocr(done: u32, total: u32) -> String {
+    format!("Nhận dạng chữ {done}/{total}")
 }
 
 /// Mở app bằng bản sao lưu. `when` là ngày giờ của bản đó.
@@ -761,6 +954,13 @@ pub fn drive(name: &str) -> String {
 
 pub fn drive_off(name: &str) -> String {
     format!("Ổ đĩa {name} chưa được kết nối")
+}
+
+pub fn file_changed_body(path: &str) -> String {
+    format!(
+        "{path} khác với bản bạn đã đọc. Dùng bản mới thì tiến độ, highlight và ghi chú vẫn còn; \
+         trang đã đọc tính theo số trang."
+    )
 }
 
 /// `count`: số PDF của project cùng nằm trên ổ này. `page` đếm từ 1.
@@ -845,6 +1045,73 @@ pub fn find_content(query: &str) -> String {
 
 pub fn create_note(name: &str) -> String {
     format!("Tạo ghi chú “{name}”")
+}
+
+pub fn clear_title(name: &str) -> String {
+    format!("Xóa dữ liệu của “{name}”")
+}
+
+/// Kể ba ghi chú đầu, còn lại đếm.
+fn some_notes(names: &[gpui::SharedString]) -> String {
+    const NAMED: usize = 3;
+    let named = names[..names.len().min(NAMED)].join(", ");
+    match names.len().saturating_sub(NAMED) {
+        0 => named,
+        more => format!("{named} và {more} ghi chú khác"),
+    }
+}
+
+pub fn clear_kept(notes: &[gpui::SharedString]) -> String {
+    let notes = some_notes(notes);
+    format!("Giữ lại vì còn nhắc sách khác hoặc còn chữ chưa lưu: {notes}")
+}
+
+pub fn clear_marks(highlights: u32, stuck: u32) -> String {
+    let mut parts = Vec::new();
+    if highlights > 0 {
+        parts.push(format!("{} highlight", number(highlights)));
+    }
+    if stuck > 0 {
+        parts.push(format!("{} đoạn đã đánh dấu vướng", number(stuck)));
+    }
+    parts.join(", ")
+}
+
+pub fn clear_progress(read: u32) -> String {
+    let what = if read > 0 {
+        format!("{} đã đọc và chỗ đang đọc", pages(read))
+    } else {
+        "Thời gian xem và chỗ đang đọc".to_owned()
+    };
+    format!("{what}. Sách trở về như chưa mở.")
+}
+
+pub fn clear_ai(turns: u32, attempts: u32) -> String {
+    let mut parts = Vec::new();
+    if turns > 0 {
+        parts.push(format!("{} lượt hỏi, giải nghĩa, tóm tắt", number(turns)));
+    }
+    if attempts > 0 {
+        parts.push(format!("{} lời bạn tự diễn đạt", number(attempts)));
+    }
+    parts.join(", ")
+}
+
+pub fn clear_elsewhere(projects: &str) -> String {
+    format!("Sách này cũng nằm trong {projects}, nên các phần đó cũng mất ở đấy.")
+}
+
+pub fn cleared(name: &str) -> String {
+    format!("Đã xóa phần đã chọn của {name}")
+}
+
+/// `more`: có phần khác đã xóa xong.
+pub fn clear_missed(notes: &[gpui::SharedString], more: bool) -> String {
+    let notes = some_notes(notes);
+    if !more {
+        return format!("Chưa xóa được ghi chú: {notes}.");
+    }
+    format!("Chưa xóa được ghi chú: {notes}. Các phần khác đã xóa xong.")
 }
 
 pub fn removed_pdf(name: &str) -> String {
@@ -1065,6 +1332,42 @@ pub const I_LEARNED_THIS: &str = "Tôi đã học phần này rồi";
 pub const NOT_FOUND_TO_ASK: &str = "Không thấy trong tài liệu của project.";
 pub const CMD_ASK: &str = "Hỏi về tài liệu";
 pub const ASK_NEEDS_PDF: &str = "Mở một PDF rồi hỏi về nó.";
+
+pub const SUMMARY: &str = "Tóm tắt";
+pub const COPY_SUMMARY: &str = "Copy lời tóm tắt";
+pub const MAIN_IDEA: &str = "Theo bạn, ý chính của phần này là gì?";
+pub const WRITE_MAIN_IDEA: &str = "Viết ý chính trong một câu";
+pub const SUM_UP_ANYWAY: &str = "Vẫn tóm tắt";
+pub const AI_SUMMING_UP: &str = "Đang tóm tắt…";
+/// Ghi chú của một project không đang mở.
+pub fn note_in(title: &str, project: &str) -> String {
+    format!("{title} (project {project})")
+}
+
+pub const PASSAGE_MISSING: &str = "Chưa thấy đoạn này trong bản mới của PDF. Thẻ vẫn dùng đoạn cũ, còn lời bạn viết thì không tính vào tiến độ.";
+pub const PASSAGE_GONE: &str =
+    "Không còn thấy đoạn này trong PDF nên chưa trích được. Lời của bạn vẫn ở trong thẻ.";
+pub const TOO_LONG_TO_SUM_UP: &str = "Phần này dài hơn mức AI đọc được một lần nên chỉ có dàn ý. Hỏi từng mục, hoặc bôi đen một đoạn.";
+
+/// Phần sách đang được tóm tắt. `pages` đếm từ 0.
+pub fn part(title: Option<&str>, at: &Range<u32>) -> String {
+    let at = match at.end - at.start {
+        0 | 1 => page(at.start + 1),
+        _ => format!("tr. {} đến {}", at.start + 1, at.end),
+    };
+    match title {
+        Some(title) => format!("{title}, {at}"),
+        None => at,
+    }
+}
+
+pub fn more_items(n: usize) -> String {
+    format!("Còn {n} mục nữa")
+}
+
+pub fn left_out(n: u32) -> String {
+    format!("Chưa tính {} bạn chưa đọc.", pages(n))
+}
 
 pub fn open_page(page: u32) -> String {
     format!("Mở trang {page}")

@@ -3,6 +3,7 @@
 use async_stream::stream;
 use futures::StreamExt;
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use zbook_core::gate::{Decision, Passage, PassageSet, ReadScope, SourceRef, for_summary};
 use zbook_core::verify::{Cited, Guided, Kind, cite, guided, words};
 
@@ -23,19 +24,27 @@ pub struct SummaryTarget {
     pub pages: Vec<Passage>,
 }
 
+/// Lời nhờ đứng trước "tóm tắt". Có từ khác ở đó thì câu nói về việc tóm tắt, không nhờ tóm tắt.
+const PLEASE: &[&str] = &[
+    "hay", "ban", "ai", "giup", "toi", "minh", "em", "nho", "lam", "on", "xin", "cho", "co", "the",
+    "muon", "can", "duoc", "viet", "mot", "doan", "phan", "loi", "please", "could", "would", "you",
+    "i", "want", "need", "to", "give", "me", "a", "short", "brief", "write", "help",
+];
+
 /// "Tóm tắt giúp tôi" nhận ra bằng mẫu chữ, không gọi model.
 pub fn asks_for_summary(question: &str) -> bool {
-    let q = words(question).join(" ");
-    let q = format!(" {q} ");
-    [
-        " tom tat ",
-        " summarize ",
-        " summarise ",
-        " summary ",
-        " tom luoc ",
-    ]
-    .iter()
-    .any(|m| q.contains(m))
+    let q = words(question);
+    let verb = |i: usize| match q[i].as_str() {
+        "summarize" | "summarise" | "summary" => Some(1),
+        "tom" => (q.get(i + 1)).and_then(|w| ["tat", "luoc"].contains(&w.as_str()).then_some(2)),
+        _ => None,
+    };
+    let Some((at, len)) = (0..q.len()).find_map(|i| Some((i, verb(i)?))) else {
+        return false;
+    };
+    // "Tóm tắt là gì?" là một câu hỏi như mọi câu hỏi khác
+    let asks_what = q.get(at + len).is_some_and(|w| w == "la");
+    !asks_what && q[..at].iter().all(|w| PLEASE.contains(&w.as_str()))
 }
 
 impl Tutor {
@@ -53,7 +62,7 @@ impl Tutor {
                 return;
             }
             let user = fill(prompt::DEFINE, &[("tu", &term)]);
-            let req = GenRequest::new(Op::Define, &passages, user, sentences_schema(&passages, 3, true), 250);
+            let req = GenRequest::new(Op::Define, &passages, user, sentences_schema(&passages, 1, 3, true), 250);
             match tutor.call(req).await {
                 Err(e) => yield TurnEvent::Done(Outcome::Failed(e)),
                 Ok(v) => {
@@ -78,9 +87,14 @@ impl Tutor {
         stream! {
             let outline = if target.outline.is_empty() { first_lines(&target.pages) } else { target.outline };
             if !again {
-                let empty = outline.is_empty();
+                let end = match for_summary(target.pages, scope) {
+                    _ if outline.is_empty() => Outcome::Unsure,
+                    // Nói ngay, đừng để người học viết ý chính rồi mới biết
+                    None => Outcome::TooLong,
+                    Some(_) => Outcome::Answered,
+                };
                 yield TurnEvent::Outline(outline);
-                yield TurnEvent::Done(if empty { Outcome::Unsure } else { Outcome::Answered });
+                yield TurnEvent::Done(end);
                 return;
             }
             let (passages, also_unread) = match for_summary(target.pages, scope) {
@@ -105,7 +119,7 @@ impl Tutor {
                 yield TurnEvent::Done(Outcome::Failed(e));
                 return;
             }
-            let schema = sentences_schema(&passages, 6, false);
+            let schema = sentences_schema(&passages, passages.len().min(3), 6, false);
             let req = GenRequest::new(Op::Summary, &passages, prompt::SUMMARY.trim().to_owned(), schema, 450);
             match tutor.call(req).await {
                 Err(e) => yield TurnEvent::Done(Outcome::Failed(e)),
@@ -128,33 +142,52 @@ impl Tutor {
     }
 }
 
+/// Số dòng đầu mỗi trang có thể là tên sách hay tên chương in lặp lại.
+const HEADS: usize = 3;
+
+/// Dòng có chữ đầu tiên của mỗi trang, bỏ qua dòng lặp lại ở đầu trang khác.
 fn first_lines(pages: &[Passage]) -> Vec<OutlineItem> {
-    let lines = pages.iter().filter_map(|p| {
-        let line = p
-            .text
-            .lines()
-            .map(str::trim)
-            .find(|l| l.chars().filter(|c| c.is_alphabetic()).count() >= 3)?;
+    let is_words = |l: &&str| l.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+    let lines = |p: &'_ Passage| -> Vec<String> {
+        let lines = p.text.lines().map(str::trim).filter(is_words);
+        lines.take(HEADS).map(str::to_owned).collect()
+    };
+    let letters = |l: &str| -> String { l.chars().filter(|c| c.is_alphabetic()).collect() };
+    let mut seen: HashMap<String, u32> = HashMap::new();
+    for page in pages {
+        let heads: HashSet<_> = lines(page).iter().map(|l| letters(l)).collect();
+        for head in heads {
+            *seen.entry(head).or_default() += 1;
+        }
+    }
+    let titles = pages.iter().filter_map(|p| {
+        let lines = lines(p);
+        let own = lines.iter().find(|l| seen[&letters(l)] < 2);
         Some(OutlineItem {
-            title: line.chars().take(80).collect(),
+            title: own.or(lines.first())?.chars().take(80).collect(),
             source: p.source,
         })
     });
-    lines.collect()
+    titles.collect()
 }
 
-pub(super) fn sentences_schema(p: &PassageSet, most: usize, general: bool) -> Value {
-    object(vec![sentences_field(p, most, general)])
+pub(super) fn sentences_schema(p: &PassageSet, least: usize, most: usize, general: bool) -> Value {
+    object(vec![sentences_field(p, least, most, general)])
 }
 
-pub(super) fn sentences_field(p: &PassageSet, most: usize, general: bool) -> (String, Value) {
+pub(super) fn sentences_field(
+    p: &PassageSet,
+    least: usize,
+    most: usize,
+    general: bool,
+) -> (String, Value) {
     let sentence = object(vec![
         field("source", one_of(ids('s', p.len(), general))),
         field("text", text(240)),
     ]);
     field(
         "sentences",
-        json!({ "type": "array", "minItems": 1, "maxItems": most, "items": sentence }),
+        json!({ "type": "array", "minItems": least, "maxItems": most, "items": sentence }),
     )
 }
 

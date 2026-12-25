@@ -2,7 +2,7 @@ use crate::service::*;
 use gpui::{EventEmitter, SharedString};
 use std::rc::Rc;
 use zbook_core::workspace::{TabKind, sort_key_between};
-use zbook_core::{DocId, NoteId, ProjectId};
+use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 
 /// Hai nhóm cố định trong sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,7 +27,11 @@ impl Group {
 pub struct Library {
     pub projects: Vec<ProjectSummary>,
     pub current: Option<ProjectData>,
-    pub jobs: JobStatus,
+    pub jobs: Jobs,
+    /// [`Jobs::failures`] lúc người dùng xem bảng Việc nền gần nhất.
+    seen_failures: u32,
+    /// Trang ở project khác, chờ project đó mở xong.
+    pub landing: Option<(ProjectId, DocId, PageIx)>,
     /// Hàng vừa được báo là trùng.
     pub flagged: Option<ItemId>,
     /// Tăng mỗi khi đoạn vướng hoặc đoạn đã diễn đạt đổi, để tab Tiến độ nạp lại.
@@ -46,6 +50,16 @@ pub struct Unlocked(pub DocId);
 
 impl EventEmitter<Unlocked> for Library {}
 
+/// Người dùng vừa xóa dữ liệu của một PDF: phần đang hiện phải biến mất theo.
+#[derive(Clone, Copy, Debug)]
+pub struct Cleared {
+    pub doc: DocId,
+    pub marks: bool,
+    pub ai: bool,
+}
+
+impl EventEmitter<Cleared> for Library {}
+
 struct Early {
     project: ProjectId,
     item: PdfItem,
@@ -60,16 +74,29 @@ impl Library {
             notes_version: 0,
             projects: Vec::new(),
             current: None,
-            jobs: JobStatus {
-                label: crate::strings::JOB_IDLE.into(),
-                detail: None,
-                progress: None,
-            },
+            jobs: Jobs::default(),
+            seen_failures: 0,
+            landing: None,
             flagged: None,
             early: Vec::new(),
             early_notes: None,
             service,
         }
+    }
+
+    /// Số trang lỗi cần báo ở chân sidebar: có trang vừa lỗi mà người dùng chưa mở bảng Việc nền.
+    pub fn new_failures(&self) -> Option<u32> {
+        let failed = self.jobs.docs.iter().map(|d| d.failed).sum();
+        (self.jobs.failures > self.seen_failures && failed > 0).then_some(failed)
+    }
+
+    /// `true` khi có trang lỗi chưa xem.
+    pub fn see_failures(&mut self) -> bool {
+        std::mem::replace(&mut self.seen_failures, self.jobs.failures) != self.jobs.failures
+    }
+
+    pub fn job(&self, id: DocId) -> Option<&DocJob> {
+        self.jobs.docs.iter().find(|d| d.id == id)
     }
 
     /// Một lần diễn đạt vừa được lưu; `expressed` là số đoạn đã diễn đạt của project.
@@ -158,6 +185,14 @@ impl Library {
         }
     }
 
+    /// Các project theo lần mở gần nhất, project đang mở đứng đầu.
+    pub fn recent(&self) -> Vec<&ProjectSummary> {
+        let current = self.project_id();
+        let mut all: Vec<_> = self.projects.iter().collect();
+        all.sort_by_key(|p| std::cmp::Reverse((Some(p.id) == current, p.opened_ms)));
+        all
+    }
+
     pub fn project_id(&self) -> Option<ProjectId> {
         self.current.as_ref().map(|p| p.summary.id)
     }
@@ -169,7 +204,10 @@ impl Library {
     /// Các PDF mà liên kết trong ghi chú tới được, xem [`PdfItem::link`]. `None`: chưa đọc xong project.
     pub fn links(&self) -> Option<Vec<[u8; 8]>> {
         let pdfs = &self.current.as_ref()?.pdfs;
-        Some(pdfs.iter().map(|p| p.link).collect())
+        let all = pdfs
+            .iter()
+            .flat_map(|p| std::iter::once(p.link).chain(p.old_links.iter().copied()));
+        Some(all.collect())
     }
 
     pub fn note(&self, id: NoteId) -> Option<&NoteItem> {
@@ -311,6 +349,19 @@ impl Library {
         Some(pdfs.remove(index))
     }
 
+    /// Hàng `old` nhận nội dung mới. Mang số khác thì `old` đã nhập vào PDF đó.
+    pub fn swap_pdf(&mut self, old: DocId, item: PdfItem) {
+        if item.id != old {
+            self.take_pdf(old);
+        }
+        if self.pdf(item.id).is_some() {
+            self.replace_pdf(item);
+        } else {
+            self.put_pdf(item);
+            self.sync_summary();
+        }
+    }
+
     /// Xếp theo `sort_key`, nên hàng vừa gỡ được trả về đúng chỗ cũ kể cả khi vừa có file mới.
     fn put_pdf(&mut self, item: PdfItem) {
         if let Some(p) = &mut self.current {
@@ -333,6 +384,7 @@ impl Library {
         p.summary.note_count = p.notes.len();
         p.summary.read_pages = read;
         p.summary.total_pages = total;
+        p.summary.books = p.pdfs.iter().take(SHELF_BOOKS).map(Book::from).collect();
         if let Some(s) = self.projects.iter_mut().find(|s| s.id == p.summary.id) {
             *s = p.summary.clone();
         }

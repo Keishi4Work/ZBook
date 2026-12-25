@@ -285,7 +285,7 @@ impl NoteView {
                 self.models.dispatch(show, window, cx);
             }
             // Của thẻ cạnh trang PDF
-            CardEvent::ToNote(_) | CardEvent::Open(_) => {}
+            CardEvent::ToNote(_) | CardEvent::Open(_) | CardEvent::Go(_) => {}
         }
     }
 

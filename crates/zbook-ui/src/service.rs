@@ -2,10 +2,11 @@
 //! sau [`LibraryService`] và trả về [`Task`] (07 mục 4.1, 4.3).
 
 use anyhow::Result;
-use gpui::{App, SharedString, Task};
+use gpui::{App, RenderImage, SharedString, Task};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
@@ -60,6 +61,53 @@ pub struct ProjectSummary {
     pub total_pages: u32,
     /// Mili giây Unix.
     pub opened_ms: Option<i64>,
+    /// Mấy cuốn đầu, đứng trên kệ ở trang chủ. Nhiều nhất [`SHELF_BOOKS`].
+    pub books: Vec<Book>,
+}
+
+/// Số bìa sách trên kệ của mỗi project.
+pub const SHELF_BOOKS: usize = 4;
+
+/// Một cuốn trên kệ.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Book {
+    pub id: DocId,
+    /// Như [`PdfItem::link`]: đổi nội dung thì bìa cũng đổi.
+    pub link: [u8; 8],
+    pub title: SharedString,
+    /// Đã mở được file, nên có trang đầu để vẽ bìa.
+    pub ready: bool,
+}
+
+impl From<&PdfItem> for Book {
+    fn from(pdf: &PdfItem) -> Self {
+        Self {
+            id: pdf.id,
+            link: pdf.link,
+            title: pdf.title.clone(),
+            ready: pdf.page_count.is_some() && !matches!(pdf.status, DocStatus::Locked),
+        }
+    }
+}
+
+/// Phần nhận dạng chữ trên máy này.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum OcrState {
+    #[default]
+    Checking,
+    Ready,
+    Missing,
+    /// Có Tesseract nhưng thiếu dữ liệu của các ngôn ngữ này.
+    NoLanguage(Vec<SharedString>),
+    /// Có mà không chạy được, kèm lý do.
+    Broken(SharedString),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OcrSetup {
+    pub state: OcrState,
+    /// Lệnh cài đủ mọi thứ còn thiếu. `None`: không biết trình quản lý gói của máy.
+    pub install: Option<SharedString>,
 }
 
 /// Việc đang diễn ra với một PDF, đã xếp theo thứ tự ưu tiên hiển thị.
@@ -70,6 +118,8 @@ pub enum DocStatus {
     Missing,
     /// Cả ổ không có, ví dụ `E:`.
     DriveOff(SharedString),
+    /// File ở đó khác nội dung app đã đọc, chờ người dùng chọn có thay không.
+    Changed,
     Checking,
     Queued,
     Ocr {
@@ -87,7 +137,7 @@ impl DocStatus {
     pub fn can_open(&self) -> bool {
         !matches!(
             self,
-            Self::Missing | Self::DriveOff(_) | Self::Locked | Self::Broken(_)
+            Self::Missing | Self::DriveOff(_) | Self::Changed | Self::Locked | Self::Broken(_)
         )
     }
 }
@@ -97,6 +147,8 @@ pub struct PdfItem {
     pub id: DocId,
     /// 8 byte đầu của hash, là phần nằm trong liên kết `zbook://` của ghi chú.
     pub link: [u8; 8],
+    /// Như trên, của các bản đã thay bằng bản mới. Ghi chú cũ còn mang chúng.
+    pub old_links: Vec<[u8; 8]>,
     pub title: SharedString,
     pub path: PathBuf,
     pub sort_key: String,
@@ -318,6 +370,8 @@ pub struct Settings {
     pub paper: Option<PaperTheme>,
     pub sidebar_open: bool,
     pub sidebar_width: f32,
+    /// Người dùng đã đóng phần "Hoàn tất cài đặt" ở trang chủ.
+    pub setup_hidden: bool,
 }
 
 impl Default for Settings {
@@ -329,18 +383,77 @@ impl Default for Settings {
             paper: None,
             sidebar_open: true,
             sidebar_width: crate::theme::tokens::size::SIDEBAR,
+            setup_hidden: false,
         }
     }
 }
 
-/// Dòng ở chân sidebar.
+/// Việc nền của kho: lấy chữ và nhận dạng chữ của mọi project.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Jobs {
+    pub state: JobState,
+    /// Người dùng đang tạm dừng nhận dạng chữ.
+    pub paused: bool,
+    /// File còn việc hoặc còn trang lỗi, theo thứ tự sẽ làm.
+    pub docs: Vec<DocJob>,
+    /// Phần đã xong của cả hàng đợi, 0 đến 1.
+    pub part: Option<f32>,
+    /// File nhận dạng xong gần nhất trong phiên này và số trang vừa nhận dạng.
+    pub last_done: Option<(SharedString, u32)>,
+    /// Số trang bỏ cuộc trong phiên này, chỉ tăng.
+    pub failures: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum JobState {
+    #[default]
+    Idle,
+    /// Lấy chữ có sẵn trong PDF.
+    Checking,
+    /// Còn trang phải nhận dạng, kể cả khi đang tạm dừng.
+    Ocr,
+    /// Tự nghỉ khi AI trả lời.
+    WaitingForAi,
+    /// Dừng hẳn vì hết chỗ ghi.
+    DiskFull,
+    /// Dừng hẳn, kèm lý do.
+    Blocked(SharedString),
+    /// Chỉ dừng nhận dạng chữ, kèm lý do hoặc cách sửa.
+    OcrBlocked(SharedString),
+}
+
+/// Việc nền của một PDF.
 #[derive(Clone, Debug, PartialEq)]
-pub struct JobStatus {
-    pub label: SharedString,
-    /// Lý do và cách sửa, hiện khi rê chuột. `None` thì chỉ lặp lại `label` cho đủ chữ.
-    pub detail: Option<SharedString>,
-    /// 0 đến 1, `None` khi không có việc nào.
-    pub progress: Option<f32>,
+pub struct DocJob {
+    pub id: DocId,
+    /// Một project đang có file này.
+    pub project: ProjectId,
+    pub title: SharedString,
+    /// Đang được làm, không phải đang chờ tới lượt.
+    pub busy: bool,
+    /// Số trang của file; 0 khi còn chưa mở.
+    pub pages: u32,
+    /// Trang chưa lấy chữ.
+    pub pending: u32,
+    /// Số trang đã nhận dạng và số trang phải nhận dạng.
+    pub ocr: (u32, u32),
+    pub failed: u32,
+    /// Thời gian còn lại, làm tròn lên. `None` khi chưa đủ trang để đoán.
+    pub minutes: Option<u32>,
+}
+
+impl DocJob {
+    /// Còn việc phải làm, không chỉ còn trang lỗi.
+    pub fn is_waiting(&self) -> bool {
+        self.pages == 0 || self.pending > 0 || self.ocr.0 < self.ocr.1
+    }
+}
+
+/// Một trang chưa nhận dạng được và lý do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FailedPage {
+    pub page: PageIx,
+    pub why: SharedString,
 }
 
 /// Thay đổi tới từ nền. UI gộp theo khung hình rồi mới cập nhật.
@@ -371,7 +484,7 @@ pub enum AppEvent {
     /// Việc nền hỏng mà người dùng cần biết, viết thành câu.
     Failed(SharedString),
     Projects(Vec<ProjectSummary>),
-    Jobs(JobStatus),
+    Jobs(Jobs),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -433,14 +546,62 @@ pub struct SavedAttempt {
     pub expressed: u32,
 }
 
+/// Dữ liệu học của một PDF mà người dùng có thể xóa.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BookData {
+    pub highlights: u32,
+    /// Đoạn từng đánh dấu còn vướng, kể cả đã rõ.
+    pub stuck: u32,
+    pub read_pages: u32,
+    /// Đã từng mở, hoặc có trang bỏ qua hay dấu "đã xong", dù chưa đọc trang nào.
+    pub progress: bool,
+    /// Lời người học tự diễn đạt.
+    pub attempts: u32,
+    /// Lượt hỏi, giải nghĩa, tóm tắt.
+    pub turns: u32,
+    /// Ghi chú của project chỉ nhắc tới PDF này.
+    pub notes: Vec<(NoteId, SharedString)>,
+    /// Ghi chú có nhắc tới PDF này nhưng không xóa theo: còn nhắc sách khác, hoặc còn chữ chưa nằm trong file.
+    pub kept_notes: Vec<SharedString>,
+    /// Project khác cũng đang có PDF này. Mọi thứ trừ ghi chú là chung cho các project.
+    pub elsewhere: Vec<SharedString>,
+}
+
+/// Phần người dùng chọn xóa.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BookClear {
+    /// Vào Thùng rác của hệ điều hành.
+    pub notes: Vec<NoteId>,
+    /// Highlight và đoạn còn vướng.
+    pub marks: bool,
+    pub progress: bool,
+    /// Lượt hỏi AI và lời tự diễn đạt.
+    pub ai: bool,
+}
+
+impl BookClear {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BookCleared {
+    /// Hàng mới của PDF; `None` khi nó vừa rời project.
+    pub item: Option<PdfItem>,
+    pub trashed: Vec<NoteId>,
+    /// Ghi chú được chọn mà vẫn còn: không vào được Thùng rác, hoặc vừa có thêm trích dẫn sách khác.
+    pub missed: Vec<SharedString>,
+    /// Số đoạn đã diễn đạt còn lại của project.
+    pub expressed: u32,
+}
+
 /// Dữ liệu khi mở app.
 #[derive(Clone, Debug)]
 pub struct Startup {
     pub projects: Vec<ProjectSummary>,
-    /// Project mở gần nhất.
-    pub current: Option<ProjectData>,
     pub settings: Settings,
-    pub jobs: JobStatus,
+    pub jobs: Jobs,
     /// Chuyện phải báo ngay, ví dụ vừa mở kho từ bản sao lưu.
     pub notice: Option<SharedString>,
 }
@@ -456,6 +617,15 @@ pub trait LibraryService: 'static {
     fn startup(&self, cx: &App) -> Task<Result<Startup>>;
     /// Kênh sự kiện nền; chỉ lấy được một lần.
     fn events(&self) -> Option<flume::Receiver<AppEvent>>;
+
+    /// Đọc lại danh sách project cho trang chủ.
+    fn projects(&self, cx: &App) -> Task<Result<Vec<ProjectSummary>>>;
+    /// Ảnh trang đầu của một PDF, cho kệ sách ở trang chủ. `None`: không vẽ được, dùng bìa chữ.
+    fn cover(&self, _: DocId, _: &App) -> Task<Result<Option<Arc<RenderImage>>>> {
+        Task::ready(Ok(None))
+    }
+    /// Xem máy đã có Tesseract và đủ dữ liệu ngôn ngữ chưa.
+    fn check_ocr(&self, cx: &App) -> Task<OcrSetup>;
 
     fn open_project(&self, id: ProjectId, cx: &App) -> Task<Result<ProjectData>>;
     /// Thư mục ghi chú sẽ dùng. `chosen` là thư mục người dùng tự chọn, `None` thì theo tên project.
@@ -482,7 +652,7 @@ pub trait LibraryService: 'static {
     /// Gỡ mềm; [`Self::restore_pdf`] trả lại đúng `sort_key` cũ.
     fn remove_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>>;
     fn restore_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>>;
-    /// Nối lại file bị thiếu. Trả về hàng đã cập nhật.
+    /// Nối lại file bị thiếu. Trả về hàng đã cập nhật; file khác nội dung thì hàng thành [`DocStatus::Changed`].
     fn relocate_pdf(
         &self,
         project: ProjectId,
@@ -490,6 +660,11 @@ pub trait LibraryService: 'static {
         path: PathBuf,
         cx: &App,
     ) -> Task<Result<PdfItem>>;
+    /// Nhận nội dung mới của một PDF đang [`DocStatus::Changed`]. Hàng trả về mang số khác khi nội dung ấy đã là một
+    /// PDF khác: PDF cũ nhập vào đó và không còn nữa.
+    fn replace_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<PdfItem>>;
+    /// Cửa sổ vừa được chọn lại: so file PDF của project đang mở với đĩa. Thay đổi tới qua [`AppEvent::Pdf`].
+    fn check_files(&self) {}
     /// Đánh dấu tay, theo đúng thứ tự, được hết hoặc không gì cả. "Chưa đọc" cũng xóa thời gian đã xem.
     /// Trả về các hàng đã đổi, như chúng nằm trong `project`.
     fn mark_pages(
@@ -522,6 +697,17 @@ pub trait LibraryService: 'static {
         finished: bool,
         cx: &App,
     ) -> Task<Result<Vec<PdfItem>>>;
+
+    /// Những gì đang giữ về một PDF, để người dùng chọn phần muốn xóa.
+    fn book_data(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<BookData>>;
+    /// Xóa phần đã chọn. File PDF không bao giờ bị đụng tới. Lỗi thì chưa xóa gì.
+    fn clear_book(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        what: BookClear,
+        cx: &App,
+    ) -> Task<Result<BookCleared>>;
 
     fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>>;
     /// Mở hoặc tạo ghi chú gắn với PDF.
@@ -623,6 +809,15 @@ pub trait LibraryService: 'static {
     fn forget_search(&self, _query: Option<String>, _: &App) -> Task<Result<()>> {
         Task::ready(Ok(()))
     }
+
+    /// Tạm dừng hoặc chạy tiếp việc nhận dạng chữ của mọi file. Nhớ qua lần mở app sau.
+    fn pause_ocr(&self, paused: bool, cx: &App) -> Task<Result<()>>;
+    /// Chạy lại việc nền đã dừng hẳn, như sau khi dọn đĩa. Đang tạm dừng thì vẫn tạm dừng.
+    fn retry_jobs(&self);
+    /// Làm lại các trang lỗi của một file.
+    fn retry_pages(&self, doc: DocId, cx: &App) -> Task<Result<()>>;
+    /// Các trang lỗi của một file, theo thứ tự trang.
+    fn failed_pages(&self, doc: DocId, cx: &App) -> Task<Result<Vec<FailedPage>>>;
 
     fn save_layout(&self, project: ProjectId, layout: SavedLayout, cx: &App) -> Task<Result<()>>;
     fn save_settings(&self, settings: Settings, cx: &App) -> Task<Result<()>>;

@@ -4,7 +4,7 @@ use crate::service::{DocStatus, ItemId, PdfItem, ProjectData};
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, TextStep, metrics, theme};
-use crate::ui::{Button, group_title, icon, kind_icon, link, read_map};
+use crate::ui::{Button, Wood, group_title, icon, kind_icon, link, read_map, wood};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FocusHandle, Focusable, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Render, SharedString, Stateful,
@@ -235,11 +235,7 @@ impl Home {
                             .h_full()
                             .px(px(metrics::PAPER_PAD_X * z))
                             .py(px(metrics::PAPER_PAD_Y * z))
-                            .bg(if t.dark {
-                                crate::theme::tokens::paper::dark_bg()
-                            } else {
-                                t.paper
-                            }),
+                            .bg(if t.dark { t.bg_raised } else { t.paper }),
                     )
             };
             div()
@@ -376,6 +372,10 @@ impl Home {
                 .text_color(t.warning)
                 .child(s::FILE_MISSING)
                 .into_any_element(),
+            (DocStatus::Changed, ..) => div()
+                .text_color(t.warning)
+                .child(s::FILE_CHANGED)
+                .into_any_element(),
             (DocStatus::DriveOff(name), ..) => plain(s::drive(name)),
             (DocStatus::Checking, ..) => plain(s::CHECKING.to_owned()),
             (DocStatus::Queued, ..) => plain(s::QUEUED.to_owned()),
@@ -428,7 +428,7 @@ fn section(title: &'static str) -> Div {
 impl Render for Home {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(project) = self.models.library.read(cx).current.clone() else {
-            return div().id("home");
+            return div();
         };
         let t = theme(cx);
         let library = self.models.library.read(cx);
@@ -447,11 +447,10 @@ impl Render for Home {
             .find(|p| matches!(p.status, DocStatus::Ocr { .. }))
             .filter(|_| fresh);
 
-        div()
+        let page = div()
             .id("home")
             .size_full()
             .overflow_y_scroll()
-            .bg(t.bg_surface)
             .text(text::UI)
             // Bấm vào nền thì bàn phím vẫn ở nút Đọc tiếp
             .on_mouse_down(
@@ -503,6 +502,13 @@ impl Render for Home {
                                     .child(s::ocr_note(&pdf.title)),
                             )
                     })),
-            )
+            );
+        // Tấm nền đứng yên khi cuộn
+        div()
+            .relative()
+            .size_full()
+            .bg(t.bg_surface)
+            .children(wood(Wood::Desk, cx))
+            .child(page)
     }
 }

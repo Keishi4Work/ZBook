@@ -1,5 +1,6 @@
 //! Màn hình đọc PDF (07 mục 7). Bố cục có trước, ảnh tới sau: trang chưa vẽ là khung trống đúng cỡ nên không nhảy.
 
+mod about;
 mod bar;
 mod cache;
 mod cards;
@@ -8,6 +9,7 @@ mod flash;
 mod found;
 mod geometry;
 mod go_to;
+mod hand;
 mod highlights;
 mod marks;
 mod outline;
@@ -35,23 +37,24 @@ use crate::actions::{
     PdfScreenDown, PdfScreenUp, PdfStart, PdfZoomIn, PdfZoomOut, ToggleOutline,
 };
 use crate::model::Models;
-use crate::model::library::Unlocked;
+use crate::model::library::{Cleared, Unlocked};
 use crate::service::{DocStatus, PaperTheme, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::space;
 use crate::theme::{StyledExt, Tween, metrics, theme, tokens};
-use crate::ui::Button;
+use crate::ui::{Button, Wood, wood};
 use cards::Cards;
 use flash::Flash;
 use found::{Found, ticks, words};
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Corners, DispatchPhase, Entity, FocusHandle,
-    Hsla, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
+    AnyElement, App, AppContext, Bounds, Context, Corners, CursorStyle, DispatchPhase, Entity,
+    FocusHandle, Hsla, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString,
     StatefulInteractiveElement, Styled, Task, WeakEntity, Window, accesskit::Role, canvas, div,
     fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use gpui_kit::TestSupportExt;
+use hand::Hold;
 use quotes::Quotes;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -199,6 +202,7 @@ pub struct PdfView {
     focus: FocusHandle,
     /// Đường dẫn và trạng thái file ở lần xem thư viện gần nhất.
     path: PathBuf,
+    link: [u8; 8],
     status: DocStatus,
     load: Load,
     sizes: Vec<PageSize>,
@@ -222,6 +226,9 @@ pub struct PdfView {
     landed: Option<ViewAnchor>,
     /// Dời ngang so với chính giữa, khi trang rộng hơn pane.
     pan: f64,
+    /// Kéo chuột thì trang đi theo, không chọn chữ.
+    hand: bool,
+    held: Option<Hold>,
     /// Quãng con lăn còn phải trôi.
     glide: f64,
     glided_at: Option<Instant>,
@@ -291,7 +298,9 @@ pub struct PdfView {
 /// Thứ sẽ vẽ trong một khung hình.
 struct Frame {
     pages: Vec<PageFrame>,
-    selecting: bool,
+    /// Đang kéo chọn hoặc kéo trang: nghe chuột trên cả cửa sổ.
+    tracking: bool,
+    held: bool,
 }
 
 struct PageFrame {
@@ -309,6 +318,10 @@ struct Piece {
 }
 
 impl PdfView {
+    pub fn doc(&self) -> DocId {
+        self.doc
+    }
+
     fn new(
         tab: Tab,
         doc: DocId,
@@ -323,12 +336,33 @@ impl PdfView {
         })
         .detach();
         // Cùng file đang mở ở hai chỗ: gõ mật khẩu một lần là đủ
-        cx.subscribe_in(&models.library, window, |this, _, event, window, cx| {
-            let Unlocked(doc) = event;
-            if *doc == this.doc && this.lock.is_some() {
-                this.open_file(None, window, cx);
-            }
-        })
+        cx.subscribe_in(
+            &models.library,
+            window,
+            |this, _, event: &Unlocked, window, cx| {
+                if event.0 == this.doc && this.lock.is_some() {
+                    this.open_file(None, window, cx);
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &models.library,
+            window,
+            |this, _, event: &Cleared, window, cx| {
+                if event.doc != this.doc {
+                    return;
+                }
+                if event.marks {
+                    this.editing = None;
+                    this.highlights
+                        .update(cx, |marks, cx| marks.cleared(window, cx));
+                }
+                if event.ai {
+                    this.drop_cards(window, cx);
+                }
+            },
+        )
         .detach();
         cx.observe(&highlights, |_, _, cx| cx.notify()).detach();
         let outline = outline::create(cx);
@@ -377,6 +411,7 @@ impl PdfView {
         });
         let zoom = last.map_or_else(|| item.and_then(|p| p.last_zoom), |p| p.zoom);
         let status = item.map(|p| p.status.clone()).unwrap_or_default();
+        let link = item.map(|p| p.link).unwrap_or_default();
         (models.reading.clone()).update(cx, |reading, cx| reading.zoomed(tab, zoom, cx));
         let mut this = Self {
             tab,
@@ -386,6 +421,7 @@ impl PdfView {
             cache: shared.cache.clone(),
             focus,
             path: PathBuf::new(),
+            link,
             status,
             load: Load::Loading,
             sizes: Vec::new(),
@@ -400,6 +436,8 @@ impl PdfView {
             jumped: true,
             landed: Some(first),
             pan: 0.0,
+            hand: false,
+            held: None,
             glide: 0.0,
             glided_at: None,
             down: true,
@@ -460,8 +498,14 @@ impl PdfView {
         }
         self.path = self.item(cx).map(|p| p.path.clone()).unwrap_or_default();
         // Việc nền đã kết luận file này hỏng: không đưa cho PDFium trong tiến trình của app (07 mục 5.1).
-        if let DocStatus::Broken(why) = &self.status {
-            self.load = Load::Failed(OpenError::Broken(why.clone()));
+        let closed = match &self.status {
+            DocStatus::Broken(why) => Some(why.clone()),
+            // Pane đang hỏi có dùng bản mới không
+            DocStatus::Changed => Some(s::FILE_CHANGED.into()),
+            _ => None,
+        };
+        if let Some(why) = closed {
+            self.load = Load::Failed(OpenError::Broken(why));
             self.opening = None;
             return;
         }
@@ -495,19 +539,33 @@ impl PdfView {
         let (moved, status) = (item.path != self.path, item.status.clone());
         let changed = status != self.status;
         // File vừa được chỉ lại chỗ, hoặc ổ đĩa vừa cắm lại: tay cầm file cũ đã hỏng dù trang vẫn đang hiện.
-        let gone = |s: &DocStatus| matches!(s, DocStatus::Missing | DocStatus::DriveOff(_));
+        let gone = |s: &DocStatus| {
+            use DocStatus::{Changed, DriveOff, Missing};
+            matches!(s, Missing | DriveOff(_) | Changed)
+        };
         let back = gone(&self.status) && !gone(&status);
+        // Bản mới của file: chữ, vùng chọn và chỗ tô của bản cũ không còn đúng
+        let swapped = item.link != self.link;
+        self.link = item.link;
         self.status = status.clone();
         if self.outlined || self.page_input.is_some() {
             self.load_outline(cx);
         }
-        if moved || back || changed && matches!(self.load, Load::Failed(_)) {
+        if swapped {
+            self.texts.clear();
+            self.words.clear();
+            self.selection = None;
+            self.fold_card(window, cx);
+            self.lose_passages(cx);
+        }
+        if moved || back || swapped || changed && matches!(self.load, Load::Failed(_)) {
             self.open_file(None, window, cx);
         }
         self.texts.retain(|_, t| t.ready().is_some());
         // Lượt đang đọc có thể chưa thấy thay đổi này.
         self.text_tasks.clear();
-        if changed && status == DocStatus::Ready {
+        self.seek_passages(cx);
+        if swapped || changed && status == DocStatus::Ready {
             self.stale.extend(self.texts.keys());
             self.find_pages(cx);
             self.highlights
@@ -862,7 +920,8 @@ impl PdfView {
         };
         let mut frame = Frame {
             pages: Vec::new(),
-            selecting: self.selecting,
+            tracking: self.selecting || self.held.is_some(),
+            held: self.held.is_some(),
         };
         let mut painted = HashSet::new();
         let mut budget = NEW_STRIPS_PER_FRAME;
@@ -911,6 +970,7 @@ impl PdfView {
     fn key(&self, page: PageIx, width: u32, paper: PaperTheme) -> Key {
         Key {
             doc: self.doc,
+            link: self.link,
             page,
             width,
             paper,
@@ -1113,6 +1173,7 @@ impl PdfView {
             this.update(cx, |this, cx| {
                 this.text_tasks.remove(&page);
                 this.put_text(page, text);
+                this.follow_passages(page, cx);
                 cx.notify();
             })
             .ok();
@@ -1235,8 +1296,10 @@ impl Render for PdfView {
         let total = self.page_count().max(1) as f32;
         let view = cx.entity();
         let follow = view.clone();
+        let rest = crate::ui::wood::resting(cx);
         let paint = move |_: Bounds<Pixels>, frame: Frame, window: &mut Window, _: &mut App| {
             for page in frame.pages {
+                window.paint_drop_shadows(page.bounds, Corners::default(), &rest);
                 window.paint_quad(fill(page.bounds.dilate(px(1.0)), edge));
                 window.paint_quad(fill(page.bounds, bg));
                 for (mark, color) in page.marks {
@@ -1251,7 +1314,10 @@ impl Render for PdfView {
                     }
                 }
             }
-            if frame.selecting {
+            if frame.held {
+                window.set_window_cursor_style(CursorStyle::ClosedHand);
+            }
+            if frame.tracking {
                 let view = follow.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
@@ -1277,6 +1343,7 @@ impl Render for PdfView {
             .flex()
             .overflow_hidden()
             .bg(sunken)
+            .children(wood(Wood::Desk, cx))
             .on_action(cx.listener(|v, _: &PdfZoomIn, _, cx| v.step_zoom(true, cx)))
             .on_action(cx.listener(|v, _: &PdfZoomOut, _, cx| v.step_zoom(false, cx)))
             .on_action(cx.listener(|v, _: &PdfFit, _, cx| v.set_zoom(None, cx)))
@@ -1324,7 +1391,13 @@ impl Render for PdfView {
                         MouseButton::Left,
                         cx.listener(|v, e: &MouseUpEvent, _, cx| v.release(e.position, cx)),
                     )
-                    .cursor_text()
+                    .map(|d| {
+                        if self.hand {
+                            d.cursor_grab()
+                        } else {
+                            d.cursor_text()
+                        }
+                    })
                     .map(|d| match &self.load {
                         Load::Loading => d,
                         Load::Failed(error) => d.child(self.message(error, window, cx)),

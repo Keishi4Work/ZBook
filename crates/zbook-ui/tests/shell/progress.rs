@@ -260,3 +260,15 @@ fn chapters_load_when_a_new_file_has_been_read(cx: &mut TestAppContext) {
         assert_eq!(loads(), before + more);
     }
 }
+
+#[gpui::test]
+fn reading_time_is_recorded_before_going_home(cx: &mut TestAppContext) {
+    let app = reading_page(4, cx);
+    stay(&app, 1, cx);
+    app.service.forget_calls();
+    stay(&app, 3, cx);
+    let recorded = || (app.service.calls()).contains(&"record_reading".to_owned());
+    assert!(!recorded(), "chưa tới nhịp ghi");
+    app.press("alt-home", cx);
+    assert!(recorded());
+}

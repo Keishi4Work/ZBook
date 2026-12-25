@@ -13,6 +13,8 @@ use zbook_store::write_atomic;
 #[serde(default)]
 pub struct Config {
     pub enabled: bool,
+    /// Nạp sẵn model khi mở app, giữ nó trong lúc người dùng còn ở trong app.
+    pub preload: bool,
     pub model: Option<Chosen>,
     /// Mọi file model đã kiểm, theo `id`: đổi qua lại không phải tải hay kiểm lại.
     pub files: BTreeMap<String, Chosen>,
@@ -26,6 +28,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: true,
+            preload: true,
             model: None,
             files: BTreeMap::new(),
             dirs: BTreeMap::new(),

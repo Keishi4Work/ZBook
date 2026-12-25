@@ -235,6 +235,8 @@ impl Board {
                     need_ocr: count(PageState::NeedOcr),
                     ready: count(PageState::Ready),
                     failed: count(PageState::Failed),
+                    busy: e.opening || e.pages.iter().any(|p| p.taken),
+                    stuck: e.problem.is_some(),
                 }
             })
             .collect()
