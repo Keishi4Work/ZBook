@@ -64,6 +64,8 @@ impl Speed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelFile {
+    /// `id` trong `zbook_ai::model::models`.
+    pub id: String,
     pub name: String,
     pub path: PathBuf,
 }
@@ -131,8 +133,8 @@ pub struct AiInfo {
     pub speed: Speed,
     /// Tối đa một file đang chạy.
     pub downloads: Vec<Download>,
-    /// `id` của các model đã có file trên máy, gồm cả model đang dùng.
-    pub ready: Vec<String>,
+    /// Các model đã có file trên máy, gồm cả model đang dùng.
+    pub ready: Vec<ModelFile>,
 }
 
 impl AiInfo {
@@ -184,7 +186,13 @@ pub trait AiService: 'static {
     /// Đổi sang model `id`, file của nó đã có trên máy.
     fn use_model(&self, id: &str, cx: &App) -> Task<Result<()>>;
 
+    /// Xóa hẳn file của model `id`. Đang dùng nó thì AI dừng trước.
+    fn remove_model(&self, id: &str, cx: &App) -> Task<Result<()>>;
+
     fn set_enabled(&self, on: bool);
+
+    /// Dừng rồi chạy lại ngay, thử từ mức nhanh nhất.
+    fn restart(&self);
 
     fn retry(&self);
 }

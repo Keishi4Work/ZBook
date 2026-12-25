@@ -3,6 +3,7 @@
 mod bar;
 mod cache;
 mod cards;
+mod closed;
 mod flash;
 mod found;
 mod geometry;
@@ -36,7 +37,7 @@ use crate::actions::{
 use crate::model::Models;
 use crate::service::{DocStatus, PaperTheme, PdfItem};
 use crate::strings as s;
-use crate::theme::tokens::{space, text};
+use crate::theme::tokens::space;
 use crate::theme::{StyledExt, Tween, metrics, theme, tokens};
 use crate::ui::Button;
 use cards::Cards;
@@ -269,6 +270,7 @@ pub struct PdfView {
     /// Số pixel thiết bị trên một pixel logic, ở khung hình gần nhất.
     scale: f64,
     opening: Option<Task<()>>,
+    lock: Option<closed::Lock>,
     page_input: Option<PageInput>,
     outline: Entity<Outline>,
     outline_task: Option<Task<()>>,
@@ -323,6 +325,8 @@ impl PdfView {
             this.hear_outline(event, window, cx)
         })
         .detach();
+        let focus = cx.focus_handle();
+        cx.on_focus(&focus, window, Self::focus_lock).detach();
         cx.observe(&models.drag, |this, _, cx| this.follow_drag(cx))
             .detach();
         cx.subscribe(&models.drag, |this, _, event, cx| this.dropped(event, cx))
@@ -369,7 +373,7 @@ impl PdfView {
             models,
             source: shared.source.clone(),
             cache: shared.cache.clone(),
-            focus: cx.focus_handle(),
+            focus,
             path: PathBuf::new(),
             status,
             load: Load::Loading,
@@ -419,6 +423,7 @@ impl PdfView {
             notice: None,
             scale: 1.0,
             opening: None,
+            lock: None,
             page_input: None,
             outline,
             outline_task: None,
@@ -428,14 +433,19 @@ impl PdfView {
             outline_w: 0.0,
             picked: false,
         };
-        this.open_file(cx);
+        this.open_file(None, window, cx);
         this.load_quotes(cx);
         this.load_stuck(cx);
         this.follow_search(cx);
         this
     }
 
-    fn open_file(&mut self, cx: &mut Context<Self>) {
+    fn open_file(&mut self, password: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let tried = password.is_some();
+        // Trạng thái đổi giữa lúc thử mật khẩu vừa gõ: chờ lượt thử đó
+        if !tried && self.lock.as_ref().is_some_and(|lock| lock.trying) {
+            return;
+        }
         self.path = self.item(cx).map(|p| p.path.clone()).unwrap_or_default();
         // Việc nền đã kết luận file này hỏng: không đưa cho PDFium trong tiến trình của app (07 mục 5.1).
         if let DocStatus::Broken(why) = &self.status {
@@ -443,10 +453,10 @@ impl PdfView {
             self.opening = None;
             return;
         }
-        let opened = self.source.open(self.doc, self.path.clone(), None, cx);
-        self.opening = Some(cx.spawn(async move |this, cx| {
+        let opened = self.source.open(self.doc, self.path.clone(), password, cx);
+        self.opening = Some(cx.spawn_in(window, async move |this, cx| {
             let result = opened.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.load = match result {
                     Ok(sizes) => {
                         this.sizes = sizes;
@@ -458,6 +468,7 @@ impl PdfView {
                     }
                     Err(error) => Load::Failed(error),
                 };
+                this.opened(tried, window, cx);
                 cx.notify();
             })
             .ok();
@@ -479,7 +490,7 @@ impl PdfView {
             self.load_outline(cx);
         }
         if moved || back || changed && matches!(self.load, Load::Failed(_)) {
-            self.open_file(cx);
+            self.open_file(None, window, cx);
         }
         self.texts.retain(|_, t| t.ready().is_some());
         // Lượt đang đọc có thể chưa thấy thay đổi này.
@@ -1137,36 +1148,6 @@ impl PdfView {
         let at = self.page_box(page)?;
         Some(at.band(at.top, f64::from(at.height), self.scale))
     }
-
-    fn message(&self, error: &OpenError, cx: &App) -> impl IntoElement + use<> {
-        let t = theme(cx);
-        let (title, detail) = match error {
-            OpenError::Missing => (
-                s::FILE_MISSING,
-                self.item(cx).map(|p| p.path.display().to_string().into()),
-            ),
-            OpenError::NeedsPassword => (s::NEEDS_PASSWORD, None),
-            OpenError::WrongPassword => (s::WRONG_PASSWORD, None),
-            OpenError::Broken(why) => (s::FILE_BROKEN, Some(why.clone())),
-        };
-        div()
-            .size_full()
-            .v_stack()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .max_w(px(metrics::MESSAGE_W))
-                    .v_stack()
-                    .items_center()
-                    .child(div().text(text::NOTE_H2).child(title))
-                    .children(
-                        detail.map(|d: gpui::SharedString| {
-                            div().text_color(t.text_secondary).child(d)
-                        }),
-                    ),
-            )
-    }
 }
 
 /// Trang trên màn hình, theo pixel thiết bị.
@@ -1334,7 +1315,7 @@ impl Render for PdfView {
                     .cursor_text()
                     .map(|d| match &self.load {
                         Load::Loading => d,
-                        Load::Failed(error) => d.child(self.message(error, cx)),
+                        Load::Failed(error) => d.child(self.message(error, window, cx)),
                         Load::Ready => d
                             .child(
                                 canvas(

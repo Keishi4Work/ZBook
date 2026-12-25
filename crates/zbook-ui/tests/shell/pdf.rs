@@ -32,6 +32,10 @@ pub struct Pages {
     broken: Cell<bool>,
     /// Không tìm thấy file.
     missing: Cell<bool>,
+    /// File khóa bằng mật khẩu này. Mở được một lần thì nhớ, như nguồn thật.
+    pub password: Cell<Option<&'static str>>,
+    /// Số lần xin việc nền đọc lại file.
+    pub reopened: Cell<usize>,
     /// Vẽ không ra dải nào.
     undrawn: Cell<bool>,
     /// Từ trang này trở đi chưa nhận dạng chữ.
@@ -91,9 +95,19 @@ impl PdfSource for Fake {
         &self,
         _: DocId,
         _: PathBuf,
-        _: Option<String>,
+        password: Option<String>,
         _: &App,
     ) -> Task<Result<Vec<PageSize>, OpenError>> {
+        if let Some(right) = self.0.password.get() {
+            match password {
+                None => return Task::ready(Err(OpenError::NeedsPassword)),
+                Some(typed) if typed != right => {
+                    return Task::ready(Err(OpenError::WrongPassword));
+                }
+                Some(_) => {}
+            }
+            self.0.password.take();
+        }
         if self.0.missing.get() {
             return Task::ready(Err(OpenError::Missing));
         }
@@ -123,6 +137,10 @@ impl PdfSource for Fake {
     fn text(&self, _: DocId, page: PageIx, _: &App) -> Task<anyhow::Result<Option<PageText>>> {
         let ready = self.0.unread_from.get().is_none_or(|from| page.0 < from);
         Task::ready(Ok(ready.then(sample_text)))
+    }
+
+    fn reopen(&self, _: DocId) {
+        self.0.reopened.update(|n| n + 1);
     }
 
     fn outline(&self, _: DocId, _: &App) -> Task<anyhow::Result<Option<Vec<Heading>>>> {

@@ -119,6 +119,9 @@ pub trait PdfSource: 'static {
     /// Các đoạn đã trích, kể cả vào ghi chú của project khác.
     fn quotes(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<QuoteMark>>>;
 
+    /// Việc nền từng kết luận file này hỏng: đọc lại từ đầu.
+    fn reopen(&self, doc: DocId);
+
     /// Mục lục có sẵn trong file, theo thứ tự trong file. `None`: việc nền chưa đọc tới.
     fn outline(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Option<Vec<Heading>>>>;
 

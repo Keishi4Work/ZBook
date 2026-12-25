@@ -670,6 +670,11 @@ impl LlamaServer {
     /// Dừng tiến trình và chờ nó thoát. Gọi khi đóng app.
     pub async fn shutdown(&self) {
         self.set_enabled(false);
+        self.gone().await;
+    }
+
+    /// Chờ tiến trình vừa bị bảo dừng thoát hẳn, để file model không còn ai giữ.
+    pub async fn gone(&self) {
         // Lần khởi động dở giữ khóa này tới khi con của nó đã thoát hoặc đã được ghi vào `process`.
         drop(self.inner.starting.lock().await);
         let process = lock(&self.inner.process).clone();

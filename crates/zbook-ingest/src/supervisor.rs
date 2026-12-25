@@ -421,6 +421,10 @@ impl Supervisor {
             FromWorker::Broken { doc, problem } => {
                 running.at = None;
                 let Some(entry) = known else { return Ok(()) };
+                // Mật khẩu tới trong lúc worker đang thử mở không có nó: mở lại, không báo là khóa
+                if problem == OpenProblem::PasswordRequired && entry.password.is_some() {
+                    return Ok(());
+                }
                 sink.problem(doc, &problem)?;
                 entry.block(problem);
             }

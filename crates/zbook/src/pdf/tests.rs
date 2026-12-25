@@ -11,6 +11,14 @@ use zbook_store::doc::NewDoc;
 use zbook_store::page::{PageContent, TextSource};
 use zbook_store::project;
 
+/// Không có việc nền.
+struct NoReading;
+
+impl Reading for NoReading {
+    fn set_views(&self, _: Vec<View>) {}
+    fn reopen(self: Arc<Self>, _: DocId, _: Option<String>) {}
+}
+
 struct Fixture {
     dir: tempfile::TempDir,
     store: Store,
@@ -181,7 +189,7 @@ fn start(dir: &Path, store: &Store) -> Pdfium {
         store.clone(),
         BlockedPages::default(),
         &Log::open(dir),
-        |_| {},
+        Arc::new(NoReading),
     )
 }
 

@@ -277,7 +277,12 @@ pub const FILE_CHANGED: &str = "File đã đổi nội dung từ lúc thêm vào
 pub const NEEDS_PASSWORD: &str = "Cần mật khẩu";
 /// Cho chỗ hẹp.
 pub const LOCKED: &str = "Có khóa";
-pub const WRONG_PASSWORD: &str = "Mật khẩu chưa đúng";
+pub const PASSWORD: &str = "Mật khẩu";
+pub const PASSWORD_TITLE: &str = "File này có mật khẩu";
+pub const PASSWORD_WHY: &str = "Zbook không lưu mật khẩu này.";
+pub const PASSWORD_WRONG: &str = "Mật khẩu chưa đúng, thử lại nhé.";
+pub const UNLOCK: &str = "Mở";
+pub const TRY_AGAIN: &str = "Thử mở lại";
 pub const PAGE_NOT_SHOWN: &str = "Không hiện được trang này";
 pub const RETRY: &str = "Thử lại";
 pub const PAGE_NOT_READY: &str = "Trang này đang được nhận dạng chữ";
@@ -344,6 +349,12 @@ pub const DROP_DOWNLOAD: &str = "Bỏ, xóa phần đã tải";
 pub const OTHER_DRIVE: &str = "Lưu ở ổ khác";
 pub const PICK_FOLDER: &str = "Lưu vào thư mục này";
 pub const USE_THIS_MODEL: &str = "Dùng model này";
+pub const RESTART_AI: &str = "Khởi động lại AI";
+pub const REVEAL_MODEL: &str = "Mở thư mục";
+pub const REMOVE_MODEL: &str = "Xóa khỏi máy";
+pub const REMOVE_MODEL_ASK: &str = "Xóa hẳn file này khỏi máy?";
+pub const MODEL_CHANGED: &str =
+    "File đã đổi từ lần kiểm trước nên Zbook không xóa. Bạn xem lại file trong thư mục nhé.";
 pub const HAS_FILE: &str = "File đã có trên máy, đã kiểm tra";
 pub const OFFLINE: &str = "Mất mạng";
 pub const DAMAGED: &str = "File lỗi";
@@ -1094,6 +1105,19 @@ fn gb(bytes: u64) -> String {
 
 pub fn get_model(bytes: u64) -> String {
     format!("Tải {} GB", gb(bytes))
+}
+
+pub fn freed(bytes: u64) -> String {
+    let gb = gb(bytes);
+    format!("Giải phóng {gb} GB. Muốn dùng lại model này thì phải tải lại.")
+}
+
+pub fn size_of_model(bytes: u64) -> String {
+    format!("{} GB", gb(bytes))
+}
+
+pub fn model_not_removed(why: &str) -> String {
+    format!("Không xóa được file model: {why}")
 }
 
 pub fn use_model(name: &str) -> String {

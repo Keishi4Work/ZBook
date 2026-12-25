@@ -90,13 +90,12 @@ fn main() -> ExitCode {
             return fatal(&format!("{e:#}"), &log, quit);
         }
     };
-    let views = backend.clone();
     let pdf = Rc::new(Pdfium::start(
         &backend.draw_marker(),
         backend.store.clone(),
         backend.blocked.clone(),
         &log,
-        move |shown| views.set_views(shown),
+        backend.clone(),
     ));
     let content = Rc::new(NoteContent::new(
         Rc::new(StoreNotes::new(backend.clone())),

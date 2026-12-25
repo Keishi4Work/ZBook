@@ -166,6 +166,7 @@ pub const BANNER_H: f32 = 36.0;
 /// Hẹp hơn thì các nút của thanh báo xuống dòng dưới.
 pub const BANNER_TEXT_MIN: f32 = 160.0;
 pub const MESSAGE_W: f32 = 380.0;
+pub const PASSWORD_W: f32 = 300.0;
 /// Các dòng của khung chờ: phần bề rộng của cột chữ, theo `design/screens/pdf/Loading.png`.
 pub const PAPER_LINES: [f32; 12] = [
     0.52, 1.0, 0.96, 0.98, 0.72, 0.0, 1.0, 0.94, 0.99, 0.97, 0.4, 0.0,

@@ -1,6 +1,7 @@
 //! Đưa file vào project và vào hàng đợi của worker (07 mục 5, N1, N7).
 
 use super::{Backend, lock};
+use crate::pdf::Reading;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -10,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 use zbook_core::{DocId, ProjectId};
-use zbook_ingest::{DocJob, FileStamp, HashRun, KnownPage, Picked, hash_file, pick};
+use zbook_ingest::{DocJob, FileStamp, HashRun, KnownPage, Picked, View, hash_file, pick};
 use zbook_store::doc::{Added, DocPath, DocState, NewDoc};
 use zbook_store::{Connection, Error, doc, meta, now_ms, page};
 use zbook_ui::service::{AddReport, AppEvent, ImportFile, ImportPreview};
@@ -178,6 +179,25 @@ fn mtime(m: &Metadata) -> i64 {
         Ok(d) => d.as_millis() as i64,
         Err(before) => -(before.duration().as_millis() as i64),
     })
+}
+
+impl Reading for Backend {
+    fn set_views(&self, views: Vec<View>) {
+        self.with_ingest(|i| i.set_views(views));
+    }
+
+    fn reopen(self: Arc<Self>, doc: DocId, password: Option<String>) {
+        let backend = self.clone();
+        let run = move || {
+            if let Err(e) = backend.read_again(doc, password) {
+                backend.log.line(&format!("mở lại PDF {}: {e:#}", doc.0));
+            }
+        };
+        let started = std::thread::Builder::new().name("reopen".into()).spawn(run);
+        if let Err(e) = started {
+            self.log.line(&format!("mở lại PDF {}: {e}", doc.0));
+        }
+    }
 }
 
 impl Backend {
@@ -362,6 +382,26 @@ impl Backend {
 
     /// Đưa các PDF còn việc vào hàng đợi. File không thấy thì thôi: hàng ở sidebar đã ghi "Thiếu file".
     pub(super) fn queue_now(&self, docs: Vec<DocId>) -> Result<()> {
+        self.queue_with(docs, None)
+    }
+
+    fn read_again(&self, id: DocId, password: Option<String>) -> Result<()> {
+        self.store
+            .user(move |c| {
+                let state = doc::get(c, id)?.map(|d| d.state);
+                match state {
+                    Some(DocState::Locked | DocState::Broken) => {
+                        doc::set_state(c, id, DocState::Checking, None)
+                    }
+                    _ => Ok(()),
+                }
+            })
+            .recv()?;
+        self.tell_pdf(id)?;
+        self.queue_with(vec![id], password)
+    }
+
+    fn queue_with(&self, docs: Vec<DocId>, password: Option<String>) -> Result<()> {
         let found = self
             .store
             .read(move |c| {
@@ -381,6 +421,7 @@ impl Backend {
             }
             if let Some(path) = path {
                 job.path = path;
+                job.password.clone_from(&password);
                 self.with_ingest(|i| i.add(vec![job]));
             }
         }

@@ -213,6 +213,15 @@ impl AiService for Shared {
         Task::ready(Ok(()))
     }
 
+    fn remove_model(&self, id: &str, _: &App) -> Task<Result<()>> {
+        self.0.asked.borrow_mut().push(format!("remove {id}"));
+        Task::ready(Ok(()))
+    }
+
+    fn restart(&self) {
+        self.0.asked.borrow_mut().push("restart".into());
+    }
+
     fn set_enabled(&self, on: bool) {
         self.0.set(if on { AiState::Idle } else { AiState::Off });
     }
@@ -664,6 +673,10 @@ fn the_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
     r.app().press("escape", cx);
     assert!(!r.has("card-menu", cx) && r.has("ai-card", cx));
     r.w.press_button("more", cx);
+    // Bấm lại nút cũng là đóng
+    r.w.press_button("more", cx);
+    assert!(!r.has("card-menu", cx) && r.has("ai-card", cx));
+    r.w.press_button("more", cx);
     r.app().press("enter", cx);
     assert!(r.has("next-step", cx));
     assert!(!r.says("Gợi ý thêm", cx));
@@ -761,6 +774,7 @@ fn settings_say_why_ai_is_down(cx: &mut TestAppContext) {
     r.app().press("down", cx);
     let model = &zbook_ai::model::models()[0];
     r.ai.info.borrow_mut().model = Some(ModelFile {
+        id: model.id.clone(),
         name: model.name.clone(),
         path: "/tai/model.gguf".into(),
     });

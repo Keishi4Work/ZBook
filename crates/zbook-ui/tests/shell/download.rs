@@ -4,7 +4,7 @@ use crate::ai::{Ai, Reading, SAID, first_turn, reading, reading_beside};
 use crate::pdf::sweep;
 use crate::quote::BLOCK;
 use gpui::TestAppContext;
-use zbook_ai::model::{default_model, models};
+use zbook_ai::model::{ModelProfile, default_model, models};
 use zbook_ui::actions::*;
 use zbook_ui::ai::{AiState, Download, Loading, ModelFile};
 use zbook_ui::strings as s;
@@ -84,6 +84,61 @@ fn each_state_has_its_own_buttons(cx: &mut TestAppContext) {
     }
 }
 
+fn file(model: &ModelProfile) -> ModelFile {
+    ModelFile {
+        id: model.id.clone(),
+        name: model.name.clone(),
+        path: format!("/m/{}.gguf", model.id).into(),
+    }
+}
+
+/// Khởi động lại bằng bàn phím, xóa thì hỏi lại trước, Esc đóng từng lớp.
+#[gpui::test]
+fn the_menu_of_a_model_restarts_and_removes(cx: &mut TestAppContext) {
+    let r = settings(cx);
+    let [one, two] = models() else {
+        panic!("danh sách model đã đổi")
+    };
+    r.ai.change(|info| {
+        info.state = AiState::Ready;
+        info.model = Some(file(one));
+        info.ready = vec![file(one), file(two)];
+    });
+    r.app().settle(cx);
+    let menu = |at: usize, cx: &mut TestAppContext| {
+        r.w.press_button(("more-model", row(&models()[at].id)), cx);
+    };
+    menu(0, cx);
+    assert!(r.has(("menu", 2_usize), cx));
+    // Bấm lại nút là đóng, bấm nữa là mở
+    menu(0, cx);
+    assert!(!r.has(("menu", 0_usize), cx));
+    menu(0, cx);
+    r.app().press("enter", cx);
+    assert_eq!(asked(&r), ["restart"]);
+    assert!(!r.has(("menu", 0_usize), cx));
+
+    // Model không dùng thì không có gì để khởi động lại
+    menu(1, cx);
+    assert!(!r.has(("menu", 2_usize), cx));
+    r.app().press("escape", cx);
+    assert!(!r.has(("menu", 0_usize), cx) && r.has("use-ai", cx));
+
+    // Dòng cuối là xóa: đi lùi từ dòng đầu là tới
+    menu(0, cx);
+    r.app().press("up enter", cx);
+    assert!(r.has("remove-model", cx) && asked(&r).is_empty());
+    r.app().press("escape", cx);
+    assert!(!r.has("remove-model", cx) && r.has("use-ai", cx));
+    menu(1, cx);
+    r.app().press("up enter", cx);
+    r.w.press_button("remove-model", cx);
+    assert_eq!(asked(&r), [format!("remove {}", two.id)]);
+    assert!(!r.has("remove-model", cx));
+    r.app().press("escape", cx);
+    assert!(!r.has("use-ai", cx));
+}
+
 #[gpui::test]
 fn a_file_already_here_is_one_click_away(cx: &mut TestAppContext) {
     let r = settings(cx);
@@ -92,11 +147,8 @@ fn a_file_already_here_is_one_click_away(cx: &mut TestAppContext) {
     };
     r.ai.change(|info| {
         info.state = AiState::Idle;
-        info.model = Some(ModelFile {
-            name: one.name.clone(),
-            path: "/m/one.gguf".into(),
-        });
-        info.ready = vec![one.id.clone(), two.id.clone()];
+        info.model = Some(file(one));
+        info.ready = vec![file(one), file(two)];
     });
     r.app().settle(cx);
     r.w.press_button(("use-model", row(&two.id)), cx);

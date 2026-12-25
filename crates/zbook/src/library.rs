@@ -26,7 +26,7 @@ use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
-use zbook_ingest::{Ingest, IngestConfig, View, WorkerCommand};
+use zbook_ingest::{Ingest, IngestConfig, WorkerCommand};
 use zbook_platform::dirs::Dirs;
 use zbook_store::notes::fs::Trash;
 use zbook_store::notes::{Config, NoteEvent, NoteService, ProjectWatch, Timing, real_fs::RealFs};
@@ -190,11 +190,6 @@ impl Backend {
     /// File ghi trang đang vẽ, cho [`Pdfium::start`](crate::pdf::Pdfium::start).
     pub fn draw_marker(&self) -> PathBuf {
         self.dirs.data.join("pdf-render.mark")
-    }
-
-    /// Trang đang xem ở mỗi pane, pane đang focus đứng trước: trích chữ và OCR các trang này trước.
-    pub fn set_views(&self, views: Vec<View>) {
-        self.with_ingest(|i| i.set_views(views));
     }
 
     /// AI đang nạp hoặc đang trả lời: chưa OCR trang mới.

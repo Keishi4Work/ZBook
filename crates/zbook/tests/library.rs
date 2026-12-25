@@ -298,7 +298,7 @@ async fn the_outline_of_a_file_reaches_its_panel(cx: &mut TestAppContext) {
         backend.store.clone(),
         backend.blocked.clone(),
         &Log::open(&home.dirs().data),
-        |_| {},
+        backend.clone(),
     );
     let items = cx.update(|cx| pdf.outline(book, cx)).await.unwrap();
     let items = items.expect("đã đọc file");
@@ -317,6 +317,55 @@ async fn the_outline_of_a_file_reaches_its_panel(cx: &mut TestAppContext) {
     assert_eq!(none, Some(Vec::new()), "đọc rồi, file không có mục lục");
     let unread = cx.update(|cx| pdf.outline(DocId(99), cx)).await.unwrap();
     assert_eq!(unread, None);
+    pdf.close();
+    app.backend.close();
+}
+
+/// Gõ đúng mật khẩu thì trang mở, việc nền cũng đọc được chữ, và mật khẩu không nằm lại trên đĩa.
+#[gpui::test]
+async fn a_locked_file_opens_with_its_password(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let path = home.pdf("mat-khau.pdf");
+    let made = ask!(
+        cx,
+        app,
+        create_project(home.project("Khóa", vec![path.clone()]))
+    )
+    .unwrap();
+    let id = made.pdfs[0].id;
+    app.until_pdf(id, &DocStatus::Locked);
+    let backend = &app.backend;
+    let start = || {
+        Pdfium::start(
+            &backend.draw_marker(),
+            backend.store.clone(),
+            backend.blocked.clone(),
+            &Log::open(&home.dirs().data),
+            backend.clone(),
+        )
+    };
+    let pdf = start();
+    let open = async |pdf: &Pdfium, password: Option<&str>, cx: &mut TestAppContext| {
+        let password = password.map(str::to_owned);
+        let sizes = cx.update(|cx| pdf.open(id, path.clone(), password, cx));
+        sizes.await.map(|pages| pages.len())
+    };
+    use zbook_ui::views::pdf::OpenError::{NeedsPassword, WrongPassword};
+    assert_eq!(open(&pdf, None, cx).await, Err(NeedsPassword));
+    assert_eq!(open(&pdf, Some("sai"), cx).await, Err(WrongPassword));
+    assert!(open(&pdf, Some("zbook"), cx).await.is_ok());
+    app.until_pdf(id, &DocStatus::Ready);
+    let text = cx.update(|cx| pdf.text(id, PageIx(0), cx)).await.unwrap();
+    assert!(!text.expect("đã đọc chữ").chars.is_empty());
+    // Đóng tab rồi mở lại thì không hỏi nữa, tắt app rồi mở lại thì hỏi
+    assert!(open(&pdf, None, cx).await.is_ok());
+    pdf.close();
+    let pdf = start();
+    assert_eq!(open(&pdf, None, cx).await, Err(NeedsPassword));
     pdf.close();
     app.backend.close();
 }
@@ -1137,6 +1186,7 @@ async fn a_model_is_loaded_paused_and_put_to_use(cx: &mut TestAppContext) {
     until(&ai, "nửa file", |_| half());
     ai.pause_download();
     let paused = Some((size / 2, Loading::Paused));
+    let ids = |info: &AiInfo| -> Vec<String> { info.ready.iter().map(|f| f.id.clone()).collect() };
     until(&ai, "tạm dừng", |i| state(i) == paused);
     ai.close();
     drop(ai);
@@ -1147,8 +1197,8 @@ async fn a_model_is_loaded_paused_and_put_to_use(cx: &mut TestAppContext) {
     ai.download("bon", None);
     let info = until(&ai, "tải xong", |i| i.model.is_some());
     assert_eq!(
-        (info.downloads.len(), &*info.ready),
-        (0, &["bon".to_owned()][..])
+        (info.downloads.len(), ids(&info)),
+        (0, vec!["bon".to_owned()])
     );
     let file = info.model.unwrap();
     assert_eq!(
@@ -1177,8 +1227,8 @@ async fn a_model_is_loaded_paused_and_put_to_use(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| ai.use_model("bon", cx)).await.is_err());
     let info = ai.info();
     assert_eq!(
-        (info.model.unwrap().name, &*info.ready),
-        ("BOLT".into(), &["bolt".to_owned()][..])
+        (info.model.as_ref().unwrap().name.clone(), ids(&info)),
+        ("BOLT".into(), vec!["bolt".to_owned()])
     );
     ai.close();
     drop(ai);
@@ -1210,6 +1260,54 @@ fn giving_up_a_download_frees_the_disk(cx: &mut TestAppContext) {
     // Bỏ rồi tải lại ngay: lượt mới không vướng lượt cũ
     ai.download("bon", None);
     until(&ai, "tải xong", |i| i.model.is_some());
+    ai.close();
+    app.backend.close();
+}
+
+/// Xóa model đang dùng và model để dành: file mất thật, app quên chúng. File đã bị thay thì để yên.
+#[gpui::test]
+async fn a_model_leaves_the_disk(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let dirs = home.dirs();
+    let files: Vec<(&str, Vec<u8>)> = ["bon", "bolt"]
+        .map(|name| (name, name.repeat(50_000).into_bytes()))
+        .into();
+    let own = |name: &str| home.path(&format!("{name} của tôi.gguf"));
+    for (name, bytes) in &files {
+        std::fs::write(own(name), bytes).unwrap();
+    }
+    let site = site(Vec::leak(files));
+    let start = || {
+        let log = Arc::new(Log::open(&dirs.data));
+        StoreAi::start(app.backend.clone(), &dirs, log, site).unwrap()
+    };
+    let ai = start();
+    for name in ["bon", "bolt"] {
+        let chosen = cx.update(|cx| ai.choose_model(own(name), cx));
+        chosen.await.unwrap();
+    }
+    let ids = |info: &AiInfo| -> Vec<String> { info.ready.iter().map(|f| f.id.clone()).collect() };
+    assert_eq!(ai.info().model.unwrap().id, "bolt");
+    assert_eq!(ai.info().ready.len(), 2);
+
+    cx.update(|cx| ai.remove_model("bolt", cx)).await.unwrap();
+    let info = ai.info();
+    assert!(!own("bolt").exists() && info.model.is_none());
+    assert_eq!(ids(&info), ["bon"]);
+
+    // Người dùng đã để một file khác vào đúng chỗ đó
+    std::fs::write(own("bon"), "sổ tay của tôi").unwrap();
+    let why = cx.update(|cx| ai.remove_model("bon", cx)).await;
+    assert_eq!(
+        why.unwrap_err().to_string(),
+        zbook_ui::strings::MODEL_CHANGED
+    );
+    assert!(own("bon").exists() && ai.info().ready.is_empty());
+    ai.close();
+
+    let ai = start();
+    assert!(ai.info().model.is_none() && ai.info().ready.is_empty());
     ai.close();
     app.backend.close();
 }
