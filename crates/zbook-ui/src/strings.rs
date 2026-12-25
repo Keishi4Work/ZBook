@@ -1020,8 +1020,12 @@ pub fn cleared(name: &str) -> String {
     format!("Đã xóa phần đã chọn của {name}")
 }
 
-pub fn clear_missed(notes: &[gpui::SharedString]) -> String {
+/// `more`: có phần khác đã xóa xong.
+pub fn clear_missed(notes: &[gpui::SharedString], more: bool) -> String {
     let notes = some_notes(notes);
+    if !more {
+        return format!("Chưa xóa được ghi chú: {notes}.");
+    }
     format!("Chưa xóa được ghi chú: {notes}. Các phần khác đã xóa xong.")
 }
 

@@ -1375,13 +1375,23 @@ impl Shell {
         let (Some(project), Some(pdf)) = (library.project_id(), library.pdf(id)) else {
             return;
         };
-        let (title, pages) = (pdf.title.clone(), pdf.page_count.unwrap_or(0));
+        let title = pdf.title.clone();
+        // Đóng trước: chữ gõ thêm vào ghi chú đang bị xóa sẽ không còn chỗ nào để tìm lại
+        self.close_popup(window, cx);
+        if !what.notes.is_empty() {
+            self.models.layout.update(cx, |layout, cx| {
+                for note in &what.notes {
+                    layout.close_kind(ItemId::Note(*note), cx);
+                }
+            });
+            self.keep_row(None, window, cx);
+        }
         // Phần đang chờ ghi mà tới kho sau lệnh xóa thì sẽ dựng lại tiến độ
         let mut unsaved = Vec::new();
         if what.progress {
             self.models
                 .reading
-                .update(cx, |reading, _| reading.forget_file(id, pages));
+                .update(cx, |reading, cx| reading.forget_file(id, cx));
             unsaved = (self.unsaved_reading)
                 .extract_if(.., |event| {
                     let (ReadEvent::Dwell { doc, .. } | ReadEvent::PageBecameRead { doc, .. }) =
@@ -1395,12 +1405,13 @@ impl Shell {
             marks: what.marks,
             ai: what.ai,
         };
+        let (progress, more) = (what.progress, what.marks || what.progress || what.ai);
         let task = self.models.service.clear_book(project, id, what, cx);
         self.run_or(
             task,
             window,
             cx,
-            move |this, done, window, cx| {
+            move |this, done, _, cx| {
                 this.models.library.update(cx, |library, cx| {
                     if library.project_id() == Some(project) {
                         for note in &done.trashed {
@@ -1416,18 +1427,16 @@ impl Shell {
                     cx.emit(cleared);
                     cx.notify();
                 });
-                this.models.layout.update(cx, |layout, cx| {
-                    for note in &done.trashed {
-                        layout.close_kind(ItemId::Note(*note), cx);
-                    }
-                });
-                if !done.trashed.is_empty() {
-                    this.keep_row(None, window, cx);
+                if progress {
+                    // Lần nữa: giữa chừng bộ đếm còn thấy các trang này là đã đọc
+                    let reading = &this.models.reading;
+                    reading.update(cx, |reading, cx| reading.forget_file(id, cx));
                 }
+                let more = more || !done.trashed.is_empty();
                 let toast = if done.missed.is_empty() {
                     Toast::new(s::cleared(&title))
                 } else {
-                    Toast::error(s::clear_missed(&done.missed))
+                    Toast::error(s::clear_missed(&done.missed, more))
                 };
                 this.say(toast, cx);
             },

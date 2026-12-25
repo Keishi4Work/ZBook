@@ -126,9 +126,10 @@ impl Card {
     }
 
     /// Có chữ người học gõ mà chưa gửi, hoặc đang chờ AI. Khác [`Self::is_busy`]: lời đã kiểm xong thì không tính.
-    pub fn is_unfinished(&self, cx: &App) -> bool {
+    pub fn is_unfinished(&self, window: &Window, cx: &App) -> bool {
         let question = self.question().is_some() && self.is_busy(cx);
-        question || !self.is_idle() || self.writing() && !self.words(cx).is_empty()
+        let writing = self.writing() && !self.words(cx).is_empty();
+        question || writing || !self.is_idle() || self.has_reason(window, cx)
     }
 
     /// Chưa hỏi gì và cũng chưa gõ gì.

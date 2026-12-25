@@ -341,7 +341,7 @@ impl PdfView {
 
     /// Dữ liệu AI của file vừa bị xóa: các thẻ cũ đi theo, trừ thẻ còn chữ chưa gửi hoặc đang chờ AI.
     pub(super) fn drop_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let live = |card: &Entity<Card>| card.read(cx).is_unfinished(cx);
+        let live = |card: &Entity<Card>| card.read(cx).is_unfinished(window, cx);
         let open = self.card().cloned();
         self.cards.list.retain(|p| live(&p.card));
         self.cards.typed.take_if(|t| !live(&t.card));

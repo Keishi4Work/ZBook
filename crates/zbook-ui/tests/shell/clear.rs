@@ -5,6 +5,7 @@ use crate::harness::*;
 use crate::pdf::{self, press_button, sweep};
 use gpui::{ElementId, TestAppContext, px};
 use gpui_kit::test::TestWindowExt;
+use std::time::Duration;
 use zbook_core::{DocId, NoteId, ProjectId};
 use zbook_ui::actions::*;
 use zbook_ui::fake::MemoryLibrary;
@@ -101,7 +102,10 @@ fn one_note_can_stay_and_a_failure_is_told(cx: &mut TestAppContext) {
     press_button(&app, "clear", cx);
     assert_eq!(app.rows(Group::Note, cx).len(), 4);
     let (text, _) = app.toast(cx).unwrap();
-    assert_eq!(text, s::clear_missed(&["Kỳ vọng có điều kiện".into()]));
+    assert_eq!(
+        text,
+        s::clear_missed(&["Kỳ vọng có điều kiện".into()], false)
+    );
     // Chưa đụng tới phần không chọn
     let pdf = &app.service.project(ProjectId(1)).unwrap().pdfs[0];
     assert!(!pdf.read.is_empty());
@@ -175,6 +179,31 @@ fn undo_does_not_bring_back_a_cleared_highlight(cx: &mut TestAppContext) {
     press_button(&app, "clear", cx);
     app.press("ctrl-z", cx);
     assert!(source.marks.borrow().is_empty());
+}
+
+/// Sách đang mở mà chưa ai cuộn: đồng hồ đọc không được ghi lại chỗ vừa xóa. Sang trang khác thì lại nhớ.
+#[gpui::test]
+fn the_reading_place_stays_forgotten(cx: &mut TestAppContext) {
+    let (app, _) = pdf::open(cx);
+    let place = |cx: &mut TestAppContext| {
+        for _ in 0..4 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            app.settle(cx);
+        }
+        let pdf = &app.service.project(ProjectId(1)).unwrap().pdfs[0];
+        (pdf.last_page, pdf.read.len())
+    };
+    app.press("pagedown pagedown pagedown pagedown", cx);
+    assert!(place(cx).0.is_some());
+    app.act(ClearBook(BOOK), cx);
+    pick(&app, "clear-all", cx);
+    press_button(&app, "clear", cx);
+    // Ghi chú bên phải đóng theo nên pane PDF rộng ra
+    assert_eq!(app.panes(cx).len(), 1);
+    assert_eq!(place(cx), (None, 0));
+    app.act(FocusLeftPane, cx);
+    app.press("pagedown pagedown pagedown pagedown", cx);
+    assert!(place(cx).0.is_some());
 }
 
 /// Cửa sổ thấp nhất và nhiều ghi chú: phần chọn cuộn, nút xóa vẫn bấm được.

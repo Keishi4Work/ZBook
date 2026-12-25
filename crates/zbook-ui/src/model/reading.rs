@@ -72,6 +72,8 @@ pub struct Reading {
     /// Chỗ đang đọc chưa ghi của từng PDF, và đã đứng yên qua một nhịp chưa.
     moved: HashMap<DocId, (ReadPlace, bool)>,
     saved: HashMap<DocId, ReadPlace>,
+    /// Trang đang hiện của các file vừa bị xóa tiến độ, xem [`Self::forget_file`].
+    forgotten: HashMap<DocId, Vec<PageIx>>,
     /// Mức zoom ở từng tab, xem [`ReadPlace::zoom`]. Cùng một PDF có thể mở ở cả hai bên.
     zooms: HashMap<TabId, Option<f32>>,
     layout: Entity<Layout>,
@@ -117,6 +119,7 @@ impl Reading {
             landed: HashMap::new(),
             moved: HashMap::new(),
             saved: HashMap::new(),
+            forgotten: HashMap::new(),
             zooms: HashMap::new(),
             layout,
             library,
@@ -258,6 +261,10 @@ impl Reading {
         if self.search.read(cx).previewing(tab.id) {
             return;
         }
+        if (self.forgotten.get(&doc)).is_some_and(|shown| shown.contains(&place.page)) {
+            return;
+        }
+        self.forgotten.remove(&doc);
         if self.saved.get(&doc) == Some(&place) {
             self.moved.remove(&doc);
         } else if self.moved.get(&doc).is_none_or(|(old, _)| *old != place) {
@@ -296,11 +303,21 @@ impl Reading {
         }
     }
 
-    /// Tiến độ của file sắp bị xóa: phần chưa ghi không được dựng nó lại.
-    pub fn forget_file(&mut self, doc: DocId, pages: u32) {
-        self.forget(doc, 0..pages);
+    /// Tiến độ của file bị xóa: phần chưa ghi không được dựng nó lại, và file đang mở phải sang trang khác thì mới
+    /// nhớ chỗ đọc tiếp, để tab chỉ đổi cỡ không tính là đọc.
+    pub fn forget_file(&mut self, doc: DocId, cx: &App) {
+        self.tracker.reset_file(doc);
         self.moved.remove(&doc);
         self.saved.remove(&doc);
+        let layout = self.layout.read(cx);
+        let here = |tab: &TabId| {
+            layout
+                .tab(*tab)
+                .is_some_and(|t| t.kind == TabKind::Pdf(doc))
+        };
+        let shown = self.seen.keys().filter(|tab| here(tab));
+        let shown = shown.filter_map(|tab| self.page(*tab)).collect();
+        self.forgotten.insert(doc, shown);
     }
 
     // Quay lại
