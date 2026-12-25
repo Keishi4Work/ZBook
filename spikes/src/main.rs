@@ -94,7 +94,7 @@ fn kieu_chu() -> SyntaxStyle {
     let nhan = rgb(0x3B5BCC).into();
     let nen = rgb(0xEFEFEC).into();
     SyntaxStyle {
-        block_label: None, block_label_gen: 0, block_ref_count: None,
+        block_label: None, block_label_gen: 0, block_ref_count: None, chips: None, aside: None,
         marker: nhat, code: rgb(0x1F2023).into(), code_bg: nen, link: nhan, tag: nhan, quote: nhat,
         alert_note: nhan, alert_tip: nhan, alert_important: nhan, alert_warning: nhan, alert_caution: nhan, alert_icons: None,
         rule: nhat, mark_bg: rgb(0xFFE28A).into(),

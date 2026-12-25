@@ -19,6 +19,13 @@ ZBOOK_IME_OPEN_ONLY=io.github.keishi4work.Zbook ZBOOK_IME_THEN=$PWD/packaging/li
 
 Job **Gói cài Linux** (`.github/workflows/package-linux.yml`) build, đóng gói, rồi thử trên Fedora. Chỉ chạy khi bấm tay ở tab Actions, dành cho bản gửi Keishi; gói nằm trong mục Artifacts của lần chạy, tên `zbook-linux`.
 
+Trước khi bấm, thử ở máy: `xtask ci` không đụng tới `spikes/`, nên đổi `vendor/` mà quên app thử gõ thì job hỏng ngay bước đầu.
+
+```
+(cd spikes && cargo check --locked --all-targets)
+cargo build --release --locked -p zbook && packaging/linux/package.sh zbook target/release/zbook
+```
+
 ## Người dùng cài thế nào
 
 ```
