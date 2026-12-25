@@ -332,9 +332,10 @@ pub(crate) fn has_changes(conn: &Connection) -> Result<bool> {
 }
 
 /// Project có ghi chú mà thư mục trống trơn: ổ của nó chưa gắn, chỉ còn điểm gắn. Không được ghi gì vào đó, cũng
-/// không được coi là người dùng đã xóa hết ghi chú.
+/// không được coi là người dùng đã xóa hết ghi chú. Thư mục không còn hoặc không đọc được cũng vậy: ổ có thể vừa
+/// tháo ra giữa lúc đang quét.
 pub fn looks_unmounted(folder: &Path) -> bool {
-    fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+    fs::read_dir(folder).map_or(true, |mut entries| entries.next().is_none())
 }
 
 /// Một `project.json` cần ghi; ba trường đầu là tham số của [`write`].
@@ -377,4 +378,20 @@ pub(crate) fn take_changes(conn: &Connection) -> Result<Vec<Change>> {
         exec(conn, "DELETE FROM temp.project_dirty", [])?;
         Ok(out)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_is_gone_is_not_an_empty_project() {
+        let dir = std::env::temp_dir().join(format!("zbook-unmounted-{}", std::process::id()));
+        assert!(looks_unmounted(&dir));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(looks_unmounted(&dir));
+        fs::write(dir.join("Một.md"), "").unwrap();
+        assert!(!looks_unmounted(&dir));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

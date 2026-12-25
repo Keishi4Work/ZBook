@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use std::ops::Range;
-use zbook_ai::tutor::{ClaimResult, Outcome, Status, TurnEvent};
+use zbook_ai::tutor::{ClaimResult, Outcome, OutlineItem, Status, TurnEvent};
 use zbook_core::verdict::{Headline, Label};
 use zbook_core::verify::Cited;
 
@@ -136,6 +136,57 @@ impl Turn {
             "claims": claims.collect::<Vec<_>>(),
             "missing": missing.map(Cited::text).collect::<Vec<_>>(),
         }))
+    }
+
+    /// Những gì người học đã thấy, cho nhật ký. Đáp án của model không có trong [`TurnEvent`] nên không lọt vào đây.
+    pub fn record(&self) -> Value {
+        let source = |c: &Cited| json!({ "page": c.source().page.0, "quote": c.text() });
+        let said = |span: &Range<usize>| self.said.as_ref().and_then(|said| said.get(span.clone()));
+        let lines = self.lines.iter().filter_map(|line| {
+            Some(match line {
+                TurnEvent::Quote(c) => json!({ "quote": source(c) }),
+                TurnEvent::OnTrack(r) => {
+                    json!({ "on_track": r.why.text(), "source": source(&r.source) })
+                }
+                TurnEvent::OffTrack(r) => {
+                    json!({ "off_track": r.why.text(), "source": source(&r.source) })
+                }
+                TurnEvent::Hint(text) => json!({ "hint": text.text() }),
+                TurnEvent::Question(text) => json!({ "question": text.text() }),
+                TurnEvent::Step(text) => json!({ "step": text.text() }),
+                TurnEvent::Sentence { source: c, text } => {
+                    json!({ "sentence": text.text(), "source": source(c) })
+                }
+                TurnEvent::General(text) => json!({ "general": text.text() }),
+                TurnEvent::Outline(items) => {
+                    let item =
+                        |i: &OutlineItem| json!({ "title": i.title, "page": i.source.page.0 });
+                    json!({ "outline": items.iter().map(item).collect::<Vec<_>>() })
+                }
+                TurnEvent::Claim(c) => json!({
+                    "said": said(&c.span),
+                    "label": c.label.code(),
+                    "source": c.source.as_ref().map(source),
+                    "wrong": c.wrong.as_ref().and_then(said),
+                    "why": c.why.as_ref().map(|w| w.text()),
+                }),
+                TurnEvent::Missing(sources) => {
+                    json!({ "missing": sources.iter().map(source).collect::<Vec<_>>() })
+                }
+                TurnEvent::Beside { span, source: c } => {
+                    json!({ "said": said(span), "source": source(c) })
+                }
+                TurnEvent::Headline(line) => json!({ "headline": line.code() }),
+                TurnEvent::LinkQuestion(text) => json!({ "link_question": text.text() }),
+                TurnEvent::AlsoUnread(pages) => {
+                    json!({ "also_unread": pages.iter().map(|p| p.page.0).collect::<Vec<_>>() })
+                }
+                TurnEvent::Rechecking(_) | TurnEvent::Status(_) | TurnEvent::Done(_) => {
+                    return None;
+                }
+            })
+        });
+        Value::Array(lines.collect())
     }
 
     /// Phần cần chọn sẵn khi bấm "Sửa và kiểm lại": cụm lệch đầu tiên.

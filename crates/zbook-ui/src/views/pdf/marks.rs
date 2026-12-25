@@ -133,9 +133,13 @@ impl PdfView {
         self.glide = 0.0;
         self.pointer = event.position;
         // Nhấn đúp hay nhấn ba chọn xong ngay: rê thêm vài pixel không được làm mất.
-        self.selecting = event.click_count == 1;
+        self.selecting = event.click_count == 1 && !self.has_hand();
         // Lần trước có thể đã nhả chuột ngoài cửa sổ
         self.grabbed = false;
+        if self.has_hand() {
+            self.hold(event.position);
+            return cx.notify();
+        }
         if event.click_count == 1 && !event.modifiers.shift && self.grab(event.position, cx) {
             return cx.notify();
         }
@@ -205,6 +209,7 @@ impl PdfView {
 
     /// Kéo chọn: nghe cả ngoài pane, vì tay hay trượt ra khỏi mép.
     pub(super) fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        self.haul(event, cx);
         if !self.selecting {
             return;
         }
@@ -231,6 +236,13 @@ impl PdfView {
     }
 
     pub(super) fn release(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(clicked) = self.let_go() {
+            if clicked {
+                self.selection = None;
+                self.editing = self.highlight_at(at, cx);
+            }
+            return cx.notify();
+        }
         if std::mem::take(&mut self.grabbed) {
             // Chỉ bấm chứ không kéo
             self.selecting = true;

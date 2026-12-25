@@ -2,13 +2,14 @@
 
 use anyhow::Result;
 use gpui::{App, Task};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use zbook_ai::retrieve::PassageSource;
-use zbook_ai::tutor::Tutor;
+use zbook_ai::tutor::{SummaryTarget, Tutor};
 use zbook_core::anchor::TextPos;
-use zbook_core::gate::PassageSet;
-use zbook_core::{DocId, ProjectId};
+use zbook_core::gate::{PassageSet, SourceRef};
+use zbook_core::{DocId, PageIx, ProjectId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AiState {
@@ -129,6 +130,8 @@ impl Download {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AiInfo {
     pub state: AiState,
+    /// Nạp sẵn model khi mở app.
+    pub preload: bool,
     pub model: Option<ModelFile>,
     pub speed: Speed,
     /// Tối đa một file đang chạy.
@@ -158,6 +161,38 @@ pub struct Selected {
     pub cut: bool,
 }
 
+/// Phần sách người học xin tóm tắt.
+#[derive(Clone, Debug)]
+pub struct Section {
+    /// `None`: chỉ là các trang liền nhau, không phải một mục của sách.
+    pub title: Option<String>,
+    pub pages: Range<u32>,
+    pub target: SummaryTarget,
+}
+
+/// Một lượt vừa xong, để giữ lại trên máy này.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnLog {
+    pub project: ProjectId,
+    pub op: &'static str,
+    /// Gom các lượt của một câu hỏi.
+    pub session: String,
+    /// Đếm từ 1.
+    pub turn: u32,
+    pub trigger: &'static str,
+    pub attempt: Option<i64>,
+    pub doc: DocId,
+    /// `None`: câu tự gõ, không về đoạn nào.
+    pub span: Option<(TextPos, TextPos)>,
+    pub input: Option<String>,
+    /// JSON những gì người học đã thấy.
+    pub output: String,
+    pub outcome: &'static str,
+    /// Các trang đã gửi cho model.
+    pub pages: Vec<SourceRef>,
+    pub took_ms: u64,
+}
+
 pub trait AiService: 'static {
     fn info(&self) -> AiInfo;
 
@@ -171,6 +206,19 @@ pub trait AiService: 'static {
     fn library(&self, project: ProjectId) -> Arc<dyn PassageSource>;
 
     fn selected(&self, doc: DocId, span: (TextPos, TextPos), cx: &App) -> Task<Result<Selected>>;
+
+    /// Mục hoặc trang mà `question` gọi tên, không có thì mục đang đọc. `here`: trang và phần của trang nằm trên
+    /// chỗ đang đọc.
+    fn section(
+        &self,
+        doc: DocId,
+        here: (PageIx, f32),
+        question: String,
+        cx: &App,
+    ) -> Task<Result<Section>>;
+
+    /// Ghi nhật ký, không ai chờ. Hỏng thì chỉ mất một dòng nhật ký.
+    fn log(&self, turn: TurnLog);
 
     /// Dùng file model có sẵn, tại chỗ. Đọc hết vài GB để kiểm nên mất vài chục giây.
     fn choose_model(&self, path: PathBuf, cx: &App) -> Task<Result<()>>;
@@ -190,6 +238,11 @@ pub trait AiService: 'static {
     fn remove_model(&self, id: &str, cx: &App) -> Task<Result<()>>;
 
     fn set_enabled(&self, on: bool);
+
+    fn set_preload(&self, on: bool);
+
+    /// Cửa sổ vừa được dùng tới, hoặc vừa bị bỏ đó: model được nạp sẵn chỉ ở lại khi còn người dùng.
+    fn set_active(&self, active: bool);
 
     /// Dừng rồi chạy lại ngay, thử từ mức nhanh nhất.
     fn restart(&self);

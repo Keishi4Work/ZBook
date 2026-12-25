@@ -105,13 +105,7 @@ pub fn commands(state: State) -> Vec<Command> {
         Box::new(OpenSettings),
     );
     // Từ đây là lệnh thêm, hình chỉ vẽ tám lệnh trên
-    add(
-        true,
-        I::ScanText,
-        s::JOBS,
-        None,
-        Box::new(OpenJobs::default()),
-    );
+    add(true, I::ScanText, s::JOBS, None, Box::<OpenJobs>::default());
     add(
         reading,
         I::FileSearch,

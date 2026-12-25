@@ -3,6 +3,7 @@
 use crate::ai::{Download, Loading};
 use crate::service::ProjectSummary;
 use jiff::{Timestamp, Zoned};
+use std::ops::Range;
 
 // Khung
 pub const APP: &str = "Zbook";
@@ -252,6 +253,7 @@ pub const PREV_PAGE: &str = "Trang trước";
 pub const NEXT_PAGE: &str = "Trang sau";
 pub const ZOOM_OUT: &str = "Thu nhỏ";
 pub const ZOOM_IN: &str = "Phóng to";
+pub const HAND: &str = "Kéo trang bằng chuột";
 pub const SAVED: &str = "Đã lưu";
 pub const NOTE_HINT: &str = "Viết gì đó…";
 pub const NOTE_TITLE_HINT: &str = "Tiêu đề";
@@ -371,6 +373,9 @@ pub fn recolor(name: &str) -> String {
 pub const AI: &str = "AI học tập";
 pub const USE_AI: &str = "Dùng AI học tập";
 pub const USE_AI_HINT: &str = "Khi tắt, mọi nút AI biến mất. Đọc, tìm và ghi chú vẫn đầy đủ.";
+pub const PRELOAD_AI: &str = "Nạp AI sẵn khi mở app";
+pub const PRELOAD_AI_HINT: &str =
+    "Câu hỏi đầu tiên không phải chờ. Model chiếm bộ nhớ GPU trong lúc bạn dùng Zbook.";
 pub const MODEL: &str = "Model";
 pub const FIRST_MODEL: &str = "Chọn một model để bắt đầu";
 pub const OWN_MODEL: &str = "Chọn file có sẵn trên máy (.gguf)";
@@ -1164,6 +1169,34 @@ pub const I_LEARNED_THIS: &str = "Tôi đã học phần này rồi";
 pub const NOT_FOUND_TO_ASK: &str = "Không thấy trong tài liệu của project.";
 pub const CMD_ASK: &str = "Hỏi về tài liệu";
 pub const ASK_NEEDS_PDF: &str = "Mở một PDF rồi hỏi về nó.";
+
+pub const SUMMARY: &str = "Tóm tắt";
+pub const COPY_SUMMARY: &str = "Copy lời tóm tắt";
+pub const MAIN_IDEA: &str = "Theo bạn, ý chính của phần này là gì?";
+pub const WRITE_MAIN_IDEA: &str = "Viết ý chính trong một câu";
+pub const SUM_UP_ANYWAY: &str = "Vẫn tóm tắt";
+pub const AI_SUMMING_UP: &str = "Đang tóm tắt…";
+pub const TOO_LONG_TO_SUM_UP: &str = "Phần này dài hơn mức AI đọc được một lần nên chỉ có dàn ý. Hỏi từng mục, hoặc bôi đen một đoạn.";
+
+/// Phần sách đang được tóm tắt. `pages` đếm từ 0.
+pub fn part(title: Option<&str>, at: &Range<u32>) -> String {
+    let at = match at.end - at.start {
+        0 | 1 => page(at.start + 1),
+        _ => format!("tr. {} đến {}", at.start + 1, at.end),
+    };
+    match title {
+        Some(title) => format!("{title}, {at}"),
+        None => at,
+    }
+}
+
+pub fn more_items(n: usize) -> String {
+    format!("Còn {n} mục nữa")
+}
+
+pub fn left_out(n: u32) -> String {
+    format!("Chưa tính {} bạn chưa đọc.", pages(n))
+}
 
 pub fn open_page(page: u32) -> String {
     format!("Mở trang {page}")

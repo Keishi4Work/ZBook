@@ -158,6 +158,8 @@ pub(crate) struct End {
 
 #[derive(Debug)]
 pub(crate) enum Delta {
+    /// Server vẫn đang đọc prompt.
+    Reading,
     Text(String),
     End(End),
 }
@@ -178,8 +180,8 @@ impl ChatStream {
                 if data == "[DONE]" {
                     return Ok(Delta::End(std::mem::take(&mut self.end)));
                 }
-                if let Some(text) = read_event(&data, &mut self.end)? {
-                    return Ok(Delta::Text(text));
+                if let Some(delta) = read_event(&data, &mut self.end)? {
+                    return Ok(delta);
                 }
             }
             match self.body.frame().await {
@@ -196,7 +198,7 @@ impl ChatStream {
 }
 
 /// Một mảnh `chat.completion.chunk`. `reasoning_content` bị bỏ qua có chủ ý.
-fn read_event(data: &str, end: &mut End) -> Result<Option<String>, NetError> {
+fn read_event(data: &str, end: &mut End) -> Result<Option<Delta>, NetError> {
     let json: Value =
         serde_json::from_str(data).map_err(|e| NetError::Broken(format!("mảnh SSE hỏng: {e}")))?;
     if let Some(error) = json.get("error") {
@@ -223,10 +225,13 @@ fn read_event(data: &str, end: &mut End) -> Result<Option<String>, NetError> {
         end.finished = true;
         end.truncated = reason == "length";
     }
-    Ok(choice["delta"]["content"]
+    let text = choice["delta"]["content"]
         .as_str()
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned))
+        .filter(|s| !s.is_empty());
+    let reading = || json.get("prompt_progress").map(|_| Delta::Reading);
+    Ok(text
+        .map(|text| Delta::Text(text.to_owned()))
+        .or_else(reading))
 }
 
 /// Gom byte tới hết dòng rồi mới giải mã, nên mảnh mạng cắt giữa ký tự không làm hỏng chữ.
@@ -286,17 +291,25 @@ mod tests {
             &mut end,
         )
         .unwrap();
-        assert_eq!(text.as_deref(), Some("chữ"));
+        assert!(matches!(text, Some(Delta::Text(t)) if t == "chữ"));
         assert!(!end.finished);
         let last = r#"{"choices":[{"finish_reason":"length","delta":{}}],
             "timings":{"cache_n":300,"prompt_n":12,"prompt_per_second":80.5,"predicted_n":40,"predicted_per_second":21.0}}"#;
-        assert_eq!(read_event(last, &mut end).unwrap(), None);
+        assert!(read_event(last, &mut end).unwrap().is_none());
         assert!(end.finished && end.truncated);
         let t = end.timings.unwrap();
         assert_eq!(
             (t.prompt_tokens, t.predicted_tokens, t.predicted_per_second),
             (12, 40, 21.0)
         );
+    }
+
+    #[test]
+    fn reading_the_prompt_is_a_sign_of_life() {
+        let event = r#"{"choices":[{"finish_reason":null,"delta":{"role":"assistant","content":null}}],
+            "prompt_progress":{"total":900,"cache":0,"processed":512,"time_ms":51200}}"#;
+        let got = read_event(event, &mut End::default()).unwrap();
+        assert!(matches!(got, Some(Delta::Reading)));
     }
 
     #[test]

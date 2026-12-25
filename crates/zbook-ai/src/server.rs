@@ -40,6 +40,9 @@ const MIN_TOKENS_FOR_SPEED: u32 = 16;
 const SLOW_TURNS: u8 = 3;
 /// Nhịp xem tiến trình con đã thoát chưa. Lượt đang chạy thấy đứt kết nối ngay, không chờ nhịp này.
 const EXIT_POLL: Duration = Duration::from_millis(100);
+/// Số token đọc mỗi lượt, bằng `ubatch` mặc định nên không chậm đi. Mặc định của `batch` là 2.048: CPU chậm đọc hết
+/// ngần ấy mất vài phút mà không báo gì.
+const BATCH: &str = "512";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServerState {
@@ -86,7 +89,7 @@ pub struct Limits {
     pub health_every: Duration,
     pub start_timeout: Duration,
     pub idle: Duration,
-    /// Chờ mảnh đầu, tức là thời gian đọc prompt. CPU chậm đọc khoảng 10 token mỗi giây.
+    /// Im lặng trước chữ đầu tiên. Đọc prompt lâu mấy cũng được: cứ xong [`BATCH`] token là server báo một lần.
     pub first_chunk: Duration,
     /// Im lặng giữa hai mảnh. Quá hạn thì coi server là treo và tắt nó.
     pub next_chunk: Duration,
@@ -177,6 +180,8 @@ struct Machine {
     run: u64,
     active: u32,
     last_activity: Instant,
+    /// Người dùng đang ở trong app và muốn AI sẵn sàng: rảnh cũng không tắt.
+    kept: bool,
     deaths: VecDeque<Instant>,
     slow_turns: u8,
     remembered: Remembered,
@@ -194,6 +199,7 @@ impl Machine {
             run: 0,
             active: 0,
             last_activity: now,
+            kept: false,
             deaths: VecDeque::new(),
             slow_turns: 0,
             remembered: Remembered::default(),
@@ -389,8 +395,15 @@ impl Machine {
         }
     }
 
+    /// Thôi giữ thì hạn rảnh tính lại từ đầu.
+    fn keep(&mut self, on: bool, now: Instant) {
+        if std::mem::replace(&mut self.kept, on) && !on {
+            self.last_activity = now;
+        }
+    }
+
     fn idle_left(&self, now: Instant) -> Duration {
-        if self.active > 0 {
+        if self.active > 0 || self.kept {
             return self.limits.idle;
         }
         self.limits
@@ -500,7 +513,7 @@ fn server_args(
     args.extend([
         "--host", "127.0.0.1", "--port", &port,
         "--device", device, "-ngl", &ngl, "-c", &ctx, "--fit", "off",
-        "-np", "1", "-ctk", "f16", "-ctv", "f16",
+        "-np", "1", "-ctk", "f16", "-ctv", "f16", "-b", BATCH,
         "--jinja", "--no-ui", "--offline", "--cache-ram", "512",
         "--ctx-checkpoints", "8", "--checkpoint-min-step", "0",
     ].map(Into::into));
@@ -515,6 +528,7 @@ fn chat_body(profile: &ModelProfile, req: &GenRequest) -> Value {
             {"role": "user", "content": req.user()},
         ],
         "stream": true,
+        "return_progress": true,
         "cache_prompt": true,
         "max_tokens": req.max_tokens(),
         "seed": req.seed(),
@@ -637,6 +651,11 @@ impl LlamaServer {
     /// Nút "Thử lại" sau `Failed`. Lượt gọi kế tiếp sẽ khởi động.
     pub fn retry(&self) {
         self.inner.on(Event::Retry);
+    }
+
+    /// Rảnh bao lâu cũng không dừng, cho tới khi thôi giữ. Không tự khởi động.
+    pub fn keep(&self, on: bool) {
+        lock(&self.inner.machine).keep(on, Instant::now());
     }
 
     /// Tắt AI thì dừng tiến trình ngay, kể cả khi đang trả lời.
@@ -827,6 +846,7 @@ async fn forward(
             .await
             .map_err(|_| NetError::Broken("model im lặng quá lâu".into()))?;
         let chunk = match next? {
+            Delta::Reading => continue,
             Delta::Text(text) => Chunk::Text(RawModelText::new(text)),
             Delta::End(end) => {
                 turn.timings = end.timings;
@@ -1299,6 +1319,21 @@ mod tests {
         for _ in 0..5 {
             assert_eq!(turn(&mut m, run, 1.0, now), Action::None);
         }
+    }
+
+    #[test]
+    fn a_kept_server_waits_for_the_reader() {
+        let (mut m, t0) = machine(Remembered::default());
+        let run = start(&mut m, t0);
+        m.keep(true, t0);
+        let hour = t0 + Duration::from_secs(3_600);
+        assert_eq!(m.on(Event::IdleCheck { run }, hour), Action::None);
+        m.keep(false, hour);
+        assert_eq!(m.idle_left(hour), Duration::from_secs(600));
+        // Báo lại lần nữa không kéo dài hạn
+        let later = hour + Duration::from_secs(600);
+        m.keep(false, later);
+        assert_eq!(m.on(Event::IdleCheck { run }, later), Action::Stop);
     }
 
     #[test]

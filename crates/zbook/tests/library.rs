@@ -1,5 +1,10 @@
 //! Thư viện thật từ đầu tới cuối: kho trên đĩa, worker là chính `zbook --worker`, PDF mẫu trong `tests/fixtures`.
 
+#![allow(
+    clippy::single_range_in_vec_init,
+    reason = "các trang đã đọc đúng là danh sách khoảng"
+)]
+
 use gpui::TestAppContext;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
@@ -26,7 +31,7 @@ use zbook_store::doc::DocState;
 use zbook_store::index::Match;
 use zbook_store::notes::trash_bin::DirTrash;
 use zbook_store::{Fts5, Scope, doc, meta, page, search};
-use zbook_ui::ai::{AiInfo, AiService, Loading};
+use zbook_ui::ai::{AiInfo, AiService, Loading, TurnLog};
 use zbook_ui::model::reading::ReadPlace;
 use zbook_ui::model::search::{KindFilter, SearchRequest, SearchScope, SearchStep};
 use zbook_ui::service::*;
@@ -1351,6 +1356,50 @@ async fn a_typed_question_only_reads_what_was_read(cx: &mut TestAppContext) {
     assert!(found.text.contains(&selected.term) && !selected.cut);
     let whole = &selected.exact.passages()[0].text;
     assert!(whole.contains(&selected.term) && selected.exact.len() == 1);
+
+    ai.log(TurnLog {
+        project,
+        op: "define",
+        session: "phien".into(),
+        turn: 1,
+        trigger: "start",
+        attempt: None,
+        doc: viet,
+        span: Some((at(3), at(7))),
+        input: Some("tu".into()),
+        output: "[]".into(),
+        outcome: "answered",
+        pages: vec![found.source],
+        took_ms: 5,
+    });
+    let logged = || {
+        let row = app.backend.store.read(|c| {
+            let sql = "SELECT count(*), max(anchor_json ->> '$.quote') FROM ai_turn WHERE page = 0";
+            Ok(c.query_row(sql, [], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))?)
+        });
+        row.recv().unwrap()
+    };
+    let started = Instant::now();
+    let mut row: (i64, Option<String>) = logged();
+    while row.0 == 0 && started.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+        row = logged();
+    }
+    assert_eq!(row.1.as_deref(), Some(&*selected.term));
+
+    // File không có mục lục: tóm tắt trang đang đọc, hoặc cả file
+    let section = |question: &str| {
+        let question = question.to_owned();
+        cx.update(|cx| ai.section(viet, (PageIx(0), 0.3), question, cx))
+    };
+    let (page, whole) = (section("Tóm tắt giúp tôi"), section("Tóm tắt cả file"));
+    let (page, whole) = (page.await.unwrap(), whole.await.unwrap());
+    assert_eq!((page.title, page.pages), (None, 0..1));
+    let text = &page.target.pages[0];
+    assert!(text.source.is_read && text.text.contains("phép chiếu trực giao"));
+    assert!(page.target.outline.is_empty());
+    assert_eq!(whole.pages.start, 0);
+    assert!(whole.pages.len() >= whole.target.pages.len());
     ai.close();
     app.backend.close();
 }
