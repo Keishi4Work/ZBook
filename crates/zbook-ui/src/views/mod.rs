@@ -1,6 +1,7 @@
 //! View GPUI. Mỗi file một view; `shell` ghép lại và nhận mọi action.
 
 pub mod ai;
+pub mod clear_book;
 pub mod commands;
 pub mod context_menu;
 pub mod dialogs;

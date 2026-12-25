@@ -450,7 +450,7 @@ impl Card {
     }
 
     /// Có ô viết không.
-    fn writing(&self) -> bool {
+    pub(super) fn writing(&self) -> bool {
         self.is_idle()
             && self.note.is_none()
             && match self.kind {

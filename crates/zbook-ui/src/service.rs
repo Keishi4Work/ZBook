@@ -495,6 +495,56 @@ pub struct SavedAttempt {
     pub expressed: u32,
 }
 
+/// Dữ liệu học của một PDF mà người dùng có thể xóa.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BookData {
+    pub highlights: u32,
+    /// Đoạn từng đánh dấu còn vướng, kể cả đã rõ.
+    pub stuck: u32,
+    pub read_pages: u32,
+    /// Đã từng mở, hoặc có trang bỏ qua hay dấu "đã xong", dù chưa đọc trang nào.
+    pub progress: bool,
+    /// Lời người học tự diễn đạt.
+    pub attempts: u32,
+    /// Lượt hỏi, giải nghĩa, tóm tắt.
+    pub turns: u32,
+    /// Ghi chú của project chỉ nhắc tới PDF này.
+    pub notes: Vec<(NoteId, SharedString)>,
+    /// Ghi chú có nhắc tới PDF này nhưng không xóa theo: còn nhắc sách khác, hoặc còn chữ chưa nằm trong file.
+    pub kept_notes: Vec<SharedString>,
+    /// Project khác cũng đang có PDF này. Mọi thứ trừ ghi chú là chung cho các project.
+    pub elsewhere: Vec<SharedString>,
+}
+
+/// Phần người dùng chọn xóa.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BookClear {
+    /// Vào Thùng rác của hệ điều hành.
+    pub notes: Vec<NoteId>,
+    /// Highlight và đoạn còn vướng.
+    pub marks: bool,
+    pub progress: bool,
+    /// Lượt hỏi AI và lời tự diễn đạt.
+    pub ai: bool,
+}
+
+impl BookClear {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BookCleared {
+    /// Hàng mới của PDF; `None` khi nó vừa rời project.
+    pub item: Option<PdfItem>,
+    pub trashed: Vec<NoteId>,
+    /// Ghi chú được chọn mà vẫn còn: không vào được Thùng rác, hoặc vừa có thêm trích dẫn sách khác.
+    pub missed: Vec<SharedString>,
+    /// Số đoạn đã diễn đạt còn lại của project.
+    pub expressed: u32,
+}
+
 /// Dữ liệu khi mở app.
 #[derive(Clone, Debug)]
 pub struct Startup {
@@ -589,6 +639,17 @@ pub trait LibraryService: 'static {
         finished: bool,
         cx: &App,
     ) -> Task<Result<Vec<PdfItem>>>;
+
+    /// Những gì đang giữ về một PDF, để người dùng chọn phần muốn xóa.
+    fn book_data(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<BookData>>;
+    /// Xóa phần đã chọn. File PDF không bao giờ bị đụng tới. Lỗi thì chưa xóa gì.
+    fn clear_book(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        what: BookClear,
+        cx: &App,
+    ) -> Task<Result<BookCleared>>;
 
     fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>>;
     /// Mở hoặc tạo ghi chú gắn với PDF.

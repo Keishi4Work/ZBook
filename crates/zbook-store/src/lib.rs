@@ -17,6 +17,7 @@
 //! trong [`Store::read`], nơi thấy cả hai DB.
 
 pub mod backup;
+pub mod clear;
 pub mod doc;
 mod error;
 pub mod evidence;

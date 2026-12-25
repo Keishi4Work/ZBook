@@ -5,6 +5,7 @@ mod aside;
 mod backlink;
 mod carry;
 mod check;
+mod clear;
 mod closed;
 mod download;
 mod drag;

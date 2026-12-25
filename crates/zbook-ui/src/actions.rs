@@ -67,6 +67,8 @@ actions!(
         ToggleOutline,
         /// Ô nhập số trang của PDF đang xem.
         GoToPage,
+        /// Hộp xóa dữ liệu của PDF đang xem.
+        ClearShownBook,
         AskTyped,
         UndoLast,
         /// Thoát app, sau khi mọi chữ đã nằm trên đĩa.
@@ -231,6 +233,8 @@ item_actions! {
     MarkRead(DocId);
     MarkFinished(DocId);
     MarkUnfinished(DocId);
+    /// Hộp chọn phần dữ liệu của một PDF để xóa.
+    ClearBook(DocId);
     /// Hộp đánh dấu theo khoảng trang.
     MarkRange(DocId);
     SetSearchScope(SearchScope);

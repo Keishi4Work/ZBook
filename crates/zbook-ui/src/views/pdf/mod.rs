@@ -35,7 +35,7 @@ use crate::actions::{
     PdfScreenDown, PdfScreenUp, PdfStart, PdfZoomIn, PdfZoomOut, ToggleOutline,
 };
 use crate::model::Models;
-use crate::model::library::Unlocked;
+use crate::model::library::{Cleared, Unlocked};
 use crate::service::{DocStatus, PaperTheme, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::space;
@@ -310,6 +310,10 @@ struct Piece {
 }
 
 impl PdfView {
+    pub fn doc(&self) -> DocId {
+        self.doc
+    }
+
     fn new(
         tab: Tab,
         doc: DocId,
@@ -324,12 +328,33 @@ impl PdfView {
         })
         .detach();
         // Cùng file đang mở ở hai chỗ: gõ mật khẩu một lần là đủ
-        cx.subscribe_in(&models.library, window, |this, _, event, window, cx| {
-            let Unlocked(doc) = event;
-            if *doc == this.doc && this.lock.is_some() {
-                this.open_file(None, window, cx);
-            }
-        })
+        cx.subscribe_in(
+            &models.library,
+            window,
+            |this, _, event: &Unlocked, window, cx| {
+                if event.0 == this.doc && this.lock.is_some() {
+                    this.open_file(None, window, cx);
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &models.library,
+            window,
+            |this, _, event: &Cleared, window, cx| {
+                if event.doc != this.doc {
+                    return;
+                }
+                if event.marks {
+                    this.editing = None;
+                    this.highlights
+                        .update(cx, |marks, cx| marks.cleared(window, cx));
+                }
+                if event.ai {
+                    this.drop_cards(window, cx);
+                }
+            },
+        )
         .detach();
         cx.observe(&highlights, |_, _, cx| cx.notify()).detach();
         let outline = outline::create(cx);

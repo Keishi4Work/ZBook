@@ -2,6 +2,7 @@
 
 mod backup;
 mod bench;
+mod clear;
 mod crash;
 mod evidence;
 mod library;

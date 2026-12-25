@@ -23,7 +23,7 @@ use zbook_ui::views::shell::Options;
 #[derive(Default)]
 pub struct Pages {
     asked: RefCell<Vec<PageRequest>>,
-    marks: RefCell<Vec<Highlight>>,
+    pub marks: RefCell<Vec<Highlight>>,
     pub quotes: RefCell<Vec<QuoteMark>>,
     /// `None`: việc nền chưa đọc xong mục lục.
     pub outline: RefCell<Option<Vec<Heading>>>,
@@ -221,7 +221,7 @@ fn blank(width: u32, height: u32) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
 }
 
-fn open(cx: &mut TestAppContext) -> (Zbook, Rc<Pages>) {
+pub fn open(cx: &mut TestAppContext) -> (Zbook, Rc<Pages>) {
     open_with(|_| {}, cx)
 }
 

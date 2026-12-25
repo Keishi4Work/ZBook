@@ -134,6 +134,13 @@ pub fn commands(state: State) -> Vec<Command> {
         Box::new(GoToPage),
     );
     add(
+        state.pdf,
+        I::Trash2,
+        s::CLEAR_BOOK,
+        None,
+        Box::new(ClearShownBook),
+    );
+    add(
         state.pdf && state.ai,
         I::MessagesSquare,
         s::CMD_ASK,

@@ -314,7 +314,13 @@ impl Backend {
         let p = self.project_now(project)?;
         let n = self.note_now(id)?;
         let _one = lock(&self.sync);
-        wait(self.notes.delete(Self::note_ref(&p, &n))).map_err(|e| anyhow!("{e}"))?;
+        self.trash(&p, &n)
+    }
+
+    /// Bên gọi phải đang giữ `sync`.
+    pub(super) fn trash(&self, p: &Project, n: &note::Note) -> Result<()> {
+        let id = n.id;
+        wait(self.notes.delete(Self::note_ref(p, n))).map_err(|e| anyhow!("{e}"))?;
         self.store
             .user(move |c| note::remove(c, id, now_ms()))
             .recv()?;

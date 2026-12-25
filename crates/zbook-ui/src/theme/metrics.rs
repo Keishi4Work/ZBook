@@ -313,6 +313,8 @@ pub const NUMBER_W: f32 = 96.0;
 pub const DIALOG_W: f32 = 420.0;
 pub const DIALOG_WIDE_W: f32 = 460.0;
 pub const DIALOG_TOP: f32 = 140.0;
+/// Danh sách ghi chú trong hộp xóa dữ liệu của sách cao hơn mức này thì cuộn.
+pub const CLEAR_NOTES_H: f32 = 140.0;
 /// Hộp hỏi ngắn.
 pub const ASK_TOP: f32 = 250.0;
 pub const TOAST_BOTTOM: f32 = 42.0;

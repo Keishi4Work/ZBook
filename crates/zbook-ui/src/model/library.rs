@@ -50,6 +50,16 @@ pub struct Unlocked(pub DocId);
 
 impl EventEmitter<Unlocked> for Library {}
 
+/// Người dùng vừa xóa dữ liệu của một PDF: phần đang hiện phải biến mất theo.
+#[derive(Clone, Copy, Debug)]
+pub struct Cleared {
+    pub doc: DocId,
+    pub marks: bool,
+    pub ai: bool,
+}
+
+impl EventEmitter<Cleared> for Library {}
+
 struct Early {
     project: ProjectId,
     item: PdfItem,

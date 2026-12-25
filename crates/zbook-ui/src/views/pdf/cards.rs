@@ -292,6 +292,25 @@ impl PdfView {
         true
     }
 
+    /// Dữ liệu AI của file vừa bị xóa: các thẻ cũ đi theo, trừ thẻ còn chữ chưa gửi hoặc đang chờ AI.
+    pub(super) fn drop_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let live = |card: &Entity<Card>| card.read(cx).is_unfinished(cx);
+        let open = self.card().cloned();
+        self.cards.list.retain(|p| live(&p.card));
+        self.cards.typed.take_if(|t| !live(&t.card));
+        let typed = self.cards.typed.as_ref().map(|t| &t.card);
+        self.cards.open = open.as_ref().and_then(|open| {
+            let pinned = self.cards.list.iter().position(|p| p.card == *open);
+            let typed = (typed == Some(open)).then_some(Open::Typed);
+            pinned.map(Open::Pinned).or(typed)
+        });
+        let held = |c: Entity<Card>| c.focus_handle(cx).contains_focused(window, cx);
+        if self.cards.open.is_none() && open.is_some_and(held) {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
     fn show_source(
         &mut self,
         selection: Option<Selection>,

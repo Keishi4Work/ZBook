@@ -296,6 +296,13 @@ impl Reading {
         }
     }
 
+    /// Tiến độ của file sắp bị xóa: phần chưa ghi không được dựng nó lại.
+    pub fn forget_file(&mut self, doc: DocId, pages: u32) {
+        self.forget(doc, 0..pages);
+        self.moved.remove(&doc);
+        self.saved.remove(&doc);
+    }
+
     // Quay lại
 
     /// Ghi chỗ đang đứng trước một cú nhảy. Cuộn thì không gọi.

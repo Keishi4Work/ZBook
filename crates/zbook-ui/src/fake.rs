@@ -44,6 +44,8 @@ struct State {
     /// Đoạn được đánh dấu còn vướng trong phiên này.
     marked: Vec<(DocId, StuckMark)>,
     attempts: Vec<Attempt>,
+    /// Dữ liệu của giáo trình mà bản giả không giữ ở chỗ nào khác, xem [`LibraryService::book_data`].
+    book: BookData,
 }
 
 pub struct MemoryLibrary {
@@ -63,6 +65,8 @@ pub struct MemoryLibrary {
     pub quote_lost: Cell<bool>,
     /// Nội dung mới của file vừa đổi đã là PDF này.
     pub same_as: Cell<Option<DocId>>,
+    /// Ghi chú không vào được Thùng rác.
+    pub untrashable: Cell<Option<NoteId>>,
     /// Số lần cửa sổ hỏi lại file trên đĩa.
     pub checks: Cell<u32>,
 }
@@ -86,6 +90,7 @@ impl MemoryLibrary {
             appended: RefCell::default(),
             quote_lost: Cell::new(false),
             same_as: Cell::new(None),
+            untrashable: Cell::new(None),
             checks: Cell::new(0),
         }
     }
@@ -93,6 +98,7 @@ impl MemoryLibrary {
     /// Project "Xác suất" với 6 PDF, 4 ghi chú, và ba project khác trong menu.
     pub fn sample() -> Self {
         let this = Self::empty();
+        this.state.borrow_mut().book = sample_book();
         this.state.borrow_mut().projects = vec![
             sample_project(),
             small_project(
@@ -684,6 +690,22 @@ fn link_of(id: DocId) -> [u8; 8] {
     id.0.to_be_bytes()
 }
 
+fn sample_book() -> BookData {
+    BookData {
+        highlights: 12,
+        stuck: 3,
+        attempts: 5,
+        turns: 8,
+        notes: vec![
+            (NoteId(1), "Kỳ vọng có điều kiện".into()),
+            (NoteId(3), "Luật số lớn".into()),
+        ],
+        kept_notes: vec!["Các phân phối hay gặp".into()],
+        elsewhere: vec!["Giải tích 1".into()],
+        ..BookData::default()
+    }
+}
+
 fn sample_project() -> Project {
     let folder = PathBuf::from("Documents/Zbook/Xác suất");
     let pdfs: Vec<PdfItem> = SAMPLE_PDFS
@@ -1226,6 +1248,62 @@ impl LibraryService for MemoryLibrary {
             page: link.start.page,
             passage: (!self.quote_lost.get()).then_some((link.start, link.end)),
         })))
+    }
+
+    fn book_data(&self, _: ProjectId, doc: DocId, _: &App) -> Task<Result<BookData>> {
+        let mut state = self.state.borrow_mut();
+        let mut data = if doc == DocId(1) {
+            state.book.clone()
+        } else {
+            BookData::default()
+        };
+        Task::ready(state.doc(doc).map(|pdf| {
+            data.read_pages = pdf.read_pages();
+            data.progress = pdf.last_page.is_some();
+            data
+        }))
+    }
+
+    fn clear_book(
+        &self,
+        project: ProjectId,
+        doc: DocId,
+        what: BookClear,
+        _: &App,
+    ) -> Task<Result<BookCleared>> {
+        let stays = self.untrashable.get();
+        self.write("clear_book", |s| {
+            let book = &mut s.book;
+            if what.marks {
+                (book.highlights, book.stuck) = (0, 0);
+                s.marked.retain(|(d, _)| *d != doc);
+            }
+            if what.ai {
+                (book.attempts, book.turns) = (0, 0);
+                s.attempts.retain(|a| a.doc != doc);
+            }
+            let (missed, trashed): (Vec<_>, Vec<_>) =
+                (what.notes.into_iter()).partition(|id| Some(*id) == stays);
+            book.notes.retain(|(id, _)| !trashed.contains(id));
+            let notes = &mut s.project(project)?.data.notes;
+            let missed = (notes.iter().filter(|n| missed.contains(&n.id)))
+                .map(|n| n.title.clone())
+                .collect();
+            notes.retain(|n| !trashed.contains(&n.id));
+            let item = s.doc(doc)?;
+            if what.progress {
+                item.read.clear();
+                item.skipped.clear();
+                item.last_page = None;
+                item.finished = false;
+            }
+            Ok(BookCleared {
+                item: Some(item.clone()),
+                trashed,
+                missed,
+                expressed: if what.ai { 0 } else { 22 },
+            })
+        })
     }
 
     fn trash_note(&self, project: ProjectId, id: NoteId, _: &App) -> Task<Result<()>> {
