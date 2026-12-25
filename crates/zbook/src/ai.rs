@@ -51,7 +51,8 @@ struct State {
     model: Option<&'static ModelProfile>,
     /// Lần chọn file mới nhất; lần cũ kiểm xong sau thì bỏ.
     turn: u64,
-    checking: bool,
+    /// File đang được kiểm.
+    checking: Option<PathBuf>,
     tutor: Tutor,
     /// `id` của các file trong `config.files` còn nguyên trên máy.
     ready: Vec<String>,
@@ -214,7 +215,7 @@ impl StoreAi {
                 config,
                 model,
                 turn: 0,
-                checking: false,
+                checking: None,
                 ready,
                 downloads: Downloads::default(),
             }),
@@ -316,7 +317,7 @@ impl Inner {
             state: match status.state {
                 _ if !state.config.enabled => AiState::Off,
                 _ if !self.has_runtime => AiState::NoRuntime,
-                _ if state.checking => AiState::Checking,
+                _ if state.checking.is_some() => AiState::Checking,
                 ServerState::Off => AiState::Off,
                 ServerState::NoModel | ServerState::Downloading => AiState::NoModel,
                 ServerState::Stopped => AiState::Idle,
@@ -359,7 +360,11 @@ impl Inner {
         // Quên trước khi xóa: tắt máy giữa chừng thì cùng lắm còn một file thừa, không phải một lựa chọn hỏng
         let mut state = lock(&self.state);
         state.forget(id);
-        // Không đụng tới `turn`: file khác đang được kiểm thì vẫn là lựa chọn mới nhất
+        // Đang kiểm lại chính file này thì thôi. File khác đang được kiểm thì vẫn là lựa chọn mới nhất
+        if state.checking.as_ref() == Some(&file.path) {
+            state.turn += 1;
+            state.checking = None;
+        }
         let used = (state.config.model.as_ref()).is_some_and(|m| m.id == id);
         if used {
             (state.config.model, state.model) = (None, None);
@@ -423,7 +428,7 @@ impl Inner {
         let mut state = lock(&self.state);
         // Đang kiểm file khác thì lựa chọn này mới hơn
         state.turn += 1;
-        state.checking = false;
+        state.checking = None;
         self.adopt(&mut state, profile, file);
         drop(state);
         self.save();
@@ -436,7 +441,7 @@ impl Inner {
         let turn = {
             let mut state = lock(&self.state);
             state.turn += 1;
-            state.checking = true;
+            state.checking = Some(path.clone());
             state.turn
         };
         self.changed();
@@ -446,7 +451,7 @@ impl Inner {
         if state.turn != turn {
             return Ok(());
         }
-        state.checking = false;
+        state.checking = None;
         let result = match found {
             Ok((profile, chosen)) => {
                 state.keep(chosen.clone());

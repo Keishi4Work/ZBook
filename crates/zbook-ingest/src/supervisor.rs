@@ -265,7 +265,10 @@ impl Supervisor {
         match event {
             Event::Add(docs) => {
                 for job in docs {
-                    self.forget(job.doc);
+                    // Mở thêm tab của file khóa: trang đang nhận dạng dở được làm nốt
+                    if !self.board.has(&job) {
+                        self.forget(job.doc);
+                    }
                     self.board.add(job);
                 }
             }

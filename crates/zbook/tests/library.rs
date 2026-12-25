@@ -790,6 +790,18 @@ async fn a_pdf_that_changed_before_it_was_read_says_so(cx: &mut TestAppContext) 
     }
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(now.pdfs[0].status, why, "mở lại vẫn nói đúng");
+    // Kể cả khi trước đó file bị coi là hỏng, hay đang nhận dạng dở
+    let half = move |c: &zbook_store::Connection| {
+        c.execute("UPDATE page SET state = 'need_ocr'", [])?;
+        Ok(())
+    };
+    app.backend.store.text(half).recv().unwrap();
+    for (state, reason) in [(DocState::Broken, Some("cụt")), (DocState::Ok, None)] {
+        let set = move |c: &zbook_store::Connection| doc::set_state(c, id, state, reason);
+        app.backend.store.user(set).recv().unwrap();
+        let now = ask!(cx, app, open_project(project)).unwrap();
+        assert_eq!(now.pdfs[0].status, why, "{state:?}");
+    }
     app.backend.close();
 }
 
