@@ -41,7 +41,7 @@ use crate::service::{DocStatus, PaperTheme, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::space;
 use crate::theme::{StyledExt, Tween, metrics, theme, tokens};
-use crate::ui::Button;
+use crate::ui::{Button, Wood, wood};
 use cards::Cards;
 use flash::Flash;
 use found::{Found, ticks, words};
@@ -1295,8 +1295,10 @@ impl Render for PdfView {
         let total = self.page_count().max(1) as f32;
         let view = cx.entity();
         let follow = view.clone();
+        let rest = crate::ui::wood::resting(cx);
         let paint = move |_: Bounds<Pixels>, frame: Frame, window: &mut Window, _: &mut App| {
             for page in frame.pages {
+                window.paint_drop_shadows(page.bounds, Corners::default(), &rest);
                 window.paint_quad(fill(page.bounds.dilate(px(1.0)), edge));
                 window.paint_quad(fill(page.bounds, bg));
                 for (mark, color) in page.marks {
@@ -1340,6 +1342,7 @@ impl Render for PdfView {
             .flex()
             .overflow_hidden()
             .bg(sunken)
+            .children(wood(Wood::Desk, cx))
             .on_action(cx.listener(|v, _: &PdfZoomIn, _, cx| v.step_zoom(true, cx)))
             .on_action(cx.listener(|v, _: &PdfZoomOut, _, cx| v.step_zoom(false, cx)))
             .on_action(cx.listener(|v, _: &PdfFit, _, cx| v.set_zoom(None, cx)))

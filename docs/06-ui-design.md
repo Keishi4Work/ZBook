@@ -163,7 +163,7 @@ Keishi chưa duyệt các mục này. Cứ làm theo, và giữ cho dễ đổi.
 
 ## 7. Bộ icon và bốn theme (25/12/2026)
 
-Keishi muốn asset riêng thay icon có sẵn, và bốn theme: sáng, tối, đơn sắc, gỗ (nghiêng tối). Hình: `/mnt/project-files/design/theme-icon/`.
+Keishi muốn asset riêng thay icon có sẵn, và bốn theme: sáng, tối, đơn sắc, gỗ (nghiêng tối). Bộ icon Keishi đã duyệt (25/12/2026 09:20Z); đơn sắc phải có cả bản sáng và bản tối, gỗ phải có chất gỗ chứ không phẳng. Hình: `/mnt/project-files/design/theme-icon/`.
 
 **Icon.** Nguồn là `design/icons.py`. Sửa hoặc thêm hình ở đó, chạy `python3 design/icons.py`, rồi `cargo run -p xtask -- gen-theme`. Đừng sửa thẳng file SVG: lần sinh sau sẽ ghi đè, và xóa file không có trong `icons.py`.
 
@@ -179,8 +179,10 @@ Keishi muốn asset riêng thay icon có sẵn, và bốn theme: sáng, tối, �
 |---|---|---|
 | Sáng | Giấy trắng ấm, nhấn chàm | Gốc |
 | Tối | Than trung tính, nhấn chàm nhạt | Tối |
-| Đơn sắc | Mực trên giấy. Khung không có màu; chỉ highlight, chỗ khớp và lỗi có màu. PDF và ghi chú phân biệt bằng hình icon | Gốc |
-| Gỗ | Óc chó sẫm, chữ kem, nhấn mật ong. Vân gỗ mờ ở sidebar và thanh tiêu đề | Dịu |
+| Đơn sắc sáng, Đơn sắc tối | Mực trên giấy, và bản đảo. Khung không có màu; chỉ highlight, chỗ khớp và lỗi có màu. PDF và ghi chú phân biệt bằng hình icon | Gốc; bản tối thì Tối |
+| Gỗ | Óc chó sẫm, chữ kem, nhấn mật ong. Khung, bàn đọc, kệ sách có chất gỗ | Dịu |
 
-- Vân gỗ sinh bằng `design/grain.py` ra `assets/grain/`. Dùng qua `ui::grain`, chỉ hiện khi `theme.grain`. Không đặt dưới chỗ đọc và chỗ viết.
-- View không hỏi "đang là theme nào". Cần rẽ nhánh thì dùng `theme.dark`; Gỗ cũng là nền tối.
+- Ảnh gỗ sinh bằng `design/wood.py` ra `assets/wood/`; script dừng nếu chữ hay icon dưới 4,5:1 trên chỗ sáng nhất của tấm nào. Đổi màu gỗ thì chạy lại.
+- Dùng gỗ qua `ui::wood`, theme khác thì hàm không vẽ gì nên view cứ gọi, không cần hỏi theme. `Panel` ván đứng (sidebar, mục của Cài đặt), `Beam` thanh tiêu đề, `Strip` dải tab, thanh dưới và mép kệ, `Board` thẻ project, `Desk` mặt bàn sau trang PDF, trang chủ và lưng kệ, `Leaf` chỗ viết và tab Tiến độ, chỉ thoáng thấy vân.
+- Chiều sâu: `wood::resting` bóng của vật đặt trên gỗ, `wood::standing` bóng của sách đứng, `wood::carved` ô khoét lõm, `wood::rounded_face` mặt nút hơi cong. Hộp thoại, menu và thẻ AI giữ phẳng.
+- View không hỏi "đang là theme nào". Cần rẽ nhánh thì dùng `theme.dark`, hoặc `theme.shown` khi buộc phải biết đúng bản; Gỗ cũng là nền tối.

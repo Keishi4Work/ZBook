@@ -3,9 +3,10 @@ use crate::service::PaperTheme;
 use crate::strings as s;
 use crate::theme::tokens::{self, radius, size, space, text};
 use crate::theme::{Colors, IconName, StyledExt, ThemeMode, inset, metrics, theme};
-use crate::ui::{IconButton, group_title, segmented, switch};
+use crate::ui::wood::grain;
+use crate::ui::{IconButton, Wood, group_title, segmented, switch};
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, Corners, Div, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, StyledText, accesskit::Role, div, prelude::FluentBuilder,
     px, relative,
 };
@@ -26,28 +27,26 @@ impl SettingsView {
     fn themes(&self, cx: &Context<Self>) -> Div {
         let t = theme(cx);
         // Đang theo hệ thống thì thẻ được đánh dấu là theme đang thấy.
-        let seen = if t.dark {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        };
-        let system = self.models.prefs.read(cx).settings.theme == ThemeMode::System;
-        let current = match self.models.prefs.read(cx).settings.theme {
-            ThemeMode::System => seen,
-            mode => mode,
-        };
+        let seen = t.shown;
+        let system = self.models.prefs.read(cx).settings.theme.follows_system();
         let options = [
             (ThemeMode::Light, s::LIGHT, "theme-light", Colors::light()),
             (ThemeMode::Dark, s::DARK, "theme-dark", Colors::dark()),
             (ThemeMode::Mono, s::MONO, "theme-mono", Colors::mono()),
+            (
+                ThemeMode::MonoDark,
+                s::MONO_DARK,
+                "theme-mono-dark",
+                Colors::mono_dark(),
+            ),
             (ThemeMode::Wood, s::WOOD, "theme-wood", Colors::wood()),
         ];
         let ring = t.focus_ring();
         let cards = div()
             .flex()
-            .gap(px(space::S12))
+            .gap(px(space::S8))
             .children(options.into_iter().map(|(mode, label, id, colors)| {
-                let (on, ring) = (mode == current, ring.clone());
+                let (on, ring) = (mode == seen, ring.clone());
                 div()
                     .id(id)
                     .test_support()
@@ -78,7 +77,7 @@ impl SettingsView {
                                     d.border_1().border_color(t.border_control)
                                 }
                             })
-                            .child(sketch(&colors)),
+                            .child(sketch(mode, &colors)),
                     )
                     .child(
                         div()
@@ -107,7 +106,11 @@ impl SettingsView {
                 system,
                 cx,
                 move |on, _, cx| {
-                    let next = if on { ThemeMode::System } else { seen };
+                    let next = match on {
+                        false => seen,
+                        true if seen.is_mono() => ThemeMode::MonoSystem,
+                        true => ThemeMode::System,
+                    };
                     prefs.update(cx, |p, cx| p.update_settings(cx, |s| s.theme = next))
                 },
             ));
@@ -295,7 +298,12 @@ fn sample() -> StyledText {
 }
 
 /// Khung app thu nhỏ trong thẻ chọn theme.
-fn sketch(c: &Colors) -> Div {
+fn sketch(mode: ThemeMode, c: &Colors) -> Div {
+    let side = Corners {
+        top_left: radius::ROW,
+        bottom_left: radius::ROW,
+        ..Default::default()
+    };
     let bar = |part: f32, tall: f32, color: gpui::Hsla| {
         div()
             .w(relative(part))
@@ -321,9 +329,13 @@ fn sketch(c: &Colors) -> Div {
                 .py(px(space::S8))
                 .px(px(space::S6))
                 .rounded_l(px(radius::ROW))
+                .relative()
                 .bg(c.bg_chrome)
                 .border_r_1()
                 .border_color(c.border_subtle)
+                .when(mode == ThemeMode::Wood, |d| {
+                    d.overflow_hidden().child(grain(Wood::Panel, side))
+                })
                 .child(bar(1.0, metrics::SKETCH_LINE, quiet))
                 .child(bar(1.0, metrics::SKETCH_LINE, c.accent))
                 .child(bar(0.7, metrics::SKETCH_LINE, quiet)),

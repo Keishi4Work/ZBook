@@ -7,7 +7,7 @@ import json, os, re
 ROOT = os.path.dirname(os.path.abspath(__file__))
 css = open(os.path.join(ROOT, 'zbook.css'), encoding='utf-8').read()
 def toks(sel): return dict(re.findall(r'--([\w-]+):([^;]+);', re.search(re.escape(sel) + r'\{(.*?)\n\}', css, re.S).group(1)))
-L = toks('.z'); THEMES = {'light': L, **{t: {**L, **toks(f'.z[data-theme="{t}"]')} for t in ('dark', 'mono', 'wood')}}; D = THEMES['dark']
+L = toks('.z'); THEMES = {'light': L, **{t: {**L, **toks(f'.z[data-theme="{t}"]')} for t in ('dark', 'mono', 'mono-dark', 'wood')}}; D = THEMES['dark']
 pd = re.search(r'data-paper="dark"\]\{(.*?)\}', css).group(1); PD = dict(x.split(':') for x in pd.replace('--','').split(';'))
 def lum(h):
     c = [int(h[i:i+2], 16)/255 for i in (1, 3, 5)]; c = [x/12.92 if x <= .03928 else ((x+.055)/1.055)**2.4 for x in c]

@@ -9,7 +9,7 @@ use crate::strings as s;
 use crate::theme::tokens::{size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::menu::{MenuEntry, MenuItem};
-use crate::ui::{IconButton, kind_icon};
+use crate::ui::{IconButton, Wood, kind_icon, wood};
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     ParentElement, StatefulInteractiveElement, Styled, accesskit::Role, div,
@@ -40,6 +40,7 @@ impl PaneArea {
             .w_full()
             .h(px(size::TABS))
             .bg(t.bg_chrome)
+            .children(wood(Wood::Strip, cx))
             .child(
                 div()
                     .absolute()

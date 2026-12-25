@@ -110,10 +110,10 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Highlight dài hơn 16 trang | Không tô, nói rõ giới hạn (`ANCHOR_MAX_PAGES`) |
 | Tên `app_id` | `io.github.keishi4work.Zbook`, app thử gõ `…ZbookSpikes`: trùng tên file `.desktop` thì GNOME mới hiện icon |
 | Chỗ đặt PDFium, llama.cpp khi cài | `runtime/` cạnh binary, ở `/usr/lib/zbook`; `/usr/bin/zbook` là symlink, giống nhau trong `.rpm` và AppImage |
-| Icon app | Trang giấy góc vát, chữ Z có nét cuối là vệt tô vàng, cùng kiểu với bộ icon riêng (`06` mục 7). Keishi chưa duyệt |
-| Theme Đơn sắc | Nền sáng, để có hai theme sáng và hai theme tối. Lỗi vẫn màu đỏ để không bỏ sót; "Khớp", "Chưa khớp" phân biệt bằng icon và chữ |
-| Theme Gỗ | Trang PDF chưa chọn màu thì dùng giấy Dịu |
-| "Theo hệ thống" | Là công tắc riêng, chỉ đổi giữa Sáng và Tối. Tắt thì giữ theme đang thấy. Lệnh "Đổi giao diện sáng hoặc tối" từ Đơn sắc sang Tối, từ Gỗ sang Sáng |
+| Icon app | Trang giấy góc vát, chữ Z có nét cuối là vệt tô vàng, cùng kiểu với bộ icon riêng (`06` mục 7) |
+| Theme Đơn sắc | Hai bản sáng và tối theo yêu cầu của Keishi. Lỗi vẫn màu đỏ để không bỏ sót; "Khớp", "Chưa khớp" phân biệt bằng icon và chữ |
+| Theme Gỗ | Trang PDF chưa chọn màu thì dùng giấy Dịu. Chỗ viết chỉ thoáng thấy vân; hộp thoại, menu và thẻ AI giữ phẳng cho dễ đọc |
+| "Theo hệ thống" | Là công tắc riêng. Đang ở Đơn sắc thì đổi hai bản Đơn sắc, còn lại đổi giữa Sáng và Tối. Tắt thì giữ theme đang thấy. Lệnh "Đổi giao diện sáng hoặc tối" giữ Đơn sắc trong Đơn sắc, từ Gỗ sang Sáng |
 | Chỗ lưu kết quả thử gõ | Thư mục Tải về, vì AppImage không chạy trong repo |
 | Màu và cỡ chữ của `spikes/` | Ghi thẳng trong mã: app thử, bỏ sau M0 |
 | Khi nào chạy job "Gói cài Linux" | Chỉ bấm tay (mỗi lần 11 phút) |

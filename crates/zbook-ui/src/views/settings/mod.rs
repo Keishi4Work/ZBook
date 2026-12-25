@@ -10,11 +10,11 @@ use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::menu::{Shut, float};
-use crate::ui::{IconButton, group_title, icon};
+use crate::ui::{IconButton, Wood, group_title, icon, wood_cut};
 use gpui::{
-    App, Context, DismissEvent, Div, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement, Styled, Window,
-    accesskit::Role, div, prelude::FluentBuilder, px, relative,
+    App, Context, Corners, DismissEvent, Div, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement,
+    Styled, Window, accesskit::Role, div, prelude::FluentBuilder, px, relative,
 };
 use gpui_kit::TestSupportExt;
 
@@ -157,10 +157,20 @@ impl SettingsView {
             .h_full()
             .py(px(space::S16))
             .px(px(space::S8))
+            .relative()
             .rounded_l(px(radius::DIALOG))
             .bg(t.bg_chrome)
             .border_r_1()
             .border_color(t.border_subtle)
+            .children(wood_cut(
+                Wood::Panel,
+                Corners {
+                    top_left: radius::DIALOG,
+                    bottom_left: radius::DIALOG,
+                    ..Default::default()
+                },
+                cx,
+            ))
             .child(
                 div()
                     .px(px(space::S8 + space::S2))

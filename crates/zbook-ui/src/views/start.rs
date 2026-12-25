@@ -10,8 +10,9 @@ use crate::model::drag::Source;
 use crate::service::{Book, ProjectSummary, percent};
 use crate::strings as s;
 use crate::theme::tokens::{self, radius, space, text};
-use crate::theme::{IconName, StyledExt, TextStep, metrics, theme};
-use crate::ui::{Button, IconButton, field, icon, link, progress, segmented};
+use crate::theme::{IconName, StyledExt, TextStep, ThemeMode, metrics, theme};
+use crate::ui::wood::{resting, standing};
+use crate::ui::{Button, IconButton, Wood, field, icon, link, progress, segmented, wood};
 use gpui::{
     App, AppContext, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement,
     IntoElement, MouseButton, MouseDownEvent, ObjectFit, ParentElement, Render, RenderImage,
@@ -435,6 +436,8 @@ impl Start {
         let read = percent(project.read_pages, project.total_pages);
         let part = project.read_pages as f32 / project.total_pages.max(1) as f32;
         let body = div()
+            .relative()
+            .children(wood(Wood::Board, cx))
             .v_stack()
             .gap(px(space::S6))
             .pt(px(space::S8))
@@ -494,6 +497,7 @@ impl Start {
             .border_1()
             .border_color(t.border_subtle)
             .bg(t.bg_raised)
+            .shadow(resting(cx))
             .overflow_hidden()
             .hover(move |d| d.border_color(edge))
             .focus_visible(move |d| d.shadow(ring))
@@ -565,13 +569,20 @@ impl Start {
             .v_stack()
             .h(px(metrics::SHELF_H))
             .bg(t.bg_sunken)
+            .children(wood(Wood::Desk, cx))
             .when(project.folder_missing, |d| d.opacity(metrics::DISABLED))
             .child(div().flex_1().min_h_0().child(row))
             .child(
                 div()
+                    .relative()
                     .flex_none()
-                    .h(px(metrics::SHELF_EDGE))
-                    .bg(t.border_subtle),
+                    .h(px(if t.wood {
+                        metrics::WOOD_SHELF_EDGE
+                    } else {
+                        metrics::SHELF_EDGE
+                    }))
+                    .bg(t.border_subtle)
+                    .children(wood(Wood::Strip, cx)),
             )
             .children(count)
     }
@@ -584,6 +595,7 @@ impl Start {
                 .w(px(width))
                 .h(px(height))
                 .rounded_t(px(metrics::COVER_RADIUS))
+                .shadow(standing(cx))
                 .overflow_hidden()
                 .border_1()
                 .border_color(t.border_subtle)
@@ -601,7 +613,12 @@ impl Start {
                     .rounded_t(px(metrics::COVER_RADIUS)),
             );
         }
-        let (paper, ink) = if t.dark {
+        let (paper, ink) = if t.wood {
+            (tokens::paper::soft_bg(), tokens::paper::soft_text())
+        } else if t.shown == ThemeMode::MonoDark {
+            // Giấy tối của PDF hơi ánh xanh
+            (t.bg_raised, t.text_primary)
+        } else if t.dark {
             (tokens::paper::dark_bg(), tokens::paper::dark_text())
         } else {
             (t.paper, t.paper_text)
@@ -655,6 +672,7 @@ impl Render for Start {
             .relative()
             .size_full()
             .bg(t.bg_surface)
+            .children(wood(Wood::Desk, cx))
             .text(text::UI)
             .child(
                 div()

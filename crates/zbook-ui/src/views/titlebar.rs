@@ -5,7 +5,7 @@ use crate::model::Models;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
-use crate::ui::{IconButton, KeepFocus, grain, icon};
+use crate::ui::{IconButton, KeepFocus, Wood, icon, wood};
 use gpui::{
     Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window, WindowControlArea, accesskit::Role, div,
@@ -159,6 +159,7 @@ impl Render for TitleBar {
                 .px(px(space::S8))
                 .rounded(px(radius::CONTROL))
                 .bg(t.bg_sunken)
+                .shadow(crate::ui::wood::carved(cx))
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .text(text::LABEL)
@@ -258,7 +259,7 @@ impl Render for TitleBar {
             }))
             .pr(px(trailing))
             .bg(t.bg_chrome)
-            .children(grain(true, cx))
+            .children(wood(Wood::Beam, cx))
             .border_b_1()
             .border_color(t.border_subtle)
             .window_control_area(WindowControlArea::Drag)

@@ -19,17 +19,43 @@ pub enum ThemeMode {
     Light,
     Dark,
     Mono,
+    MonoDark,
     Wood,
     /// Sáng hoặc Tối, theo hệ điều hành.
     #[default]
     System,
+    /// Hai bản của Đơn sắc, theo hệ điều hành.
+    MonoSystem,
+}
+
+impl ThemeMode {
+    pub fn follows_system(self) -> bool {
+        matches!(self, Self::System | Self::MonoSystem)
+    }
+
+    pub fn is_mono(self) -> bool {
+        matches!(self, Self::Mono | Self::MonoDark | Self::MonoSystem)
+    }
+
+    /// Theme thật sự hiện ra.
+    fn shown(self, system_dark: bool) -> Self {
+        match (self, system_dark) {
+            (Self::System, false) => Self::Light,
+            (Self::System, true) => Self::Dark,
+            (Self::MonoSystem, false) => Self::Mono,
+            (Self::MonoSystem, true) => Self::MonoDark,
+            (mode, _) => mode,
+        }
+    }
 }
 
 pub struct Theme {
     /// Nền tối. Theme Gỗ cũng là nền tối.
     pub dark: bool,
-    /// Có vân gỗ ở khung.
-    pub grain: bool,
+    /// Có chất gỗ (`ui/wood.rs`).
+    pub wood: bool,
+    /// Theme đang hiện, không bao giờ là một giá trị theo hệ thống.
+    pub shown: ThemeMode,
     float: BoxShadow,
     drag: BoxShadow,
     pub colors: Colors,
@@ -48,18 +74,25 @@ impl Deref for Theme {
 impl Theme {
     fn new(mode: ThemeMode, system_dark: bool) -> Self {
         use tokens::shadow::*;
-        let (dark, colors, float, drag) = match mode {
-            ThemeMode::System if system_dark => return Self::new(ThemeMode::Dark, true),
-            ThemeMode::Light | ThemeMode::System => {
+        let shown = mode.shown(system_dark);
+        let (dark, colors, float, drag) = match shown {
+            ThemeMode::Light | ThemeMode::System | ThemeMode::MonoSystem => {
                 (false, Colors::light(), light_float(), light_drag())
             }
             ThemeMode::Dark => (true, Colors::dark(), dark_float(), dark_drag()),
             ThemeMode::Mono => (false, Colors::mono(), mono_float(), mono_drag()),
+            ThemeMode::MonoDark => (
+                true,
+                Colors::mono_dark(),
+                mono_dark_float(),
+                mono_dark_drag(),
+            ),
             ThemeMode::Wood => (true, Colors::wood(), wood_float(), wood_drag()),
         };
         Self {
             dark,
-            grain: mode == ThemeMode::Wood,
+            wood: shown == ThemeMode::Wood,
+            shown,
             float,
             drag,
             colors,
@@ -213,7 +246,8 @@ mod tests {
         for (name, c) in [
             ("sáng", Colors::light()),
             ("tối", Colors::dark()),
-            ("đơn sắc", Colors::mono()),
+            ("đơn sắc sáng", Colors::mono()),
+            ("đơn sắc tối", Colors::mono_dark()),
             ("gỗ", Colors::wood()),
         ] {
             let grounds = [c.bg_chrome, c.bg_surface, c.bg_sunken, c.bg_raised];
