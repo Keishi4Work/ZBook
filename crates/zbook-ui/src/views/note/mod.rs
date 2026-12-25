@@ -1,6 +1,7 @@
 //! Tab ghi chú: trình soạn markdown, tự lưu, và các trạng thái khi file bị đổi từ bên ngoài
 //! (docs/ui/note.md; 07 mục 8).
 
+mod check;
 mod compare;
 mod edits;
 mod found;
@@ -18,7 +19,9 @@ use crate::model::Models;
 use crate::service::ItemId;
 use crate::strings as s;
 use crate::theme::{Theme, metrics, theme};
+use crate::views::ai::CHECK_BLOCK;
 use crate::views::placeholder::{ContentProvider, QuoteAt, TabContent};
+use check::Check;
 use compare::{Compare, Subject};
 use found::Found;
 use gpui::{
@@ -48,6 +51,8 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-k", NoteLink, EDITOR),
         KeyBinding::new("ctrl-m", NoteMath, EDITOR),
+        KeyBinding::new(keys::CONFIRM_BESIDE, NoteCheck, EDITOR),
+        KeyBinding::new(keys::CONFIRM_BESIDE, NoteCheck, Some(CHECK_BLOCK)),
         KeyBinding::new("up", ListUp, SLASH),
         KeyBinding::new("down", ListDown, SLASH),
         KeyBinding::new("enter", ListConfirm, SLASH),
@@ -188,6 +193,11 @@ pub struct NoteView {
     follow: bool,
     /// Đưa chỗ này (byte) vào vùng nhìn, tương tự.
     seek: Option<usize>,
+    /// Đưa khối kiểm tra vào vùng nhìn, tương tự.
+    show_check: bool,
+    check: Option<Check>,
+    /// Đang tìm đoạn gốc để kiểm tra.
+    finding: Option<Task<()>>,
     found: Option<Found>,
     /// Chỗ cuộn trước khi xem trước kết quả tìm.
     before: Option<Pixels>,
@@ -211,6 +221,7 @@ impl NoteView {
         let editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx).with_placeholder(s::NOTE_HINT);
             editor.set_markdown_style(style::syntax(theme(cx)), cx);
+            editor.set_diagnostic_style(style::wrong_words(theme(cx)), cx);
             editor.set_labels(style::labels(), cx);
             editor.set_scroll_compensator(move |by, _, _| {
                 let at = held.offset();
@@ -251,13 +262,16 @@ impl NoteView {
         .detach();
         cx.observe_global_in::<Theme>(window, |this, _, cx| {
             this.editor.update(cx, |editor, cx| {
-                editor.set_markdown_style(style::syntax(theme(cx)), cx)
+                editor.set_markdown_style(style::syntax(theme(cx)), cx);
+                editor.set_diagnostic_style(style::wrong_words(theme(cx)), cx);
             });
         })
         .detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.layout, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.ai, |this, _, cx| this.place_check(cx))
+            .detach();
         cx.observe(&models.search, |this, _, cx| this.follow_search(cx))
             .detach();
         cx.subscribe(&models.search, |this, _, event, cx| {
@@ -302,6 +316,9 @@ impl NoteView {
             window: window.window_handle(),
             follow: false,
             seek: None,
+            show_check: false,
+            check: None,
+            finding: None,
             found: None,
             before: None,
             followed: 0,
@@ -425,7 +442,8 @@ impl NoteView {
         };
         let text: Arc<str> = self.editor.read(cx).text().into();
         self.words = edits::count_words(&text);
-        buffer.edit(text);
+        buffer.edit(text.clone());
+        self.follow_check(&text, cx);
         self.reloaded = None;
         self.follow = true;
         let now = cx.background_executor().now();
@@ -531,6 +549,8 @@ impl NoteView {
         self.slash = None;
         self.caret = self.editor.read(cx).cursor();
         self.words = edits::count_words(&reload.text);
+        let text: Arc<str> = self.editor.read(cx).text().into();
+        self.follow_check(&text, cx);
         self.naming = false;
         let now = self.models.service.now();
         let ms = now.timestamp().as_millisecond();
@@ -648,12 +668,13 @@ impl NoteView {
         }
     }
 
-    /// Nút vừa bấm sắp biến mất: trả bàn phím về trình soạn, trừ khi người dùng đang ở chỗ khác.
+    /// Nút vừa bấm sắp biến mất: trả bàn phím về trình soạn, trừ khi người dùng đang ở chỗ khác hay đang gõ lý do
+    /// trong khối kiểm tra.
     fn take_focus_back(&self, window: &mut Window, cx: &mut Context<Self>) {
         let models = &self.models;
         let here = models.layout.read(cx).workspace.active_tab().map(|t| t.id) == Some(self.tab.id);
         let mine = self.focus.contains_focused(window, cx) || models.root.is_focused(window);
-        if here && mine {
+        if here && mine && !self.types_reason(window, cx) {
             window.focus(&self.editor.focus_handle(cx), cx);
         }
     }

@@ -54,6 +54,15 @@ impl Models {
         });
     }
 
+    /// Pane chứa tab này thành pane đang dùng.
+    pub fn enter_tab(&self, tab: TabId, cx: &mut App) {
+        self.layout.update(cx, |layout, cx| {
+            if layout.workspace.active_tab().map(|t| t.id) != Some(tab) {
+                layout.activate(tab, cx);
+            }
+        });
+    }
+
     /// Chữ đang chọn trong một tab, gọn thành một dòng, để điền sẵn ô tìm.
     pub fn selected_text(&self, tab: TabId, cx: &App) -> Option<String> {
         let text = self.search.read(cx).selected_in(tab)?;

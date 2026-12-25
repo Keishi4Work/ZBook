@@ -530,7 +530,11 @@ fn d6_trich_vao_note_kem() {
         Inserted::Written
     );
     let (mut e, _) = app.open(1, "kèm.md");
-    assert_eq!(&*e.text(), "> một\n");
+    assert_eq!(
+        &*e.text(),
+        "> một\n\n",
+        "gõ tiếp ở cuối thì không dính vào trích dẫn"
+    );
     e.edit("> một\n\nchưa lưu");
     // Tab khuất vẫn có editor: bên gọi phải chèn vào đó, không ai được nối thẳng vào file.
     assert_eq!(

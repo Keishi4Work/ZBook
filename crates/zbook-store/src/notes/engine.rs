@@ -1044,7 +1044,7 @@ impl Engine {
         let snap = self.bufs[i].sync();
         let old = snap.text.trim_end_matches('\n');
         let sep = if old.is_empty() { "" } else { "\n\n" };
-        let text = format!("{old}{sep}{}\n", block.trim_matches('\n'));
+        let text = format!("{old}{sep}{}\n\n", block.trim_matches('\n'));
         self.bufs[i].shared.latest.store(Arc::new(Snapshot {
             rev: snap.rev + 1,
             text: text.into(),

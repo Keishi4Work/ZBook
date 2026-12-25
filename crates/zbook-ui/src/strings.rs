@@ -282,6 +282,7 @@ pub const SLASH_MENU: &str = "Đổi kiểu khối";
 pub const QUOTE_OWN_WORDS: &str = "Viết lại bằng lời của bạn";
 pub const QUOTE_REFUSED: &str = "ghi chú chưa nhận được đoạn trích";
 pub const QUOTE_NO_SOURCE: &str = "PDF của trích dẫn này không có trong project";
+pub const QUOTE_LOST: &str = "không còn thấy đúng đoạn đã trích trong PDF";
 pub const QUOTE_MOVED: &str = "Không còn thấy đúng đoạn này, chỉ mở được trang";
 pub const BAD_LINK: &str = "liên kết này không đúng dạng";
 
@@ -905,6 +906,10 @@ pub const ASK: &str = "Hỏi";
 pub const CHECK: &str = "Kiểm tra ý hiểu";
 pub const DEFINE: &str = "Giải nghĩa";
 pub const FOLD_CARD: &str = "Thu thành chấm ở lề";
+pub const FOLD_BLOCK: &str = "Thu gọn";
+pub const NOT_IN_THE_NOTE: &str = "Không lưu vào ghi chú";
+pub const YOUR_WORDS: &str = "Bạn viết";
+pub const THE_SOURCE: &str = "Tài liệu";
 pub const MORE_ACTIONS: &str = "Thêm thao tác";
 pub const YOUR_ANSWER: &str = "Câu trả lời của bạn";
 pub const TRY_ANSWER: &str = "Thử trả lời một câu";
@@ -937,6 +942,7 @@ pub const NO_REMARK: &str = "Mình chưa đủ chắc để nhận xét câu nà
 pub const TOO_LONG_TO_CHECK: &str =
     "Đoạn này dài quá để đối chiếu cho chắc. Bôi đen đoạn ngắn hơn, khoảng một trang sách.";
 pub const READS_ONLY_THE_START: &str = "Đoạn này dài, AI chỉ đọc phần đầu.";
+pub const REASON_UNFINISHED: &str = "Lý do ở khối trước còn viết dở. Gửi nó hoặc bấm Thôi đã nhé.";
 pub const QUESTION_UNFINISHED: &str = "Câu hỏi trước còn dở, mở lại cho bạn.";
 pub const TOO_CLOSE: &str = "Câu này gần giống nguyên văn. Thử nói bằng lời của bạn.";
 pub const DISAGREE: &str = "Tôi không đồng ý";

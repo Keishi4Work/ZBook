@@ -64,6 +64,9 @@ impl NoteView {
             None if follow => self.show_caret(cx),
             None => {}
         }
+        if std::mem::take(&mut self.show_check) {
+            self.scroll_to_check(cx);
+        }
     }
 
     fn page(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -96,7 +99,8 @@ impl NoteView {
                                 .w_full()
                                 .children(ghost.then(|| self.ghost(step, cx)))
                                 .child(self.editor.clone())
-                                .child(invitation(self.editor.clone(), step, family)),
+                                .child(invitation(self.editor.clone(), step, family))
+                                .children(self.check_layer(cx)),
                         ),
                 ),
             )
@@ -271,7 +275,7 @@ fn bar(
 
 impl Render for NoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.follow || self.seek.is_some() {
+        if self.follow || self.show_check || self.seek.is_some() {
             cx.defer_in(window, |this, _, cx| this.settle_scroll(cx));
         }
         if self.slash.is_some() {
@@ -301,6 +305,7 @@ impl Render for NoteView {
             .v_stack()
             .on_action(cx.listener(Self::insert_link))
             .on_action(cx.listener(Self::insert_math))
+            .on_action(cx.listener(Self::check_here))
             .when(self.slash.is_some(), |d| {
                 d.key_context(super::SLASH_OPEN)
                     .on_action(cx.listener(|this, _: &ListUp, _, cx| this.move_slash(-1, cx)))
@@ -308,8 +313,14 @@ impl Render for NoteView {
                     .on_action(cx.listener(|this, _: &ListConfirm, _, cx| {
                         this.choose_slash(None, cx);
                     }))
-                    .on_action(cx.listener(|this, _: &Cancel, _, cx| this.close_slash(cx)))
             })
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+                if this.slash.is_some() {
+                    this.close_slash(cx);
+                } else if !this.fold_check(window, cx) {
+                    cx.propagate();
+                }
+            }))
             .children(banner)
             .child(
                 div()

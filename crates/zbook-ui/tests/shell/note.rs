@@ -41,7 +41,7 @@ pub struct Disk {
     state: SaveState,
     /// Người dùng đã gõ thêm sau khi file được đọc.
     refuse: bool,
-    other: String,
+    pub other: String,
     /// Mở file mất chừng này.
     pub open_ms: u64,
     /// Đọc bản kia mất chừng này, như trên ổ mạng.
@@ -83,7 +83,7 @@ impl Fake {
         self.tell(NoteChange::State);
     }
 
-    fn reload(&self, text: &str) {
+    pub fn reload(&self, text: &str) {
         self.tell(NoteChange::Reload(Reload {
             text: text.into(),
             key: Arc::new(()),
@@ -275,6 +275,23 @@ impl Writing {
 
     pub fn caret(&self, cx: &mut TestAppContext) -> usize {
         self.editor(cx, |e, _, _| e.cursor())
+    }
+
+    /// Gõ 200 chữ ở chỗ con trỏ: 95% số lần phải dựng xong khung hình trong 16 ms.
+    pub fn time_typing(&self, cx: &mut TestAppContext) {
+        let mut took: Vec<_> = (0..200)
+            .map(|_| {
+                let start = Instant::now();
+                self.editor(cx, |e, window, cx| {
+                    e.replace_text_in_range(None, "a", window, cx)
+                });
+                start.elapsed()
+            })
+            .collect();
+        took.sort();
+        let (half, most) = (took[100], took[190]);
+        eprintln!("p50 {half:?}, p95 {most:?}");
+        assert!(most < Duration::from_millis(16), "p95 {most:?}");
     }
 
     pub fn put_caret(&self, at: usize, cx: &mut TestAppContext) {
@@ -754,11 +771,8 @@ fn typing_at_the_end_keeps_the_caret_in_view(cx: &mut TestAppContext) {
     assert!(inside(&w, cx));
 }
 
-/// Ngưỡng S4: ghi chú 5.000 dòng, từ lúc bấm phím tới lúc vẽ xong dưới 16 ms ở p95.
-/// Chạy: `cargo test --release -p zbook-ui --test shell long_note -- --ignored --nocapture`
-#[gpui::test]
-#[ignore = "đo tốc độ, chỉ có nghĩa với bản release"]
-fn typing_in_a_long_note_is_quick(cx: &mut TestAppContext) {
+/// Ghi chú khoảng 5.000 dòng, có đủ kiểu khối.
+pub fn long_note() -> String {
     let part = "## Tính chất\n\n\
         Nếu **E|X|** hữu hạn thì luật lặp đúng, và kỳ vọng có điều kiện là phép chiếu trực giao \
         lên không gian con đóng, xem [bảng tra](https://vi.wikipedia.org).\n\n\
@@ -766,24 +780,20 @@ fn typing_in_a_long_note_is_quick(cx: &mut TestAppContext) {
         > Kỳ vọng của kỳ vọng có điều kiện\n> bằng kỳ vọng.\n\n\
         | Phân phối | Kỳ vọng |\n|---|---|\n| Nhị thức | np |\n\n\
         ```python\ndef ky_vong(xs):\n    return sum(xs) / len(xs)\n```\n\n";
-    let text = format!("# Dài\n\n{}", part.repeat(5000 / part.lines().count() + 1));
+    format!("# Dài\n\n{}", part.repeat(5000 / part.lines().count() + 1))
+}
+
+/// Ngưỡng S4: ghi chú 5.000 dòng, từ lúc bấm phím tới lúc vẽ xong dưới 16 ms ở p95.
+/// Chạy: `cargo test --release -p zbook-ui --test shell long_note -- --ignored --nocapture`
+#[gpui::test]
+#[ignore = "đo tốc độ, chỉ có nghĩa với bản release"]
+fn typing_in_a_long_note_is_quick(cx: &mut TestAppContext) {
+    let text = long_note();
     let writing = Writing::on(&text, cx);
     for at in [text.len() / 2, 0] {
         let line = at + text[at..].find("Nếu").unwrap() + "Nếu".len();
         writing.put_caret(line, cx);
-        let mut took: Vec<_> = (0..200)
-            .map(|_| {
-                let start = Instant::now();
-                writing.editor(cx, |e, window, cx| {
-                    e.replace_text_in_range(None, "a", window, cx)
-                });
-                start.elapsed()
-            })
-            .collect();
-        took.sort();
-        let (half, most) = (took[100], took[190]);
-        eprintln!("{} dòng: p50 {half:?}, p95 {most:?}", text.lines().count());
-        assert!(most < Duration::from_millis(16), "p95 {most:?}");
+        writing.time_typing(cx);
     }
 }
 

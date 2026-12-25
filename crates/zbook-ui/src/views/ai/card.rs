@@ -8,7 +8,7 @@ use crate::actions::{Cancel, LIST, ListConfirm, ListDown, ListUp, keys};
 use crate::ai::{AiService, AiState, Selected};
 use crate::model::Models;
 use crate::strings as s;
-use crate::theme::tokens::{size, space, text};
+use crate::theme::tokens::{font, radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::menu::{MenuEntry, MenuItem, float, menu_list};
 use crate::ui::{Button, IconButton, Tone, field, icon, spinner, tag};
@@ -21,6 +21,7 @@ use gpui::{
 };
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use std::ops::Range;
 use zbook_ai::backend::AiError;
 use zbook_ai::tutor::{
     AskEvent, AskSession, CheckSession, ClaimResult, Outcome, Remark, Status, TurnEvent,
@@ -32,6 +33,9 @@ use zbook_core::gate::{AskAnyway, SourceRef};
 use zbook_core::guide::{self, ExplainButton, Stop};
 use zbook_core::verdict::Label;
 use zbook_core::verify::Cited;
+
+/// Ngữ cảnh phím của khối kiểm tra trong ghi chú.
+pub const CHECK_BLOCK: &str = "CheckBlock";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -68,6 +72,19 @@ pub enum CardEvent {
     Show(Cited),
     /// Mở một trang chưa đọc.
     Open(SourceRef),
+    /// Bấm chuột vào thẻ: pane chứa nó thành pane đang dùng, như khi bấm vào chỗ khác trong pane.
+    Pressed,
+    /// Bàn phím về lại ghi chú, khối vẫn mở.
+    Leave,
+    /// Sửa đoạn văn trong ghi chú; khoảng là cụm lệch, tính trong lời đã kiểm.
+    Fix(Option<Range<usize>>),
+}
+
+/// Khối nằm trong ghi chú, ngay dưới đoạn văn: lời của người học là chính đoạn đó, không có ô viết.
+struct InNote {
+    words: String,
+    /// Đủ rộng để đặt lời của người học cạnh câu gốc.
+    wide: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -106,6 +123,7 @@ enum More {
 pub struct Card {
     kind: Kind,
     doc: DocId,
+    note: Option<InNote>,
     /// `None`: câu tự gõ, không về đoạn nào.
     pub(super) span: Option<(TextPos, TextPos)>,
     pub(super) typed: Option<Typed>,
@@ -184,6 +202,49 @@ impl Card {
         this
     }
 
+    /// Kiểm tra đoạn vừa viết trong ghi chú với đoạn trích ở trên nó.
+    pub fn in_note(
+        doc: DocId,
+        span: (TextPos, TextPos),
+        words: String,
+        models: Models,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::blank(Kind::Check, doc, Some(span), models, window, cx);
+        this.note = Some(InNote { words, wide: false });
+        this.run(Step::Check { anyway: false }, window, cx);
+        this
+    }
+
+    /// Đoạn văn trong ghi chú vừa đổi.
+    pub fn set_words(&mut self, words: &str, cx: &mut Context<Self>) {
+        if let Some(note) = self.note.as_mut().filter(|n| n.words != words) {
+            note.words = words.to_owned();
+            cx.notify();
+        }
+    }
+
+    /// Bề rộng của khối trong ghi chú, chỉ biết khi đang xếp chỗ.
+    pub fn set_width(&mut self, width: f32) {
+        if let Some(note) = &mut self.note {
+            note.wide = width >= metrics::CHECK_WIDE;
+        }
+    }
+
+    /// Kiểm tra đoạn văn trong ghi chú. Đã kiểm đúng những chữ này thì thôi.
+    pub fn check_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.turn.outcome.is_none() || self.is_editing() {
+            self.send(window, cx);
+        }
+    }
+
+    /// Các chỗ lệch, tính trong đoạn văn. `None`: đoạn văn đã khác lời được kiểm.
+    pub fn wrong_words(&self) -> Option<Vec<Range<usize>>> {
+        let words = self.note.as_ref().map(|n| &*n.words);
+        (self.turn.said.as_deref() == words).then(|| self.turn.wrong())
+    }
+
     /// Đọc trước đoạn đang chọn, khi lượt đầu còn chờ người học gõ.
     fn read_selected(&self, cx: &mut Context<Self>) {
         let Some((service, span)) = self.models.ai.read(cx).service().zip(self.span) else {
@@ -255,6 +316,7 @@ impl Card {
         Self {
             kind,
             doc,
+            note: None,
             span,
             typed: None,
             ready: models.ai.read(cx).info().state.can_ask(),
@@ -295,6 +357,30 @@ impl Card {
         &self.input
     }
 
+    /// Đang gõ lý do không đồng ý: chỗ duy nhất gõ được trong khối của ghi chú. Khối biến mất lúc này thì phần
+    /// còn lại của câu rơi vào ghi chú.
+    pub fn is_disputing(&self) -> bool {
+        self.disputing.is_some()
+    }
+
+    pub fn types_reason(&self, window: &Window, cx: &App) -> bool {
+        self.is_disputing() && self.reason.focus_handle(cx).is_focused(window)
+    }
+
+    /// Có lý do gõ dở, hoặc đang gõ nó.
+    pub fn has_reason(&self, window: &Window, cx: &App) -> bool {
+        let blank = self.reason.read(cx).value().trim().is_empty();
+        self.is_disputing() && (!blank || self.types_reason(window, cx))
+    }
+
+    /// Không còn gì để gõ trong thẻ: thẻ cạnh trang sách giữ bàn phím để Esc thu nó, khối trong ghi chú thì trả lại.
+    fn rest(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.note {
+            Some(_) => cx.emit(CardEvent::Leave),
+            None => window.focus(&self.focus, cx),
+        }
+    }
+
     /// Bàn phím vào ô viết nếu đang có, không thì vào thẻ.
     pub fn enter(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(question) = self.question() {
@@ -302,12 +388,26 @@ impl Card {
         } else if self.writing() {
             self.input.update(cx, |input, cx| input.focus(window, cx));
         } else {
-            window.focus(&self.focus, cx);
+            self.rest(window, cx);
         }
     }
 
     pub(super) fn words(&self, cx: &App) -> String {
-        self.input.read(cx).value().trim().to_owned()
+        match &self.note {
+            Some(note) => note.words.clone(),
+            None => self.input.read(cx).value().trim().to_owned(),
+        }
+    }
+
+    /// Đang sửa lời đã kiểm: kết quả cũ còn hiện, nút thành "Kiểm lại".
+    fn is_editing(&self) -> bool {
+        let checked = self
+            .turn
+            .said
+            .as_deref()
+            .filter(|_| self.turn.outcome.is_some());
+        let changed = |n: &InNote| checked.is_some_and(|said| said != n.words);
+        self.editing || self.note.as_ref().is_some_and(changed)
     }
 
     pub(super) fn turn_of_guide(&self) -> guide::Turn {
@@ -321,6 +421,7 @@ impl Card {
     /// Có ô viết không.
     fn writing(&self) -> bool {
         self.is_idle()
+            && self.note.is_none()
             && match self.kind {
                 Kind::Ask if self.typed.as_ref().is_some_and(|t| !t.is_open()) => {
                     self.typed.as_ref().is_some_and(Typed::is_guessing)
@@ -337,7 +438,8 @@ impl Card {
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let words = self.words(cx);
-        if words.is_empty() || !self.writing() {
+        let ready = self.writing() || self.note.is_some() && self.is_idle();
+        if words.is_empty() || !ready {
             return;
         }
         if self.typed.as_ref().is_some_and(Typed::is_guessing) {
@@ -428,7 +530,7 @@ impl Card {
             }
         }));
         if self.focus.contains_focused(window, cx) {
-            // Ô viết vừa biến mất, bàn phím ở lại trong thẻ
+            // Ô viết vừa biến mất. Chưa trả bàn phím cho ghi chú: Enter bấm thừa một lần sẽ rơi vào đó
             window.focus(&self.focus, cx);
         }
     }
@@ -556,7 +658,7 @@ impl Card {
 
     /// Bàn phím đang ở trong thẻ thì đưa nó vào ô viết vừa hiện. Đang gõ ở nơi khác thì để yên.
     fn keep_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus.contains_focused(window, cx) {
+        if self.menu.is_none() && self.focus.contains_focused(window, cx) {
             self.enter(window, cx);
         }
     }
@@ -570,6 +672,10 @@ impl Card {
     fn fix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = true;
         let wrong = self.turn.first_wrong();
+        if self.note.is_some() {
+            cx.emit(CardEvent::Fix(wrong));
+            return cx.notify();
+        }
         self.input.update(cx, |input, cx| {
             // Lời gửi đi đã bỏ khoảng trắng hai đầu, còn trong ô thì chưa
             let value = input.value();
@@ -585,7 +691,7 @@ impl Card {
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if self.menu.take().is_some() {
-            window.focus(&self.focus, cx);
+            self.rest(window, cx);
         } else if self.disputing.take().is_some() {
             self.enter(window, cx);
         } else if !self.keep_question(window, cx) {
@@ -606,7 +712,7 @@ impl Card {
         if self.running.is_none() && self.asking.as_ref().is_some_and(explain) {
             more.push(More::Explain);
         }
-        if self.kind == Kind::Check && self.turn.outcome.is_some() {
+        if self.kind == Kind::Check && self.note.is_none() && self.turn.outcome.is_some() {
             more.push(More::SaveWords);
         }
         if !self.turn.sources().is_empty() {
@@ -618,7 +724,7 @@ impl Card {
     fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.more().get(index).copied();
         self.menu = None;
-        window.focus(&self.focus, cx);
+        self.rest(window, cx);
         match chosen {
             Some(More::Explain) => self.run(Step::Ask(AskEvent::ExplainStep), window, cx),
             Some(More::SaveWords) => self.save_words(cx),
@@ -639,6 +745,14 @@ impl Card {
             false => self.turn.said.clone().unwrap_or_default(),
         };
         cx.emit(CardEvent::ToNote(said));
+    }
+
+    fn is_right(&self) -> bool {
+        self.turn.headline().is_some_and(|h| h.is_correct())
+    }
+
+    fn is_wide(&self) -> bool {
+        self.note.as_ref().is_some_and(|n| n.wide)
     }
 
     /// Đoạn đang chọn dài hơn mức AI đọc được một lần.
@@ -719,7 +833,11 @@ impl Card {
         let view = cx.entity();
         let fold = {
             let view = view.clone();
-            IconButton::new("fold", IconName::Minus, s::FOLD_CARD)
+            let label = match self.note {
+                Some(_) => s::FOLD_BLOCK,
+                None => s::FOLD_CARD,
+            };
+            IconButton::new("fold", IconName::Minus, label)
                 .small()
                 .key(keys::CANCEL)
                 .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(CardEvent::Fold)))
@@ -749,6 +867,9 @@ impl Card {
             .medium()
             .child(icon(self.kind.icon(), size::ICON, t.accent))
             .child(div().flex_1().child(self.kind.label()))
+            .when(self.note.is_some(), |d| {
+                d.child(look::small(s::NOT_IN_THE_NOTE, cx).pr(px(space::S4)))
+            })
             .children(more)
             .child(fold)
     }
@@ -817,11 +938,15 @@ impl Card {
         let note = match claim.label {
             Label::NotInSource => Some(s::MAY_STILL_HOLD.to_owned()),
             Label::Unsure if claim.source.is_some() => Some(s::CANNOT_TELL.to_owned()),
-            _ => claim.why.as_ref().map(|w| w.text().to_owned()),
+            _ => (claim.why.as_ref().map(|w| w.text()))
+                .filter(|why| why.split_whitespace().count() >= WHY_WORDS)
+                .map(str::to_owned),
         };
-        let idle = self.running.is_none() && !self.editing;
+        // Chữ của ghi chú đổi trong lúc đang gõ lý do thì ô đó vẫn phải còn
+        let asking = self.disputing == Some(start);
+        let idle = self.running.is_none() && (asking || !self.is_editing());
         let dispute = (idle && claim.label == Label::Conflict).then(|| {
-            if self.disputing == Some(start) {
+            if asking {
                 self.dispute_box(start, window, cx).into_any_element()
             } else {
                 let view = cx.entity();
@@ -856,8 +981,15 @@ impl Card {
                         d.child(tag(s::JUST_CHECKED, Tone::Plain, None, cx))
                     }),
             )
-            .child(look::own_words(said, &claim.span, claim.wrong.as_ref(), cx))
-            .children((claim.source.as_ref()).map(|source| self.cited(source, id, cx)))
+            .map(|d| {
+                let mine = look::own_words(said, &claim.span, claim.wrong.as_ref(), cx);
+                let theirs = (claim.source.as_ref()).map(|source| self.cited(source, id, cx));
+                if self.is_wide() {
+                    d.child(look::halves(mine, theirs))
+                } else {
+                    d.child(mine).children(theirs)
+                }
+            })
             .children(note)
             .children(dispute)
     }
@@ -876,7 +1008,7 @@ impl Card {
                 .on_click(move |_, window, cx| {
                     view.update(cx, |this, cx| {
                         this.disputing = None;
-                        window.focus(&this.focus, cx);
+                        this.rest(window, cx);
                         cx.notify();
                     })
                 });
@@ -919,9 +1051,15 @@ impl Card {
             TurnEvent::Rechecking(span) => stack()
                 .child(look::verdict(Verdict::Checking, cx))
                 .child(look::own_words(said, span, None, cx)),
-            TurnEvent::Beside { span, source } => stack()
-                .child(look::own_words(said, span, None, cx))
-                .child(self.cited(source, id, cx)),
+            TurnEvent::Beside { span, source } => {
+                let mine = look::own_words(said, span, None, cx);
+                let theirs = self.cited(source, id, cx);
+                if self.is_wide() {
+                    look::halves(mine, Some(theirs))
+                } else {
+                    stack().child(mine).child(theirs)
+                }
+            }
             TurnEvent::Missing(sources) => {
                 let mut block = stack().child(look::verdict(Verdict::Missing, cx));
                 for source in sources {
@@ -1003,7 +1141,15 @@ impl Card {
             Some(TurnEvent::Sentence { source, .. }) => Some(source.clone()),
             _ => None,
         };
+        let mut heads = self.is_wide();
         for (at, event) in self.turn.lines.iter().enumerate() {
+            use TurnEvent::{Beside, Claim, Rechecking};
+            let idea = matches!(event, Claim(_) | Rechecking(_) | Beside { .. });
+            if idea && std::mem::take(&mut heads) {
+                let (mine, theirs) = (s::YOUR_WORDS, s::THE_SOURCE);
+                let heads = look::halves(look::small(mine, cx), Some(look::small(theirs, cx)));
+                out.push(heads.into_any_element());
+            }
             let last = match event {
                 TurnEvent::Sentence { source, .. } => next_source(at).as_ref() != Some(source),
                 _ => true,
@@ -1035,7 +1181,7 @@ impl Card {
             look::area(&self.input, label, window, cx).into_any_element()
         });
         let first = self.kind == Kind::Check;
-        if first && self.writing() && !self.editing {
+        if first && self.writing() && !self.is_editing() {
             out.push(div().child(s::HOW_DO_YOU_SEE_IT).into_any_element());
         }
         // Kiểm tra: ô viết ở trên, nhãn cũ còn nguyên bên dưới trong lúc sửa. Hỏi: ô viết dưới câu dẫn.
@@ -1226,13 +1372,14 @@ impl Card {
                 })
                 .ghost(),
             ],
-            Kind::Check if self.editing => {
+            Kind::Check if self.is_editing() => {
                 vec![send(s::CHECK_AGAIN).key(keys::CONFIRM_BESIDE)]
             }
             Kind::Check if self.turn.outcome.is_none() => {
                 vec![send(s::RUN_CHECK).key(keys::CONFIRM_BESIDE)]
             }
-            Kind::Check if self.turn.headline().is_some_and(|h| h.is_correct()) => {
+            Kind::Check if self.is_right() && self.note.is_some() => Vec::new(),
+            Kind::Check if self.is_right() => {
                 let save = button("save-words", s::SAVE_MY_WORDS, |this, _, cx| {
                     this.save_words(cx)
                 });
@@ -1247,6 +1394,8 @@ impl Card {
 
 /// Số từ đầu câu được nhắc để chỉ chỗ của ý còn thiếu.
 const OPENING: usize = 5;
+/// Lời giải thích ngắn hơn mức này ("ngược lại") không nói thêm gì ngoài nhãn, nên không hiện.
+const WHY_WORDS: usize = 4;
 /// Đoạn bôi đen dài hơn mức này thì không phải một thuật ngữ, không nhắc lại ở đầu thẻ.
 const TERM_SHOWN: usize = 80;
 
@@ -1270,19 +1419,35 @@ impl Render for Card {
         let (head, menu) = (self.head(cx), self.menu(cx));
         let foot = self.typed_foot(cx);
         let t = theme(cx);
-        float(cx)
+        let flat = self.note.is_some();
+        // Trong ghi chú thì khối phẳng, và cuộn chuột trên nó là cuộn ghi chú
+        let block = if flat {
+            div()
+                .bg(t.bg_chrome)
+                .rounded(px(radius::CARD))
+                .border_1()
+                .border_color(t.border_subtle)
+                .font_family(font::UI)
+                .text_color(t.text_primary)
+                .key_context(CHECK_BLOCK)
+                .block_mouse_except_scroll()
+        } else {
+            float(cx).occlude()
+        };
+        block
             .id("ai-card")
             .test_support()
             .role(Role::Group)
             .aria_label(self.kind.label())
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::cancel))
+            // Thẻ che chuột khỏi pane bên dưới, nên pane không tự biết là vừa được bấm
+            .capture_any_mouse_down(cx.listener(|_, _, _, cx| cx.emit(CardEvent::Pressed)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .occlude()
             .relative()
             .v_stack()
             .w_full()
-            .max_h_full()
+            .when(!flat, |d| d.max_h_full())
             .text(text::UI)
             .child(head)
             .children(slow.map(|why| {
@@ -1302,7 +1467,7 @@ impl Render for Card {
                     .id("card-body")
                     .flex_shrink(1.0)
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .when(!flat, |d| d.overflow_y_scroll())
                     .child(
                         div()
                             .v_stack()

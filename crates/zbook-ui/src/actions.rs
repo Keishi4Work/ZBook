@@ -56,6 +56,8 @@ actions!(
         /// `Ctrl+K`, `Ctrl+M` trong ghi chú: bọc chữ đang chọn thành liên kết, công thức.
         NoteLink,
         NoteMath,
+        /// `Ctrl+Enter`: kiểm tra đoạn vừa viết dưới một trích dẫn.
+        NoteCheck,
         ToggleTheme,
         /// Tab Tiến độ.
         OpenProgress,

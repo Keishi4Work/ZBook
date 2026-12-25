@@ -2,11 +2,11 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 22:40 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích" hoặc `Ctrl+Shift+E`, bấm trích dẫn thì về đúng đoạn; menu `/` đổi kiểu khối. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; bật và chọn file model trong Cài đặt. Bản cài thử 0.1.0-9 (dựng từ `56bde31`, có ghi chú, chưa có AI) đã gửi Keishi.
+**Đang ở (24/12/2026, 23:10 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích" hoặc `Ctrl+Shift+E`, bấm trích dẫn thì về đúng đoạn; menu `/` đổi kiểu khối. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; bật và chọn file model trong Cài đặt. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Bản cài thử 0.1.0-9 (dựng từ `56bde31`, có ghi chú, chưa có AI) đã gửi Keishi.
 
 **Làm tiếp theo thứ tự này:**
 
-1. Kiểm tra ý hiểu ngay dưới đoạn vừa viết trong ghi chú (`docs/ui/ai.md` mục 4), rồi dựng bản cài thử có AI (`RELEASE` lớn hơn 9).
+1. Dựng bản cài thử có AI (`RELEASE` lớn hơn 9).
 2. Phần còn lại của AI: tải model ngay trong app, "Đánh dấu còn vướng", nhật ký lượt AI (`ai_turn`, `attempt`), "Tóm tắt" có giao diện, dừng việc nền khi AI đang trả lời.
 3. Phần còn lại của ghi chú (`docs/ui/note.md`): dấu ở lề PDF (NOTE-06), kéo đoạn chọn sang ghi chú, hình chip của liên kết, thanh định dạng, vẽ công thức, khối "Từ AI".
 4. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
@@ -24,7 +24,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight; mới chạy trên X11 của máy build. Còn: mục lục, ô nhập số trang, nhập mật khẩu, chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Còn: trung tâm việc nền |
 | M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: tải model trong app, giao diện của Tóm tắt, "Đánh dấu còn vướng", nhật ký lượt, chạy với GPU |
-| M7 | Đang làm | Kiểm tra ý hiểu trong thẻ cạnh trang sách, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: khối ngay dưới đoạn văn trong ghi chú |
+| M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; đã đóng app `zbook` 0.1.0-9, cài, mở và gỡ đạt trên Fedora 45. Bản sau kèm llama.cpp Vulkan. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
 | M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút và phím, bấm trích dẫn về nguồn, menu `/`. Còn: kéo thả đoạn trích, dấu ở lề, hình chip, thanh định dạng, công thức; gõ tay trên Fedora |
 | M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: chạy trên kho thật. Nhớ chỗ đang đọc và mức zoom của từng PDF. Còn: thử tay trên Fedora |
@@ -186,6 +186,15 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Chữ đang viết dở trong thẻ | Chỉ mất khi đã gửi xong. Xin giải thích giữa chừng thì ô viết vẫn còn, và chữ đó theo sang ghi chú |
 | `Ctrl+J` về đoạn đang chọn khi câu hỏi trước còn dở | Mở lại câu hỏi trước, không thay bằng thẻ mới |
 | "Tôi đã học phần này rồi" | Chỉ đánh dấu những trang đang kể ra trên thẻ |
+| Đoạn nào trong ghi chú kiểm tra được | Đoạn chữ hoặc danh sách ngay dưới một trích dẫn PDF, kể cả khi cách nhiều dòng trống. Tiêu đề, khối code, công thức và lời trong khối "Từ AI" thì không. Chỗ khác thì `Ctrl+Enter` vẫn là xuống dòng như cũ |
+| Mỗi ghi chú một khối kiểm tra | Kiểm tra đoạn khác thì khối cũ mất. Thu khối thì kết quả còn, `Ctrl+Enter` ở đúng đoạn đó mở lại, không hỏi model nếu chữ chưa đổi. Đóng ghi chú là hết |
+| Xóa trích dẫn ở trên đoạn đang kiểm tra | Ẩn khối, vì không còn gì để so. Đoạn đó trở lại (`Ctrl+Z`, hoặc bản trên đĩa có nó) thì khối hiện lại với kết quả cũ |
+| Đang gõ lý do "Tôi không đồng ý" trong khối của ghi chú | Ô lý do ở yên dù đoạn văn đổi, bản trên đĩa đổi hay AI tắt, và "Dùng bản nào?" chờ gõ xong mới hỏi: ô này biến mất giữa câu thì phần còn lại rơi vào ghi chú |
+| Kiểm tra đoạn khác khi lý do ở khối trước còn viết dở | Chưa mở khối mới, báo gửi lý do đó hoặc bấm Thôi trước |
+| Bàn phím sau khi gửi lý do | Ở lại khối tới khi trả lời xong rồi mới về ghi chú, để `Enter` bấm thừa không thành dòng trống trong ghi chú |
+| Bấm chip trang trong khối | Sang pane kia và làm sáng đúng câu đó, như bấm trích dẫn |
+| Câu "vì sao lệch" dưới 4 chữ | Không hiện: Bonsai có lúc chỉ trả lời "ngược lại" |
+| Trích vào ghi chú kèm đang đóng | Để sẵn một dòng trống ở cuối file, để chữ gõ tiếp không thành một phần của trích dẫn trong app markdown khác |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa
 

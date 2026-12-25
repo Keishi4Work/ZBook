@@ -709,7 +709,7 @@ async fn a_quote_reaches_the_note_and_leads_back(cx: &mut TestAppContext) {
     assert_eq!((again.note.id, again.written), (first.note.id, true));
     let path = first.note.path;
     wait_for("hai đoạn trong file", || {
-        read(&path) == format!("{block}\n\n{block}\n")
+        read(&path) == format!("{block}\n\n{block}\n\n")
     });
     // Đang có trình soạn: để giao diện chèn, không ghi chen vào file
     let notes = StoreNotes::new(app.backend.clone());

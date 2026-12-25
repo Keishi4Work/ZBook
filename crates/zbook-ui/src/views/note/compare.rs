@@ -58,10 +58,11 @@ impl NoteView {
         self.asking = Some(cx.spawn_in(window, async move |this, cx| {
             let mut other = None;
             loop {
-                let Ok(typing) = this.update(cx, |this, cx| {
+                let Ok(typing) = this.update_in(cx, |this, window, cx| {
                     let pause = Duration::from_millis(metrics::CONFLICT_PAUSE_MS);
                     let now = cx.background_executor().now();
                     this.editor.read(cx).is_composing()
+                        || this.types_reason(window, cx)
                         || this.dirty.is_some_and(|(_, last)| now - last < pause)
                 }) else {
                     return;
