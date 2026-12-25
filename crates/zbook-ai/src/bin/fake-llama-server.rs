@@ -158,6 +158,12 @@ fn chat(fake: &Fake, mut tcp: TcpStream, req: &Value) {
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
     )
     .unwrap();
+    let reading = json!({"choices": [{"index": 0, "finish_reason": null, "delta": {"content": null}}],
+        "prompt_progress": {"total": 900, "cache": 0, "processed": 512, "time_ms": 1}});
+    for _ in 0..fake.script["reading"].as_u64().unwrap_or(0) {
+        thread::sleep(Duration::from_millis(400));
+        let _ = send_event(&mut tcp, &reading.to_string());
+    }
     let endless = req["messages"][1]["content"] == "mãi mãi";
     let mut words = ["{\"câu\":", "\"Vì sao ", "đạo hàm ", "bằng không?\"}"]
         .iter()

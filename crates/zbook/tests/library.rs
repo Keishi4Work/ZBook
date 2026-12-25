@@ -1,5 +1,10 @@
 //! Thư viện thật từ đầu tới cuối: kho trên đĩa, worker là chính `zbook --worker`, PDF mẫu trong `tests/fixtures`.
 
+#![allow(
+    clippy::single_range_in_vec_init,
+    reason = "các trang đã đọc đúng là danh sách khoảng"
+)]
+
 use gpui::TestAppContext;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};

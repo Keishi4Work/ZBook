@@ -57,7 +57,7 @@ fn is_whole(asked: &[String]) -> bool {
     let asked = format!(" {} ", asked.join(" "));
     BOOK.iter().any(|book| {
         let all = |all: &&str| asked.contains(&format!(" {all} {book} "));
-        ALL.iter().any(|a| all(&a)) || asked.contains(&format!(" {book} nay "))
+        ALL.iter().any(all) || asked.contains(&format!(" {book} nay "))
     })
 }
 

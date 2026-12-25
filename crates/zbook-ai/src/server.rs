@@ -40,6 +40,9 @@ const MIN_TOKENS_FOR_SPEED: u32 = 16;
 const SLOW_TURNS: u8 = 3;
 /// Nhịp xem tiến trình con đã thoát chưa. Lượt đang chạy thấy đứt kết nối ngay, không chờ nhịp này.
 const EXIT_POLL: Duration = Duration::from_millis(100);
+/// Số token đọc mỗi lượt, bằng `ubatch` mặc định nên không chậm đi. Mặc định của `batch` là 2.048: CPU chậm đọc hết
+/// ngần ấy mất vài phút mà không báo gì.
+const BATCH: &str = "512";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServerState {
@@ -86,7 +89,7 @@ pub struct Limits {
     pub health_every: Duration,
     pub start_timeout: Duration,
     pub idle: Duration,
-    /// Chờ mảnh đầu, tức là thời gian đọc prompt. CPU chậm đọc khoảng 10 token mỗi giây.
+    /// Im lặng trước chữ đầu tiên. Đọc prompt lâu mấy cũng được: cứ xong [`BATCH`] token là server báo một lần.
     pub first_chunk: Duration,
     /// Im lặng giữa hai mảnh. Quá hạn thì coi server là treo và tắt nó.
     pub next_chunk: Duration,
@@ -510,7 +513,7 @@ fn server_args(
     args.extend([
         "--host", "127.0.0.1", "--port", &port,
         "--device", device, "-ngl", &ngl, "-c", &ctx, "--fit", "off",
-        "-np", "1", "-ctk", "f16", "-ctv", "f16",
+        "-np", "1", "-ctk", "f16", "-ctv", "f16", "-b", BATCH,
         "--jinja", "--no-ui", "--offline", "--cache-ram", "512",
         "--ctx-checkpoints", "8", "--checkpoint-min-step", "0",
     ].map(Into::into));
@@ -525,6 +528,7 @@ fn chat_body(profile: &ModelProfile, req: &GenRequest) -> Value {
             {"role": "user", "content": req.user()},
         ],
         "stream": true,
+        "return_progress": true,
         "cache_prompt": true,
         "max_tokens": req.max_tokens(),
         "seed": req.seed(),
@@ -842,6 +846,7 @@ async fn forward(
             .await
             .map_err(|_| NetError::Broken("model im lặng quá lâu".into()))?;
         let chunk = match next? {
+            Delta::Reading => continue,
             Delta::Text(text) => Chunk::Text(RawModelText::new(text)),
             Delta::End(end) => {
                 turn.timings = end.timings;

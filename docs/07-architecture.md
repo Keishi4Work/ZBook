@@ -710,7 +710,7 @@ Không tự đổi sang model kia. Bậc chạy được gần nhất được n
 llama-server -m <gguf> --host 127.0.0.1 --port <trống>
   --device <GPU rời> -ngl <bậc> -c <bậc> --fit off -np 1 -ctk f16 -ctv f16
   --jinja --no-ui --offline --cache-ram 512
-  --ctx-checkpoints 8 --checkpoint-min-step 0
+  -b 512 --ctx-checkpoints 8 --checkpoint-min-step 0
 ```
 
 - **Tắt suy nghĩ ở mọi yêu cầu bằng cả hai tham số**: `chat_template_kwargs: {"enable_thinking": false}` và `thinking_budget_tokens: 0`. Thiếu tham số sau, Bolt vẫn suy nghĩ khi có schema và trả `content` rỗng **[Đo: `ai-eval/README.md`]**. `GenRequest` đặt sẵn cả hai, không cho nơi gọi bỏ qua.
@@ -720,6 +720,7 @@ llama-server -m <gguf> --host 127.0.0.1 --port <trống>
 - **Cần driver NVIDIA chính thức** (Fedora: `akmod-nvidia` từ RPM Fusion). Có `/proc/driver/nvidia/version` là có driver này; nhánh 595 vẫn hỗ trợ GTX 1650 ([NVIDIA](https://www.nvidia.com/en-us/drivers/details/265870/)). Không có thì máy dùng driver mở của Mesa: vẫn chạy bản Vulkan, nhưng báo "Model sẽ chậm vì máy chưa cài driver NVIDIA".
 - Đặt `LD_LIBRARY_PATH` tới thư mục của gói llama khi tạo tiến trình, không đặt cho cả app.
 - **`--checkpoint-min-step` mặc định là 8.192 token** [Nguồn: README llama-server], dài hơn mọi prompt của Zbook. Đặt 0 để checkpoint có tác dụng, rồi xác nhận bằng `timings` trong phản hồi: ở câu thứ hai cùng đoạn, số token phải đọc lại chỉ nên xấp xỉ độ dài câu hỏi.
+- **Đọc prompt lâu không phải là treo.** `return_progress` cùng `-b 512` làm server báo sau mỗi 512 token; app chỉ tắt server khi 5 phút không có báo nào. Trước đó, CPU chậm đọc một mục dài quá 5 phút thì bị tắt rồi làm lại mãi.
 - Đặt `-ngl` và `-c` bằng số đã đo thay cho `--fit`, để cùng một máy luôn ra cùng một cấu hình.
 - Tên cờ thay đổi theo bản. Ghim một build (`03` đã thử b12939), và có một test chạy `--help` để xác nhận đủ cờ.
 
