@@ -91,20 +91,19 @@ impl PdfView {
         let mut page = start.page;
         // Đoạn có thể bắt đầu ngay chỗ xuống dòng cuối trang: chữ đầu tiên nằm ở trang sau
         let (whole, text, own) = loop {
-            let (seen, next) = (sees(page), PageIx(page.0 + 1));
-            if seen.is_none() && (page == end.page || sees(next).is_none()) {
+            if (page.0..=end.page.0).all(|page| sees(PageIx(page)).is_none()) {
                 return None;
             }
             let text = self.chars(page)?;
             let range = selection.on_page(page, text.chars.len() as u32);
             let own = range.map_or_else(Vec::new, |range| line_rects(text, range));
             if !own.is_empty() {
-                break (seen?, text, own);
+                break (sees(page)?, text, own);
             }
             if page == end.page {
                 return None;
             }
-            page = next;
+            page = PageIx(page.0 + 1);
         };
         let first = own.first()?;
         let len = text.chars.len() as u32;

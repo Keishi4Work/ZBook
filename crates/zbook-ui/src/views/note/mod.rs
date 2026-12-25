@@ -312,6 +312,7 @@ impl NoteView {
         })
         .detach();
         cx.on_release(|this, cx| {
+            this.insert_last(cx);
             if let Some(renamed) = this.name_from_title(cx) {
                 renamed.detach();
             }

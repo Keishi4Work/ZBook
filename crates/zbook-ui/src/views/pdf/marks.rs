@@ -437,8 +437,11 @@ impl PdfView {
             // Khung hủy lượt kéo, đoạn vẫn đang chọn
             return cx.propagate();
         }
-        if std::mem::take(&mut self.grabbed) {
+        if std::mem::take(&mut self.grabbed) && self.models.drag.read(cx).is_pressed() {
+            // Mới nhấn xuống đoạn, chưa kéo: chỉ thôi lần nhấn đó
             (self.models.drag).update(cx, |drag, cx| drag.cancel(cx));
+            self.bar = self.selection.is_some();
+            return cx.notify();
         }
         if self.fold_card(window, cx) {
             return;

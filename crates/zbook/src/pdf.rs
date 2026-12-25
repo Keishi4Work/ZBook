@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use zbook_core::anchor::{Anchor, LinkTarget, TextPos, resolve};
+use zbook_core::anchor::{Anchor, LinkTarget, TextPos, first_ink, resolve};
 use zbook_core::{DocId, PageIx};
 use zbook_ingest::View;
 use zbook_pdf::{Bitmap, DrawMark, PaperTone, Priority, RenderSpec, RenderThread, Strip};
@@ -334,6 +334,7 @@ fn quote_marks(conn: &Connection, id: DocId) -> zbook_store::Result<Vec<QuoteMar
         let a = l.anchor;
         let found = resolve(&texts, a.start, a.end, a.text_rev, &a.quote, "", "");
         let (start, end) = found.passage().unwrap_or((a.start, a.end));
+        let start = first_ink(&texts, start, end);
         QuoteMark {
             note: l.note,
             quote: QuotePlace {

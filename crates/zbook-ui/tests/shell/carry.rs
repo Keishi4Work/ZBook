@@ -163,6 +163,15 @@ fn esc_before_the_drag_starts(cx: &mut TestAppContext) {
     assert!(!dragging(&w, cx));
     w.app.release(hai, cx);
     assert_eq!(w.text(cx), NOTE);
+    assert!(w.shows("quote", cx), "đoạn còn chọn thì phải còn thanh");
+    // Lần nhấn nhả ngoài cửa sổ không giữ lại phím Esc
+    w.app.on(cx, |window, cx| {
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(from, None, cx);
+    });
+    w.app.press("escape", cx);
+    w.app.press("ctrl-shift-e", cx);
+    assert_eq!(w.text(cx), NOTE);
 }
 
 /// Lăn chuột mà con trỏ đứng yên: vạch phải theo chữ mới dưới con trỏ, và thả đúng chỗ vạch chỉ.
@@ -284,6 +293,38 @@ fn drops_wait_for_the_word_being_composed(cx: &mut TestAppContext) {
     w.commit(" việt nam mến yêu", cx);
     let want = "# Kỳ vọng\n\n> D\n\n\n\nmột việt nam mến yêu\n\n> A\n\n> C\n\n\n\nhai\n\n> B\n\n";
     assert_eq!(w.text(cx), want);
+}
+
+/// Khe ngay dưới từ đang ghép, rồi từ đó ngắn lại hoặc bị hủy.
+#[gpui::test]
+fn the_word_may_shrink_before_a_drop_goes_in(cx: &mut TestAppContext) {
+    for done in [" v", ""] {
+        let (w, _) = reading(NOTE, cx);
+        w.app.act(actions::FocusRightPane, cx);
+        let one = NOTE.find("một").unwrap() + "một".len();
+        w.put_caret(one, cx);
+        w.compose(" v", cx);
+        send(&w, "> A", QuoteAt::Gap(one + " v".len()), cx);
+        w.compose(" việ", cx);
+        send(&w, "> B", QuoteAt::Gap(one + " việ".len()), cx);
+        w.commit(done, cx);
+        let want = format!("# Kỳ vọng\n\nmột{done}\n\n> A\n\n> B\n\n\n\nhai");
+        assert_eq!(w.text(cx), want);
+    }
+}
+
+/// Đóng tab ghi chú khi từ còn đang ghép mà có đoạn chờ: cả hai đều vào file.
+#[gpui::test]
+fn closing_the_note_keeps_a_waiting_quote(cx: &mut TestAppContext) {
+    let (w, _) = reading(NOTE, cx);
+    w.app.on(cx, |window, _| window.activate_window());
+    w.app.act(actions::FocusRightPane, cx);
+    w.put_caret(NOTE.len(), cx);
+    w.compose(" v", cx);
+    send(&w, "> A", QuoteAt::Gap(NOTE.len() + 2), cx);
+    w.app.act(actions::CloseTab, cx);
+    w.wait(2_000, cx);
+    assert_eq!(w.last_edit().unwrap(), format!("{NOTE} v\n\n> A\n\n"));
 }
 
 /// File còn đang đọc: đoạn ở con trỏ và đoạn ở cuối xen nhau.

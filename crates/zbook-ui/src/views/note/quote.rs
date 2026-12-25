@@ -15,7 +15,7 @@ use zorite_editor::EditorState;
 pub(super) struct Waiting {
     block: String,
     at: QuoteAt,
-    /// Khe nằm dưới từ đang ghép: tính từ cuối ghi chú, vì từ đó còn dài ra hay ngắn lại.
+    /// Khe nằm ngay dưới hoặc xa hơn từ đang ghép: tính từ cuối ghi chú, vì từ đó còn dài ra hay ngắn lại.
     tail: Option<usize>,
 }
 
@@ -36,7 +36,7 @@ impl NoteView {
         if loading || self.editor.read(cx).is_composing() {
             let editor = self.editor.read(cx);
             let tail = match at {
-                QuoteAt::Gap(gap) if !loading && gap > editor.cursor() => {
+                QuoteAt::Gap(gap) if !loading && gap >= editor.cursor() => {
                     Some(editor.text().len().saturating_sub(gap))
                 }
                 _ => None,
@@ -63,7 +63,7 @@ impl NoteView {
         block: &str,
         at: QuoteAt,
         typing: bool,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) -> (usize, usize) {
         let here = at != QuoteAt::End;
         let placed = self.placed;
@@ -93,7 +93,7 @@ impl NoteView {
     }
 
     /// Chèn những đoạn trích đã chờ.
-    pub(super) fn insert_waiting(&mut self, typing: bool, cx: &mut Context<Self>) {
+    pub(super) fn insert_waiting(&mut self, typing: bool, cx: &mut App) {
         let waiting = std::mem::take(&mut self.quotes);
         if self.refuses_quotes() && !waiting.is_empty() {
             return self.say_refused(cx);
@@ -126,7 +126,18 @@ impl NoteView {
         }
     }
 
-    pub(super) fn say_refused(&self, cx: &mut Context<Self>) {
+    /// Đóng tab giữa lúc ghép dấu: bộ gõ sẽ không báo gì nữa, nên chèn luôn những đoạn còn chờ.
+    pub(super) fn insert_last(&mut self, cx: &mut App) {
+        if self.quotes.is_empty() {
+            return;
+        }
+        self.insert_waiting(false, cx);
+        if let Some(buffer) = &mut self.buffer {
+            buffer.edit(self.editor.read(cx).text().into());
+        }
+    }
+
+    pub(super) fn say_refused(&self, cx: &mut App) {
         let (models, window) = (self.models.clone(), self.window);
         cx.defer(move |cx| {
             let why = ShowError(s::QUOTE_REFUSED.into());
