@@ -280,6 +280,13 @@ pub const LOCKED: &str = "Có khóa";
 pub const PASSWORD: &str = "Mật khẩu";
 pub const PASSWORD_TITLE: &str = "File này có mật khẩu";
 pub const PASSWORD_WHY: &str = "Zbook không lưu mật khẩu này.";
+/// Lý do trong nhật ký viết như một mệnh đề, lên màn hình thì thành câu.
+pub fn sentence(why: &str) -> String {
+    let mut chars = why.trim_end_matches('.').chars();
+    let first = chars.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(chars).chain(['.']).collect()
+}
+
 pub const PASSWORD_WRONG: &str = "Mật khẩu chưa đúng, thử lại nhé.";
 pub const UNLOCK: &str = "Mở";
 pub const TRY_AGAIN: &str = "Thử mở lại";

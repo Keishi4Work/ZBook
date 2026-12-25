@@ -138,6 +138,7 @@ impl PdfSource for Pdfium {
                 zbook_pdf::Error::WrongPassword if password.is_none() => OpenError::NeedsPassword,
                 zbook_pdf::Error::WrongPassword => OpenError::WrongPassword,
                 zbook_pdf::Error::PasswordRequired => OpenError::NeedsPassword,
+                zbook_pdf::Error::Broken(why) => OpenError::Broken(why.into()),
                 other => OpenError::Broken(other.to_string().into()),
             })?;
             if let Some(password) = password {

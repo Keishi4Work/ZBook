@@ -262,7 +262,9 @@ async fn a_new_project_becomes_searchable_and_survives_a_restart(cx: &mut TestAp
     assert_eq!(row(&current, "scan").status, DocStatus::Ready);
     assert!(row(&current, "scan").finished);
     assert_eq!(row(&current, "mat-khau").status, DocStatus::Locked);
-    assert!(matches!(row(&current, "hong").status, DocStatus::Broken(_)));
+    // Lý do hiện cho người đọc, không phải tên lỗi của PDFium
+    let broken = |why: &str| why.starts_with("đây không phải PDF");
+    assert!(matches!(&row(&current, "hong").status, DocStatus::Broken(why) if broken(why)));
     assert!(row(&current, "scan").page_count > Some(0));
     app.backend.close();
 }

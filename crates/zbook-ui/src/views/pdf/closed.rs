@@ -154,7 +154,7 @@ impl PdfView {
                     .primary()
                     .on_click(cx.listener(|this, _, window, cx| this.reopen(window, cx)));
                 frame(IconName::FileX, t.danger)
-                    .child(head(title(s::FILE_BROKEN), body(why.clone())))
+                    .child(head(title(s::FILE_BROKEN), body(s::sentence(why).into())))
                     .child(
                         div()
                             .flex()
