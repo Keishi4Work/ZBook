@@ -483,12 +483,11 @@ impl Backend {
             let Some((d, paths)) = self.store.read(read).recv()? else {
                 continue;
             };
-            let trouble = self.rows.trouble(id);
-            if matches!(trouble, Some(Trouble::Unreadable(_))) {
-                // Hàng của nó có nút thử lại; tự thử mỗi lần đổi cửa sổ thì nó nhấp nháy mãi
+            if self.rows.has_retry(id) {
+                // Tự thử mỗi lần đổi cửa sổ thì hàng của nó nhấp nháy mãi
                 continue;
             }
-            let idle = trouble.is_some() || self.rows.was_absent(id);
+            let idle = self.rows.trouble(id).is_some() || self.rows.was_absent(id);
             if self.find_file(&d, &paths)?.is_some() && idle {
                 back.push(id);
             }

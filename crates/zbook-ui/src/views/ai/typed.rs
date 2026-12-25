@@ -181,8 +181,13 @@ impl Card {
 
     /// Lần đầu chỉ đưa dàn ý. `again`: người học đã viết ý chính, hoặc vẫn muốn bản tóm tắt.
     pub(super) fn sum_up(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let idea = self.words(cx);
-        let idea = (again && !idea.is_empty()).then_some(idea);
+        let words = self.words(cx);
+        // Ý chính đã gửi ở lần trước thì đi theo: ô viết lúc này trống
+        let idea = match words.is_empty() {
+            false => Some(words),
+            true => self.turn().said.clone(),
+        };
+        let idea = idea.filter(|_| again);
         if let Some(typed) = self.typed.as_mut() {
             typed.learned.clear();
             typed.stage = Stage::Open {
@@ -579,7 +584,8 @@ impl Card {
             }));
             return Some(vec![self.send_button(s::SEND, cx), anyway]);
         }
-        if self.turn().explains() {
+        let too_long = self.turn().outcome == Some(Outcome::TooLong);
+        if self.turn().explains() || too_long && self.turn().said.is_some() {
             let said = self.turn().said.clone();
             let label = said.as_ref().map_or(s::REWRITE, |_| s::SAVE_MY_WORDS);
             let to_note = Button::new("rewrite", label).icon(IconName::PenLine);

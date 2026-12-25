@@ -23,7 +23,7 @@ fn has(app: &Zbook, id: &'static str, cx: &mut TestAppContext) -> bool {
     app.on(cx, |window, _| window.try_find(id).is_some())
 }
 
-fn status(app: &Zbook, status: DocStatus, cx: &mut TestAppContext) {
+pub fn status(app: &Zbook, status: DocStatus, cx: &mut TestAppContext) {
     let ItemId::Pdf(id) = TEXTBOOK else {
         unreachable!()
     };

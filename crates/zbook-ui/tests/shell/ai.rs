@@ -1,5 +1,6 @@
 //! Thẻ Hỏi, Kiểm tra ý hiểu và Giải nghĩa trên trang PDF, với `Tutor` thật và model soạn sẵn câu trả lời.
 
+use crate::closed::status;
 use crate::harness::Zbook;
 use crate::note::{self, Writing};
 use crate::pdf::{self, LINE, sweep};
@@ -22,6 +23,7 @@ use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_ui::actions;
 use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Section, Selected, TurnLog};
 use zbook_ui::model::Models;
+use zbook_ui::service::DocStatus;
 use zbook_ui::strings as s;
 use zbook_ui::views::ai::Card;
 use zbook_ui::views::pdf::{PdfContent, PdfView};
@@ -313,6 +315,7 @@ pub struct Reading {
     pub w: Writing,
     seen: Rc<RefCell<Option<WeakEntity<PdfView>>>>,
     pub ai: Rc<Ai>,
+    pages: Rc<pdf::Pages>,
 }
 
 /// Giáo trình ở pane trái, ghi chú ở pane phải, bàn phím ở PDF.
@@ -325,8 +328,10 @@ pub fn reading_beside(text: &str, ai: Rc<Ai>, cx: &mut TestAppContext) -> Readin
     let fake = note::Fake::default();
     fake.disk().file = text.into();
     let seen = Rc::default();
+    let source = pdf::Fake::default();
+    let pages = Rc::clone(&source.0);
     let content = Watched {
-        content: PdfContent::new(Rc::new(pdf::Fake::default())),
+        content: PdfContent::new(Rc::new(source)),
         seen: Rc::clone(&seen),
     };
     let service = Rc::new(Shared(ai.clone()));
@@ -334,7 +339,7 @@ pub fn reading_beside(text: &str, ai: Rc<Ai>, cx: &mut TestAppContext) -> Readin
     w.app.act(actions::ContinueReading, cx);
     w.app.act(actions::FocusLeftPane, cx);
     w.app.press("home", cx);
-    Reading { w, seen, ai }
+    Reading { w, seen, ai, pages }
 }
 
 impl Reading {
@@ -1111,11 +1116,11 @@ fn a_part_too_long_for_the_model_stays_an_outline(cx: &mut TestAppContext) {
     let long = format!("Mục dài\n{}", "Câu này lặp lại nhiều lần. ".repeat(300));
     r.ai.shelf.put(3, true, &long);
     r.ask(SUM_UP, cx);
-    r.w.press_button("sum-up", cx);
     assert_eq!(r.ai.calls(), 0);
+    // Nói ngay, không mời viết ý chính rồi mới báo
     assert_eq!(r.turn(cx).1, Some(Outcome::TooLong));
     assert!(matches!(&r.lines(cx)[..], [TurnEvent::Outline(_)]));
-    assert!(!r.has("sum-up", cx) && r.has("edit-question", cx));
+    assert!(!r.has("sum-up", cx) && !r.has("send", cx) && r.has("edit-question", cx));
     // Câu sau là câu hỏi thường: ô viết và các nút trở lại như cũ
     r.w.press_button("edit-question", cx);
     r.app().typed("Martingale là gì?", cx);
@@ -1343,4 +1348,93 @@ fn a_passage_read_only_in_part_is_never_checked(cx: &mut TestAppContext) {
     r.app().press("escape", cx);
     r.open(0, "ask", cx);
     assert!(r.asks(cx).is_some());
+}
+
+#[gpui::test]
+fn the_idea_goes_along_when_more_pages_are_read(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![(Op::Summary, SUMMARY); 2]), cx);
+    r.ai.shelf.put(3, true, PAGE);
+    r.ai.shelf.put(4, false, PAGE);
+    r.ask(SUM_UP, cx);
+    r.app().typed("ý của tôi", cx);
+    r.app().press("enter", cx);
+    assert_eq!(r.turn(cx).0.as_deref(), Some("ý của tôi"));
+    assert!(r.has("ask-anyway", cx));
+    r.w.press_button("ask-anyway", cx);
+    assert_eq!(r.ai.calls(), 2);
+    assert_eq!(
+        r.turn(cx).0.as_deref(),
+        Some("ý của tôi"),
+        "widened summary lost the idea"
+    );
+}
+
+#[gpui::test]
+fn an_idea_for_a_part_that_is_too_long_can_be_kept(cx: &mut TestAppContext) {
+    let long = "Câu này lặp lại nhiều lần. ".repeat(300);
+    // Chỉ quá dài khi đọc cả trang chưa đọc
+    let r = reading(Ai::new(vec![(Op::Summary, SUMMARY)]), cx);
+    r.ai.shelf.put(3, true, PAGE);
+    r.ai.shelf.put(4, false, &long);
+    *r.ai.headings.borrow_mut() = vec!["ky vong".into()];
+    r.ask(SUM_UP, cx);
+    r.app().typed("ý của tôi", cx);
+    r.app().press("enter", cx);
+    r.w.press_button("ask-anyway", cx);
+    let (said, outcome) = r.turn(cx);
+    assert_eq!(
+        (said.as_deref(), outcome),
+        (Some("ý của tôi"), Some(Outcome::TooLong))
+    );
+    r.w.press_button("rewrite", cx);
+    r.app().settle(cx);
+    let note = r.w.text(cx);
+    assert!(
+        note.contains("Đoạn vừa trích.") && note.contains("ý của tôi"),
+        "{note}"
+    );
+}
+
+/// Dùng bản mới của file, có chữ là `text`.
+fn swap(r: &Reading, text: &str, cx: &mut TestAppContext) {
+    status(r.app(), DocStatus::Changed, cx);
+    *r.pages.text.borrow_mut() = Some(text.into());
+    r.w.press_button("use-new", cx);
+    r.app().settle(cx);
+    assert!(r.card(cx, |_| ()).is_none(), "thẻ thu lại");
+}
+
+#[gpui::test]
+fn a_card_quotes_its_passage_where_the_new_file_has_it(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![(Op::Summary, SUMMARY)]), cx);
+    sweep(r.app(), 0, 7, cx);
+    r.ask("Tóm tắt đoạn này", cx);
+    r.app().typed("ý của tôi", cx);
+    r.app().press("enter", cx);
+    assert_eq!(r.turn(cx).1, Some(Outcome::Answered));
+
+    swap(&r, "thêm\nky vong co dieu kien", cx);
+    r.app().press("ctrl-j", cx);
+    r.w.press_button("rewrite", cx);
+    r.app().settle(cx);
+    let note = r.w.text(cx);
+    assert!(note.contains("s=5&e=12"), "{note}");
+    assert!(note.contains("ý của tôi"));
+}
+
+#[gpui::test]
+fn a_card_whose_passage_is_gone_keeps_the_words(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![(Op::Summary, SUMMARY)]), cx);
+    sweep(r.app(), 0, 7, cx);
+    r.ask("Tóm tắt đoạn này", cx);
+    r.app().typed("ý của tôi", cx);
+    r.app().press("enter", cx);
+
+    swap(&r, "chương này đã viết lại", cx);
+    let before = r.w.text(cx);
+    r.app().press("ctrl-j", cx);
+    r.w.press_button("rewrite", cx);
+    r.app().settle(cx);
+    assert_eq!(r.w.text(cx), before, "không trích nhầm đoạn khác");
+    assert_eq!(r.turn(cx).0.as_deref(), Some("ý của tôi"), "thẻ vẫn mở");
 }

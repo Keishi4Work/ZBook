@@ -2,7 +2,7 @@
 
 use super::quotes::free_top;
 use super::source::PageText;
-use super::{PdfView, Selection, ViewAnchor, line_rects};
+use super::{PageChars, PdfView, Selection, ViewAnchor, line_rects};
 use crate::actions::OpenCompanion;
 use crate::theme::tokens::{radius, size, space};
 use crate::theme::{StyledExt, Theme, metrics, theme};
@@ -41,15 +41,60 @@ enum Open {
 
 struct TypedCard {
     /// Đoạn đang chọn lúc mở.
-    about: Option<Selection>,
+    about: Option<About>,
     card: Entity<Card>,
     _events: Subscription,
 }
 
 struct Pinned {
-    selection: Selection,
+    about: About,
     card: Entity<Card>,
     _events: Subscription,
+}
+
+/// Đoạn mà một thẻ nói về. Chữ của trang có thể đổi khi file có bản mới hay trang được nhận dạng lại, nên đoạn được
+/// tìm lại bằng chính chữ của nó.
+struct About {
+    at: Selection,
+    /// Phần của đoạn nằm trên trang đầu.
+    text: String,
+    /// Chưa thấy đoạn trong chữ hiện tại. Thẻ vẫn mở được từ chấm ở đầu trang.
+    lost: bool,
+}
+
+impl About {
+    fn place(&self) -> Option<Selection> {
+        (!self.lost).then_some(self.at)
+    }
+
+    fn page(&self) -> PageIx {
+        self.at.ordered().0.page
+    }
+
+    /// Chữ của trang vừa được đọc. `true`: đoạn đã dời chỗ, tìm lại được, hoặc không còn.
+    fn follow(&mut self, page: PageIx, chars: &[char]) -> bool {
+        let near = self.at.ordered().0.ch;
+        let now = on_first_page(self.at, chars);
+        if self.page() != page || !self.lost && (now == self.text || self.text.is_empty()) {
+            return false;
+        }
+        let was = self.lost;
+        let found = find_quote(chars, &self.text, near);
+        self.lost = found.is_none();
+        let at = |ch| TextPos { page, ch };
+        let place = found.unwrap_or(0..1);
+        (self.at.anchor, self.at.head) = (at(place.start), at(place.end));
+        if !self.lost {
+            self.text = on_first_page(self.at, chars);
+        }
+        !(was && self.lost)
+    }
+}
+
+fn on_first_page(at: Selection, chars: &[char]) -> String {
+    let range = at.on_page(at.ordered().0.page, chars.len() as u32);
+    let range = range.map_or(0..0, |r| r.start as usize..r.end as usize);
+    chars[range].iter().collect()
 }
 
 impl Cards {
@@ -58,13 +103,19 @@ impl Cards {
         match self.open? {
             Open::Pinned(at) => {
                 let pinned = self.list.get(at)?;
-                Some((&pinned.card, Some(pinned.selection)))
+                Some((&pinned.card, pinned.about.place()))
             }
             Open::Typed => {
                 let typed = self.typed.as_ref()?;
-                Some((&typed.card, typed.about))
+                Some((&typed.card, typed.about.as_ref().and_then(About::place)))
             }
         }
+    }
+
+    fn about(&mut self) -> impl Iterator<Item = (&mut About, &Entity<Card>)> {
+        let pinned = self.list.iter_mut().map(|p| (&mut p.about, &p.card));
+        let typed = (self.typed.iter_mut()).filter_map(|t| Some((t.about.as_mut()?, &t.card)));
+        pinned.chain(typed)
     }
 }
 
@@ -147,16 +198,16 @@ impl PdfView {
         self.selection = None;
         self.close_bars();
         self.keep_tab(cx);
-        let same = |p: &Pinned| p.selection.ordered() == span && p.card.read(cx).kind() == kind;
+        let same = |p: &Pinned| {
+            p.about.place().is_some_and(|at| at.ordered() == span) && p.card.read(cx).kind() == kind
+        };
         let at = self.cards.list.iter().position(same);
         let at = at.unwrap_or_else(|| {
             let (doc, models) = (self.doc, self.models.clone());
             let card = cx.new(|cx| Card::new(kind, doc, span, models, window, cx));
-            let events = cx.subscribe_in(&card, window, move |this, _, event, window, cx| {
-                this.card_event(Some(selection), event, window, cx)
-            });
+            let events = cx.subscribe_in(&card, window, Self::card_event);
             self.cards.list.push(Pinned {
-                selection,
+                about: self.about(selection),
                 card,
                 _events: events,
             });
@@ -207,11 +258,9 @@ impl PdfView {
                 (line.page, line.y_frac as f32)
             });
             let card = cx.new(|cx| Card::typed(doc, span, here, models, window, cx));
-            let events = cx.subscribe_in(&card, window, move |this, _, event, window, cx| {
-                this.card_event(about, event, window, cx)
-            });
+            let events = cx.subscribe_in(&card, window, Self::card_event);
             self.cards.typed = Some(TypedCard {
-                about,
+                about: about.map(|at| self.about(at)),
                 card,
                 _events: events,
             });
@@ -260,27 +309,69 @@ impl PdfView {
         (f32::from(size.width), f32::from(size.height))
     }
 
+    fn about(&self, at: Selection) -> About {
+        let chars = self.chars(at.ordered().0.page);
+        About {
+            at,
+            text: chars.map_or_else(String::new, |text| on_first_page(at, &text.chars)),
+            lost: false,
+        }
+    }
+
+    /// File có bản mới: các đoạn chờ được tìm lại trong chữ mới. Chữ người học đã viết trong thẻ thì giữ nguyên.
+    pub(super) fn lose_passages(&mut self, cx: &mut Context<Self>) {
+        for (about, card) in self.cards.about() {
+            about.lost = true;
+            card.update(cx, |card, _| card.move_to(None));
+        }
+    }
+
+    /// Chữ của một trang vừa được đọc.
+    pub(super) fn follow_passages(&mut self, page: PageIx, cx: &mut Context<Self>) {
+        let Some(text) = self.texts.get(&page).and_then(PageChars::ready) else {
+            return;
+        };
+        for (about, card) in self.cards.about() {
+            if about.follow(page, &text.chars) {
+                let span = about.place().map(Selection::ordered);
+                card.update(cx, |card, _| card.move_to(span));
+            }
+        }
+    }
+
+    /// Bản mới có thể ngắn hơn: thẻ của trang không còn thì về trang cuối.
+    pub(super) fn keep_passages_inside(&mut self) {
+        let last = PageIx(self.page_count().saturating_sub(1));
+        for (about, _) in self.cards.about() {
+            if about.page() > last {
+                let at = |ch| TextPos { page: last, ch };
+                (about.at.anchor, about.at.head, about.lost) = (at(0), at(1), true);
+            }
+        }
+    }
+
     fn card_event(
         &mut self,
-        selection: Option<Selection>,
+        card: &Entity<Card>,
         event: &CardEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut about = self.cards.about();
+        let selection = about.find_map(|(about, c)| (c == card).then(|| about.place()));
+        let selection = selection.flatten();
+        drop(about);
         match event {
             CardEvent::Fold => {
                 self.fold_card(window, cx);
             }
-            CardEvent::ToNote(said) => {
-                // Câu tự gõ thì đoạn trích là câu gốc đầu tiên thẻ đã dẫn
-                let source = self.first_source(cx);
-                self.fold_card(window, cx);
-                match (selection, source) {
-                    (Some(at), _) => self.to_note(at.ordered(), said.clone(), window, cx),
-                    (None, Some(source)) => self.source_to_note(source, said.clone(), window, cx),
-                    (None, None) => self.models.dispatch(OpenCompanion(self.doc), window, cx),
+            CardEvent::ToNote(said) => match selection {
+                Some(at) => {
+                    self.fold_card(window, cx);
+                    self.to_note(at.ordered(), said.clone(), window, cx);
                 }
-            }
+                None => self.source_to_note(card, said.clone(), window, cx),
+            },
             CardEvent::Show(source) => self.show_source(selection, source, cx),
             CardEvent::Pressed => self.models.enter_tab(self.tab.id, cx),
             // Chỉ khối trong ghi chú mới gửi
@@ -301,32 +392,44 @@ impl PdfView {
         });
     }
 
-    fn first_source(&self, cx: &App) -> Option<Cited> {
-        let card = self.card()?.read(cx);
-        let mut sources = card.turn().sources().into_iter();
-        sources.find(|c| c.source().doc == self.doc).cloned()
-    }
-
-    /// Trích một câu gốc sang ghi chú. Trang của nó có thể chưa từng hiện, nên phải đọc chữ của trang trước.
+    /// Thẻ không gắn với đoạn nào: trích câu gốc đầu tiên nó đã dẫn, không thì tên mục đầu tiên trong dàn ý. Trang
+    /// của câu đó có thể chưa từng hiện, nên phải đọc chữ của trang trước.
     fn source_to_note(
-        &self,
-        source: Cited,
+        &mut self,
+        card: &Entity<Card>,
         said: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let text = self.source.text(self.doc, source.source().page, cx);
+        let quote = card.read(cx).turn().first_quote(self.doc);
+        let Some((page, quote)) = quote.filter(|(page, _)| page.0 < self.page_count()) else {
+            return self.not_found(&said, window, cx);
+        };
+        let text = self.source.text(self.doc, page, cx);
         cx.spawn_in(window, async move |this, cx| {
             let text = text.await.ok().flatten();
-            let to_note = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| match text
-                .and_then(|text| quote_in(&text, &source, 0))
-            {
-                Some(at) => this.to_note(at.ordered(), said, window, cx),
-                None => this.models.dispatch(OpenCompanion(this.doc), window, cx),
+            let place = text.and_then(|text| find_quote(&text.chars, &quote, 0));
+            let to_note = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                let Some(place) = place else {
+                    return this.not_found(&said, window, cx);
+                };
+                let at = |ch| TextPos { page, ch };
+                this.fold_card(window, cx);
+                this.to_note((at(place.start), at(place.end)), said, window, cx);
             };
             this.update_in(cx, to_note).ok();
         })
         .detach();
+    }
+
+    /// Không có gì để trích. Lời của người học, nếu có, vẫn nằm trong thẻ đang mở.
+    fn not_found(&mut self, said: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if said.is_empty() {
+            self.fold_card(window, cx);
+            self.models.dispatch(OpenCompanion(self.doc), window, cx);
+        } else {
+            self.error(s::PASSAGE_GONE.into(), window, cx);
+        }
     }
 
     /// `false`: không có thẻ nào đang mở.
@@ -439,18 +542,19 @@ impl PdfView {
                 .into_any_element()
         };
         if let Some(typed) = self.cards.typed.as_ref().filter(|_| self.asking_typed()) {
-            let outline = typed.about.and_then(|about| self.outline(about));
+            let about = typed.about.as_ref().and_then(About::place);
+            let outline = about.and_then(|about| self.outline(about));
             out.extend(outline.map(bracket));
             out.push(place(Spot::Corner, pane, typed.card.clone()));
         }
         for (at, pinned) in self.cards.list.iter().enumerate() {
-            let outline = self.outline(pinned.selection);
+            let outline = pinned.about.place().and_then(|at| self.outline(at));
             if self.cards.open == Some(Open::Pinned(at)) {
                 out.extend(outline.map(bracket));
                 // Đoạn đã ra khỏi vùng trang còn giữ chữ: thẻ vẫn phải thấy được
                 let spot = outline.map_or(Spot::Docked, |(p, c)| spot(p, c, pane));
                 out.push(place(spot, pane, pinned.card.clone()));
-            } else if let Some((left, middle)) = self.beside(pinned.selection) {
+            } else if let Some((left, middle)) = self.beside(pinned.about.at) {
                 out.push(self.dot(at, (left, free_top(taken, (left, middle))), stops, cx));
             }
         }
@@ -600,6 +704,34 @@ mod tests {
         // Đoạn cao gần bằng pane
         let tall = spot((10.0, 700.0), (100.0, 580.0), (650.0, 800.0));
         assert_eq!(tall, Spot::Docked);
+    }
+
+    #[test]
+    fn a_card_follows_its_passage() {
+        let page = |s: &str| s.chars().collect::<Vec<_>>();
+        let at = |page, ch| TextPos {
+            page: PageIx(page),
+            ch,
+        };
+        let mut about = About {
+            at: Selection {
+                anchor: at(2, 4),
+                head: at(2, 11),
+            },
+            text: "Hai câu".into(),
+            lost: false,
+        };
+        // Trang khác, hoặc chữ vẫn ở chỗ cũ
+        assert!(!about.follow(PageIx(1), &page("khác hẳn")));
+        assert!(!about.follow(PageIx(2), &page("Một Hai câu ở đây")));
+        assert!(about.follow(PageIx(2), &page("Thêm vào. Một Hai\ncâu ở đây")));
+        let place = about.place().unwrap().ordered();
+        assert_eq!((place.0.ch, place.1.ch), (14, 21));
+        assert!(about.follow(PageIx(2), &page("bỏ rồi")));
+        assert_eq!(about.place(), None);
+        assert!(!about.follow(PageIx(2), &page("vẫn không có")));
+        assert!(about.follow(PageIx(2), &page("Hai câu")));
+        assert!(about.place().is_some());
     }
 
     #[test]

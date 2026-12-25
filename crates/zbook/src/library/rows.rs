@@ -24,6 +24,8 @@ pub struct Rows {
     troubles: Arc<Mutex<BTreeMap<DocId, Trouble>>>,
     /// PDF mà lần báo gần nhất là không thấy file.
     absent: Arc<Mutex<HashSet<DocId>>>,
+    /// PDF mà hàng của nó đang hiện là không đọc được, kèm nút thử lại.
+    retry: Arc<Mutex<HashSet<DocId>>>,
 }
 
 impl Rows {
@@ -32,6 +34,7 @@ impl Rows {
             store,
             troubles: Arc::default(),
             absent: Arc::default(),
+            retry: Arc::default(),
         }
     }
 
@@ -52,6 +55,11 @@ impl Rows {
     /// Lần báo gần nhất nói là không thấy file.
     pub fn was_absent(&self, id: DocId) -> bool {
         lock(&self.absent).contains(&id)
+    }
+
+    /// Hàng của nó đang mời người dùng thử lại.
+    pub fn has_retry(&self, id: DocId) -> bool {
+        lock(&self.retry).contains(&id)
     }
 
     pub fn pdf(&self, project: ProjectId, id: DocId) -> Result<Option<PdfItem>> {
@@ -91,7 +99,7 @@ impl Rows {
 
     fn check(&self, mut item: PdfItem) -> PdfItem {
         let trouble = self.trouble(item.id);
-        let mut absent = false;
+        let (mut absent, mut retry) = (false, false);
         if let Some(Trouble::Changed(path)) = &trouble
             && path.is_file()
         {
@@ -106,15 +114,17 @@ impl Rows {
         } else if !matches!(item.status, DocStatus::Ready | DocStatus::Locked)
             && let Some(Trouble::Unreadable(why)) = trouble
         {
+            retry = true;
             item.status = DocStatus::Broken(why.into());
         }
-        let mut known = lock(&self.absent);
-        if absent {
-            known.insert(item.id);
-        } else {
-            known.remove(&item.id);
+        for (ids, now) in [(&self.absent, absent), (&self.retry, retry)] {
+            let mut ids = lock(ids);
+            if now {
+                ids.insert(item.id);
+            } else {
+                ids.remove(&item.id);
+            }
         }
-        drop(known);
         item
     }
 

@@ -39,6 +39,9 @@ pub fn find(question: &str, outline: &[OutlineItem], here: (PageIx, f32), count:
     if let Some(pages) = pages(&asked, count) {
         return tree.span(pages);
     }
+    if is_this_page(&asked) {
+        return tree.span(here.0.0..here.0.0 + 1);
+    }
     if let Some(at) = tree.numbered(&asked).or_else(|| tree.named(&asked)) {
         return tree.section(at);
     }
@@ -58,6 +61,14 @@ fn is_whole(asked: &[String]) -> bool {
     BOOK.iter().any(|book| {
         let all = |all: &&str| asked.contains(&format!(" {all} {book} "));
         ALL.iter().any(all) || asked.contains(&format!(" {book} nay "))
+    })
+}
+
+/// "trang này", "trang đang đọc", "this page".
+fn is_this_page(asked: &[String]) -> bool {
+    asked.windows(2).any(|w| {
+        let (a, b) = (w[0].as_str(), w[1].as_str());
+        a == "trang" && matches!(b, "nay" | "dang" | "hien") || a == "this" && b == "page"
     })
 }
 
@@ -333,6 +344,17 @@ mod tests {
         );
         // Ngoài sách thì về chỗ đang đọc
         assert_eq!(asked("tóm tắt trang 90", 9, 0.0).0, Some("Phụ lục".into()));
+    }
+
+    #[test]
+    fn this_page_is_one_page() {
+        for question in [
+            "Tóm tắt trang này",
+            "tóm tắt trang đang đọc giúp tôi",
+            "summarize this page",
+        ] {
+            assert_eq!(asked(question, 4, 0.5).1, 4..5, "{question}");
+        }
     }
 
     #[test]

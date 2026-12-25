@@ -5,6 +5,7 @@ use std::ops::Range;
 use zbook_ai::tutor::{ClaimResult, Outcome, OutlineItem, Status, TurnEvent};
 use zbook_core::verdict::{Headline, Label};
 use zbook_core::verify::Cited;
+use zbook_core::{DocId, PageIx};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Turn {
@@ -80,6 +81,20 @@ impl Turn {
     }
 
     /// Mọi câu gốc đang hiện trong thẻ.
+    /// Chỗ đáng trích nhất trong file này: câu gốc đầu tiên, không thì tên mục đầu tiên của dàn ý.
+    pub fn first_quote(&self, doc: DocId) -> Option<(PageIx, String)> {
+        let sources = self.sources();
+        let cited = (sources.iter()).map(|c| (*c.source(), c.text().to_owned()));
+        let outline = self.lines.iter().find_map(|l| match l {
+            TurnEvent::Outline(items) => items.first(),
+            _ => None,
+        });
+        let title = outline.map(|item| (item.source, item.title.clone()));
+        let mut all = cited.chain(title);
+        all.find(|(at, _)| at.doc == doc)
+            .map(|(at, quote)| (at.page, quote))
+    }
+
     pub fn sources(&self) -> Vec<&Cited> {
         let mut out: Vec<&Cited> = Vec::new();
         for line in &self.lines {

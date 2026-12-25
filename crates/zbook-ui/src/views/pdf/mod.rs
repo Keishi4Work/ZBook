@@ -494,6 +494,7 @@ impl PdfView {
                         this.laid_zoom = 0.0;
                         this.pending.clear();
                         this.failed.clear();
+                        this.keep_passages_inside();
                         Load::Ready
                     }
                     Err(error) => Load::Failed(error),
@@ -530,6 +531,7 @@ impl PdfView {
             self.words.clear();
             self.selection = None;
             self.fold_card(window, cx);
+            self.lose_passages(cx);
         }
         if moved || back || swapped || changed && matches!(self.load, Load::Failed(_)) {
             self.open_file(None, window, cx);
@@ -1145,6 +1147,7 @@ impl PdfView {
             this.update(cx, |this, cx| {
                 this.text_tasks.remove(&page);
                 this.put_text(page, text);
+                this.follow_passages(page, cx);
                 cx.notify();
             })
             .ok();

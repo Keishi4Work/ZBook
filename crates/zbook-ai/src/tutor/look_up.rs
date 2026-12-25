@@ -87,9 +87,14 @@ impl Tutor {
         stream! {
             let outline = if target.outline.is_empty() { first_lines(&target.pages) } else { target.outline };
             if !again {
-                let empty = outline.is_empty();
+                let end = match for_summary(target.pages, scope) {
+                    _ if outline.is_empty() => Outcome::Unsure,
+                    // Nói ngay, đừng để người học viết ý chính rồi mới biết
+                    None => Outcome::TooLong,
+                    Some(_) => Outcome::Answered,
+                };
                 yield TurnEvent::Outline(outline);
-                yield TurnEvent::Done(if empty { Outcome::Unsure } else { Outcome::Answered });
+                yield TurnEvent::Done(end);
                 return;
             }
             let (passages, also_unread) = match for_summary(target.pages, scope) {

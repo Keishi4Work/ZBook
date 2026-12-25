@@ -1173,6 +1173,8 @@ pub const MAIN_IDEA: &str = "Theo bạn, ý chính của phần này là gì?";
 pub const WRITE_MAIN_IDEA: &str = "Viết ý chính trong một câu";
 pub const SUM_UP_ANYWAY: &str = "Vẫn tóm tắt";
 pub const AI_SUMMING_UP: &str = "Đang tóm tắt…";
+pub const PASSAGE_GONE: &str =
+    "Không còn thấy đoạn này trong PDF nên chưa trích được. Lời của bạn vẫn ở trong thẻ.";
 pub const TOO_LONG_TO_SUM_UP: &str = "Phần này dài hơn mức AI đọc được một lần nên chỉ có dàn ý. Hỏi từng mục, hoặc bôi đen một đoạn.";
 
 /// Phần sách đang được tóm tắt. `pages` đếm từ 0.

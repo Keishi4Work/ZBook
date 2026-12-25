@@ -40,6 +40,8 @@ pub struct Pages {
     undrawn: Cell<bool>,
     /// Từ trang này trở đi chưa nhận dạng chữ.
     pub unread_from: Cell<Option<u32>>,
+    /// Chữ của mọi trang, thay cho [`sample_text`].
+    pub text: RefCell<Option<String>>,
     /// Khổ giấy, thay cho [`PAGE`].
     paper: Cell<Option<PageSize>>,
     /// Lần báo trang đang xem gần nhất.
@@ -78,13 +80,17 @@ const PAGE: PageSize = PageSize {
 pub const LINE: &str = "ky vong co dieu kien";
 const LINES: usize = 10;
 
-/// Dòng thứ `i` nằm ở 10% cộng `i` lần 8% chiều cao; mỗi chữ rộng 4% trang, bắt đầu từ 10%.
 fn sample_text() -> PageText {
+    page_text(&[LINE; LINES].join("\n"))
+}
+
+/// Dòng thứ `i` nằm ở 10% cộng `i` lần 8% chiều cao; mỗi chữ rộng 4% trang, bắt đầu từ 10%.
+fn page_text(content: &str) -> PageText {
     let unit = |v: f32| (v * 65535.0) as u16;
     let mut text = PageText::default();
-    for line in 0..LINES {
+    for (line, words) in content.lines().enumerate() {
         let top = 0.1 + 0.08 * line as f32;
-        for (i, ch) in LINE.chars().chain(['\n']).enumerate() {
+        for (i, ch) in words.chars().chain(['\n']).enumerate() {
             let left = 0.1 + 0.04 * i as f32;
             let right = if ch == '\n' { left } else { left + 0.04 };
             text.chars.push(ch);
@@ -141,7 +147,10 @@ impl PdfSource for Fake {
 
     fn text(&self, _: DocId, page: PageIx, _: &App) -> Task<anyhow::Result<Option<PageText>>> {
         let ready = self.0.unread_from.get().is_none_or(|from| page.0 < from);
-        Task::ready(Ok(ready.then(sample_text)))
+        let text = self.0.text.borrow();
+        Task::ready(Ok(
+            ready.then(|| text.as_deref().map_or_else(sample_text, page_text))
+        ))
     }
 
     fn reopen(&self, _: DocId) {

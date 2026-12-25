@@ -435,6 +435,11 @@ impl Card {
         }
     }
 
+    /// Đoạn này đã dời chỗ trong file. `None`: không còn thấy nó.
+    pub fn move_to(&mut self, span: Option<(TextPos, TextPos)>) {
+        self.span = span;
+    }
+
     pub fn kind(&self) -> Kind {
         self.kind
     }

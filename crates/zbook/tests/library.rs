@@ -1969,3 +1969,27 @@ async fn a_file_that_is_not_text_is_left_alone(cx: &mut TestAppContext) {
     assert_eq!(opened.err(), Some(OpenError::NotText));
     assert_eq!(std::fs::read(&note.path).unwrap(), b"\xff\xfe\x00a");
 }
+
+#[gpui::test]
+async fn a_failed_read_does_not_stop_the_watch(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let path = home.pdf("chu-viet.pdf");
+    let new = home.project("Bản mới", vec![path.clone()]);
+    let made = ask!(cx, app, create_project(new)).unwrap();
+    let id = made.pdfs[0].id;
+    app.until_pdf(id, &DocStatus::Ready);
+    // Đọc hỏng nhất thời đúng lúc quay lại cửa sổ (file đang được ghi, bị khóa, mạng chập chờn)
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    app.library.check_files();
+    std::thread::sleep(Duration::from_millis(500));
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::copy(fixture("muc-luc.pdf"), &path).unwrap();
+    app.library.check_files();
+    app.until_pdf(id, &DocStatus::Changed);
+    app.backend.close();
+}
