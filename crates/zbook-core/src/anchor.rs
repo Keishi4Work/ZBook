@@ -466,6 +466,16 @@ pub enum Resolved {
     PageOnly(PageIx),
 }
 
+impl Resolved {
+    /// Chỗ của đoạn trong chữ hiện có. `None`: không còn thấy.
+    pub fn passage(self) -> Option<(TextPos, TextPos)> {
+        match self {
+            Self::Exact { start, end } | Self::Moved { start, end, .. } => Some((start, end)),
+            Self::PageOnly(_) => None,
+        }
+    }
+}
+
 /// Tìm lại đoạn theo 4 bước ở 07 mục 3.5. `before` và `after` rỗng khi tìm lại từ link trong note.
 ///
 /// `score` tính trên chữ đã bỏ dấu: 1 là còn nguyên chữ, dù có thể đã đổi dấu.

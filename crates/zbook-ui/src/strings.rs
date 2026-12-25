@@ -286,6 +286,10 @@ pub const QUOTE_LOST: &str = "không còn thấy đúng đoạn đã trích tron
 pub const QUOTE_MOVED: &str = "Không còn thấy đúng đoạn này, chỉ mở được trang";
 pub const BAD_LINK: &str = "liên kết này không đúng dạng";
 
+pub fn quoted_times(times: usize) -> String {
+    format!("Đã trích {times} lần")
+}
+
 pub fn quoted_into(note: &str) -> String {
     format!("Đã trích vào {note}")
 }

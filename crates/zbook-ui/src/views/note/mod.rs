@@ -4,6 +4,7 @@
 mod check;
 mod compare;
 mod edits;
+mod flash;
 mod found;
 mod math;
 mod quote;
@@ -24,6 +25,7 @@ use crate::views::ai::CHECK_BLOCK;
 use crate::views::placeholder::{ContentProvider, QuoteAt, TabContent};
 use check::Check;
 use compare::{Compare, Subject};
+use flash::Flash;
 use found::Found;
 use gpui::{
     AnyWindowHandle, App, AppContext, Context, Entity, FocusHandle, Focusable, FutureExt,
@@ -202,6 +204,7 @@ pub struct NoteView {
     /// Đang tìm đoạn gốc để kiểm tra.
     finding: Option<Task<()>>,
     found: Option<Found>,
+    flash: Option<Flash>,
     /// Chỗ cuộn trước khi xem trước kết quả tìm.
     before: Option<Pixels>,
     /// Lần nhảy gần nhất đã làm theo, xem [`crate::model::search::Reveal::seq`].
@@ -347,6 +350,7 @@ impl NoteView {
             check: None,
             finding: None,
             found: None,
+            flash: None,
             before: None,
             followed: 0,
             opening: None,
@@ -486,6 +490,7 @@ impl NoteView {
         if self.found.is_some() {
             self.find_again(cx);
         }
+        self.flash = None;
         // Đã sửa thì tab xem trước thành tab giữ lại
         let (layout, tab) = (self.models.layout.clone(), self.tab.id);
         cx.defer(move |cx| layout.update(cx, |layout, cx| layout.keep(tab, cx)));
@@ -589,6 +594,7 @@ impl NoteView {
         let now = self.models.service.now();
         let ms = now.timestamp().as_millisecond();
         self.reloaded = Some(s::reloaded(&s::clock(ms, &now)).into());
+        self.flash = None;
         if self.found.is_some() {
             self.find_again(cx);
         }

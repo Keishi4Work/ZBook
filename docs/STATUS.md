@@ -69,6 +69,8 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Ô tìm trong ngoặc kép có dấu | Chỉ hỏi cột `body` |
 | Kéo PDF duy nhất ra mép | Mở PDF đó ở cả hai bên; ghi chú duy nhất thì không làm gì |
 | Đóng tab | Về tab dùng gần nhất |
+| Dấu trích ở lề PDF | Đứng bên trái mọi chữ ngang hàng, nên PDF hai cột thì dấu của cột phải cũng nằm ở lề trang. Dấu sát nhau dưới 24 px thì gộp; bấm dấu gộp thì hiện menu, một ghi chú trích nhiều chỗ thì kèm mấy chữ đầu. Đoạn không còn thấy trong PDF thì giữ chỗ cũ. Hiện sau khi ghi chú lưu xong |
+| Bấm dấu trích | Bàn phím sang ghi chú, con trỏ ở nguyên. Ghi chú đang nằm sau chính PDF đó thì dời sang pane kia |
 | Đánh dấu "chưa đọc" khi đang xem | Phải rời trang rồi quay lại mới tính tiếp |
 | `quick_check` của `text.db` (`07` mục 12.1 ghi mỗi lần mở) | Chỉ chạy khi phiên trước không đóng êm, gặp lỗi, hoặc quá 7 ngày, vì mất khoảng 1,5 giây ở 245 MiB |
 | "Đang OCR x/y" | Chỉ đếm trang phải OCR |

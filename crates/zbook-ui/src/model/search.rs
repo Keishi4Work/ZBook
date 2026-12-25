@@ -4,7 +4,7 @@ use crate::service::ItemId;
 use gpui::{Context, EventEmitter, SharedString};
 use std::collections::HashMap;
 use std::ops::Range;
-use zbook_core::anchor::TextPos;
+use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::{Hit, Query, snippet};
 use zbook_core::tuning::SNIPPET_CHARS;
 use zbook_core::workspace::TabId;
@@ -206,6 +206,14 @@ pub fn search_hit(text: &str, hits: &[Hit], focus: usize, page: Option<PageIx>) 
     }
 }
 
+/// Một trích dẫn trong ghi chú.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuotePlace {
+    pub link: LinkTarget,
+    /// Dòng của liên kết lúc lưu lần cuối, đếm từ 0. Chữ có thể đã đổi từ đó nên chỉ để chọn chỗ gần nhất.
+    pub line: u32,
+}
+
 /// Chỗ nội dung của một tab phải nhảy tới và tô.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reveal {
@@ -218,6 +226,8 @@ pub struct Reveal {
     pub y: Option<f32>,
     /// Đoạn đã trích vào ghi chú: tới đó và sáng viền một lúc.
     pub passage: Option<(TextPos, TextPos)>,
+    /// Trích dẫn trong ghi chú: tới đó và sáng viền một lúc.
+    pub quote: Option<QuotePlace>,
     /// Tăng mỗi lần, để bấm lại đúng chỗ cũ vẫn nhảy tới.
     pub seq: u64,
 }
@@ -322,6 +332,15 @@ impl Search {
         self.commit(tab, cx);
     }
 
+    /// Tới một trích dẫn trong ghi chú, tương tự.
+    pub fn show_quote(&mut self, tab: TabId, quote: QuotePlace, cx: &mut Context<Self>) {
+        self.push(tab, None, 0, Query::parse(""), None);
+        if let Some(reveal) = self.reveals.last_mut() {
+            reveal.quote = Some(quote);
+        }
+        self.commit(tab, cx);
+    }
+
     fn push(&mut self, tab: TabId, page: Option<PageIx>, at: u32, query: Query, y: Option<f32>) {
         self.seq += 1;
         self.reveals.retain(|r| r.tab != tab);
@@ -332,6 +351,7 @@ impl Search {
             query,
             y,
             passage: None,
+            quote: None,
             seq: self.seq,
         });
     }

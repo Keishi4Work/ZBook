@@ -331,17 +331,14 @@ fn notes_are_searched_too() {
     assert!(find("kỳ vọng", Match::AllTerms, None).is_empty());
 
     // Dấu ở lề PDF: link đếm từ 1, DB đếm từ 0.
-    let back = note::backlinks(&r, hash("a").prefix(), PageIx(2)).unwrap();
+    let back = note::backlinks(&r, hash("a").prefix()).unwrap();
     assert_eq!(back.len(), 1);
-    assert_eq!((back[0].note, back[0].anchor.start.ch), (a, 1));
+    let start = back[0].anchor.start;
+    assert_eq!((back[0].note, start.page, start.ch), (a, PageIx(2), 1));
 
     // Ghi lại thì thay hẳn bản cũ.
     note::index(&db.text, a, p, [9; 32], "noi dung moi").unwrap();
-    assert!(
-        note::backlinks(&r, hash("a").prefix(), PageIx(2))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(note::backlinks(&r, hash("a").prefix()).unwrap().is_empty());
     assert_eq!(ids("kỳ vọng", Scope::Project(p)), [b]);
 }
 

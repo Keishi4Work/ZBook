@@ -224,6 +224,8 @@ pub const BRACKET_W: f32 = 6.0;
 pub const BRACKET_GAP: f32 = 16.0;
 /// Chấm của thẻ đã thu, cách cột chữ.
 pub const DOT_GAP: f32 = 46.0;
+/// Số chữ đầu của đoạn trích hiện trong menu, khi một ghi chú trích nhiều chỗ ngang nhau.
+pub const QUOTE_HEAD: usize = 24;
 /// Nét gạch dưới câu trích đang được hỏi, và cụm lệch.
 pub const FOCUS_UNDER: f32 = 2.0;
 /// Bề rộng thanh đoạn chọn khi có chữ trên nút.

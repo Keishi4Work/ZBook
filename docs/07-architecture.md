@@ -642,7 +642,7 @@ Mỗi nháp là một file `drafts\<uuid>.json`: `project_uuid`, đường dẫn
 
 - PDF sang note: `ExcerptDrop { anchor, text }` chèn khối ở 3.5 dưới dạng **một** bước Undo. Không có note đang mở ở pane kia thì dùng `project_doc.companion_note_id`, tạo nếu chưa có. Note kèm có thể đang mở ở một tab khuất và còn chữ chưa lưu, nên: note có editor, kể cả ở tab khuất, thì chèn vào editor đó và để nó gửi bản chụp; chỉ khi không có editor nào, `NoteBuffer` mới tự chèn. Không bao giờ nối thẳng vào file.
 - Note sang PDF: `OpenLink("zbook://…")` đi qua `anchor::resolve`, mở ở pane còn lại và nháy sáng đoạn. Đang có một pane thì mở pane thứ hai: đây là hành động do người dùng bấm link, không phải app tự chia. Link `http(s)` mở trình duyệt; giao thức khác bị bỏ qua.
-- Dấu ở lề PDF: truy vấn `note_link` theo `doc_prefix` và trang.
+- Dấu ở lề PDF: `PdfSource::quotes` đọc `note_link` theo `doc_prefix` rồi tìm lại từng đoạn (mục 3.5); đọc lại mỗi khi có note vừa lưu.
 - Trang có trích dẫn được tính là đã đọc (`source = 'mark'`), ghi **một lần lúc trích**. Quét lại `note_link` không được đánh dấu lại, nếu không trang người học vừa đặt "chưa đọc" sẽ tự đổi về.
 
 *Mục 8.2 và 8.3 đã chỉnh theo bản cài đặt ở PR 7 (`notes/durability.rs`, lý do trong `docs/STATUS.md`; hai thứ này có trong `main` khi PR đó được merge).*

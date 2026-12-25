@@ -15,7 +15,7 @@ use zbook_ui::model::search::HitPos;
 use zbook_ui::service::{AppEvent, DocStatus, ItemId, PdfItem};
 use zbook_ui::views::pdf::{
     Highlight, MAX_PAGE_WIDTH, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip,
-    PageText, PdfContent, PdfSource, STRIP,
+    PageText, PdfContent, PdfSource, QuoteMark, STRIP,
 };
 use zbook_ui::views::shell::Options;
 
@@ -24,6 +24,7 @@ use zbook_ui::views::shell::Options;
 pub struct Pages {
     asked: RefCell<Vec<PageRequest>>,
     marks: RefCell<Vec<Highlight>>,
+    pub quotes: RefCell<Vec<QuoteMark>>,
     removed: RefCell<Vec<Highlight>>,
     /// Mọi lệnh ghi hỏng.
     broken: Cell<bool>,
@@ -116,6 +117,10 @@ impl PdfSource for Fake {
     fn text(&self, _: DocId, page: PageIx, _: &App) -> Task<anyhow::Result<Option<PageText>>> {
         let ready = self.0.unread_from.get().is_none_or(|from| page.0 < from);
         Task::ready(Ok(ready.then(sample_text)))
+    }
+
+    fn quotes(&self, _: DocId, _: &App) -> Task<anyhow::Result<Vec<QuoteMark>>> {
+        Task::ready(Ok(self.0.quotes.borrow().clone()))
     }
 
     fn highlights(&self, _: DocId, _: &App) -> Task<anyhow::Result<Vec<Highlight>>> {

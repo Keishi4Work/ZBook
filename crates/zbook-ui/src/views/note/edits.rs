@@ -363,6 +363,30 @@ pub fn source_above(text: &str, at: usize) -> Option<NoteLink> {
     (!link.quote.is_empty()).then_some(link)
 }
 
+/// Khối trích chứa liên kết `link`, từ dòng chữ trích đầu tiên tới dòng có liên kết. Trích hai lần cùng một đoạn thì
+/// lấy chỗ gần dòng `near` nhất.
+pub fn quote_block(text: &str, link: &LinkTarget, near: u32) -> Option<Range<usize>> {
+    let links = scan_note(text);
+    let mine = |l: &&NoteLink| l.target == *link && !l.quote.is_empty();
+    let last = (links.iter().filter(mine))
+        .map(|l| l.line)
+        .min_by_key(|line| line.abs_diff(near))?;
+    let above = links.iter().map(|l| l.line + 1).filter(|l| *l <= last);
+    let floor = above.max().unwrap_or(0);
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for line in text.split('\n').take(last as usize + 1) {
+        lines.push(start..start + line.len());
+        start += line.len() + 1;
+    }
+    let end = lines.last()?.end;
+    let quoted = |l: &&Range<usize>| text[(*l).clone()].trim_start().starts_with('>');
+    let first = (lines[floor as usize..].iter().rev())
+        .take_while(quoted)
+        .last()?;
+    Some(first.start..end)
+}
+
 /// Các đoạn tự viết ngay dưới những trích dẫn `link`, từ trên xuống.
 pub fn paragraphs_under(text: &str, link: &LinkTarget) -> Vec<Range<usize>> {
     let ends: Vec<usize> = text.match_indices('\n').map(|(i, _)| i + 1).collect();
@@ -484,6 +508,8 @@ fn column(blocks: &[String], same: impl Iterator<Item = usize>) -> Vec<Part> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zbook_core::PageIx;
+    use zbook_core::anchor::TextPos;
 
     #[test]
     fn own_words_are_the_paragraph_right_under_a_quote() {
@@ -510,6 +536,41 @@ mod tests {
         // Trích dẫn không phải từ PDF, hoặc là lời của AI
         assert_eq!(own("> Kỳ vọng.\n\nmột", "một"), None);
         assert_eq!(own(&format!("> [!ai] AI\n{QUOTE}\n\nmột"), "một"), None);
+    }
+
+    #[test]
+    fn a_quote_block_runs_from_its_words_to_its_link() {
+        let link = |start: u32| LinkTarget {
+            doc_prefix: [0x11; 8],
+            start: TextPos {
+                page: PageIx(0),
+                ch: start,
+            },
+            end: TextPos {
+                page: PageIx(0),
+                ch: 99,
+            },
+            text_rev: 1,
+        };
+        let source =
+            |start| format!("[GT, tr. 1](zbook://doc/1111111111111111?p=1&s={start}&e=99&r=1)");
+        let text = format!(
+            "mở\n\n> một\n> hai\n> {}\n> ba {}\n\n{}\n\n> bốn\n> {}",
+            source(1),
+            source(2),
+            source(3),
+            source(1),
+        );
+        let block = |start, near| quote_block(&text, &link(start), near).map(|r| &text[r]);
+        assert_eq!(
+            block(1, 4),
+            Some(&*format!("> một\n> hai\n> {}", source(1)))
+        );
+        assert_eq!(block(2, 5), Some(&*format!("> ba {}", source(2))));
+        // Trích lại cùng đoạn ở dưới, và chữ đã xê dịch từ lần lưu cuối
+        assert_eq!(block(1, 30), Some(&*format!("> bốn\n> {}", source(1))));
+        // Liên kết đứng một mình thì không phải khối trích
+        assert_eq!((block(3, 7), block(4, 0)), (None, None));
     }
 
     #[test]

@@ -32,6 +32,8 @@ pub struct Library {
     pub flagged: Option<ItemId>,
     /// Tăng mỗi khi đoạn vướng hoặc đoạn đã diễn đạt đổi, để tab Tiến độ nạp lại.
     pub passages_version: u64,
+    /// Tăng mỗi khi nội dung ghi chú trong kho có thể đã đổi, để PDF xếp lại dấu của các đoạn đã trích.
+    pub notes_version: u64,
     /// Sự kiện tới trước khi hàng của nó có mặt.
     early: Vec<Early>,
     /// Danh sách ghi chú tới trước khi project của nó hiện ra.
@@ -50,6 +52,7 @@ impl Library {
     pub fn new(service: Rc<dyn LibraryService>) -> Self {
         Self {
             passages_version: 0,
+            notes_version: 0,
             projects: Vec::new(),
             current: None,
             jobs: JobStatus {
@@ -98,7 +101,7 @@ impl Library {
         self.sync_summary();
     }
 
-    /// Thay cả danh sách ghi chú. `false` khi không có gì mới.
+    /// Thay cả danh sách ghi chú. `false` khi danh sách này không mới hơn.
     fn set_notes(&mut self, project: ProjectId, items: Vec<NoteItem>, rev: u64) -> bool {
         let Some(p) = self
             .current
@@ -108,9 +111,9 @@ impl Library {
             return false;
         };
         p.rev = rev;
-        let changed = p.notes != items;
         p.notes = items;
-        changed
+        self.notes_version += 1;
+        true
     }
 
     /// Thêm hàng vào project đang mở, đúng chỗ theo `sort_key`. `false` khi đã có hàng đó.
@@ -352,6 +355,7 @@ impl Library {
                     Some(old) => *old = item,
                     None => return false,
                 }
+                self.notes_version += 1;
             }
             AppEvent::Notes {
                 project,

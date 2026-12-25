@@ -1,6 +1,7 @@
 //! Khung app chạy trong cửa sổ không màn hình: phím, chuột và kéo thả đi đúng đường thật của GPUI.
 
 mod ai;
+mod backlink;
 mod check;
 mod drag;
 mod files;

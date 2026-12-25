@@ -93,6 +93,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         OpenPage => open_page,
         QuotePassage => quote_passage,
         OpenQuoteSource => open_quote_source,
+        OpenNoteQuote => open_note_quote,
         SetSearchScope => set_search_scope,
         LocatePdf => locate_pdf,
         ShowSkipped => show_skipped,
@@ -1547,6 +1548,35 @@ impl Shell {
             }
             this.focus_main(window, cx);
         });
+    }
+
+    fn open_note_quote(
+        &mut self,
+        action: &OpenNoteQuote,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let OpenNoteQuote { from, note, quote } = *action;
+        if !self.models.library.read(cx).has(ItemId::Note(note)) {
+            return;
+        }
+        self.peek = false;
+        let models = self.models.clone();
+        models.layout.update(cx, |layout, cx| {
+            let Some((pane, _)) = layout.workspace.find(from) else {
+                return;
+            };
+            layout.focus(pane, cx);
+            // Ghi chú chỉ có một tab: đang nằm sau chính PDF này thì đưa nó sang pane kia
+            if let Some((at, tab)) = layout.locate(ItemId::Note(note))
+                && at == pane
+            {
+                layout.move_tab(tab.id, Target::Other, cx);
+                layout.focus(pane, cx);
+            }
+        });
+        models.open_quote(note, quote, Target::Other, cx);
+        self.focus_main(window, cx);
     }
 
     // Hàng đang chọn trong sidebar

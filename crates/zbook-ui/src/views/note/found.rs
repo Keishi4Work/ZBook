@@ -46,8 +46,13 @@ impl NoteView {
         } else {
             self.before = None;
         }
+        let quote = reveal.quote;
         self.found = Some(Found { reveal });
         self.seek = self.find_again(cx);
+        self.flash = None;
+        if let Some(quote) = quote {
+            self.flash_quote(quote, cx);
+        }
         cx.notify();
     }
 
