@@ -199,7 +199,6 @@ impl Element for EditorElement {
                         editor.block_math.as_ref(),
                         editor.code_highlight.as_ref(),
                         editor.tab_indent,
-                        editor.block_math_em,
                         editor.editing_block.as_ref().map(|eb| {
                             let sr = editor.row_col(eb.range.start).0;
                             let er = editor
@@ -428,7 +427,6 @@ impl Element for EditorElement {
                 editor.block_math.as_ref(),
                 editor.code_highlight.as_ref(),
                 editor.tab_indent,
-                editor.block_math_em,
                 editor.editing_block.as_ref().map(|eb| {
                     let sr = editor.row_col(eb.range.start).0;
                     let er = editor
@@ -877,7 +875,7 @@ impl Element for EditorElement {
                     if !im.latex.is_empty() {
                         continue; // a `$…$` formula, not an image
                     }
-                    if let Some(p) = line_shaped.position_for_index(im.display_off, *lh) {
+                    if let Some(p) = im.seat(line_shaped, *lh) {
                         let hit = Bounds::new(
                             point(
                                 bounds.origin.x + inset + p.x,
@@ -1573,6 +1571,7 @@ impl Element for EditorElement {
         // Window-space bounds of each inline `$…$` formula + its absolute range and LaTeX, for
         // the next frame's click-to-edit hit-testing + seating the structural editor.
         let mut inline_math_rects: Vec<(Range<usize>, SharedString, Bounds<Pixels>)> = Vec::new();
+        let mut block_math_rects: Vec<(usize, Bounds<Pixels>)> = Vec::new();
         // Property-panel pill bounds + targets (click-to-open) and row bounds
         // (hover change-detection), committed for the next frame's handlers.
         let mut prop_pill_rects: Vec<(Bounds<Pixels>, zorite_markdown::syntax::LinkHit)> =
@@ -2086,10 +2085,11 @@ impl Element for EditorElement {
                     MathAlign::Center => origin.x + px(f32::from(slack) / 2.0),
                     MathAlign::Right => origin.x + slack,
                 };
-                let img_bounds = Bounds::new(
-                    point(img_x, origin.y + px(IMG_ROW_PAD / 2.)),
-                    size(img_w, img_h),
-                );
+                let mut at = point(img_x, origin.y + px(IMG_ROW_PAD / 2.));
+                if !w.resizable {
+                    at = snap(at, window); // Zbook: formula strokes blur between pixels
+                }
+                let img_bounds = Bounds::new(at, size(img_w, img_h));
                 let _ = window.paint_image(
                     img_bounds,
                     img_bounds,
@@ -2109,6 +2109,8 @@ impl Element for EditorElement {
                         window.set_cursor_style(CursorStyle::ResizeLeftRight, hitbox);
                     }
                     image_rects.push((i, img_bounds));
+                } else {
+                    block_math_rects.push((i, img_bounds));
                 }
             } else if let Some(Block::Chip {
                 label,
@@ -2205,15 +2207,13 @@ impl Element for EditorElement {
                                 })
                             })
                         }
-                        None => line
-                            .position_for_index(im.display_off, *lh)
-                            .map(|p| (inset + p.x, p.y)),
+                        None => im.seat(line, *lh).map(|p| (inset + p.x, p.y)),
                     };
                     if let Some((x, row_y)) = seat {
-                        let x = origin.x + x;
-                        // Center the formula in the (grown-to-fit) wrap row.
-                        let y = origin.y + row_y + (*lh - im.height) / 2.0;
-                        let b = Bounds::new(point(x, y), size(im.width, im.height));
+                        // Zbook: a formula sits on the text baseline.
+                        let top = im.top(*lh, line.ascent(), line.descent());
+                        let at = point(origin.x + x + im.pad, origin.y + row_y + top);
+                        let b = Bounds::new(snap(at, window), size(im.width, im.height));
                         inline_math_rects.push((im.source.clone(), im.latex.clone(), b));
                         if editing_inline.as_ref() != Some(&im.source) {
                             let _ = window.paint_image(
@@ -2536,6 +2536,7 @@ impl Element for EditorElement {
             editor.table_rows = table_rows;
             editor.image_rects = image_rects;
             editor.inline_math_rects = inline_math_rects;
+            editor.block_math_rects = block_math_rects;
             editor.prop_pill_rects = prop_pill_rects;
             editor.link_rects = std::mem::take(&mut prepaint.link_rects);
             editor.prop_row_rects = prop_row_rects;
@@ -2618,6 +2619,14 @@ fn block_img(
     })
 }
 
+/// Zbook: the nearest whole device pixel, so a raster drawn at the window's
+/// density is copied, not resampled.
+fn snap(at: Point<Pixels>, window: &Window) -> Point<Pixels> {
+    let sf = window.scale_factor();
+    let round = |v: Pixels| px((f32::from(v) * sf).round() / sf);
+    point(round(at.x), round(at.y))
+}
+
 /// An inline image's painted size: the saved `BlockImg` size, unless its grip is
 /// being dragged (`resize.line == line`), in which case the live drag width wins
 /// and the height scales with it (aspect preserved). Used by both the prepaint
@@ -2676,9 +2685,11 @@ fn line_pads(bg: Option<CodeBg>, table: Option<&TableRow>) -> (Pixels, Pixels) {
 
 /// Splice inline `$…$` spacers into one line's shaped output. For each formula whose raster is
 /// ready (`block_math`) and that the caret isn't inside (left raw for editing), reserve a spacer
-/// of whole spaces ≥ the raster's text-em width and record where to paint it. The raster is
-/// rasterized at `em`; scaling by `fs/em` puts it at this line's text size. Returns the
+/// of whole blanks about as wide as the raster and record where to paint it. Returns the
 /// (possibly unchanged) display/runs/map plus the line's formula placements.
+///
+/// Zbook: the provider draws at this line's text size, and a formula wider than
+/// `wrap` shrinks to fit.
 #[allow(clippy::too_many_arguments)]
 fn shape_inline_math(
     window: &mut Window,
@@ -2691,16 +2702,16 @@ fn shape_inline_math(
     base_font: &Font,
     fs: Pixels,
     block_math: &BlockMathFn,
-    em: f32,
+    wrap: Option<Pixels>,
 ) -> (String, Vec<TextRun>, Vec<usize>, Vec<InlineMath>) {
     let spans = markdown_syntax::inline_math_spans(line);
-    if spans.is_empty() || em <= 0. {
+    if spans.is_empty() {
         return (disp, runs, map, Vec::new());
     }
-    let space_w = f32::from(measure_width(window, " ", base_font, fs)).max(1.);
-    let scale = f32::from(fs) / em;
+    let spacer = markdown_syntax::SPACER.encode_utf8(&mut [0; 4]).to_owned();
+    let space_w = f32::from(measure_width(window, &spacer, base_font, fs)).max(1.);
     let mut formulas: Vec<(Range<usize>, usize)> = Vec::new();
-    let mut imgs: Vec<(Arc<RenderImage>, Pixels, Pixels, SharedString)> = Vec::new();
+    let mut imgs: Vec<(MathImage, f32, SharedString)> = Vec::new();
     for span in spans {
         // A caret STRICTLY inside the span keeps it raw (a fallback — normally arrowing/clicking
         // into a formula opens its structural editor before the caret lands here). A caret AT a
@@ -2710,19 +2721,25 @@ fn shape_inline_math(
             continue;
         }
         let latex = markdown_syntax::inline_math_latex(line, &span);
-        let Some((img, lw, lh)) = block_math(latex) else {
+        let display = line[span.clone()].starts_with("$$");
+        let Some(mut img) = block_math(latex, display, fs) else {
             continue; // not yet rasterized — leave the raw source until it lands
         };
-        if lw <= 0. || lh <= 0. {
+        if img.width <= 0. || img.height <= 0. {
             continue;
         }
-        // The provider's logical size, scaled from the typeset em down to text
-        // size — no window-scale-factor division (see [`BlockMathFn`]).
-        let (w, h) = (lw * scale, lh * scale);
-        let n = ((w / space_w).ceil() as usize).max(1);
-        let latex: SharedString = latex.to_string().into();
+        let most = wrap.map_or(f32::INFINITY, |w| (f32::from(w) - space_w).max(1.));
+        if img.width > most {
+            let fit = most / img.width;
+            img.width = most;
+            img.height *= fit;
+            img.depth *= fit;
+        }
+        // To the nearest: rounding up left a hole before a comma.
+        let n = ((img.width / space_w).round() as usize).max(1);
+        let pad = (n as f32 * space_w - img.width) / 2.;
         formulas.push((span, n));
-        imgs.push((img, px(w), px(h), latex));
+        imgs.push((img, pad, latex.to_string().into()));
     }
     if formulas.is_empty() {
         return (disp, runs, map, Vec::new());
@@ -2741,15 +2758,18 @@ fn shape_inline_math(
     let inline = places
         .into_iter()
         .zip(imgs)
-        .map(|(p, (img, width, height, latex))| InlineMath {
+        .map(|(p, (img, pad, latex))| InlineMath {
             display_off: p.display_off,
             len: p.len,
             // Absolute byte range in the document, for hit-test / seating / commit.
             source: line_start + p.source.start..line_start + p.source.end,
             latex,
-            img,
-            width,
-            height,
+            img: img.image,
+            width: px(img.width),
+            height: px(img.height),
+            depth: Some(px(img.depth)),
+            pad: px(pad),
+            blank: px(space_w),
         })
         .collect();
     (nd, nr, nm, inline)
@@ -2778,7 +2798,8 @@ fn shape_inline_images(
     if spans.is_empty() {
         return (disp, runs, map, Vec::new());
     }
-    let space_w = f32::from(measure_width(window, " ", base_font, fs)).max(1.);
+    let spacer = markdown_syntax::SPACER.encode_utf8(&mut [0; 4]).to_owned();
+    let space_w = f32::from(measure_width(window, &spacer, base_font, fs)).max(1.);
     let mut places: Vec<(Range<usize>, usize)> = Vec::new();
     let mut imgs: Vec<(Arc<RenderImage>, Pixels, Pixels)> = Vec::new();
     for (full, src) in spans {
@@ -2828,6 +2849,9 @@ fn shape_inline_images(
             img,
             width,
             height,
+            depth: None,
+            pad: px(0.),
+            blank: px(space_w),
         })
         .collect();
     (nd, nr, nm, inline)
@@ -2864,9 +2888,6 @@ fn shape_document(
     block_math: Option<&BlockMathFn>,
     code_highlight: Option<&CodeHighlightFn>,
     tab_indent: usize,
-    // The em the `block_math` provider rasterizes at, so inline `$…$` formulas can reuse those
-    // rasters scaled to text size. `None` disables inline math.
-    block_math_em: Option<f32>,
     editing_math: Option<(usize, usize, Pixels)>,
     scale_factor: f32,
     // The selected byte range; a line it touches keeps full source (markers
@@ -2960,7 +2981,12 @@ fn shape_document(
                 // Sized by the provider's logical dimensions — NOT texture pixels
                 // ÷ window scale factor (see [`BlockMathFn`]: the raster's density
                 // is fixed, so that division is only correct on a 2× display).
-                let (img, lw, lh) = f(&r.source)?;
+                let MathImage {
+                    image: img,
+                    width: lw,
+                    height: lh,
+                    ..
+                } = f(&r.source, true, base_font_size)?;
                 if lw <= 0. || lh <= 0. {
                     return None;
                 }
@@ -3173,6 +3199,7 @@ fn shape_document(
         };
     let mut line_start = 0;
     let mut in_fence = false;
+    let (mut next_math, mut next_source) = (0, 0);
     // Active GitHub alert run (`> [!NOTE]` …): set by a marker line, carried
     // while blockquote lines continue, cleared by anything else — so every
     // line of the alert gets the kind's bar color.
@@ -3223,9 +3250,17 @@ fn shape_document(
 
         // A ready $$…$$ math block renders as its equation on the first line, the rest
         // collapsed. Unlike mermaid it's not a ``` fence, so it never toggles `in_fence`.
-        if let Some((range, bi)) = math.iter().find(|(r, _)| r.contains(&idx)) {
+        // Zbook: the blocks are in order, so walk them along with the lines.
+        while math.get(next_math).is_some_and(|(r, _)| r.end <= idx) {
+            next_math += 1;
+        }
+        if let Some((range, bi)) = math.get(next_math)
+            && range.contains(&idx)
+            && !folded(idx)
+        {
             let (h, widget) = if idx == range.start {
-                (bi.height, Some(Block::Image(bi.clone())))
+                let h = bi.height + px(IMG_ROW_PAD);
+                (h, Some(Block::Image(bi.clone())))
             } else {
                 (px(0.), None)
             };
@@ -3278,7 +3313,14 @@ fn shape_document(
         // background (delimiters dimmed). Code is literal — no inline scanning,
         // no heading size, no squiggles. Styling-mode only.
         let is_fence = md.is_some() && line.trim_start().starts_with("```");
-        let is_code = md.is_some() && (in_fence || is_fence);
+        // Zbook: a `$$` block showing its source is code too. LaTeX read as
+        // markdown lost characters and turned `- b` into a list.
+        while scan.math.get(next_source).is_some_and(|r| r.range.end <= idx) {
+            next_source += 1;
+        }
+        let is_math = (block_math.is_some())
+            && (scan.math.get(next_source)).is_some_and(|r| r.range.contains(&idx));
+        let is_code = md.is_some() && (in_fence || is_fence || is_math);
         // This line's alert membership: `(color, is_marker_line)`.
         let alert_line: Option<(Hsla, bool)> = if let Some(st) = md.filter(|_| !is_code) {
             match markdown_syntax::blockquote_prefix(line) {
@@ -3938,8 +3980,8 @@ fn shape_document(
             // glyphs for a spacer to paint the raster over (shared machinery).
             // Span checks gate the calls, so span-less lines (the common case)
             // keep their shared payloads untouched.
-            let (disp, runs, m) = match (block_math, block_math_em) {
-                (Some(mathf), Some(em)) if !markdown_syntax::inline_math_spans(line).is_empty() => {
+            let (disp, runs, m) = match block_math {
+                Some(mathf) if !markdown_syntax::inline_math_spans(line).is_empty() => {
                     let (disp, runs, m, im) = shape_inline_math(
                         window,
                         line,
@@ -3951,7 +3993,7 @@ fn shape_document(
                         base_font,
                         fs,
                         mathf,
-                        em,
+                        line_wrap_plain,
                     );
                     line_inline_math = im;
                     (
@@ -4070,13 +4112,10 @@ fn shape_document(
                         // A text row grows to fit its tallest inline `$…$` formula (a fraction
                         // is taller than the text), so the formula doesn't overlap neighbours.
                         None => {
-                            let math_h = line_inline_math
+                            let mut h = line_inline_math
                                 .iter()
-                                .map(|im| im.height)
-                                .max()
-                                .unwrap_or(px(0.));
-                            let mut h =
-                                (fs * line_height_ratio()).max(math_h + px(INLINE_MATH_ROW_PAD));
+                                .map(|im| im.row_height(wl.ascent(), wl.descent()))
+                                .fold(fs * line_height_ratio(), Pixels::max);
                             // List items breathe like the reader's (LIST_ROW_GAP).
                             if md.is_some() && markdown_syntax::list_prefix(line).is_some() {
                                 h += px(LIST_ROW_GAP);

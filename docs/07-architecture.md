@@ -582,7 +582,7 @@ Fork `zorite-editor` 0.11.17 trong `vendor/`. Nó đã có ẩn cú pháp quanh 
 
 Chuỗi Backspace rồi chèn ký tự của Unikey (Windows, và chế độ giả phím của vài bộ gõ Linux) phải gộp thành một bước Undo. Vòng nạp rồi ghi phải giữ nguyên từng byte ở phần không sửa: test bằng bộ file `.md` thật (Obsidian, CRLF, xuống dòng lẫn lộn, khối `$$`), sửa một chữ rồi so diff.
 
-Editor tự cao theo nội dung, nên `NoteView` bọc nó trong một vùng cuộn. Công thức dựng bằng `ratex-render` 0.1.16 (MIT) trên pool nền, cache theo nội dung và cỡ chữ; lỗi thì hiện LaTeX gốc. **[Cần đo]** độ phủ LaTeX của nó trên công thức trong tài liệu của Keishi.
+Editor tự cao theo nội dung, nên `NoteView` bọc nó trong một vùng cuộn. Công thức xếp bằng `ratex-layout` 0.1.16 (MIT) rồi tự vẽ bằng `tiny-skia` (`crates/zbook-ui/src/views/note/math/`) trên pool nền, cache theo nội dung và cỡ chữ; lỗi thì hiện LaTeX gốc. Không dùng `ratex-render`: nó làm rơi dấu tiếng Việt trong `\text{…}` **[Đo]**, nên lời trong công thức vẽ bằng Source Serif 4. **[Cần đo]** độ phủ LaTeX của nó trên công thức trong tài liệu của Keishi.
 
 ### 8.2 Lưu
 
@@ -1189,7 +1189,7 @@ P1 đã có chỗ đặt mà không phải đổi schema: thư mục con dùng `
 - Chưa có gì trong tài liệu này chạy trên máy của Keishi. Phần gõ tiếng Việt và kéo thả đã chạy trên Ubuntu 24.04 với GNOME 46, chưa chạy trên Fedora. 4 GB VRAM vẫn là suy luận.
 - Hành vi chọn GPU ở 11.1 suy từ mã nguồn GPUI, chưa quan sát trên máy hai card.
 - Một phiên bản duy nhất kèm `XDG_ACTIVATION_TOKEN`, và phần Windows của `zbook-platform` chưa chạy thử. `PR_SET_PDEATHSIG` và `RENAME_EXCHANGE` mới thử bằng chương trình C nhỏ.
-- Cú pháp gọi `driver` của `gpui-kit`, `ratex-render` và `pdfium-render` với `clip` mới đọc mã, chưa biên dịch cùng nhau.
+- Cú pháp gọi `driver` của `gpui-kit` và `pdfium-render` với `clip` mới đọc mã, chưa biên dịch cùng nhau.
 - Mọi ngưỡng trong `zbook-core::tuning` là giá trị khởi điểm.
 - Hai lượt phản biện độc lập đã đọc bản nháp và các lỗi họ tìm ra đã được sửa ở đây; bản đã sửa đã được đọc lại khi bàn giao (24/12): phần lưu note (8.2, 8.3, 8.5), `crash_pages` và cách tính trang đã đọc được viết lại. Các thay đổi này cũng chưa chạy thử.
 - Mục 9.4 đến 9.9 viết lại theo spec v0.4, chưa được phản biện lại. Bước B của 9.8 và lượt 1, 2 của Hỏi đã thử bằng tiếng Việt trên bộ nhỏ (`ai-eval/`); bước A và C mới thử với Bolt; lượt 3, bước kiểm lộ đáp án và Giải nghĩa thì chưa.

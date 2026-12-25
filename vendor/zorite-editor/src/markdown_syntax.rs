@@ -747,6 +747,14 @@ fn scan_inline(
             i += 2;
             continue;
         }
+        // Zbook: LaTeX is not markdown. Read as markdown, `\,` lost its
+        // backslash and `x*y*z` its stars while the source was showing.
+        if c == b'$'
+            && let Some(math) = inline_math_spans(&text[..end]).into_iter().find(|m| m.start == i)
+        {
+            i = math.end;
+            continue;
+        }
         // Inline code: `code` — backticks are hideable markers, the body a
         // highlight (code color on a tint, body font) matching the reading
         // view. CommonMark run matching: an opening run of N backticks closes
@@ -1914,8 +1922,13 @@ pub(crate) fn math_regions(content: &str) -> Vec<MathRegion> {
             while j < lines.len() && lines[j].trim() != "$$" {
                 j += 1;
             }
+            if j == lines.len() {
+                // Zbook: never closed. Taking the rest of the note as LaTeX
+                // would draw words as a formula while `$$` is being typed.
+                break;
+            }
             let source = lines[start + 1..j].join("\n");
-            let end = (j + 1).min(lines.len()); // include the closing fence
+            let end = j + 1; // include the closing fence
             // An alignment marker on the line directly above the opening fence.
             let (align, marker_line) = match start
                 .checked_sub(1)
@@ -2115,6 +2128,11 @@ fn clip_runs(runs: &[TextRun], lo: usize, hi: usize) -> Vec<TextRun> {
     out
 }
 
+/// Zbook: the filler of an inline spacer. Plain spaces let a row break inside
+/// the formula, or between it and the comma after it; between no-break spaces
+/// there is no break, so the formula wraps like a word.
+pub(crate) const SPACER: char = '\u{a0}';
+
 /// Replace each inline formula's `$…$` glyphs with an invisible spacer the caller paints the
 /// typeset image over. Takes `hidden_runs` output (`display`, `runs`, `map` — the display→source
 /// byte map of length `display.len() + 1`) and the line's `formulas` as `(source range, spacer
@@ -2154,20 +2172,16 @@ pub(crate) fn splice_inline_math(
         nm.extend_from_slice(&map[cursor..d0]);
         nr.extend(clip_runs(runs, cursor, d0));
         // The spacer, mapped back to the span start.
+        let len = *n * SPACER.len_utf8();
         places.push(InlineMathPlace {
             display_off: nd.len(),
-            len: *n,
+            len,
             source: src.clone(),
         });
         let src_at = map.get(d0).copied().unwrap_or(src.start);
-        for _ in 0..*n {
-            nd.push(' ');
-        }
-        nm.extend(std::iter::repeat_n(src_at, *n));
-        nr.push(TextRun {
-            len: *n,
-            ..gap.clone()
-        });
+        nd.extend(std::iter::repeat_n(SPACER, *n));
+        nm.extend(std::iter::repeat_n(src_at, len));
+        nr.push(TextRun { len, ..gap.clone() });
         cursor = d1;
     }
     // Tail after the last formula.
@@ -2699,22 +2713,22 @@ pub(crate) mod tests {
 
     #[test]
     fn splice_one_formula() {
-        // "a $x$ b" with the `$x$` span (bytes 2..5) → a 3-space spacer. display == source here,
-        // so the map is the identity (length 8).
+        // "a $x$ b" with the `$x$` span (bytes 2..5) → a spacer of 3 no-break spaces, 2 bytes
+        // each. display == source here, so the map is the identity (length 8).
         let display = "a $x$ b";
         let map: Vec<usize> = (0..=display.len()).collect();
         let (nd, nr, nm, places) =
             splice_inline_math(display, &[run(display.len())], &map, &[(2..5, 3)], &run(0));
-        assert_eq!(nd, "a     b"); // "a " + 3 spaces + " b" = a + 5 spaces + b
+        assert_eq!(nd, "a \u{a0}\u{a0}\u{a0} b");
         assert_eq!(
             places,
             vec![InlineMathPlace {
                 display_off: 2,
-                len: 3,
+                len: 6,
                 source: 2..5
             }]
         );
-        assert_eq!(nm, vec![0, 1, 2, 2, 2, 5, 6, 7]); // spacer bytes map to the span start (2)
+        assert_eq!(nm, vec![0, 1, 2, 2, 2, 2, 2, 2, 5, 6, 7]); // spacer bytes map to the span start (2)
         assert_eq!(nm.len(), nd.len() + 1);
         assert_eq!(runs_len(&nr), nd.len()); // runs still tile the display
     }
@@ -2731,18 +2745,18 @@ pub(crate) mod tests {
             &[(0..3, 2), (8..11, 4)],
             &run(0),
         );
-        assert_eq!(nd, "   and     "); // 2 spaces + " and " + 4 spaces
+        assert_eq!(nd, "\u{a0}\u{a0} and \u{a0}\u{a0}\u{a0}\u{a0}");
         assert_eq!(
             places,
             vec![
                 InlineMathPlace {
                     display_off: 0,
-                    len: 2,
+                    len: 4,
                     source: 0..3
                 },
                 InlineMathPlace {
-                    display_off: 7,
-                    len: 4,
+                    display_off: 9,
+                    len: 8,
                     source: 8..11
                 },
             ]
@@ -2799,6 +2813,8 @@ pub(crate) mod tests {
         assert!(math_regions("words $$E=mc^2$$ more").is_empty());
         assert!(math_regions("fees are $$5 and $$10 total").is_empty());
         assert!(math_regions("wer $$\nu(m)=v(n,x)\n$$ wer").is_empty());
+        // Zbook: an opening `$$` alone takes nothing from the rest of the note.
+        assert!(math_regions("a\n$$\nwords\n\nmore").is_empty());
         // `$$` inside a fenced code block is never math.
         assert!(math_regions("```sh\necho $$\n$$\n```").is_empty());
     }
@@ -3114,6 +3130,30 @@ pub(crate) mod tests {
         assert!(html_block("  <span>indented"));
         assert!(!html_block("< 5 items"));
         assert!(!html_block("text <b>inline</b>"));
+    }
+
+    /// Zbook: LaTeX shows every character, whatever it means in markdown.
+    #[test]
+    fn math_source_is_verbatim() {
+        let shown = |line: &str| {
+            let (disp, ..) = hidden_runs(
+                line,
+                &gpui::font("Helvetica"),
+                hsla(0., 0., 0., 1.),
+                &[],
+                &DiagnosticStyle::default(),
+                None,
+                None,
+                0,
+                0,
+                false,
+                &test_style(),
+            );
+            disp
+        };
+        let line = r"a $x\,y*z*w \{t\}$ b $$_a_ \\ c$$";
+        assert_eq!(shown(line), line);
+        assert_eq!(shown(r"**đậm $a*b*c$** \* *x*"), "đậm $a*b*c$ * x");
     }
 
     #[test]

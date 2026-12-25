@@ -776,6 +776,8 @@ pub fn long_note() -> String {
     let part = "## Tính chất\n\n\
         Nếu **E|X|** hữu hạn thì luật lặp đúng, và kỳ vọng có điều kiện là phép chiếu trực giao \
         lên không gian con đóng, xem [bảng tra](https://vi.wikipedia.org).\n\n\
+        Cho $X$ khả tích thì $\\mathbb{E}[X \\mid \\mathcal{G}]$ đo được theo $\\mathcal{G}$.\n\n\
+        $$\n\\operatorname{Var}(X) = \\frac{1}{n} \\sum_{i=1}^n (x_i - \\mu)^2\n$$\n\n\
         - Tuyến tính\n- *Lấy phần đã biết* ra ngoài\n- [ ] Làm bài 12, chú ý `Var(X|Y)`\n\n\
         > Kỳ vọng của kỳ vọng có điều kiện\n> bằng kỳ vọng.\n\n\
         | Phân phối | Kỳ vọng |\n|---|---|\n| Nhị thức | np |\n\n\
@@ -833,7 +835,7 @@ fn a_composition_left_behind_is_kept(cx: &mut TestAppContext) {
 }
 
 /// Một phím như ngoài đời: khung hình chỉ vẽ sau khi mọi hệ quả của phím đã chạy.
-fn press_as_user(w: &Writing, key: &'static str, cx: &mut TestAppContext) {
+pub fn press_as_user(w: &Writing, key: &'static str, cx: &mut TestAppContext) {
     let key = gpui::Keystroke::parse(key).unwrap();
     w.app
         .on(cx, |window, cx| window.dispatch_keystroke(key, cx));

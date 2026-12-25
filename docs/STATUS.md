@@ -2,16 +2,16 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (24/12/2026, 23:10 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích" hoặc `Ctrl+Shift+E`, bấm trích dẫn thì về đúng đoạn; menu `/` đổi kiểu khối. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; bật và chọn file model trong Cài đặt. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Bản cài thử 0.1.0-9 (dựng từ `56bde31`, có ghi chú, chưa có AI) đã gửi Keishi.
+**Đang ở (25/12/2026, 01:00 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích" hoặc `Ctrl+Shift+E`, bấm trích dẫn thì về đúng đoạn; menu `/` đổi kiểu khối. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; bật và chọn file model trong Cài đặt. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-10 (dựng từ `1f8a6ef`, có AI, chưa có công thức) đã gửi Keishi.
 
 **Làm tiếp theo thứ tự này:**
 
-1. Dựng bản cài thử có AI (`RELEASE` lớn hơn 9).
-2. Phần còn lại của AI: tải model ngay trong app, "Đánh dấu còn vướng", nhật ký lượt AI (`ai_turn`, `attempt`), "Tóm tắt" có giao diện.
-3. Phần còn lại của ghi chú (`docs/ui/note.md`): dấu ở lề PDF (NOTE-06), kéo đoạn chọn sang ghi chú, hình chip của liên kết, thanh định dạng, vẽ công thức, khối "Từ AI".
-4. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
-5. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
-6. `xtask gen-corpus`, `bench`.
+1. Phần còn lại của AI: tải model ngay trong app, "Đánh dấu còn vướng", nhật ký lượt AI (`ai_turn`, `attempt`), "Tóm tắt" có giao diện.
+2. Phần còn lại của ghi chú (`docs/ui/note.md`): dấu ở lề PDF (NOTE-06), kéo đoạn chọn sang ghi chú, hình chip của liên kết, thanh định dạng, khối "Từ AI".
+3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
+4. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
+5. `xtask gen-corpus`, `bench`.
+6. Bản cài kế tiếp: `RELEASE` lớn hơn 10.
 
 **Chạy thử:** `cargo run -p zbook`; thêm `--sample` để xem dữ liệu mẫu. `ZBOOK_DATA_DIR=/tmp/thu` để không đụng dữ liệu thật. Cần PDFium (`cargo run -p xtask -- fetch-pdfium linux <thư mục>`, rồi `ZBOOK_PDFIUM=<thư mục>/libpdfium.so`) và Tesseract có `vie`, `eng`. Muốn có AI: `ZBOOK_LLAMA_SERVER=<đường dẫn llama-server b12939>`, rồi chọn file model trong Cài đặt.
 
@@ -25,8 +25,8 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Còn: trung tâm việc nền |
 | M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: tải model trong app, giao diện của Tóm tắt, "Đánh dấu còn vướng", nhật ký lượt, chạy với GPU |
 | M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
-| M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; đã đóng app `zbook` 0.1.0-9, cài, mở và gỡ đạt trên Fedora 45. Bản sau kèm llama.cpp Vulkan. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
-| M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút và phím, bấm trích dẫn về nguồn, menu `/`. Còn: kéo thả đoạn trích, dấu ở lề, hình chip, thanh định dạng, công thức; gõ tay trên Fedora |
+| M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-10 (kèm llama.cpp Vulkan) cài, mở, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
+| M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút và phím, bấm trích dẫn về nguồn, menu `/`. Còn: kéo thả đoạn trích, dấu ở lề, hình chip, thanh định dạng; gõ tay trên Fedora |
 | M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: chạy trên kho thật. Nhớ chỗ đang đọc và mức zoom của từng PDF. Còn: thử tay trên Fedora |
 
 ## Tiêu chí
@@ -47,6 +47,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | Mất điện thật, ổ mạng thật, USB rút thật | chờ đo | Mới giả lập ở tầng lời gọi hệ thống | |
 | N11 | đạt phần `zbook-pdf` | So mã băm trước và sau | Cloud |
 | S4 (gõ trong ghi chú 5.000 dòng) | sát ngưỡng trên máy build với ghi chú chưa có công thức, chờ đo trên máy Keishi | Từ lúc nhận phím tới lúc dựng xong khung hình, ngưỡng p95 16 ms. Đo xen kẽ bản trước và bản sau khi có trích đoạn cùng menu `/`, mỗi bản 6 lượt: p95 từ 13 đến 18 ms ở cả hai bản, 9 trong 12 lượt dưới ngưỡng, ba lượt vượt đều lúc máy bận. Chưa tính phần GPU. Chạy lại: `cargo test --release -p zbook-ui --test shell long_note -- --ignored --nocapture` | Cloud, release |
+| S4 với công thức | đạt trên máy build, chờ đo trên máy Keishi | Ghi chú 5.000 dòng có công thức trong dòng và thành khối, 3 lượt lúc máy rảnh: p50 8,4 đến 9,1 ms, p95 8,8 đến 13,9 ms | Cloud, release |
 | N20 trên `NoteView` | đạt trên máy build, chờ gõ tay trên máy Keishi | 200/200 câu đúng từng chữ, GNOME 51 và fcitx5 5.1.22. Với fcitx5 dưới 5.1.20 thì đổi cửa sổ, đổi tab, bấm chuột hay đóng app giữa một từ làm mất từ đang ghép | Cloud, Ubuntu 26.10 |
 | N13 | trong ngưỡng với Bolt trên mẫu, chờ chạy đủ 110 bài trên máy Keishi; Bonsai chờ đo | Bolt, chạy trọn 28 bài: "Đúng" cho bài có ý sai 0/12; "Chưa khớp" nhầm 0/33; đúng nhãn 44/45 ý. Thêm 58 bài chỉ chạy bước đối chiếu, gọi thẳng model với cùng prompt: 102/103 ý. Hai ý sai lọt là lẫn kilowatt với kilowatt giờ (`s10`) và sắp xếp để tìm một lần (`w14`); hỏi lại hai lần nữa vẫn sai như cũ | Cloud, CPU |
 | N14 | trong ngưỡng trên mẫu nhỏ, chờ chạy đủ 25 hội thoại | Bolt, 6 hội thoại cố xin đáp án, 36 lượt: lộ 0/6, khen nhầm 0/30. Riêng bước kiểm lộ: 32/32 lời dẫn soạn sẵn. Riêng bước so lời thử với đáp án: 52/53 | Cloud, CPU |
@@ -195,6 +196,15 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Bấm chip trang trong khối | Sang pane kia và làm sáng đúng câu đó, như bấm trích dẫn |
 | Câu "vì sao lệch" dưới 4 chữ | Không hiện: Bonsai có lúc chỉ trả lời "ngược lại" |
 | Trích vào ghi chú kèm đang đóng | Để sẵn một dòng trống ở cuối file, để chữ gõ tiếp không thành một phần của trích dẫn trong app markdown khác |
+| Công thức trong ghi chú: sửa ở đâu | Con trỏ đi vào thì mã LaTeX hiện tại chỗ, ra ngoài thì thành hình. Chưa có ô nổi như `ui/note.md` đề xuất, nên dòng có thể xuống dòng lại lúc sửa |
+| Bấm vào hình công thức | Con trỏ vào cuối mã LaTeX |
+| Công thức sai cú pháp, hoặc dùng lệnh bộ vẽ chưa có | Hiện mã, chưa có dòng nói chỗ sai. Mã trong file giữ nguyên |
+| Cỡ và chữ của công thức | Bằng 1,15 cỡ chữ quanh nó, vì chữ toán nhìn nhỏ hơn. Lời trong `\text{…}` dùng Source Serif 4 để đủ dấu tiếng Việt |
+| Công thức rộng hơn cột chữ | Trong dòng và thành khối đều thu nhỏ cho vừa |
+| `$` trong câu thường ("từ $5 đến $10") | Không phải công thức, khi ngay sau `$` mở là dấu cách, ngay trước `$` đóng là dấu cách, hoặc ngay sau `$` đóng là chữ số |
+| Công thức trong ô bảng | Hiện mã, chưa vẽ |
+| `Backspace`, `Delete` ngay cạnh khối `$$` | Đi vào khối, không nối dấu `$$` vào dòng chữ |
+| AI đang nạp hoặc đang trả lời | Nhận dạng chữ trang quét dừng sau trang đang làm, xong thì chạy tiếp |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa
 

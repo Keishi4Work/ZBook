@@ -112,6 +112,8 @@ pub const NOTE_PAD_X: f32 = 32.0;
 pub const NOTE_PAD_Y: f32 = 28.0;
 /// Con trỏ cách mép trên và dưới của vùng nhìn ít nhất chừng này.
 pub const NOTE_CARET_PAD: f32 = 40.0;
+/// Font KaTeX có chữ thường thấp hơn font ghi chú, cùng cỡ thì trông nhỏ hơn hẳn.
+pub const MATH_SCALE: f32 = 1.15;
 /// Chỗ trống dưới cuối ghi chú, để dòng đang gõ không dính mép dưới.
 pub const NOTE_BOTTOM: f32 = 160.0;
 /// Kết quả tìm nằm ở khoảng này của vùng nhìn, tính từ trên.

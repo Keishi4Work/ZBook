@@ -281,6 +281,7 @@ impl Render for NoteView {
         if self.slash.is_some() {
             cx.defer_in(window, |this, _, cx| this.place_slash(cx));
         }
+        (self.formulas).set_ink(theme(cx).text_primary.into(), window.scale_factor());
         let editing = matches!(self.load, Load::Ready) && self.compare.is_none();
         let title = self.title(cx);
         let focus = self.editor.focus_handle(cx);

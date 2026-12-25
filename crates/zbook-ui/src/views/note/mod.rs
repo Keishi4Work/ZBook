@@ -5,6 +5,7 @@ mod check;
 mod compare;
 mod edits;
 mod found;
+mod math;
 mod quote;
 mod slash;
 mod source;
@@ -28,6 +29,7 @@ use gpui::{
     AnyWindowHandle, App, AppContext, Context, Entity, FocusHandle, Focusable, FutureExt,
     KeyBinding, Pixels, ScrollHandle, SharedString, Task, WeakEntity, Window, point, px,
 };
+use math::{Drawn, Formulas, draw_all};
 use slash::Slash;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -155,6 +157,7 @@ pub struct NoteView {
     /// Cả nội dung tab, gồm thanh báo và màn chọn bản. Bàn phím rơi vào đây thì về trình soạn.
     focus: FocusHandle,
     pub editor: Entity<EditorState>,
+    formulas: Formulas,
     scroll: ScrollHandle,
     load: Load,
     buffer: Option<Box<dyn NoteBuffer>>,
@@ -218,6 +221,8 @@ impl NoteView {
     ) -> Self {
         let scroll = ScrollHandle::new();
         let held = scroll.clone();
+        let (formulas, wanted) = Formulas::new();
+        let drawn = formulas.clone();
         let editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx).with_placeholder(s::NOTE_HINT);
             editor.set_markdown_style(style::syntax(theme(cx)), cx);
@@ -227,8 +232,26 @@ impl NoteView {
                 let at = held.offset();
                 held.set_offset(point(at.x, at.y - by));
             });
+            editor.set_math_as_text();
+            editor.set_block_math_provider(move |latex, display, size| {
+                drawn.get(latex, display, size * metrics::MATH_SCALE)
+            });
             editor
         });
+        cx.spawn(async move |this, cx| {
+            while wanted.recv_async().await.is_ok() {
+                let Ok(jobs) = this.read_with(cx, |this, _| this.formulas.jobs()) else {
+                    return;
+                };
+                if jobs.is_empty() {
+                    continue;
+                }
+                let drawn = cx.background_spawn(async move { draw_all(jobs) }).await;
+                this.update(cx, |this, cx| this.formulas_drawn(drawn, cx))
+                    .ok();
+            }
+        })
+        .detach();
         // Nghe mọi lần báo đổi chứ không chỉ sự kiện: chữ đổi bằng đường nào cũng phải tới chỗ lưu
         cx.observe(&editor, |this, _, cx| this.editor_changed(cx))
             .detach();
@@ -282,6 +305,9 @@ impl NoteView {
             if let Some(renamed) = this.name_from_title(cx) {
                 renamed.detach();
             }
+            for image in this.formulas.clear() {
+                cx.drop_image(image, None);
+            }
         })
         .detach();
         let mut this = Self {
@@ -291,6 +317,7 @@ impl NoteView {
             source,
             focus,
             editor,
+            formulas,
             scroll,
             load: Load::Loading,
             buffer: None,
@@ -327,6 +354,13 @@ impl NoteView {
         };
         this.open(window, cx);
         this
+    }
+
+    fn formulas_drawn(&mut self, drawn: Vec<Drawn>, cx: &mut Context<Self>) {
+        for image in self.formulas.finish(drawn) {
+            cx.drop_image(image, None);
+        }
+        self.editor.update(cx, |_, cx| cx.notify());
     }
 
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
