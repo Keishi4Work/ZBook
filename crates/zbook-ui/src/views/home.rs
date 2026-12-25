@@ -376,6 +376,10 @@ impl Home {
                 .text_color(t.warning)
                 .child(s::FILE_MISSING)
                 .into_any_element(),
+            (DocStatus::Changed, ..) => div()
+                .text_color(t.warning)
+                .child(s::FILE_CHANGED)
+                .into_any_element(),
             (DocStatus::DriveOff(name), ..) => plain(s::drive(name)),
             (DocStatus::Checking, ..) => plain(s::CHECKING.to_owned()),
             (DocStatus::Queued, ..) => plain(s::QUEUED.to_owned()),

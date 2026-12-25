@@ -205,9 +205,10 @@ impl Shell {
                     .prefs
                     .update(cx, |prefs, cx| prefs.set_appearance(appearance, cx));
             }),
-            cx.observe_window_activation(window, |_, window, cx| {
+            cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     crate::platform::follow_reduced_motion(cx);
+                    this.models.service.check_files();
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| {

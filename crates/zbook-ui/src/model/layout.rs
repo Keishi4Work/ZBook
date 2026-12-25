@@ -280,6 +280,21 @@ impl Layout {
         cx.notify();
     }
 
+    /// File `old` đã nhập vào `new`: tab của nó mở `new`, ở đúng pane đang mở.
+    pub fn swap_item(&mut self, old: ItemId, new: ItemId, cx: &mut Context<Self>) {
+        while let Some((pane, tab)) = self.locate(old) {
+            let shown = self.panes()[pane].tabs.get(self.panes()[pane].active) == Some(&tab);
+            if shown {
+                self.workspace.focus(pane);
+                self.workspace.open(new.into(), Target::Focused, false);
+            }
+            self.workspace.close(tab.id);
+        }
+        self.recent.retain(|i| *i != old);
+        self.touch();
+        cx.notify();
+    }
+
     /// Hoàn tác gỡ file: trả lại cả bố cục nếu từ đó chưa đổi gì, không thì mở lại các tab của nó đúng chỗ cũ.
     pub fn reopen(
         &mut self,

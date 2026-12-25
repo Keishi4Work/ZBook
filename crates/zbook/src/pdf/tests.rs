@@ -71,6 +71,13 @@ async fn quoted_passages_are_marked(cx: &mut TestAppContext) {
     assert_eq!(found[1].quote.link, link(&moved));
     let line = |at: usize| text.lines().nth(found[at].quote.line as usize).unwrap();
     assert!(line(1).contains("&r=9)"), "{}", line(1));
+    // File thay bằng bản mới: ghi chú vẫn mang hash cũ mà dấu ở lề còn đó
+    let path = f.path.clone();
+    f.store
+        .user(move |conn| doc::replace(conn, doc, &DocHash([8; 32]), &path, 1, 0, 1))
+        .recv()
+        .expect("thay file");
+    assert_eq!(marks(cx).await, found);
     f.store.close();
 }
 

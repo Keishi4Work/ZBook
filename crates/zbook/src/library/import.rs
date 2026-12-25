@@ -1,8 +1,9 @@
 //! Đưa file vào project và vào hàng đợi của worker (07 mục 5, N1, N7).
 
+use super::rows::Trouble;
 use super::{Backend, lock};
 use crate::pdf::Reading;
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{Metadata, read_dir};
@@ -10,11 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
-use zbook_core::{DocId, ProjectId};
+use zbook_core::{DocHash, DocId, ProjectId};
 use zbook_ingest::{DocJob, FileStamp, HashRun, KnownPage, Picked, View, hash_file, pick};
-use zbook_store::doc::{Added, DocPath, DocState, NewDoc};
+use zbook_store::doc::{Added, Doc, DocPath, DocState, NewDoc};
 use zbook_store::{Connection, Error, doc, meta, now_ms, page};
-use zbook_ui::service::{AddReport, AppEvent, ImportFile, ImportPreview};
+use zbook_ui::service::{AddReport, AppEvent, ImportFile, ImportPreview, PdfItem};
 use zbook_ui::strings;
 
 /// Chờ băm chừng này rồi trả kết quả; file xong sau đó tới qua [`AppEvent::PdfAdded`]. Đủ cho vài chục file thường
@@ -416,6 +417,7 @@ impl Backend {
 
     /// `false`: không file nào có việc.
     fn queue_with(&self, docs: Vec<DocId>, password: Option<String>, again: bool) -> Result<bool> {
+        let _one = lock(&self.files);
         let found = self
             .store
             .read(move |c| {
@@ -426,15 +428,7 @@ impl Backend {
             .recv()?;
         let mut queued = false;
         for (d, paths, mut job) in found {
-            let (path, why) = match self.locate(&d, &paths)? {
-                Located::At(path) => (Some(path), None),
-                Located::Nowhere => (None, None),
-                Located::Unusable(why) => (None, Some(why)),
-            };
-            if self.rows.set_trouble(d.id, why) {
-                self.tell_pdf(d.id)?;
-            }
-            if let Some(path) = path {
+            if let Some(path) = self.find_file(&d, &paths)? {
                 job.path = path;
                 job.password.clone_from(&password);
                 // Chỉ còn trang lỗi thì file nằm chờ người dùng bấm thử lại
@@ -450,46 +444,233 @@ impl Backend {
         Ok(queued)
     }
 
+    /// So file trên đĩa của project đang mở với kho: file đã đổi nội dung thì hỏi, file vừa trở về chỗ cũ thì làm
+    /// tiếp. Chạy ở nền, một lượt mỗi lúc; hỏi giữa lượt đang chạy thì có thêm đúng một lượt sau nó.
+    pub(super) fn check_files(self: &Arc<Self>) -> Result<()> {
+        let asked = &mut *lock(&self.checking);
+        if let Checking::Once | Checking::Again = asked {
+            *asked = Checking::Again;
+            return Ok(());
+        }
+        let backend = self.clone();
+        std::thread::Builder::new()
+            .name("check-files".into())
+            .spawn(move || {
+                loop {
+                    let docs = lock(&backend.current).docs.clone();
+                    if let Err(e) = backend.check_docs(docs) {
+                        backend.log.line(&format!("so file PDF: {e:#}"));
+                    }
+                    let asked = &mut *lock(&backend.checking);
+                    match asked {
+                        Checking::Again => *asked = Checking::Once,
+                        _ => {
+                            *asked = Checking::No;
+                            return;
+                        }
+                    }
+                }
+            })?;
+        *asked = Checking::Once;
+        Ok(())
+    }
+
+    fn check_docs(&self, docs: Vec<DocId>) -> Result<()> {
+        let mut back = Vec::new();
+        for id in docs {
+            let _one = lock(&self.files);
+            let read = move |c: &Connection| Ok(doc::get(c, id)?.zip(Some(doc::paths(c, id)?)));
+            let Some((d, paths)) = self.store.read(read).recv()? else {
+                continue;
+            };
+            let trouble = self.rows.trouble(id);
+            if matches!(trouble, Some(Trouble::Unreadable(_))) {
+                // Hàng của nó có nút thử lại; tự thử mỗi lần đổi cửa sổ thì nó nhấp nháy mãi
+                continue;
+            }
+            let idle = trouble.is_some() || self.rows.was_absent(id);
+            if self.find_file(&d, &paths)?.is_some() && idle {
+                back.push(id);
+            }
+        }
+        if back.is_empty() {
+            return Ok(());
+        }
+        self.queue_now(back)
+    }
+
+    /// Nơi đọc được PDF này, nếu có. Khác lần trước thì báo giao diện.
+    fn find_file(&self, d: &Doc, paths: &[DocPath]) -> Result<Option<PathBuf>> {
+        let was_absent = self.rows.was_absent(d.id);
+        let (path, trouble) = match self.locate(d, paths)? {
+            Located::At(path) => (Some(path), None),
+            Located::Nowhere => (None, None),
+            Located::Unusable(why) => (None, Some(why)),
+        };
+        let absent = path.is_none() && trouble.is_none();
+        if let Some(trouble) = &trouble
+            && self.rows.trouble(d.id).as_ref() != Some(trouble)
+        {
+            // Log ghi số hiệu chứ không ghi tên file, vì có thể được gửi đi
+            self.log.line(&match trouble {
+                Trouble::Changed(_) => format!("file của PDF {} đã đổi nội dung", d.id.0),
+                Trouble::Unreadable(why) => format!("không đọc được PDF {}: {why}", d.id.0),
+            });
+        }
+        if let Some(Trouble::Changed(_)) = trouble {
+            // Chữ của bản mới không được lẫn vào bản cũ
+            self.with_ingest(|i| i.remove(d.id));
+        }
+        if self.rows.set_trouble(d.id, trouble) || absent != was_absent {
+            self.tell_pdf(d.id)?;
+        }
+        Ok(path)
+    }
+
     /// Nơi đang có đúng nội dung này. Giờ sửa hoặc kích thước khác thì băm lại rồi mới tin.
-    fn locate(&self, d: &doc::Doc, paths: &[DocPath]) -> Result<Located> {
-        let mut found = Located::Nowhere;
+    fn locate(&self, d: &Doc, paths: &[DocPath]) -> Result<Located> {
+        // Khác nội dung thì hỏi, nên nó thắng lỗi đọc ở chỗ khác
+        let (mut changed, mut unread) = (None, None);
         for p in paths {
             let Ok(m) = std::fs::metadata(&p.path) else {
                 continue;
             };
-            if m.len() == p.size && mtime(&m) == p.mtime {
-                return Ok(Located::At(p.path.clone()));
+            let (size, mtime) = (m.len(), mtime(&m));
+            let moved = (size, mtime) != (p.size, p.mtime);
+            if moved {
+                match self.hash_now(&p.path, size, mtime) {
+                    Ok(hash) if hash == d.hash => {}
+                    Ok(_) => {
+                        changed.get_or_insert(p.path.clone());
+                        continue;
+                    }
+                    Err(e) => {
+                        unread = Some(e.to_string());
+                        continue;
+                    }
+                }
             }
-            match hash_file(&p.path, &AtomicBool::new(false)) {
-                Ok(now) if now.hash == d.hash => {
-                    let (id, path) = (d.id, p.path.clone());
-                    self.store
-                        .user(move |c| doc::add_path(c, id, &path, now.size, now.mtime, now_ms()))
-                        .recv()?;
-                    return Ok(Located::At(p.path.clone()));
-                }
-                // Log ghi số hiệu chứ không ghi tên file, vì có thể được gửi đi
-                Ok(_) => {
-                    self.log
-                        .line(&format!("file của PDF {} đã đổi nội dung", d.id.0));
-                    found = Located::Unusable(strings::FILE_CHANGED.into());
-                }
-                Err(e) => {
-                    self.log
-                        .line(&format!("không đọc được PDF {}: {e}", d.id.0));
-                    found = Located::Unusable(e.to_string());
+            if moved || changed.is_some() || unread.is_some() {
+                // Hàng của PDF lấy chỗ thấy gần nhất, nên chỗ này phải mới hơn các chỗ vừa bỏ qua
+                let (id, path) = (d.id, p.path.clone());
+                self.store
+                    .user(move |c| doc::add_path(c, id, &path, size, mtime, now_ms()))
+                    .recv()?;
+            }
+            return Ok(Located::At(p.path.clone()));
+        }
+        // File người dùng vừa chỉ vào không nằm trong kho
+        if changed.is_none()
+            && let Some(Trouble::Changed(picked)) = self.rows.trouble(d.id)
+            && picked.is_file()
+        {
+            changed = Some(picked);
+        }
+        Ok(match (changed, unread) {
+            (Some(path), _) => Located::Unusable(Trouble::Changed(path)),
+            (None, Some(why)) => Located::Unusable(Trouble::Unreadable(why)),
+            (None, None) => Located::Nowhere,
+        })
+    }
+
+    /// Hash của file đang có kích thước và giờ sửa này. Mỗi lần cửa sổ được chọn lại hỏi, nên không băm lại từ đầu.
+    fn hash_now(&self, path: &Path, size: u64, mtime: i64) -> std::io::Result<DocHash> {
+        if let Some(old) = lock(&self.hashed).get(path)
+            && (old.size, old.mtime) == (size, mtime)
+        {
+            return Ok(old.hash);
+        }
+        let now = hash_file(path, &AtomicBool::new(false))?;
+        let hash = now.hash;
+        lock(&self.hashed).insert(path.to_owned(), now);
+        Ok(hash)
+    }
+
+    /// Người dùng nhận file đã đổi nội dung làm bản mới của `id`. Trả về hàng của PDF giữ nội dung ấy, xem
+    /// [`doc::replace`].
+    pub(super) async fn replace_pdf(
+        self: Arc<Self>,
+        project: ProjectId,
+        id: DocId,
+    ) -> Result<PdfItem> {
+        let kept = self.swap_file(id)?;
+        self.tell_pdf(kept)?;
+        self.queue(vec![kept]).await?;
+        self.pdf(project, kept)
+    }
+
+    fn swap_file(&self, id: DocId) -> Result<DocId> {
+        let _one = lock(&self.files);
+        let Some(Trouble::Changed(path)) = self.rows.trouble(id) else {
+            // Bản cũ vừa trở lại
+            return Ok(id);
+        };
+        let new = hash_file(&path, &AtomicBool::new(false))
+            .with_context(|| format!("không đọc được {}", path.display()))?;
+        let (kept, same) = self
+            .store
+            .user(move |c| {
+                let old = doc::get(c, id)?.ok_or(Error::NotFound("PDF"))?;
+                let kept = doc::replace(c, id, &new.hash, &path, new.size, new.mtime, now_ms())?;
+                Ok((kept, old.hash == new.hash))
+            })
+            .recv()?;
+        self.rows.set_trouble(id, None);
+        if !same {
+            self.blocked.clear(id);
+            self.with_ingest(|i| i.remove(id));
+            self.store.text(move |c| page::drop_doc(c, id)).recv()?;
+        }
+        if kept != id {
+            let current = &mut *lock(&self.current);
+            current.docs.retain(|d| *d != kept);
+            for d in &mut current.docs {
+                if *d == id {
+                    *d = kept;
                 }
             }
         }
-        Ok(found)
+        Ok(kept)
     }
+
+    /// Người dùng chỉ vào `path` là file của PDF này. `false`: nội dung khác, hàng của nó giờ hỏi có thay không.
+    pub(super) fn point_to(&self, id: DocId, path: PathBuf) -> Result<bool> {
+        let _one = lock(&self.files);
+        let now = hash_file(&path, &AtomicBool::new(false))
+            .with_context(|| format!("không đọc được {}", path.display()))?;
+        let at = path.clone();
+        let same = self
+            .store
+            .user(move |c| {
+                let d = doc::get(c, id)?.ok_or(Error::NotFound("PDF"))?;
+                if d.hash != now.hash {
+                    return Ok(false);
+                }
+                doc::add_path(c, id, &at, now.size, now.mtime, now_ms())?;
+                Ok(true)
+            })
+            .recv()?;
+        let trouble = (!same).then_some(Trouble::Changed(path));
+        self.rows.set_trouble(id, trouble);
+        Ok(same)
+    }
+}
+
+/// Lượt so file trên đĩa với kho.
+#[derive(Default)]
+pub(super) enum Checking {
+    #[default]
+    No,
+    Once,
+    /// Vừa hỏi lại giữa lượt đang chạy.
+    Again,
 }
 
 enum Located {
     At(PathBuf),
     Nowhere,
     /// Có file ở chỗ đó nhưng không lấy chữ từ nó được.
-    Unusable(String),
+    Unusable(Trouble),
 }
 
 #[cfg(test)]

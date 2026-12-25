@@ -190,6 +190,10 @@ CREATE TABLE doc_path(                  -- một nội dung có thể nằm ở 
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX doc_path_by_path ON doc_path(path);
 
+CREATE TABLE doc_alias(                 -- bản 2: hash cũ của PDF đã thay bằng nội dung mới
+  hash BLOB PRIMARY KEY, doc_id INTEGER NOT NULL REFERENCES doc(id)
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE note(
   id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES project(id),
   rel_path TEXT NOT NULL,               -- đúng như trên đĩa
@@ -1021,7 +1025,7 @@ Mỗi crate có `enum Error` riêng bằng `thiserror`. Lỗi tới UI được 
 | `zbook.db` hỏng | Mở bản sao lưu gần nhất, báo rõ mất từ thời điểm nào, giữ file hỏng |
 | Hết đĩa | Dừng OCR và tải model; ưu tiên chỗ cho note. Cả file note lẫn `drafts\` đều không ghi được: xem 8.2, bước 5 |
 | PDF bị dời | `doc_path` sai: hiện "Không tìm thấy file". Tự thử lại khi cửa sổ lấy focus. "Tìm lại" so hash |
-| File cùng đường dẫn đổi nội dung | So kích thước và giờ sửa, rồi băm. Hỏi trước khi thay; đồng ý thì tạo `doc` mới, chép tiến độ theo số trang, nối lại highlight bằng `anchor::resolve` |
+| File cùng đường dẫn đổi nội dung | So kích thước và giờ sửa, rồi băm. Hỏi trước khi thay; đồng ý thì chính `doc` đó mang hash mới, tiến độ giữ theo số trang, highlight tìm lại bằng `anchor::resolve`, hash cũ vào `doc_alias` để link trong ghi chú còn dẫn tới. Hash mới đã là một `doc` khác thì nhập hai `doc` làm một |
 | Luồng dịch vụ panic | Bắt tại ranh giới luồng, ghi log, khởi động lại luồng; panic ở luồng UI có thể kết thúc ngay tiến trình, nên panic hook chỉ ghi các bản chụp đang chờ ra `drafts\` bằng file thường, không đọc Entity, không đụng SQLite, không chờ khóa (`try_lock`) |
 
 **Sao lưu:** mỗi ngày một lần và trước mỗi migration, `VACUUM INTO` ra file tạm rồi đổi tên. Tên có ngày giờ và số schema, vì lệnh này báo lỗi nếu file đã tồn tại. Giữ 7 bản hằng ngày và 3 bản trước migration, đếm riêng; kèm `userdata.json` (highlight, tiến độ, lần diễn đạt, khóa theo hash) để đọc được cả khi không có app.

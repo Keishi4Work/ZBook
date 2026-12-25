@@ -1,7 +1,7 @@
 use super::find::{FindBar, FindClosed};
 use super::pdf::PdfView;
 use super::placeholder::{ContentProvider, QuoteAt, TabContent};
-use crate::actions::{GoBack, LocatePdf, RemoveItem, key_label, keys};
+use crate::actions::{GoBack, LocatePdf, RemoveItem, UseNewFile, key_label, keys};
 use crate::model::drag::{PaneArea as PaneGeometry, SharedGeometry};
 use crate::model::layout::PaneBox;
 use crate::model::{Layout, Models};
@@ -328,21 +328,26 @@ impl PaneArea {
                     pdf.last_page.map(|p| p.display()),
                 ),
             ),
+            DocStatus::Changed => (
+                IconName::TriangleAlert,
+                t.warning,
+                s::FILE_CHANGED.to_owned(),
+                s::file_changed_body(&pdf.path.display().to_string()),
+            ),
             _ => return None,
         };
         let missing = pdf.status == DocStatus::Missing;
-        let locate = Button::new(
-            "locate",
-            if missing {
-                s::FIND_AGAIN
-            } else {
-                s::FIND_ELSEWHERE
-            },
-        )
-        .icon(IconName::FolderOpen)
-        .on_click(
-            cx.listener(move |this, _, window, cx| this.models.dispatch(LocatePdf(id), window, cx)),
-        );
+        let changed = pdf.status == DocStatus::Changed;
+        let find = match pdf.status {
+            DocStatus::Missing => s::FIND_AGAIN,
+            DocStatus::Changed => s::FIND_OLD_FILE,
+            _ => s::FIND_ELSEWHERE,
+        };
+        let locate = Button::new("locate", find)
+            .icon(IconName::FolderOpen)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.models.dispatch(LocatePdf(id), window, cx)
+            }));
         Some(
             div()
                 .size_full()
@@ -384,7 +389,15 @@ impl PaneArea {
                                         }),
                                     ))
                                 })
-                                .child(if missing { locate.primary() } else { locate }),
+                                .child(if missing { locate.primary() } else { locate })
+                                .when(changed, |d| {
+                                    let replace = Button::new("use-new", s::USE_NEW_FILE);
+                                    d.child(replace.primary().on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            this.models.dispatch(UseNewFile(id), window, cx)
+                                        },
+                                    )))
+                                }),
                         ),
                 )
                 .into_any_element(),

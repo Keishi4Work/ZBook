@@ -12,6 +12,8 @@ pub const LIMIT: usize = 256 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     pub doc: DocId,
+    /// [`PdfItem::link`](crate::service::PdfItem::link): file thay bằng bản mới thì ảnh cũ không còn đúng.
+    pub link: [u8; 8],
     pub page: PageIx,
     /// Bề rộng cả trang, theo pixel thiết bị.
     pub width: u32,
@@ -110,7 +112,7 @@ impl PageCache {
     pub fn stand_in(&self, key: Key) -> Option<Key> {
         self.pages
             .keys()
-            .filter(|k| k.doc == key.doc && k.page == key.page && **k != key)
+            .filter(|k| (k.doc, k.link, k.page) == (key.doc, key.link, key.page) && **k != key)
             .min_by_key(|k| (k.paper != key.paper, k.width.abs_diff(key.width)))
             .copied()
     }
@@ -127,6 +129,7 @@ mod tests {
     fn key(page: u32) -> Key {
         Key {
             doc: DocId(1),
+            link: [1; 8],
             page: PageIx(page),
             width: 1,
             paper: PaperTheme::Original,

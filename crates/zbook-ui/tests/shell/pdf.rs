@@ -47,6 +47,11 @@ pub struct Pages {
 }
 
 impl Pages {
+    /// Số lần xin vẽ.
+    pub fn drawn(&self) -> usize {
+        self.asked.borrow().len()
+    }
+
     pub fn painted(&self) -> usize {
         self.marks.borrow().len()
     }

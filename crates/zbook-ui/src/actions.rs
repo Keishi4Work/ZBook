@@ -235,6 +235,8 @@ item_actions! {
     MarkRange(DocId);
     SetSearchScope(SearchScope);
     LocatePdf(DocId);
+    /// Đọc tiếp bằng nội dung mới của một file đã đổi.
+    UseNewFile(DocId);
     /// Làm lại các trang chưa nhận dạng được của một PDF.
     RetryPages(DocId);
     /// Tạm dừng (`true`) hoặc chạy tiếp việc nhận dạng chữ của mọi file.

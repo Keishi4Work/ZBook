@@ -690,6 +690,10 @@ impl Sidebar {
                     }),
                 ))
                 .into_any_element(),
+            DocStatus::Changed => line(t.warning)
+                .child(icon(IconName::TriangleAlert, metrics::ICON_SM, t.warning))
+                .child(s::CHANGED)
+                .into_any_element(),
             DocStatus::DriveOff(name) => line(quiet)
                 .child(icon(IconName::HardDrive, metrics::ICON_SM, quiet))
                 .child(s::drive(name))

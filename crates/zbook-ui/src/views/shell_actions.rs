@@ -109,6 +109,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         OpenNoteQuote => open_note_quote,
         SetSearchScope => set_search_scope,
         LocatePdf => locate_pdf,
+        UseNewFile => use_new_file,
         ShowSkipped => show_skipped,
         ShowError => show_error,
         Quit => quit,
@@ -1417,6 +1418,29 @@ impl Shell {
                 });
             },
         );
+    }
+
+    fn use_new_file(&mut self, action: &UseNewFile, window: &mut Window, cx: &mut Context<Self>) {
+        let old = action.0;
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let task = self.models.service.replace_pdf(project, old, cx);
+        self.run(task, window, cx, move |this, item, _, cx| {
+            if this.project(cx) != Some(project) {
+                return;
+            }
+            let new = item.id;
+            this.models.library.update(cx, |library, cx| {
+                library.swap_pdf(old, item);
+                cx.notify();
+            });
+            if new != old {
+                this.models.layout.update(cx, |layout, cx| {
+                    layout.swap_item(ItemId::Pdf(old), ItemId::Pdf(new), cx)
+                });
+            }
+        });
     }
 
     // Ghi chú

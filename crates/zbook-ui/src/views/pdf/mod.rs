@@ -199,6 +199,7 @@ pub struct PdfView {
     focus: FocusHandle,
     /// Đường dẫn và trạng thái file ở lần xem thư viện gần nhất.
     path: PathBuf,
+    link: [u8; 8],
     status: DocStatus,
     load: Load,
     sizes: Vec<PageSize>,
@@ -377,6 +378,7 @@ impl PdfView {
         });
         let zoom = last.map_or_else(|| item.and_then(|p| p.last_zoom), |p| p.zoom);
         let status = item.map(|p| p.status.clone()).unwrap_or_default();
+        let link = item.map(|p| p.link).unwrap_or_default();
         (models.reading.clone()).update(cx, |reading, cx| reading.zoomed(tab, zoom, cx));
         let mut this = Self {
             tab,
@@ -386,6 +388,7 @@ impl PdfView {
             cache: shared.cache.clone(),
             focus,
             path: PathBuf::new(),
+            link,
             status,
             load: Load::Loading,
             sizes: Vec::new(),
@@ -460,8 +463,14 @@ impl PdfView {
         }
         self.path = self.item(cx).map(|p| p.path.clone()).unwrap_or_default();
         // Việc nền đã kết luận file này hỏng: không đưa cho PDFium trong tiến trình của app (07 mục 5.1).
-        if let DocStatus::Broken(why) = &self.status {
-            self.load = Load::Failed(OpenError::Broken(why.clone()));
+        let closed = match &self.status {
+            DocStatus::Broken(why) => Some(why.clone()),
+            // Pane đang hỏi có dùng bản mới không
+            DocStatus::Changed => Some(s::FILE_CHANGED.into()),
+            _ => None,
+        };
+        if let Some(why) = closed {
+            self.load = Load::Failed(OpenError::Broken(why));
             self.opening = None;
             return;
         }
@@ -495,19 +504,31 @@ impl PdfView {
         let (moved, status) = (item.path != self.path, item.status.clone());
         let changed = status != self.status;
         // File vừa được chỉ lại chỗ, hoặc ổ đĩa vừa cắm lại: tay cầm file cũ đã hỏng dù trang vẫn đang hiện.
-        let gone = |s: &DocStatus| matches!(s, DocStatus::Missing | DocStatus::DriveOff(_));
+        let gone = |s: &DocStatus| {
+            use DocStatus::{Changed, DriveOff, Missing};
+            matches!(s, Missing | DriveOff(_) | Changed)
+        };
         let back = gone(&self.status) && !gone(&status);
+        // Bản mới của file: chữ, vùng chọn và chỗ tô của bản cũ không còn đúng
+        let swapped = item.link != self.link;
+        self.link = item.link;
         self.status = status.clone();
         if self.outlined || self.page_input.is_some() {
             self.load_outline(cx);
         }
-        if moved || back || changed && matches!(self.load, Load::Failed(_)) {
+        if swapped {
+            self.texts.clear();
+            self.words.clear();
+            self.selection = None;
+            self.fold_card(window, cx);
+        }
+        if moved || back || swapped || changed && matches!(self.load, Load::Failed(_)) {
             self.open_file(None, window, cx);
         }
         self.texts.retain(|_, t| t.ready().is_some());
         // Lượt đang đọc có thể chưa thấy thay đổi này.
         self.text_tasks.clear();
-        if changed && status == DocStatus::Ready {
+        if swapped || changed && status == DocStatus::Ready {
             self.stale.extend(self.texts.keys());
             self.find_pages(cx);
             self.highlights
@@ -911,6 +932,7 @@ impl PdfView {
     fn key(&self, page: PageIx, width: u32, paper: PaperTheme) -> Key {
         Key {
             doc: self.doc,
+            link: self.link,
             page,
             width,
             paper,

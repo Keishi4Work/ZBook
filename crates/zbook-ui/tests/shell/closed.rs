@@ -1,6 +1,6 @@
 //! File chưa mở được: nhập mật khẩu ngay trong pane, và file hỏng.
 
-use crate::harness::{TEXTBOOK, Zbook};
+use crate::harness::{SLIDES, TEXTBOOK, Zbook};
 use crate::pdf::{Pages, open_with, press_button};
 use gpui::TestAppContext;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
@@ -128,4 +128,49 @@ fn a_damaged_file_can_be_tried_again(cx: &mut TestAppContext) {
     assert_eq!(source.reopened.get(), 2);
     status(&app, DocStatus::Ready, cx);
     assert!(!has(&app, "reopen", cx) && has(&app, "page-number", cx));
+}
+
+#[gpui::test]
+fn a_changed_file_is_replaced_only_when_asked(cx: &mut TestAppContext) {
+    let (app, source) = open_with(|_| {}, cx);
+    assert_eq!(app.service.checks.get(), 0);
+    app.on(cx, |window, _| window.activate_window());
+    app.settle(cx);
+    assert!(app.service.checks.get() > 0, "quay lại cửa sổ thì so file");
+    assert!(has(&app, "page-number", cx));
+
+    status(&app, DocStatus::Changed, cx);
+    let drawn = source.drawn();
+    app.settle(cx);
+    assert!(has(&app, "use-new", cx) && has(&app, "locate", cx));
+    assert!(!has(&app, "page-number", cx));
+    assert_eq!(source.drawn(), drawn, "chưa chọn thì chưa vẽ bản mới");
+
+    press_button(&app, "use-new", cx);
+    app.settle(cx);
+    let calls = app.service.calls();
+    assert_eq!(calls.iter().filter(|c| *c == "replace_pdf").count(), 1);
+    assert!(has(&app, "page-number", cx) && !has(&app, "use-new", cx));
+    assert!(source.drawn() > drawn, "ảnh của bản cũ không được dùng lại");
+}
+
+#[gpui::test]
+fn new_content_that_is_another_pdf_takes_over_the_tab(cx: &mut TestAppContext) {
+    let (app, _) = open_with(|_| {}, cx);
+    let (ItemId::Pdf(old), ItemId::Pdf(kept)) = (TEXTBOOK, SLIDES) else {
+        unreachable!()
+    };
+    status(&app, DocStatus::Changed, cx);
+    app.service.same_as.set(Some(kept));
+    press_button(&app, "use-new", cx);
+    app.settle(cx);
+    let shown = app.shell.read_with(cx, |shell, cx| {
+        let models = &shell.models;
+        let library = models.library.read(cx);
+        let layout = models.layout.read(cx);
+        let active = layout.active_item();
+        (library.pdf(old).is_some(), layout.locate(TEXTBOOK), active)
+    });
+    assert_eq!(shown, (false, None, Some(SLIDES)));
+    assert!(has(&app, "page-number", cx));
 }

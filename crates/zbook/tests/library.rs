@@ -641,8 +641,12 @@ async fn a_moved_pdf_is_found_again_only_if_it_is_the_same_file(cx: &mut TestApp
     std::fs::rename(&old, &new).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(now.pdfs[0].status, DocStatus::Missing);
-    let other = ask!(cx, app, relocate_pdf(project, id, home.pdf("tron.pdf")));
-    assert!(other.is_err());
+    // File khác thì chưa nối vào đâu cả, chỉ hỏi
+    let other = home.pdf("tron.pdf");
+    let asks = ask!(cx, app, relocate_pdf(project, id, other.clone())).unwrap();
+    assert_eq!((asks.path, asks.status), (other, DocStatus::Changed));
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(now.pdfs[0].status, DocStatus::Changed);
     let back = ask!(cx, app, relocate_pdf(project, id, new.clone())).unwrap();
     assert_eq!((back.path, back.status), (new, DocStatus::Ready));
     app.backend.close();
@@ -871,7 +875,7 @@ async fn a_pdf_that_changed_before_it_was_read_says_so(cx: &mut TestAppContext) 
     std::fs::copy(fixture("scan.pdf"), &path).unwrap();
 
     let app = home.open(cx);
-    let why = DocStatus::Broken(zbook_ui::strings::FILE_CHANGED.into());
+    let why = DocStatus::Changed;
     let project = made.summary.id;
     let now = ask!(cx, app, open_project(project)).unwrap();
     if now.pdfs[0].status != why {
@@ -891,6 +895,128 @@ async fn a_pdf_that_changed_before_it_was_read_says_so(cx: &mut TestAppContext) 
         let now = ask!(cx, app, open_project(project)).unwrap();
         assert_eq!(now.pdfs[0].status, why, "{state:?}");
     }
+    app.backend.close();
+}
+
+/// Bản biên dịch lại của một tài liệu: hỏi trước, rồi giữ tiến độ, đoạn còn vướng và liên kết trong ghi chú.
+#[gpui::test]
+async fn a_changed_pdf_takes_over_when_asked(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let path = home.pdf("chu-viet.pdf");
+    let new = home.project("Bản mới", vec![path.clone()]);
+    let made = ask!(cx, app, create_project(new)).unwrap();
+    let (project, id, link) = (made.summary.id, made.pdfs[0].id, made.pdfs[0].link);
+    app.until_pdf(id, &DocStatus::Ready);
+    let marks = vec![Mark {
+        doc: id,
+        pages: 0..3,
+        mark: PageMark::Read,
+    }];
+    ask!(cx, app, mark_pages(project, marks)).unwrap();
+    let at = |ch| TextPos {
+        page: PageIx(0),
+        ch,
+    };
+    ask!(cx, app, mark_stuck(id, (at(0), at(6)), "Kỳ vọng".into())).unwrap();
+
+    // Sửa ngay lúc app đang mở; quay lại cửa sổ thì biết
+    let put = |name: &str| std::fs::copy(fixture(name), &path).unwrap();
+    put("nfd.pdf");
+    app.library.check_files();
+    let asked = app.until_pdf(id, &DocStatus::Changed);
+    assert_eq!((asked.path, asked.link), (path.clone(), link));
+    assert_eq!(app.pages_with("ky vong co dieu kien").len(), 1);
+    // Trả lại bản cũ thì thôi hỏi
+    put("chu-viet.pdf");
+    app.library.check_files();
+    let back = app.until_pdf(id, &DocStatus::Ready);
+    assert_eq!(back.read, [0..3]);
+    // File bị dời đi rồi trở về cũng vậy
+    let aside = home.path("tạm.pdf");
+    std::fs::rename(&path, &aside).unwrap();
+    app.library.check_files();
+    app.until_pdf(id, &DocStatus::Missing);
+    std::fs::rename(&aside, &path).unwrap();
+    app.library.check_files();
+    app.until_pdf(id, &DocStatus::Ready);
+
+    put("muc-luc.pdf");
+    app.library.check_files();
+    app.until_pdf(id, &DocStatus::Changed);
+    let taken = ask!(cx, app, replace_pdf(project, id)).unwrap();
+    assert_eq!(taken.id, id);
+    let now = app.until_pdf(id, &DocStatus::Ready);
+    assert_eq!((now.page_count, now.read), (Some(4), vec![0..3]));
+    assert_eq!((now.old_links, now.link == link), (vec![link], false));
+    assert_eq!(app.pages_with("giao trinh mau").len(), 4);
+    assert_eq!(app.pages_with("ky vong co dieu kien"), []);
+    assert_eq!(ask!(cx, app, stuck(id)).unwrap().len(), 1);
+    let whole = LinkTarget {
+        doc_prefix: link,
+        start: at(0),
+        end: at(0),
+        text_rev: 1,
+    };
+    let from = ask!(cx, app, quote_source(whole, String::new())).unwrap();
+    assert_eq!(from.expect("liên kết cũ còn dẫn tới file").doc, id);
+
+    // Bản ngắn hơn: trang thừa không tính vào tiến độ
+    put("nfd.pdf");
+    app.library.check_files();
+    app.until_pdf(id, &DocStatus::Changed);
+    ask!(cx, app, replace_pdf(project, id)).unwrap();
+    let short = app.until_pdf(id, &DocStatus::Ready);
+    assert_eq!((short.page_count, short.read), (Some(1), vec![0..1]));
+    app.backend.close();
+    drop(app);
+
+    let app = home.open(cx);
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(now.pdfs.len(), 1, "project.json không làm bản cũ sống lại");
+    assert_eq!(now.pdfs[0].status, DocStatus::Ready);
+    app.backend.close();
+}
+
+/// Bản mới đã được thêm riêng trước đó: bấm "Dùng bản mới" thì hai hàng nhập làm một.
+#[gpui::test]
+async fn a_changed_pdf_merges_into_the_one_with_that_content(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    let (path, other) = (home.pdf("nfd.pdf"), home.pdf("muc-luc.pdf"));
+    let new = home.project("Hai bản", vec![path.clone(), other]);
+    let made = ask!(cx, app, create_project(new)).unwrap();
+    let project = made.summary.id;
+    let (old, kept) = (row(&made, "nfd").id, row(&made, "muc-luc").id);
+    let mut left = vec![old, kept];
+    app.until("cả hai đọc xong", |e| {
+        if let AppEvent::Pdf { item, .. } = e
+            && item.status == DocStatus::Ready
+        {
+            left.retain(|id| *id != item.id);
+        }
+        left.is_empty().then_some(())
+    });
+    let marks = vec![Mark {
+        doc: old,
+        pages: 0..1,
+        mark: PageMark::Read,
+    }];
+    ask!(cx, app, mark_pages(project, marks)).unwrap();
+    std::fs::copy(fixture("muc-luc.pdf"), &path).unwrap();
+    app.library.check_files();
+    app.until_pdf(old, &DocStatus::Changed);
+    let item = ask!(cx, app, replace_pdf(project, old)).unwrap();
+    assert_eq!((item.id, item.status), (kept, DocStatus::Ready));
+    assert_eq!(item.read, [0..1]);
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!(now.pdfs.iter().map(|p| p.id).collect::<Vec<_>>(), [kept]);
     app.backend.close();
 }
 

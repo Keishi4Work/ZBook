@@ -186,7 +186,10 @@ impl Library {
     /// Các PDF mà liên kết trong ghi chú tới được, xem [`PdfItem::link`]. `None`: chưa đọc xong project.
     pub fn links(&self) -> Option<Vec<[u8; 8]>> {
         let pdfs = &self.current.as_ref()?.pdfs;
-        Some(pdfs.iter().map(|p| p.link).collect())
+        let all = pdfs
+            .iter()
+            .flat_map(|p| std::iter::once(p.link).chain(p.old_links.iter().copied()));
+        Some(all.collect())
     }
 
     pub fn note(&self, id: NoteId) -> Option<&NoteItem> {
@@ -326,6 +329,19 @@ impl Library {
         let pdfs = &mut self.current.as_mut()?.pdfs;
         let index = pdfs.iter().position(|d| d.id == id)?;
         Some(pdfs.remove(index))
+    }
+
+    /// Hàng `old` nhận nội dung mới. Mang số khác thì `old` đã nhập vào PDF đó.
+    pub fn swap_pdf(&mut self, old: DocId, item: PdfItem) {
+        if item.id != old {
+            self.take_pdf(old);
+        }
+        if self.pdf(item.id).is_some() {
+            self.replace_pdf(item);
+        } else {
+            self.put_pdf(item);
+            self.sync_summary();
+        }
     }
 
     /// Xếp theo `sort_key`, nên hàng vừa gỡ được trả về đúng chỗ cũ kể cả khi vừa có file mới.

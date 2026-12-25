@@ -9,9 +9,8 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 1. Phần còn lại của AI: nhật ký lượt AI (`ai_turn`), "Tóm tắt" có giao diện.
 2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, đậm nghiêng, liên kết và công thức hiện đúng kiểu trong ô bảng (hiện còn thấy dấu markdown), nút xóa trên khối "Từ AI".
 3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
-4. Hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
-5. `xtask gen-corpus`, `bench`.
-6. Bản cài kế tiếp: `RELEASE` lớn hơn 10.
+4. `xtask gen-corpus`, `bench`.
+5. Bản cài kế tiếp: `RELEASE` lớn hơn 10.
 
 **Chạy thử:** `cargo run -p zbook`; thêm `--sample` để xem dữ liệu mẫu. `ZBOOK_DATA_DIR=/tmp/thu` để không đụng dữ liệu thật. Cần PDFium (`cargo run -p xtask -- fetch-pdfium linux <thư mục>`, rồi `ZBOOK_PDFIUM=<thư mục>/libpdfium.so`) và Tesseract có `vie`, `eng`. Muốn có AI: `ZBOOK_LLAMA_SERVER=<đường dẫn llama-server b12939>`, rồi tải hoặc chọn file model trong Cài đặt.
 
@@ -22,7 +21,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M0 | Gần xong | Editor và `gpui_platform_linux` đã vá trong `vendor/`; app thử gõ ở `spikes/`. llama.cpp do `packaging/linux/package.sh` tải và kiểm SHA-256. Còn: `xtask m0` đo S2 đến S4 |
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
 | M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight, mục lục, ô nhập số trang, file có mật khẩu; mới chạy trên X11 của máy build. Còn: chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
-| M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Còn: trung tâm việc nền |
+| M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Bảng "Việc nền" xem file đang nhận dạng, tạm dừng, xem và thử lại trang lỗi. Còn: đo trên máy Keishi |
 | M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, tải model trong app (đã tải thật Bonsai 2 9B từ huggingface.co, tự kiểm rồi dùng), khởi động lại AI, xóa model khỏi máy, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: giao diện của Tóm tắt, nhật ký lượt, chạy với GPU |
 | M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-10 (kèm llama.cpp Vulkan) cài, mở, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
@@ -112,7 +111,14 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Ghi chú trong project | Chỉ file `.md` nằm ngay trong thư mục project. Hai file chỉ khác hoa thường thì chỉ hiện một |
 | Ghi chú đổi tên ngoài app | Nhận ra bằng nội dung giống hệt; vừa đổi tên vừa sửa thì thành note mới. Lấy lại từ Thùng rác mà nội dung y nguyên thì vẫn là note cũ |
 | Project có ghi chú mà thư mục trống trơn | Coi như ổ chưa gắn: giữ danh sách ghi chú, không ghi `project.json` vào đó |
-| File PDF đổi nội dung mà giữ tên | Không lấy chữ từ file mới; chưa đọc xong thì báo "File đã đổi nội dung". Chưa có hộp hỏi thay thế |
+| File PDF đổi nội dung mà giữ tên | So khi mở project và mỗi lần quay lại cửa sổ. Hỏi ngay trong pane, không dùng hộp thoại: "Dùng bản mới" hay "Tìm bản cũ". Chưa chọn thì vẫn tìm được chữ của bản cũ, và không lấy chữ từ bản mới |
+| "Dùng bản mới" | Cùng một PDF nhận nội dung mới: giữ trang đã đọc theo số trang, highlight, đoạn còn vướng, lần diễn đạt, note kèm. Liên kết trong ghi chú không bị sửa mà vẫn dẫn tới, vì kho nhớ hash cũ. Bản đầu của `07` thì tạo `doc` mới rồi chép sang |
+| Bản mới đã nằm riêng trong thư viện | Hai hàng nhập làm một, không mất gì của hàng nào |
+| "Tìm lại" mà chỉ vào file khác nội dung | Hỏi như trên, không báo lỗi. Chưa đồng ý thì chưa ghi gì, mở lại app là quên |
+| Cùng nội dung còn một bản chép ở chỗ khác | Dùng bản chép đó, không hỏi |
+| Tạm dừng nhận dạng | Dừng cả hàng đợi, không dừng riêng từng file; trang đang làm thì làm nốt, việc lấy chữ có sẵn trong PDF vẫn chạy. Nhớ qua lần mở app sau. "Dừng tất cả" dừng cả việc tải model |
+| Trang nhận dạng không được | Chân sidebar báo số trang mới lỗi cho tới khi mở bảng "Việc nền". Lỗi của những lần chạy trước chỉ nằm trong bảng và ở chân pane của file đó. Lý do gom về ba câu, câu gốc ở trong nhật ký |
+| Dựng lại chỉ mục tìm kiếm | Chạy ngầm, không hiện trong bảng "Việc nền" |
 | `project.json` từ nơi khác | Bỏ qua đường dẫn mạng (`\\máy\…`) và đường dẫn tương đối |
 | Kho không mở được | Hiện cửa sổ nêu lý do và chỗ log, không mở app với thư viện trống |
 | Chuỗi giao diện | `crates/zbook-ui/src/strings.rs`, chưa dùng `.ftl` |

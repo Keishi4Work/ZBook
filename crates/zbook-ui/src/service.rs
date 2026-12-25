@@ -70,6 +70,8 @@ pub enum DocStatus {
     Missing,
     /// Cả ổ không có, ví dụ `E:`.
     DriveOff(SharedString),
+    /// File ở đó khác nội dung app đã đọc, chờ người dùng chọn có thay không.
+    Changed,
     Checking,
     Queued,
     Ocr {
@@ -87,7 +89,7 @@ impl DocStatus {
     pub fn can_open(&self) -> bool {
         !matches!(
             self,
-            Self::Missing | Self::DriveOff(_) | Self::Locked | Self::Broken(_)
+            Self::Missing | Self::DriveOff(_) | Self::Changed | Self::Locked | Self::Broken(_)
         )
     }
 }
@@ -97,6 +99,8 @@ pub struct PdfItem {
     pub id: DocId,
     /// 8 byte đầu của hash, là phần nằm trong liên kết `zbook://` của ghi chú.
     pub link: [u8; 8],
+    /// Như trên, của các bản đã thay bằng bản mới. Ghi chú cũ còn mang chúng.
+    pub old_links: Vec<[u8; 8]>,
     pub title: SharedString,
     pub path: PathBuf,
     pub sort_key: String,
@@ -540,7 +544,7 @@ pub trait LibraryService: 'static {
     /// Gỡ mềm; [`Self::restore_pdf`] trả lại đúng `sort_key` cũ.
     fn remove_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>>;
     fn restore_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>>;
-    /// Nối lại file bị thiếu. Trả về hàng đã cập nhật.
+    /// Nối lại file bị thiếu. Trả về hàng đã cập nhật; file khác nội dung thì hàng thành [`DocStatus::Changed`].
     fn relocate_pdf(
         &self,
         project: ProjectId,
@@ -548,6 +552,11 @@ pub trait LibraryService: 'static {
         path: PathBuf,
         cx: &App,
     ) -> Task<Result<PdfItem>>;
+    /// Nhận nội dung mới của một PDF đang [`DocStatus::Changed`]. Hàng trả về mang số khác khi nội dung ấy đã là một
+    /// PDF khác: PDF cũ nhập vào đó và không còn nữa.
+    fn replace_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<PdfItem>>;
+    /// Cửa sổ vừa được chọn lại: so file PDF của project đang mở với đĩa. Thay đổi tới qua [`AppEvent::Pdf`].
+    fn check_files(&self) {}
     /// Đánh dấu tay, theo đúng thứ tự, được hết hoặc không gì cả. "Chưa đọc" cũng xóa thời gian đã xem.
     /// Trả về các hàng đã đổi, như chúng nằm trong `project`.
     fn mark_pages(

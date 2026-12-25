@@ -91,20 +91,25 @@ pub fn pdf(c: &Connection, project: ProjectId, id: DocId, rev: u64) -> Result<Op
 
 fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<PdfItem> {
     let id = d.doc.id;
-    let pages = progress::pages(c, id)?;
+    // File thay bằng bản ngắn hơn thì ghi nhận của các trang thừa còn trong kho
+    let end = d.doc.page_count.unwrap_or(u32::MAX);
+    let mut pages = progress::pages(c, id)?;
+    pages.retain(|p| p.page.0 < end);
     let last = progress::view(c, id)?;
+    let old_links = doc::old_hashes(c, id)?.iter().map(|h| h.prefix()).collect();
     let having =
         |of: fn(&PageRead) -> bool| ranges(pages.iter().filter(|p| of(p)).map(|p| p.page.0));
     Ok(PdfItem {
         id,
         link: d.doc.hash.prefix(),
+        old_links,
         title: d.doc.title.into(),
         path: d.path.unwrap_or_default(),
         sort_key: d.sort_key,
         page_count: d.doc.page_count,
         read: having(|p| p.read),
         skipped: having(|p| p.skipped),
-        last_page: last.as_ref().map(|v| v.page),
+        last_page: (last.as_ref()).map(|v| PageIx(v.page.0.min(end.saturating_sub(1)))),
         last_zoom: last
             .as_ref()
             .and_then(|v| (v.fit != FIT_WIDTH).then_some(v.zoom as f32)),

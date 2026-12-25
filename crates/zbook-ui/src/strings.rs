@@ -295,7 +295,11 @@ pub const PROGRESS_FOOT: &str = "Tự ghi khi bạn đọc, sửa tay được";
 pub const FILE_MISSING: &str = "Không tìm thấy file";
 pub const FILE_BROKEN: &str = "Không mở được file";
 pub const ENCRYPTION_UNSUPPORTED: &str = "Kiểu mã hóa này chưa được hỗ trợ";
-pub const FILE_CHANGED: &str = "File đã đổi nội dung từ lúc thêm vào project";
+pub const FILE_CHANGED: &str = "File đã đổi nội dung";
+/// Cho chỗ hẹp.
+pub const CHANGED: &str = "Đã đổi";
+pub const FIND_OLD_FILE: &str = "Tìm bản cũ";
+pub const USE_NEW_FILE: &str = "Dùng bản mới";
 pub const NEEDS_PASSWORD: &str = "Cần mật khẩu";
 /// Cho chỗ hẹp.
 pub const LOCKED: &str = "Có khóa";
@@ -846,6 +850,13 @@ pub fn drive(name: &str) -> String {
 
 pub fn drive_off(name: &str) -> String {
     format!("Ổ đĩa {name} chưa được kết nối")
+}
+
+pub fn file_changed_body(path: &str) -> String {
+    format!(
+        "{path} khác với bản bạn đã đọc. Dùng bản mới thì tiến độ, highlight và ghi chú vẫn còn; \
+         trang đã đọc tính theo số trang."
+    )
 }
 
 /// `count`: số PDF của project cùng nằm trên ổ này. `page` đếm từ 1.

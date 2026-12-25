@@ -19,6 +19,7 @@ use gpui::{App, SharedString, Task};
 use rows::Rows;
 use sink::StoreSink;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -26,7 +27,7 @@ use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::{DocId, NoteId, PageIx, ProjectId};
-use zbook_ingest::{Ingest, IngestConfig, WorkerCommand};
+use zbook_ingest::{FileStamp, Ingest, IngestConfig, WorkerCommand};
 use zbook_platform::dirs::Dirs;
 use zbook_store::notes::fs::Trash;
 use zbook_store::notes::{Config, NoteEvent, NoteService, ProjectWatch, Timing, real_fs::RealFs};
@@ -59,6 +60,11 @@ pub struct Backend {
     /// Ghi chú đang mở trong giao diện.
     open_notes: open_notes::OpenNotes,
     turns: AtomicU64,
+    /// Một lượt tìm hoặc thay file của PDF mỗi lúc.
+    files: Mutex<()>,
+    checking: Mutex<import::Checking>,
+    /// File PDF đã băm trong phiên này.
+    hashed: Mutex<HashMap<PathBuf, FileStamp>>,
     /// Một lượt đối chiếu hoặc đổi tên file ghi chú mỗi lúc.
     sync: Mutex<()>,
     settings: Mutex<Settings>,
@@ -132,6 +138,9 @@ impl Backend {
             current: Mutex::default(),
             open_notes,
             turns: AtomicU64::new(0),
+            files: Mutex::default(),
+            checking: Mutex::default(),
+            hashed: Mutex::default(),
             sync: Mutex::default(),
             notice: Mutex::new(notice(&report)),
         });
@@ -304,6 +313,8 @@ impl Backend {
         }
         // PDF nằm trên ổ vừa cắm lại, hoặc vừa trở về chỗ cũ.
         self.queue(docs).await?;
+        // PDF đọc xong rồi vẫn có thể đã đổi nội dung
+        self.check_files()?;
         Ok(data)
     }
 
@@ -390,20 +401,10 @@ impl Backend {
         id: DocId,
         path: PathBuf,
     ) -> Result<PdfItem> {
-        let stamp = zbook_ingest::hash_file(&path, &Default::default())
-            .with_context(|| format!("không đọc được {}", path.display()))?;
-        self.store
-            .user(move |c| {
-                let d = doc::get(c, id)?.ok_or(zbook_store::Error::NotFound("PDF"))?;
-                if d.hash != stamp.hash {
-                    return Err(zbook_store::Error::Invalid(
-                        "file này có nội dung khác PDF cũ".into(),
-                    ));
-                }
-                doc::add_path(c, id, &path, stamp.size, stamp.mtime, now_ms())
-            })
-            .await?;
-        self.queue(vec![id]).await?;
+        if self.point_to(id, path)? {
+            self.queue(vec![id]).await?;
+        }
+        self.tell_pdf(id)?;
         self.pdf(project, id)
     }
 
@@ -617,6 +618,16 @@ impl LibraryService for StoreLibrary {
         cx: &App,
     ) -> Task<Result<PdfItem>> {
         self.go(cx, |b| b.relocate_pdf(project, id, path))
+    }
+
+    fn replace_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<PdfItem>> {
+        self.go(cx, move |b| b.replace_pdf(project, id))
+    }
+
+    fn check_files(&self) {
+        if let Err(e) = self.backend.check_files() {
+            self.backend.log.line(&format!("so file PDF: {e:#}"));
+        }
     }
 
     fn mark_pages(

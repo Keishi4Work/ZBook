@@ -45,6 +45,11 @@ impl BlockedPages {
     fn remove(&self, doc: DocId, page: PageIx) -> bool {
         lock(&self.0).remove(&(doc, page))
     }
+
+    /// File đã thay bằng bản khác.
+    pub fn clear(&self, doc: DocId) {
+        lock(&self.0).retain(|(d, _)| *d != doc);
+    }
 }
 
 /// Trang vẽ bằng PDFium, chữ và highlight lấy từ kho.
@@ -368,12 +373,17 @@ fn quote_marks(conn: &Connection, id: DocId) -> zbook_store::Result<Vec<QuoteMar
     let Some(doc) = doc::get(conn, id)? else {
         return Ok(Vec::new());
     };
-    let doc_prefix = doc.hash.prefix();
     let texts = DocTexts::new(conn, id)?;
-    let links = note::backlinks(conn, doc_prefix)?;
+    // Ghi chú viết trước lần thay file còn mang hash cũ
+    let mut links = Vec::new();
+    for hash in doc::old_hashes(conn, id)?.into_iter().chain([doc.hash]) {
+        let found = note::backlinks(conn, hash.prefix())?;
+        links.extend(found.into_iter().map(|l| (hash.prefix(), l)));
+    }
     // Liên kết đứng một mình hay của khối "Từ AI" thì không phải trích dẫn
-    let quotes = links.into_iter().filter(|l| !l.anchor.quote.is_empty());
-    let marks = quotes.map(|l| {
+    links.retain(|(_, l)| !l.anchor.quote.is_empty());
+    links.sort_by_key(|(_, l)| l.anchor.start.page);
+    let marks = links.into_iter().map(|(doc_prefix, l)| {
         let a = l.anchor;
         let found = resolve(&texts, a.start, a.end, a.text_rev, &a.quote, "", "");
         let (start, end) = found.passage().unwrap_or((a.start, a.end));

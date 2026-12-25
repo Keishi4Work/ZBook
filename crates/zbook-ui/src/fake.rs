@@ -61,6 +61,10 @@ pub struct MemoryLibrary {
     pub appended: RefCell<Vec<String>>,
     /// Chữ của PDF đã khác: chỉ còn tìm được trang của đoạn trích.
     pub quote_lost: Cell<bool>,
+    /// Nội dung mới của file vừa đổi đã là PDF này.
+    pub same_as: Cell<Option<DocId>>,
+    /// Số lần cửa sổ hỏi lại file trên đĩa.
+    pub checks: Cell<u32>,
 }
 
 impl MemoryLibrary {
@@ -81,6 +85,8 @@ impl MemoryLibrary {
             companion_open: Cell::new(false),
             appended: RefCell::default(),
             quote_lost: Cell::new(false),
+            same_as: Cell::new(None),
+            checks: Cell::new(0),
         }
     }
 
@@ -283,6 +289,7 @@ impl State {
         PdfItem {
             id,
             link: link_of(id),
+            old_links: Vec::new(),
             page_count: known_pages(&title),
             title,
             path: path.to_owned(),
@@ -686,6 +693,7 @@ fn sample_project() -> Project {
         .map(|(i, ((title, pages, read, last), sort_key))| PdfItem {
             id: DocId(i as i64 + 1),
             link: link_of(DocId(i as i64 + 1)),
+            old_links: Vec::new(),
             title: (*title).into(),
             path: PathBuf::from(format!("D:/Tài liệu/{title}.pdf")),
             sort_key,
@@ -787,6 +795,7 @@ pub fn sample_pdf(pages: u32, read: &[Range<u32>]) -> PdfItem {
     PdfItem {
         id: DocId(1),
         link: link_of(DocId(1)),
+        old_links: Vec::new(),
         title: "Mẫu".into(),
         path: PathBuf::from("mau.pdf"),
         sort_key: "a".to_owned(),
@@ -816,6 +825,7 @@ fn small_project(
         .map(|(i, (&(title, pages, read), sort_key))| PdfItem {
             id: DocId(id * 10 + i as i64),
             link: link_of(DocId(id * 10 + i as i64)),
+            old_links: Vec::new(),
             title: title.to_owned().into(),
             path: PathBuf::from(format!("D:/Tài liệu/{title}.pdf")),
             sort_key,
@@ -1046,6 +1056,25 @@ impl LibraryService for MemoryLibrary {
             item.status = DocStatus::Ready;
             Ok(item.clone())
         })
+    }
+
+    fn replace_pdf(&self, project: ProjectId, id: DocId, _: &App) -> Task<Result<PdfItem>> {
+        let same_as = self.same_as.get();
+        self.write("replace_pdf", |s| {
+            if let Some(kept) = same_as {
+                s.project(project)?.data.pdfs.retain(|p| p.id != id);
+                return s.doc(kept).cloned();
+            }
+            let item = s.doc(id)?;
+            item.old_links.push(item.link);
+            item.link[0] += 1;
+            item.status = DocStatus::Ready;
+            Ok(item.clone())
+        })
+    }
+
+    fn check_files(&self) {
+        self.checks.set(self.checks.get() + 1);
     }
 
     fn mark_pages(&self, _: ProjectId, marks: Vec<Mark>, _: &App) -> Task<Result<Vec<PdfItem>>> {

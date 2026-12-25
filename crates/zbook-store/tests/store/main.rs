@@ -8,6 +8,7 @@ mod library;
 mod pages;
 mod passage;
 mod reconcile;
+mod replace;
 mod search;
 mod service;
 mod support;

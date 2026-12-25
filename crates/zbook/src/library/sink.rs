@@ -1,6 +1,6 @@
 //! Ghi kết quả của worker vào kho và báo giao diện. Chạy trên luồng `ingest`.
 
-use super::rows::Rows;
+use super::rows::{Rows, Trouble};
 use crate::log::Log;
 use crate::pdf::BlockedPages;
 use gpui::SharedString;
@@ -249,7 +249,7 @@ impl IngestSink for StoreSink {
             OpenProblem::Unreadable(why) => {
                 self.log
                     .line(&format!("không đọc được PDF {}: {why}", id.0));
-                self.rows.set_trouble(id, Some(why.clone()));
+                (self.rows).set_trouble(id, Some(Trouble::Unreadable(why.clone())));
                 self.dirty.insert(id);
                 return Ok(());
             }
