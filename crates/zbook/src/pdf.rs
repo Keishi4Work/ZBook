@@ -119,9 +119,10 @@ impl PdfSource for Pdfium {
         password: Option<String>,
         cx: &App,
     ) -> Task<Result<Vec<PageSize>, OpenError>> {
-        let known = lock(&self.passwords).get(&doc).cloned();
+        let typed = password.is_some();
+        let password = password.or_else(|| lock(&self.passwords).get(&doc).cloned());
         let ticket = match &*self.thread.borrow() {
-            Ok(thread) => thread.open(doc, path, password.clone().or(known)),
+            Ok(thread) => thread.open(doc, path, password.clone()),
             Err(why) => return Task::ready(Err(OpenError::Broken(why.clone()))),
         };
         let pages = self.store.read(move |conn| doc::blocked_pages(conn, doc));
@@ -135,12 +136,13 @@ impl PdfSource for Pdfium {
             let layout = ticket.recv().await.map_err(|e| match e {
                 zbook_pdf::Error::NotFound => OpenError::Missing,
                 // Không gõ gì mà sai là mật khẩu đã nhớ của lần trước
-                zbook_pdf::Error::WrongPassword if password.is_none() => OpenError::NeedsPassword,
+                zbook_pdf::Error::WrongPassword if !typed => OpenError::NeedsPassword,
                 zbook_pdf::Error::WrongPassword => OpenError::WrongPassword,
                 zbook_pdf::Error::PasswordRequired => OpenError::NeedsPassword,
                 zbook_pdf::Error::Broken(why) => OpenError::Broken(why.into()),
                 other => OpenError::Broken(other.to_string().into()),
             })?;
+            // Cả khi dùng mật khẩu đã nhớ: file vừa gỡ rồi thêm lại thì việc nền chưa biết mật khẩu
             if let Some(password) = password {
                 lock(&passwords).insert(doc, password.clone());
                 ingest.reopen(doc, Some(password));

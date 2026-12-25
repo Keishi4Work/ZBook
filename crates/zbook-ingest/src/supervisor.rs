@@ -213,6 +213,7 @@ struct Supervisor {
     fault: Option<String>,
     /// Chỉ dừng OCR: thiếu Tesseract.
     ocr_fault: Option<String>,
+    /// `None` thì lần tới báo cả khi các con số không đổi: trạng thái của một file vừa đổi trong kho.
     reported: Option<Status>,
     reported_at: Option<Instant>,
     /// Có gì đó đã xảy ra từ lần xem lại tiến độ gần nhất.
@@ -335,7 +336,11 @@ impl Supervisor {
 
     fn receive(&mut self, slot: usize, msg: FromWorker) -> SinkResult {
         let Self {
-            slots, board, sink, ..
+            slots,
+            board,
+            sink,
+            reported,
+            ..
         } = self;
         let Some(running) = slots[slot].running.as_mut() else {
             return Ok(());
@@ -374,6 +379,7 @@ impl Supervisor {
                 let Some(entry) = known else { return Ok(()) };
                 if !entry.knows(pages.len()) {
                     sink.opened(doc, &pages)?;
+                    *reported = None;
                 }
                 entry.opened(pages.len());
                 if let Some(items) = outline {
@@ -426,6 +432,7 @@ impl Supervisor {
                     return Ok(());
                 }
                 sink.problem(doc, &problem)?;
+                *reported = None;
                 entry.block(problem);
             }
         }
@@ -481,6 +488,7 @@ impl Supervisor {
                 if entry.died_opening() {
                     let problem = OpenProblem::Broken(why.into());
                     self.sink.problem(doc, &problem)?;
+                    self.reported = None;
                     entry.block(problem);
                 }
             }
@@ -588,6 +596,7 @@ impl Supervisor {
                         .block(problem),
                     Err(e) => self.fault = Some(e.to_string()),
                 }
+                self.reported = None;
                 self.dirty = true;
                 return Ok(());
             }

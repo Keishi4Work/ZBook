@@ -460,6 +460,7 @@ fn job(doc: i64, path: PathBuf) -> DocJob {
         pages: vec![],
         want_outline: true,
         want_language: true,
+        recheck: false,
     }
 }
 

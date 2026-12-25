@@ -290,6 +290,7 @@ pub fn sentence(why: &str) -> String {
 pub const PASSWORD_WRONG: &str = "Mật khẩu chưa đúng, thử lại nhé.";
 pub const UNLOCK: &str = "Mở";
 pub const TRY_AGAIN: &str = "Thử mở lại";
+pub const TRYING: &str = "Đang thử…";
 pub const PAGE_NOT_SHOWN: &str = "Không hiện được trang này";
 pub const RETRY: &str = "Thử lại";
 pub const PAGE_NOT_READY: &str = "Trang này đang được nhận dạng chữ";
@@ -360,6 +361,9 @@ pub const RESTART_AI: &str = "Khởi động lại AI";
 pub const REVEAL_MODEL: &str = "Mở thư mục";
 pub const REMOVE_MODEL: &str = "Xóa khỏi máy";
 pub const REMOVE_MODEL_ASK: &str = "Xóa hẳn file này khỏi máy?";
+pub const MODEL_IS_LINK: &str = "Đây chỉ là lối tắt tới file thật ở chỗ khác, xóa nó không giải phóng được gì. Bạn mở thư mục để xóa file thật nhé.";
+pub const MODEL_NOT_THERE: &str =
+    "Không thấy file ở chỗ cũ, có thể ổ chứa nó chưa cắm. Zbook chỉ bỏ nó khỏi danh sách.";
 pub const MODEL_CHANGED: &str =
     "File đã đổi từ lần kiểm trước nên Zbook không xóa. Bạn xem lại file trong thư mục nhé.";
 pub const HAS_FILE: &str = "File đã có trên máy, đã kiểm tra";

@@ -64,7 +64,11 @@ impl State {
         if !self.ready.contains(&chosen.id) {
             self.ready.push(chosen.id.clone());
         }
-        self.config.files.insert(chosen.id.clone(), chosen);
+        // Một chỗ chỉ có một file: model từng nằm ở đó đã bị ghi đè
+        let files = &mut self.config.files;
+        files.retain(|_, file| file.path != chosen.path);
+        files.insert(chosen.id.clone(), chosen);
+        self.ready.retain(|id| self.config.files.contains_key(id));
     }
 
     fn forget(&mut self, id: &str) {
@@ -138,6 +142,21 @@ fn file(profile: &ModelProfile, chosen: &Chosen) -> ModelFile {
 
 fn tutor(server: &Arc<LlamaServer>, model: Option<&ModelProfile>) -> Tutor {
     Tutor::new(server.clone(), model.is_some_and(|m| m.paraphrase_judge))
+}
+
+/// Đọc hết vài GB hay chờ tiến trình AI thoát: làm ở luồng riêng, không chiếm luồng nền chung của giao diện.
+fn apart(cx: &App, work: impl FnOnce() -> Result<()> + Send + 'static) -> Task<Result<()>> {
+    let (done, wait) = flume::bounded(1);
+    let run = move || {
+        let _ = done.send(work());
+    };
+    let started = std::thread::Builder::new()
+        .name("model-file".into())
+        .spawn(run);
+    cx.background_executor().spawn(async move {
+        started?;
+        wait.recv_async().await?
+    })
 }
 
 impl StoreAi {
@@ -330,15 +349,19 @@ impl Inner {
 
     /// Xóa file của một model. `net`: nơi chờ tiến trình AI thoát.
     fn remove_model(&self, id: &str, net: &Handle) -> Result<()> {
-        let mut state = lock(&self.state);
-        let file = state.config.files.get(id).cloned();
+        let file = lock(&self.state).config.files.get(id).cloned();
         let file = file.context("chưa có file này")?;
+        let place = std::fs::symlink_metadata(&file.path);
+        // Xóa lối tắt thì vài GB kia vẫn còn, còn xóa đích của nó là đụng tới chỗ người dùng không chỉ
+        if place.as_ref().is_ok_and(|m| m.is_symlink()) {
+            anyhow::bail!(strings::MODEL_IS_LINK);
+        }
         // Quên trước khi xóa: tắt máy giữa chừng thì cùng lắm còn một file thừa, không phải một lựa chọn hỏng
+        let mut state = lock(&self.state);
         state.forget(id);
-        let used = (state.config.model.as_ref()).is_some_and(|m| m.path == file.path);
+        // Không đụng tới `turn`: file khác đang được kiểm thì vẫn là lựa chọn mới nhất
+        let used = (state.config.model.as_ref()).is_some_and(|m| m.id == id);
         if used {
-            state.turn += 1;
-            state.checking = false;
             (state.config.model, state.model) = (None, None);
             state.tutor = tutor(&self.server, None);
             self.server.set_model(None, Remembered::default());
@@ -355,12 +378,16 @@ impl Inner {
             });
             let _ = wait.recv_timeout(STOP_WITHIN);
         }
+        if place.is_err() {
+            anyhow::bail!(strings::MODEL_NOT_THERE);
+        }
         // Chỗ đó giờ có thể là file khác của người dùng
-        if file.path.exists() && !file.unchanged() {
-            anyhow::bail!("{}", strings::MODEL_CHANGED);
+        if !file.unchanged() {
+            anyhow::bail!(strings::MODEL_CHANGED);
         }
         match std::fs::remove_file(&file.path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Ok(()) => Ok(()),
+            Err(e) => {
                 self.log
                     .line(&format!("xóa model {}: {e}", file.path.display()));
                 // File vẫn còn đó thì vẫn dùng được
@@ -377,7 +404,6 @@ impl Inner {
                 self.changed();
                 Err(anyhow::anyhow!(strings::model_not_removed(&e.to_string())))
             }
-            _ => Ok(()),
         }
     }
 
@@ -521,8 +547,7 @@ impl AiService for StoreAi {
 
     fn choose_model(&self, path: PathBuf, cx: &App) -> Task<Result<()>> {
         let inner = self.inner.clone();
-        cx.background_executor()
-            .spawn(async move { inner.choose(path) })
+        apart(cx, move || inner.choose(path))
     }
 
     fn download(&self, id: &str, to: Option<PathBuf>) {
@@ -539,8 +564,7 @@ impl AiService for StoreAi {
 
     fn use_model(&self, id: &str, cx: &App) -> Task<Result<()>> {
         let (inner, id) = (self.inner.clone(), id.to_owned());
-        cx.background_executor()
-            .spawn(async move { inner.use_ready(&id) })
+        apart(cx, move || inner.use_ready(&id))
     }
 
     fn set_enabled(&self, on: bool) {
@@ -560,8 +584,7 @@ impl AiService for StoreAi {
 
     fn remove_model(&self, id: &str, cx: &App) -> Task<Result<()>> {
         let (inner, id, net) = (self.inner.clone(), id.to_owned(), self.net.handle.clone());
-        cx.background_executor()
-            .spawn(async move { inner.remove_model(&id, &net) })
+        apart(cx, move || inner.remove_model(&id, &net))
     }
 
     fn restart(&self) {

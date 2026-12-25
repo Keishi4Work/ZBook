@@ -2,6 +2,7 @@
 
 use super::{Load, OpenError, PdfView};
 use crate::actions::RemoveItem;
+use crate::model::library::Unlocked;
 use crate::service::{DocStatus, ItemId};
 use crate::strings as s;
 use crate::theme::tokens::{size, space, text};
@@ -15,6 +16,10 @@ use gpui::{
 };
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{InputEvent, InputState};
+use std::time::Duration;
+
+/// Nút "Thử mở lại" nghỉ chừng này: file hỏng thật thì worker cũng báo trong vài trăm mili giây.
+const TRYING: Duration = Duration::from_secs(2);
 
 /// Ô nhập mật khẩu của file đang khóa.
 pub(super) struct Lock {
@@ -34,6 +39,10 @@ impl PdfView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if tried_password && matches!(self.load, Load::Ready) {
+            let doc = self.doc;
+            (self.models.library).update(cx, |_, cx| cx.emit(Unlocked(doc)));
+        }
         match self.load {
             Load::Failed(OpenError::NeedsPassword | OpenError::WrongPassword) => {
                 self.ask_password(tried_password, window, cx)
@@ -106,8 +115,17 @@ impl PdfView {
     /// Nút "Thử mở lại" của file hỏng.
     fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.status, DocStatus::Broken(_)) {
-            // Việc nền đọc lại từ đầu, trạng thái đổi thì trang tự mở
+            // Việc nền thử trước, vì file có thể từng làm sập nó. Mở được thì trạng thái đổi và trang tự hiện
             self.source.reopen(self.doc);
+            self.trying_again = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TRYING).await;
+                this.update(cx, |this, cx| {
+                    this.trying_again = None;
+                    cx.notify();
+                })
+                .ok();
+            }));
+            cx.notify();
         } else {
             self.open_file(None, window, cx);
         }
@@ -150,8 +168,10 @@ impl PdfView {
                 let remove = Button::new("remove", s::REMOVE_PDF).on_click(cx.listener(
                     move |this, _, window, cx| this.models.dispatch(RemoveItem(item), window, cx),
                 ));
-                let again = Button::new("reopen", s::TRY_AGAIN)
+                let trying = self.trying_again.is_some();
+                let again = Button::new("reopen", if trying { s::TRYING } else { s::TRY_AGAIN })
                     .primary()
+                    .disabled(trying)
                     .on_click(cx.listener(|this, _, window, cx| this.reopen(window, cx)));
                 frame(IconName::FileX, t.danger)
                     .child(head(title(s::FILE_BROKEN), body(s::sentence(why).into())))

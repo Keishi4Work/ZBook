@@ -22,9 +22,10 @@ use zbook_core::reading::ReadEvent;
 use zbook_core::{DocId, NoteId, PageIx};
 use zbook_ingest::WorkerCommand;
 use zbook_platform::dirs::Dirs;
+use zbook_store::doc::DocState;
 use zbook_store::index::Match;
 use zbook_store::notes::trash_bin::DirTrash;
-use zbook_store::{Fts5, Scope, meta, page, search};
+use zbook_store::{Fts5, Scope, doc, meta, page, search};
 use zbook_ui::ai::{AiInfo, AiService, Loading};
 use zbook_ui::model::reading::ReadPlace;
 use zbook_ui::model::search::{KindFilter, SearchRequest, SearchScope, SearchStep};
@@ -128,6 +129,7 @@ impl Home {
 
 impl Zbook {
     /// Chờ sự kiện cho tới khi `done`.
+    #[track_caller]
     fn until<T>(&self, what: &str, mut done: impl FnMut(AppEvent) -> Option<T>) -> T {
         let end = Instant::now() + Duration::from_secs(60);
         loop {
@@ -142,6 +144,7 @@ impl Zbook {
         }
     }
 
+    #[track_caller]
     fn until_pdf(&self, id: DocId, want: &DocStatus) -> PdfItem {
         self.until(&format!("{id:?} thành {want:?}"), |e| match e {
             AppEvent::Pdf { item, .. } if item.id == id && item.status == *want => Some(item),
@@ -363,8 +366,45 @@ async fn a_locked_file_opens_with_its_password(cx: &mut TestAppContext) {
     app.until_pdf(id, &DocStatus::Ready);
     let text = cx.update(|cx| pdf.text(id, PageIx(0), cx)).await.unwrap();
     assert!(!text.expect("đã đọc chữ").chars.is_empty());
-    // Đóng tab rồi mở lại thì không hỏi nữa, tắt app rồi mở lại thì hỏi
+    // Gỡ rồi hoàn tác: việc nền quên mật khẩu, tab mở lại không hỏi nữa và nhắc nó
+    let project = made.summary.id;
+    let unread = move |c: &zbook_store::Connection| {
+        c.execute(
+            "UPDATE page SET state = 'pending' WHERE doc_id = ?1",
+            [id.0],
+        )?;
+        Ok(())
+    };
+    ask!(cx, app, remove_pdf(project, id)).unwrap();
+    backend.store.text(unread).recv().unwrap();
+    ask!(cx, app, restore_pdf(project, id)).unwrap();
+    app.until_pdf(id, &DocStatus::Locked);
     assert!(open(&pdf, None, cx).await.is_ok());
+    app.until_pdf(id, &DocStatus::Ready);
+
+    // Lần trước đã đọc xong mọi trang: có mật khẩu là xong, không đọc lại từ đầu
+    let marked = move |c: &zbook_store::Connection| {
+        c.execute("UPDATE page SET tries = 7 WHERE doc_id = ?1", [id.0])?;
+        Ok(())
+    };
+    backend.store.text(marked).recv().unwrap();
+    let lock = move |c: &zbook_store::Connection| doc::set_state(c, id, DocState::Locked, None);
+    backend.store.user(lock).recv().unwrap();
+    assert!(open(&pdf, None, cx).await.is_ok());
+    app.until_pdf(id, &DocStatus::Ready);
+    let tries = move |c: &zbook_store::Connection| Ok(page::list(c, id)?[0].tries);
+    assert_eq!(backend.store.read(tries).recv().unwrap(), 7);
+
+    // "Thử mở lại" một file từng làm sập việc nền: vẫn là hỏng tới khi việc nền mở được
+    let break_it = move |c: &zbook_store::Connection| {
+        doc::set_state(c, id, DocState::Broken, Some("sập lúc mở"))
+    };
+    backend.store.user(break_it).recv().unwrap();
+    pdf.reopen(id);
+    app.until_pdf(id, &DocStatus::Broken("sập lúc mở".into()));
+    app.until_pdf(id, &DocStatus::Ready);
+    assert_eq!(backend.store.read(tries).recv().unwrap(), 7);
+    // Tắt app rồi mở lại thì hỏi
     pdf.close();
     let pdf = start();
     assert_eq!(open(&pdf, None, cx).await, Err(NeedsPassword));
@@ -1310,6 +1350,49 @@ async fn a_model_leaves_the_disk(cx: &mut TestAppContext) {
 
     let ai = start();
     assert!(ai.info().model.is_none() && ai.info().ready.is_empty());
+    ai.close();
+    app.backend.close();
+}
+
+/// Đổi sang model mới rồi xóa ngay model cũ, trong lúc model mới còn đang được kiểm.
+#[gpui::test]
+async fn removing_the_old_model_keeps_the_new_pick(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let dirs = home.dirs();
+    let files = vec![("bon", vec![7; 1000]), ("bolt", vec![9; 40_000_000])];
+    let own = |name: &str| home.path(&format!("{name} của tôi.gguf"));
+    for (name, bytes) in &files {
+        std::fs::write(own(name), bytes).unwrap();
+    }
+    let site = site(Vec::leak(files));
+    let log = Arc::new(Log::open(&dirs.data));
+    let ai = StoreAi::start(app.backend.clone(), &dirs, log, site).unwrap();
+    let pick = |name: &str, cx: &mut TestAppContext| cx.update(|cx| ai.choose_model(own(name), cx));
+    pick("bon", cx).await.unwrap();
+    let bolt = pick("bolt", cx);
+    cx.update(|cx| ai.remove_model("bon", cx)).await.unwrap();
+    bolt.await.unwrap();
+    assert_eq!(ai.info().model.unwrap().id, "bolt");
+    assert!(!own("bon").exists());
+
+    // Chép đè model khác vào đúng chỗ đó: chỗ ấy giờ chỉ còn là model mới
+    std::fs::write(own("bolt"), vec![7; 1000]).unwrap();
+    pick("bolt", cx).await.unwrap();
+    let info = ai.info();
+    assert_eq!(
+        (info.model.unwrap().id, info.ready.len()),
+        ("bon".into(), 1)
+    );
+
+    // File ở ổ đã rút: bỏ khỏi danh sách, và nói rõ là chưa xóa được gì
+    std::fs::rename(own("bolt"), home.path("ổ đã rút")).unwrap();
+    let why = cx.update(|cx| ai.remove_model("bon", cx)).await;
+    assert_eq!(
+        why.unwrap_err().to_string(),
+        zbook_ui::strings::MODEL_NOT_THERE
+    );
+    assert!(ai.info().ready.is_empty());
     ai.close();
     app.backend.close();
 }

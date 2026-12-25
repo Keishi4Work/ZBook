@@ -28,6 +28,8 @@ pub struct DocJob {
     pub pages: Vec<KnownPage>,
     pub want_outline: bool,
     pub want_language: bool,
+    /// Kho đang coi file là hỏng: phải mở lại được đã, kể cả khi mọi trang đã đọc xong.
+    pub recheck: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +69,7 @@ pub(crate) struct Entry {
     pub path: PathBuf,
     pub password: Option<String>,
     pub want_outline: bool,
+    recheck: bool,
     opening: bool,
     open_deaths: u32,
     problem: Option<OpenProblem>,
@@ -88,6 +91,7 @@ impl Board {
         if let Some(e) = self.get_mut(job.doc) {
             e.path = job.path;
             e.password = job.password.or(e.password.take());
+            e.recheck |= job.recheck;
             e.unblock();
             return;
         }
@@ -95,6 +99,7 @@ impl Board {
             path: job.path,
             password: job.password,
             want_outline: job.want_outline,
+            recheck: job.recheck,
             opening: false,
             open_deaths: 0,
             problem: None,
@@ -152,7 +157,7 @@ impl Board {
         let waiting = self
             .docs
             .iter()
-            .filter(|(_, e)| e.usable())
+            .filter(|(_, e)| e.usable() && !e.recheck)
             .flat_map(|(d, e)| {
                 let pages = e.pages.iter().enumerate();
                 pages
@@ -232,7 +237,7 @@ impl Entry {
         if !self.usable() {
             return None;
         }
-        if self.pages.is_empty() {
+        if self.pages.is_empty() || self.recheck {
             return Some(Job::Open(doc));
         }
         let n = self.pages.len();
@@ -248,11 +253,12 @@ impl Entry {
 
     /// Đã có đúng chừng này trang trong kho chưa.
     pub fn knows(&self, pages: usize) -> bool {
-        self.pages.len() == pages
+        self.pages.len() == pages && !self.recheck
     }
 
     pub fn opened(&mut self, pages: usize) {
         self.open_deaths = 0;
+        self.recheck = false;
         if !self.knows(pages) {
             self.pages = vec![
                 Page {
@@ -351,6 +357,7 @@ mod tests {
                 .collect(),
             want_outline: false,
             want_language: false,
+            recheck: false,
         }
     }
 
@@ -478,6 +485,22 @@ mod tests {
         });
         assert_eq!(b.next_job(true), Some(Job::Open(DocId(1))));
         assert_eq!(b.get(DocId(1)).unwrap().password.as_deref(), Some("x"));
+    }
+
+    /// File hỏng mà mọi trang đã đọc xong: vẫn mở lại để biết còn hỏng không, và không đọc lại trang nào.
+    #[test]
+    fn a_broken_file_is_opened_before_anything_else() {
+        let mut b = Board::default();
+        b.add(DocJob {
+            recheck: true,
+            ..job(1, &[Ready, NeedOcr])
+        });
+        assert_eq!(b.next_job(true), Some(Job::Open(DocId(1))));
+        let e = b.get_mut(DocId(1)).unwrap();
+        assert!(!e.knows(2), "kho phải được báo là file mở được");
+        e.opened(2);
+        assert_eq!(b.next_job(true), Some(Job::Ocr(DocId(1), PageIx(1))));
+        assert_eq!(b.progress()[0].ready, 1);
     }
 
     #[test]

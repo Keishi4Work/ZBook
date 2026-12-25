@@ -17,8 +17,8 @@ use zbook_ai::model::{ModelProfile, models};
 /// Menu "…" của một model.
 pub(super) struct Menu {
     model: String,
-    /// Dòng đang sáng.
-    on: usize,
+    /// Dòng đang sáng. Giữ tên việc chứ không giữ số thứ tự: model có thể đổi giữa lúc menu mở, danh sách ngắn đi.
+    on: More,
 }
 
 /// Một dòng trong menu đó.
@@ -184,13 +184,19 @@ impl SettingsView {
         let button = IconButton::new(("more-model", i), IconName::Ellipsis, s::MORE_ACTIONS)
             .pressed(open.is_some())
             .when(open.is_some(), IconButton::no_tip)
-            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 // Bấm lại nút lúc menu đang mở là để đóng nó
                 if this.menu_shut.take(event) {
                     return;
                 }
                 let model = m.id.clone();
-                (this.menu, this.removing) = (Some(Menu { model, on: 0 }), None);
+                (this.menu, this.removing) = (
+                    Some(Menu {
+                        model,
+                        on: More::of(used)[0],
+                    }),
+                    None,
+                );
                 window.focus(&this.menu_focus, cx);
                 cx.notify();
             }));
@@ -200,7 +206,7 @@ impl SettingsView {
 
     fn menu(
         &self,
-        on: usize,
+        on: More,
         m: &'static ModelProfile,
         file: &ModelFile,
         used: bool,
@@ -218,20 +224,21 @@ impl SettingsView {
             }
             .into()
         };
-        let entries: Vec<_> = More::of(used).iter().map(entry).collect();
-        let count = entries.len();
+        let list = More::of(used);
+        let entries: Vec<_> = list.iter().map(entry).collect();
+        let place = move |on: More| list.iter().position(|more| *more == on);
         let step = move |this: &mut Self, by: usize, cx: &mut Context<Self>| {
             if let Some(menu) = &mut this.menu {
-                menu.on = (menu.on + by) % count;
+                menu.on = list[place(menu.on).map_or(0, |at| (at + by) % list.len())];
                 cx.notify();
             }
         };
         let path = file.path.clone();
         let choose =
-            move |this: &mut Self, at: usize, window: &mut Window, cx: &mut Context<Self>| {
+            move |this: &mut Self, more: More, window: &mut Window, cx: &mut Context<Self>| {
                 this.menu = None;
                 window.focus(&this.focus, cx);
-                match More::of(used)[at] {
+                match more {
                     More::Restart => this.models.ai.update(cx, |ai, cx| ai.restart(cx)),
                     More::Folder => cx.reveal_path(&path),
                     More::Remove => this.removing = Some(m.id.clone()),
@@ -241,19 +248,19 @@ impl SettingsView {
         let (lit, chosen, by_key) = (cx.weak_entity(), cx.weak_entity(), choose.clone());
         let rows = menu_list(
             &entries,
-            Some(on),
+            place(on),
             cx,
             move |at, _, cx| {
                 let light = |this: &mut Self, cx: &mut Context<Self>| {
-                    if let Some(menu) = this.menu.as_mut().filter(|menu| menu.on != at) {
-                        menu.on = at;
+                    if let Some(menu) = this.menu.as_mut().filter(|menu| menu.on != list[at]) {
+                        menu.on = list[at];
                         cx.notify();
                     }
                 };
                 lit.update(cx, light).ok();
             },
             move |at, window, cx| {
-                let done = chosen.update(cx, |this, cx| choose(this, at, window, cx));
+                let done = chosen.update(cx, |this, cx| choose(this, list[at], window, cx));
                 done.ok();
             },
         );
@@ -263,11 +270,13 @@ impl SettingsView {
             .aria_label(s::MORE_ACTIONS)
             .key_context(LIST)
             .track_focus(&self.menu_focus)
-            .on_action(cx.listener(move |this, _: &ListUp, _, cx| step(this, count - 1, cx)))
+            .on_action(cx.listener(move |this, _: &ListUp, _, cx| step(this, list.len() - 1, cx)))
             .on_action(cx.listener(move |this, _: &ListDown, _, cx| step(this, 1, cx)))
             .on_action(cx.listener(move |this, _: &ListConfirm, window, cx| {
-                if let Some(at) = this.menu.as_ref().map(|menu| menu.on) {
-                    by_key(this, at, window, cx);
+                // Dòng đang sáng vừa mất khỏi menu thì Enter không làm gì
+                let on = this.menu.as_ref().map(|menu| menu.on);
+                if let Some(on) = on.filter(|on| list.contains(on)) {
+                    by_key(this, on, window, cx);
                 }
             }))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {

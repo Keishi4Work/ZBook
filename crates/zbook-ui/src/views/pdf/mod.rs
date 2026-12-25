@@ -35,6 +35,7 @@ use crate::actions::{
     PdfScreenDown, PdfScreenUp, PdfStart, PdfZoomIn, PdfZoomOut, ToggleOutline,
 };
 use crate::model::Models;
+use crate::model::library::Unlocked;
 use crate::service::{DocStatus, PaperTheme, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::space;
@@ -271,6 +272,8 @@ pub struct PdfView {
     scale: f64,
     opening: Option<Task<()>>,
     lock: Option<closed::Lock>,
+    /// Vừa bấm "Thử mở lại".
+    trying_again: Option<Task<()>>,
     page_input: Option<PageInput>,
     outline: Entity<Outline>,
     outline_task: Option<Task<()>>,
@@ -317,6 +320,14 @@ impl PdfView {
     ) -> Self {
         cx.observe_in(&models.library, window, |this, _, window, cx| {
             this.library_changed(window, cx);
+        })
+        .detach();
+        // Cùng file đang mở ở hai chỗ: gõ mật khẩu một lần là đủ
+        cx.subscribe_in(&models.library, window, |this, _, event, window, cx| {
+            let Unlocked(doc) = event;
+            if *doc == this.doc && this.lock.is_some() {
+                this.open_file(None, window, cx);
+            }
         })
         .detach();
         cx.observe(&highlights, |_, _, cx| cx.notify()).detach();
@@ -424,6 +435,7 @@ impl PdfView {
             scale: 1.0,
             opening: None,
             lock: None,
+            trying_again: None,
             page_input: None,
             outline,
             outline_task: None,

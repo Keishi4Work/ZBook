@@ -136,14 +136,20 @@ fn known(state: page::PageState) -> zbook_ingest::PageState {
     }
 }
 
-/// Việc của một PDF, cùng mọi nơi có thể có file. `None` khi không còn gì để làm.
-fn job(c: &Connection, id: DocId) -> zbook_store::Result<Option<(doc::Doc, Vec<DocPath>, DocJob)>> {
+/// Việc của một PDF, cùng mọi nơi có thể có file. `None` khi không còn gì để làm. `again`: người dùng vừa xin mở lại
+/// file hỏng.
+fn job(
+    c: &Connection,
+    id: DocId,
+    again: bool,
+) -> zbook_store::Result<Option<(doc::Doc, Vec<DocPath>, DocJob)>> {
     let Some(d) = doc::get(c, id)? else {
         return Ok(None);
     };
     // Khóa hoặc hỏng thì chờ người dùng
-    if matches!(d.state, DocState::Locked | DocState::Broken) || doc::projects_of(c, id)?.is_empty()
-    {
+    let recheck = again && d.state == DocState::Broken;
+    let waits = matches!(d.state, DocState::Locked | DocState::Broken) && !recheck;
+    if waits || doc::projects_of(c, id)?.is_empty() {
         return Ok(None);
     }
     let mut pages: Vec<KnownPage> = page::list(c, id)?
@@ -153,13 +159,15 @@ fn job(c: &Connection, id: DocId) -> zbook_store::Result<Option<(doc::Doc, Vec<D
             tries: p.tries,
         })
         .collect();
-    let opened = d.state == DocState::Ok && d.page_count == Some(pages.len() as u32);
+    let opened = d.state != DocState::Checking && d.page_count == Some(pages.len() as u32);
     if !opened {
         pages.clear();
-    } else if !pages.iter().any(|p| {
+    }
+    let left = pages.iter().any(|p| {
         use zbook_ingest::PageState::{NeedOcr, Pending};
         matches!(p.state, Pending | NeedOcr)
-    }) {
+    });
+    if opened && !left && !recheck {
         return Ok(None);
     }
     let job = DocJob {
@@ -169,6 +177,7 @@ fn job(c: &Connection, id: DocId) -> zbook_store::Result<Option<(doc::Doc, Vec<D
         pages,
         want_outline: page::outline(c, id)?.is_none(),
         want_language: page::lang(c, id)?.is_none(),
+        recheck,
     };
     Ok(Some((d, doc::paths(c, id)?, job)))
 }
@@ -382,34 +391,42 @@ impl Backend {
 
     /// Đưa các PDF còn việc vào hàng đợi. File không thấy thì thôi: hàng ở sidebar đã ghi "Thiếu file".
     pub(super) fn queue_now(&self, docs: Vec<DocId>) -> Result<()> {
-        self.queue_with(docs, None)
+        self.queue_with(docs, None, false)?;
+        Ok(())
     }
 
+    /// File khóa vừa có mật khẩu thì làm tiếp phần còn lại. File hỏng thì vẫn là hỏng tới khi worker mở được: app
+    /// không được mở nó trước worker (07 mục 5.1).
     fn read_again(&self, id: DocId, password: Option<String>) -> Result<()> {
         self.store
-            .user(move |c| {
-                let state = doc::get(c, id)?.map(|d| d.state);
-                match state {
-                    Some(DocState::Locked | DocState::Broken) => {
-                        doc::set_state(c, id, DocState::Checking, None)
-                    }
-                    _ => Ok(()),
+            .user(move |c| match doc::get(c, id)? {
+                Some(d) if d.state == DocState::Locked => {
+                    // Biết số trang rồi thì trang đã đọc xong vẫn dùng được
+                    let known = d.page_count.map_or(DocState::Checking, |_| DocState::Ok);
+                    doc::set_state(c, id, known, None)
                 }
+                _ => Ok(()),
             })
             .recv()?;
         self.tell_pdf(id)?;
-        self.queue_with(vec![id], password)
+        if !self.queue_with(vec![id], password, true)? {
+            // Không có gì để làm, như khi file vừa biến mất: hàng tự nói
+            self.tell_pdf(id)?;
+        }
+        Ok(())
     }
 
-    fn queue_with(&self, docs: Vec<DocId>, password: Option<String>) -> Result<()> {
+    /// `false`: không file nào có việc.
+    fn queue_with(&self, docs: Vec<DocId>, password: Option<String>, again: bool) -> Result<bool> {
         let found = self
             .store
             .read(move |c| {
                 docs.into_iter()
-                    .filter_map(|id| job(c, id).transpose())
+                    .filter_map(|id| job(c, id, again).transpose())
                     .collect::<zbook_store::Result<Vec<_>>>()
             })
             .recv()?;
+        let mut queued = false;
         for (d, paths, mut job) in found {
             let (path, why) = match self.locate(&d, &paths)? {
                 Located::At(path) => (Some(path), None),
@@ -423,12 +440,13 @@ impl Backend {
                 job.path = path;
                 job.password.clone_from(&password);
                 self.with_ingest(|i| i.add(vec![job]));
+                queued = true;
             }
         }
         // File mới vào nằm cuối hàng, nên xếp lại mỗi lần thêm
         let order = lock(&self.current).docs.clone();
         self.with_ingest(|i| i.set_order(order));
-        Ok(())
+        Ok(queued)
     }
 
     /// Nơi đang có đúng nội dung này. Giờ sửa hoặc kích thước khác thì băm lại rồi mới tin.

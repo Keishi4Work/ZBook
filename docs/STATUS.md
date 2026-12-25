@@ -242,9 +242,9 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Dán lời AI vào giữa một câu | Thành khối riêng dưới đoạn đó, con trỏ xuống dòng trống mời viết lại. Đang chọn chữ thì chữ đó còn nguyên. Đang ghép dấu thì chờ chốt từ rồi mới chèn |
 | Kiểm tra ý hiểu khi có lời AI xen giữa | Đoạn viết dưới khối "Từ AI" vẫn được so với trích dẫn PDF ở trên khối đó |
 | AI đang nạp hoặc đang trả lời | Nhận dạng chữ trang quét dừng sau trang đang làm, xong thì chạy tiếp |
-| Mật khẩu của PDF | Nhập ngay trong pane. Chỉ giữ trong bộ nhớ tới khi thoát app, lần mở sau hỏi lại. Chữ của file vẫn vào chỉ mục trên máy như mọi file, nên tìm được cả khi chưa nhập lại mật khẩu |
-| File hỏng | Có nút "Thử mở lại": đọc lại từ đầu, cho file vừa được chép lại hay tải xong |
-| Xóa model khỏi máy | Hỏi lại ngay trong hàng của model, không mở thêm hộp thoại. Đang dùng thì dừng AI trước. File đã đổi từ lần kiểm trước thì chỉ quên nó, không xóa |
+| Mật khẩu của PDF | Nhập ngay trong pane. Chỉ giữ trong bộ nhớ tới khi thoát app, lần mở sau hỏi lại. File mở ở hai pane thì gõ một lần. Chữ của file vẫn vào chỉ mục trên máy như mọi file, nên tìm được cả khi chưa nhập lại mật khẩu |
+| File hỏng | Có nút "Thử mở lại". Worker mở thử trước, mở được thì trang mới hiện, vì file có thể từng làm sập PDFium. Trang đã đọc xong thì không đọc lại |
+| Xóa model khỏi máy | Hỏi lại ngay trong hàng của model, không mở thêm hộp thoại. Đang dùng thì dừng AI trước. File đã đổi từ lần kiểm trước, hoặc ổ chứa nó đã rút, thì chỉ bỏ khỏi danh sách và nói rõ. File là lối tắt thì không đụng tới |
 | Khởi động lại AI | Thử lại từ mức nhanh nhất, để máy vừa rảnh VRAM thì được chạy nhanh trở lại |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa

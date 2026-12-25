@@ -124,6 +124,25 @@ fn the_menu_of_a_model_restarts_and_removes(cx: &mut TestAppContext) {
     r.app().press("escape", cx);
     assert!(!r.has(("menu", 0_usize), cx) && r.has("use-ai", cx));
 
+    // Menu đang mở thì AI đổi sang model khác: hàng này bớt một dòng, Enter không được chạy nhầm dòng
+    let swap = |to: &ModelProfile, cx: &mut TestAppContext| {
+        r.ai.change(|info| info.model = Some(file(to)));
+        r.app().settle(cx);
+    };
+    menu(0, cx);
+    swap(two, cx);
+    r.app().press("enter", cx);
+    assert!(asked(&r).is_empty() && !r.has("remove-model", cx));
+    r.app().press("escape", cx);
+    swap(one, cx);
+    menu(0, cx);
+    r.app().press("up", cx);
+    swap(two, cx);
+    r.app().press("enter", cx);
+    assert!(r.has("remove-model", cx));
+    r.app().press("escape", cx);
+    swap(one, cx);
+
     // Dòng cuối là xóa: đi lùi từ dòng đầu là tới
     menu(0, cx);
     r.app().press("up enter", cx);

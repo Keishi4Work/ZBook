@@ -428,12 +428,14 @@ fn render_thread_retries_password() {
     assert!(matches!(open(None), Err(Error::PasswordRequired)));
     assert!(matches!(open(Some("x")), Err(Error::WrongPassword)));
     assert_eq!(open(Some("zbook")).unwrap().pages.len(), 1);
-    assert!(
-        thread
-            .render(DocId(5), whole(0, 200), Priority::Focused)
-            .wait()
-            .is_ok()
-    );
+    let draws = || {
+        let page = thread.render(DocId(5), whole(0, 200), Priority::Focused);
+        page.wait().is_ok()
+    };
+    assert!(draws());
+    // Pane khác gõ sai: pane đang xem vẫn vẽ được
+    assert!(matches!(open(Some("x")), Err(Error::WrongPassword)));
+    assert!(draws());
 }
 
 #[test]

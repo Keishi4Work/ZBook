@@ -114,11 +114,17 @@ impl Tree {
         self.rows = rows;
     }
 
-    /// Mục chứa một chỗ trong file: mục cuối cùng bắt đầu ở đó hoặc trước đó.
+    /// Mục chứa một chỗ trong file: mục bắt đầu gần đó nhất mà không ở sau nó. Không dựa vào thứ tự trong mục lục,
+    /// vì có sách để mục trỏ ngược lên đầu ở cuối danh sách.
     fn at(&self, here: ViewAnchor) -> Option<usize> {
-        self.items.iter().rposition(|item| {
-            (item.at()).is_some_and(|at| (at.page, at.y_frac) <= (here.page, here.y_frac))
-        })
+        let order = |a: &ViewAnchor, b: &ViewAnchor| {
+            (a.page.cmp(&b.page)).then(a.y_frac.total_cmp(&b.y_frac))
+        };
+        let starts = self.items.iter().enumerate();
+        let before = starts
+            .filter_map(|(i, item)| Some((i, item.at()?)))
+            .filter(|(_, at)| order(at, &here).is_le());
+        before.max_by(|(_, a), (_, b)| order(a, b)).map(|(i, _)| i)
     }
 
     /// Mục đầu tiên bắt đầu trên một trang, không có thì mục đã bắt đầu từ trước.
@@ -514,6 +520,11 @@ mod tests {
         let t = tree(&[(0, 0), (2, 1), (3, 2), (1, 3)]);
         assert_eq!(t.parents, [None, Some(0), Some(1), Some(0)]);
         assert_eq!(t.rows, [0, 1, 3]);
+        // Mục cuối trỏ ngược lên đầu sách không giành mất chương đang đọc
+        let t = tree(&[(0, 1), (0, 40), (1, 45), (0, 60), (0, 2)]);
+        assert_eq!((t.at(at(47)), t.at(at(3))), (Some(2), Some(4)));
+        // Chương và mục đầu của nó cùng một chỗ thì là mục
+        assert_eq!(tree(&[(0, 5), (1, 5)]).at(at(5)), Some(1));
         let t = tree(&[(1, 4), (0, 6)]);
         assert_eq!((t.parents[1], t.at(at(2))), (None, None));
         assert!(tree(&[]).rows.is_empty());

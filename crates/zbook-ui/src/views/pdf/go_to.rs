@@ -1,7 +1,7 @@
 //! Đi tới một chỗ trong file: ô nhập số trang ở thanh dưới, và mục lục (ui/pdf.md mục 2).
 
 use super::outline::{self, OutlineEvent};
-use super::{Jump, PdfView, ViewAnchor};
+use super::{Jump, Load, PdfView, ViewAnchor};
 use crate::service::DocStatus;
 use crate::strings as s;
 use crate::theme::tokens::{motion, space, text};
@@ -139,12 +139,16 @@ impl PdfView {
     // Mục lục
 
     pub fn shows_outline(&self, cx: &App) -> bool {
-        self.outlined && (self.outline_over || !self.outline_floats(cx))
+        let open = matches!(self.load, Load::Ready);
+        open && self.outlined && (self.outline_over || !self.outline_floats(cx))
     }
 
     pub fn toggle_outline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shows_outline(cx) {
             return self.close_outline(window, cx);
+        }
+        if !matches!(self.load, Load::Ready) {
+            return;
         }
         self.outlined = true;
         self.outline_over = self.outline_floats(cx);
@@ -196,12 +200,9 @@ impl PdfView {
         self.outline_task = Some(cx.spawn(async move |this, cx| {
             let found = task.await.unwrap_or_default();
             this.update(cx, |this, cx| {
-                let reading = matches!(
-                    this.status,
-                    DocStatus::Checking | DocStatus::Queued | DocStatus::Ocr { .. }
-                );
-                // Đọc hỏng hay file hỏng giữa chừng: coi như không có mục lục
-                if let Some(items) = found.or_else(|| (!reading).then(Vec::new)) {
+                // Đọc xong cả file mà không có thì là không có. Đang khóa hay đang thiếu file thì chưa biết được
+                let read = this.status == DocStatus::Ready;
+                if let Some(items) = found.or_else(|| read.then(Vec::new)) {
                     this.outline
                         .update(cx, |outline, cx| outline.set(items, cx));
                     cx.notify();
