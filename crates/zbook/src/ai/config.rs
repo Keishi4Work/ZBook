@@ -14,6 +14,10 @@ use zbook_store::write_atomic;
 pub struct Config {
     pub enabled: bool,
     pub model: Option<Chosen>,
+    /// Mọi file model đã kiểm, theo `id`: đổi qua lại không phải tải hay kiểm lại.
+    pub files: BTreeMap<String, Chosen>,
+    /// Model nào được tải vào thư mục khác chỗ của app.
+    pub dirs: BTreeMap<String, PathBuf>,
     /// Theo `id` của model.
     machine: BTreeMap<String, Remembered>,
 }
@@ -23,6 +27,8 @@ impl Default for Config {
         Self {
             enabled: true,
             model: None,
+            files: BTreeMap::new(),
+            dirs: BTreeMap::new(),
             machine: BTreeMap::new(),
         }
     }

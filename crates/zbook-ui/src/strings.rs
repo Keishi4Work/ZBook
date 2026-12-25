@@ -1,5 +1,6 @@
 //! Mọi chữ trên giao diện. Thêm tiếng Anh ở P1 bằng cách thay file này.
 
+use crate::ai::{Download, Loading};
 use crate::service::ProjectSummary;
 use jiff::{Timestamp, Zoned};
 
@@ -324,10 +325,22 @@ pub const USE_AI: &str = "Dùng AI học tập";
 pub const USE_AI_HINT: &str = "Khi tắt, mọi nút AI biến mất. Đọc, tìm và ghi chú vẫn đầy đủ.";
 pub const MODEL: &str = "Model";
 pub const FIRST_MODEL: &str = "Chọn một model để bắt đầu";
-pub const MODEL_HINT: &str =
-    "Tải một trong hai file dưới đây về máy, rồi chỉ cho Zbook chỗ của nó. File ở yên chỗ cũ.";
 pub const OWN_MODEL: &str = "Chọn file có sẵn trên máy (.gguf)";
-pub const DOWNLOAD_PAGE: &str = "Mở trang tải";
+pub const DOWNLOAD_PAGE: &str = "Mở trang của model này";
+pub const PAUSE_DOWNLOAD: &str = "Tạm dừng tải";
+pub const READ_ON: &str = "Bạn cứ đọc tiếp, tải xong AI sẽ trả lời.";
+pub const RESUME_DOWNLOAD: &str = "Tải tiếp";
+pub const RELOAD: &str = "Tải lại";
+pub const DROP_DOWNLOAD: &str = "Bỏ, xóa phần đã tải";
+pub const OTHER_DRIVE: &str = "Lưu ở ổ khác";
+pub const PICK_FOLDER: &str = "Lưu vào thư mục này";
+pub const USE_THIS_MODEL: &str = "Dùng model này";
+pub const HAS_FILE: &str = "File đã có trên máy, đã kiểm tra";
+pub const OFFLINE: &str = "Mất mạng";
+pub const DAMAGED: &str = "File lỗi";
+pub const NO_SPACE: &str = "Thiếu dung lượng";
+pub const NOT_LOADED: &str = "Chưa tải được";
+pub const OPEN_SETTINGS: &str = "Mở cài đặt";
 pub const SUGGESTED: &str = "Nên dùng";
 pub const IN_USE: &str = "Đang dùng";
 pub const SLOW: &str = "Chạy chậm";
@@ -339,7 +352,8 @@ pub const MODEL_STARTING: &str = "Đang khởi động, câu hỏi của bạn v
 pub const MODEL_FAILED: &str = "Không chạy được sau nhiều lần thử. Bài viết của bạn vẫn còn.";
 pub const NO_RUNTIME: &str =
     "Bản cài này thiếu chương trình chạy AI (llama-server). Cài lại Zbook bản mới để dùng AI.";
-pub const AI_PRIVATE: &str = "AI chạy hoàn toàn trên máy bạn, không cần mạng.";
+pub const AI_PRIVATE: &str =
+    "Model tải từ huggingface.co. Sau đó AI chạy hoàn toàn trên máy bạn, không cần mạng.";
 pub const LOOK: &str = "Giao diện";
 pub const THEME: &str = "Theme";
 pub const LIGHT: &str = "Sáng";
@@ -990,8 +1004,6 @@ pub const AI_COVERAGE: &str = "Đang xem còn thiếu ý nào…";
 pub const AI_SECOND_CHECK: &str = "Đang kiểm lần thứ hai…";
 pub const AI_SLOWER: &str = "GPU đang thiếu bộ nhớ, AI sẽ chậm hơn";
 pub const AI_ON_CPU: &str = "Không dùng được GPU, AI chạy bằng CPU nên chậm hơn";
-pub const NEEDS_MODEL: &str =
-    "Cần một model AI trên máy này. Chọn một lần, sau đó chạy không cần mạng.";
 pub const PICK_MODEL: &str = "Chọn file có sẵn";
 pub const CHECKING_MODEL: &str = "Đang kiểm tra file model, mất khoảng nửa phút. Bạn cứ đọc tiếp.";
 pub const AI_DOWN: &str =
@@ -1048,8 +1060,81 @@ pub fn quoted(text: &str) -> String {
     format!("“{text}”")
 }
 
-pub fn supported_models(names: &str) -> String {
-    format!("Dùng được: {names} (file .gguf).")
+pub fn needs_model(name: &str, bytes: u64) -> String {
+    let size = gb(bytes);
+    format!(
+        "Cần một model AI trên máy này. Tải {name} một lần ({size} GB), sau đó chạy không cần mạng."
+    )
+}
+
+/// Hệ thập phân, như trang tải và trình quản lý file ghi.
+fn gb(bytes: u64) -> String {
+    format!("{:.1}", bytes as f64 / 1e9).replace('.', ",")
+}
+
+pub fn get_model(bytes: u64) -> String {
+    format!("Tải {} GB", gb(bytes))
+}
+
+pub fn use_model(name: &str) -> String {
+    format!("Dùng {name}")
+}
+
+pub fn vram(gb: f32) -> String {
+    format!("Dùng khoảng {gb:.1} GB VRAM").replace('.', ",")
+}
+
+pub fn loading_percent(percent: u32) -> String {
+    format!("Đang tải {percent}%")
+}
+
+/// Một dòng ở góc dưới sidebar.
+pub fn loading_model(download: &Download) -> String {
+    match download.state {
+        Loading::Offline => "Mất mạng, chờ tải tiếp model".to_owned(),
+        Loading::Checking => "Đang kiểm tra file model".to_owned(),
+        _ => format!("Đang tải model, {}%", download.percent()),
+    }
+}
+
+/// `1,1/2,6 GB, 9 MB/giây, còn khoảng 3 phút`
+pub fn download(download: &Download) -> String {
+    let at = format!("{}/{} GB", gb(download.got), gb(download.total));
+    match &download.state {
+        Loading::Running { rate } => match rate.filter(|rate| *rate > 0) {
+            Some(rate) => {
+                let left = download.total.saturating_sub(download.got) / rate;
+                format!("{at}, {}, {}", speed(rate), time_left(left))
+            }
+            None => at,
+        },
+        Loading::Paused => format!("Đã tạm dừng ở {at}"),
+        Loading::Offline => format!("Mất mạng ở {at}. Có mạng lại sẽ tự tải tiếp."),
+        Loading::Checking => "Đã tải xong, đang kiểm tra file".to_owned(),
+        Loading::Damaged => "File tải về không khớp bản gốc nên chưa dùng.".to_owned(),
+        Loading::NoSpace { need, free } => format!(
+            "Cần {} GB, gồm phần chừa lại cho ghi chú. Ổ đĩa còn {} GB.",
+            gb(*need),
+            gb(*free)
+        ),
+        Loading::Failed(why) => format!("Chưa tải được: {why}"),
+    }
+}
+
+fn speed(rate: u64) -> String {
+    match rate as f64 / 1e6 {
+        mb if mb >= 10.0 => format!("{mb:.0} MB/giây"),
+        mb if mb >= 1.0 => format!("{mb:.1} MB/giây").replace('.', ","),
+        mb => format!("{:.0} KB/giây", mb * 1e3),
+    }
+}
+
+fn time_left(seconds: u64) -> String {
+    match seconds.div_ceil(60) {
+        0 | 1 => "còn chưa tới 1 phút".to_owned(),
+        minutes if minutes < 90 => format!("còn khoảng {minutes} phút"),
+        minutes => format!("còn khoảng {} giờ", (minutes + 30) / 60),
+    }
 }
 
 /// Nhãn của lời AI trong ghi chú, ví dụ `Từ AI, Giải nghĩa “kỳ vọng”`.

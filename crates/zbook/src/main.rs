@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
-use zbook::ai::StoreAi;
+use zbook::ai::{Site, StoreAi};
 use zbook::library::{Backend, StoreLibrary, StoreNotes};
 use zbook::log::Log;
 use zbook::pdf::Pdfium;
@@ -104,7 +104,7 @@ fn main() -> ExitCode {
     ));
     let service = Rc::new(StoreLibrary::new(backend.clone(), events));
     // Thiếu AI thì đọc, tìm và ghi chú vẫn đủ
-    let ai = match StoreAi::start(backend.clone(), &dirs, log.clone()) {
+    let ai = match StoreAi::start(backend.clone(), &dirs, log.clone(), Site::default()) {
         Ok(ai) => Some(Rc::new(ai)),
         Err(e) => {
             log.line(&format!("không chạy được phần AI: {e:#}"));

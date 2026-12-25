@@ -1,4 +1,5 @@
-//! Nơi duy nhất trong crate mở kết nối. Chỉ nối tới `127.0.0.1`: [`Endpoint`] không nhận địa chỉ.
+//! Nói chuyện với `llama-server`. Chỉ nối tới `127.0.0.1`: [`Endpoint`] không nhận địa chỉ.
+//! Nơi duy nhất nối ra ngoài máy là [`download`](crate::download).
 
 use std::{
     collections::VecDeque,

@@ -17,6 +17,8 @@ getrandom.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -34,6 +36,7 @@ required-features = ["fake-server"]
 
 [dev-dependencies]
 proptest.workspace = true
+tempfile.workspace = true
 # Tự bật feature cho riêng bản test, để `cargo test` không cần cờ.
 zbook-ai = { path = ".", features = ["fake-server"] }
 

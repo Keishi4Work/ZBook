@@ -389,7 +389,8 @@ Luồng UI chỉ dựng view và đọc trạng thái có sẵn trong bộ nhớ
 | `db-read` | 2 | Đọc chung | |
 | `io-notes` | 1 | Đọc ghi note, watcher | |
 | `io-drafts` | 1 | Ghi bản nháp note | Tách khỏi `io-notes` để ổ chứa note bị treo không làm mất chữ (8.2) |
-| `net` | 1 | Tokio `current_thread`: HTTP tới llama-server, tải model | Hủy bằng cách drop future |
+| `net` | 1 | Tokio `current_thread`: HTTP tới llama-server | Hủy bằng cách drop future |
+| `model-load` | 0 đến 1 | Tải và kiểm file model, chỉ có khi người dùng bấm tải | Tách khỏi `net` để câu trả lời không khựng khi ghi vài GB |
 | Pool nền của GPUI | theo máy | Đổi màu trang, giải nén `geom`, dựng công thức | Việc thuần CPU, ngắn |
 
 Kết nối đọc mở `text.db` rồi `ATTACH` `zbook.db` ở chế độ chỉ đọc, để lọc theo project và trạng thái đọc ngay trong SQL.

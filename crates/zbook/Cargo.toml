@@ -16,6 +16,7 @@ image = { version = "0.25", default-features = false }
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+reqwest.workspace = true
 tokio.workspace = true
 zbook-ai.workspace = true
 zbook-core.workspace = true
@@ -32,6 +33,7 @@ driver = ["gpui-kit/driver"]
 [dev-dependencies]
 blake3.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
+sha2.workspace = true
 tempfile.workspace = true
 
 [lints]

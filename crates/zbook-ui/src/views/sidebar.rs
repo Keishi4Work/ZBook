@@ -3,7 +3,7 @@ use crate::actions::*;
 use crate::model::drag::Source;
 use crate::model::library::Group;
 use crate::model::{Layout, Models};
-use crate::service::{DocStatus, ItemId, PdfItem};
+use crate::service::{DocStatus, ItemId, JobStatus, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::{motion, radius, size, space, text};
 use crate::theme::tween::Tween;
@@ -97,6 +97,7 @@ impl Sidebar {
         })
         .detach();
         cx.observe(&models.drag, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.ai, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             focus: cx.focus_handle(),
             cursor: None,
@@ -844,7 +845,18 @@ impl Sidebar {
 
     fn foot(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let t = theme(cx);
-        let jobs = &self.models.library.read(cx).jobs;
+        let mut jobs = self.models.library.read(cx).jobs.clone();
+        // Việc khác xong hết mới nói tới model (`ui/system.md` mục 1)
+        if jobs.label == s::JOB_IDLE
+            && let Some(download) = self.models.ai.read(cx).info().download()
+            && download.is_running()
+        {
+            jobs = JobStatus {
+                label: s::loading_model(download).into(),
+                detail: Some(s::download(download).into()),
+                progress: Some(download.part()),
+            };
+        }
         div()
             .h_row()
             .flex_none()

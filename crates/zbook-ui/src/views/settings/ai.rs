@@ -1,12 +1,13 @@
 use super::{SettingsView, hint, part};
-use crate::ai::{AiInfo, AiState};
+use crate::ai::{AiInfo, AiState, Download, Loading};
+use crate::model::ai::Ai;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
-use crate::ui::{Button, Tone, icon, spinner, switch, tag};
+use crate::ui::{Button, IconButton, Tone, icon, progress, spinner, switch, tag};
 use gpui::{
-    AnyElement, App, Context, Div, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
+    AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, SharedString, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
 use zbook_ai::model::{ModelProfile, models};
 
@@ -61,8 +62,12 @@ impl SettingsView {
         let rows = models().iter().enumerate().map(|(i, m)| {
             let row = if used(m) {
                 self.used(m, info, cx)
+            } else if let Some(download) = info.downloads.iter().find(|d| d.id == m.id) {
+                self.loading(i, m, download, cx)
+            } else if info.ready.contains(&m.id) {
+                self.ready(i, m, cx)
             } else {
-                spare(i, m, info.model.is_none(), cx)
+                self.spare(i, m, info.model.is_none(), cx)
             };
             row.when(i > 0, |d| d.border_t_1().border_color(t.border_subtle))
         });
@@ -78,7 +83,6 @@ impl SettingsView {
             Some(_) => s::MODEL,
             None => s::FIRST_MODEL,
         })
-        .when(info.model.is_none(), |d| d.child(hint(s::MODEL_HINT, cx)))
         .child(
             div()
                 .v_stack()
@@ -132,17 +136,105 @@ impl SettingsView {
             })
             .when(failed, |d| d.child(retry))
     }
-}
 
-/// Model đã kiểm thử mà chưa dùng: tên file để tìm trên máy, và trang để tự tải.
-fn spare(i: usize, m: &'static ModelProfile, first: bool, cx: &App) -> Div {
-    let suggested = (m.default && first).then(|| tag(s::SUGGESTED, Tone::Plain, None, cx));
-    let page = Button::new(("model-page", i), s::DOWNLOAD_PAGE)
-        .icon(IconName::ExternalLink)
-        .on_click(|_, _, cx| cx.open_url(&m.page));
-    row(theme(cx).text_secondary)
-        .child(about(m, suggested).child(hint(m.file.as_str(), cx).w_full().truncate()))
-        .child(page)
+    /// Model đã kiểm thử mà chưa có trên máy.
+    fn spare(&self, i: usize, m: &'static ModelProfile, first: bool, cx: &Context<Self>) -> Div {
+        let suggested = (m.default && first).then(|| tag(s::SUGGESTED, Tone::Plain, None, cx));
+        let page = IconButton::new(("model-page", i), IconName::ExternalLink, s::DOWNLOAD_PAGE)
+            .on_click(|_, _, cx| cx.open_url(&m.page));
+        let get = Button::new(("get-model", i), s::get_model(m.size)).icon(IconName::Download);
+        let get = if m.default && first {
+            get.primary()
+        } else {
+            get
+        };
+        row(theme(cx).text_secondary)
+            .child(about(m, suggested).child(hint(s::vram(m.vram_gb), cx)))
+            .child(page)
+            .child(get.on_click(self.ask(|ai, cx| ai.download(&m.id, cx))))
+    }
+
+    fn ready(&self, i: usize, m: &'static ModelProfile, cx: &Context<Self>) -> Div {
+        let switch = Button::new(("use-model", i), s::USE_THIS_MODEL)
+            .on_click(self.ask(|ai, cx| ai.switch_model(&m.id, cx)));
+        row(theme(cx).text_secondary)
+            .child(about(m, None).child(hint(s::HAS_FILE, cx)))
+            .child(switch)
+    }
+
+    fn loading(
+        &self,
+        i: usize,
+        m: &'static ModelProfile,
+        download: &Download,
+        cx: &Context<Self>,
+    ) -> Div {
+        let quiet = theme(cx).text_secondary;
+        let badge = match &download.state {
+            Loading::Running { .. } => {
+                let percent = s::loading_percent(download.percent());
+                Some(tag(percent, Tone::Plain, None, cx))
+            }
+            Loading::Offline => Some(tag(s::OFFLINE, Tone::Warn, Some(IconName::WifiOff), cx)),
+            Loading::Damaged => {
+                let sign = Some(IconName::CircleAlert);
+                Some(tag(s::DAMAGED, Tone::Bad, sign, cx))
+            }
+            Loading::NoSpace { .. } => {
+                Some(tag(s::NO_SPACE, Tone::Bad, Some(IconName::HardDrive), cx))
+            }
+            Loading::Failed(_) => {
+                let sign = Some(IconName::CircleAlert);
+                Some(tag(s::NOT_LOADED, Tone::Bad, sign, cx))
+            }
+            Loading::Paused | Loading::Checking => None,
+        };
+        let go_on = |label| {
+            Button::new(("get-model", i), label).on_click(self.ask(|ai, cx| ai.download(&m.id, cx)))
+        };
+        // Bỏ là mất phần đã tải: chỉ hiện khi đã dừng, và không nằm đúng chỗ nút dừng vừa bấm
+        let give_up = IconButton::new(("drop-model", i), IconName::X, s::DROP_DOWNLOAD)
+            .on_click(self.ask(|ai, cx| ai.drop_download(&m.id, cx)));
+        let act = div().h_row().flex_none().gap(px(space::S4));
+        let act = match &download.state {
+            Loading::Running { .. } | Loading::Offline => act.child(
+                IconButton::new(("pause-model", i), IconName::Pause, s::PAUSE_DOWNLOAD)
+                    .on_click(self.ask(|ai, cx| ai.pause_download(cx))),
+            ),
+            Loading::Checking => act.child(spinner("verifying-model", size::ICON, quiet, cx)),
+            Loading::Paused => act
+                .child(give_up)
+                .child(go_on(s::RESUME_DOWNLOAD).icon(IconName::Play)),
+            Loading::Damaged => act
+                .child(give_up)
+                .child(go_on(s::RELOAD).icon(IconName::RotateCw)),
+            Loading::Failed(_) | Loading::NoSpace { .. } => act
+                .child(give_up)
+                .child(go_on(s::RETRY).icon(IconName::RotateCw)),
+        };
+        let elsewhere = matches!(download.state, Loading::NoSpace { .. }).then(|| {
+            Button::new(("move-model", i), s::OTHER_DRIVE)
+                .icon(IconName::FolderOpen)
+                .on_click(self.ask(|ai, cx| ai.download_elsewhere(&m.id, cx)))
+        });
+        row(quiet)
+            .child(
+                about(m, badge)
+                    .child(hint(s::download(download), cx))
+                    .when(download.got > 0, |d| d.child(progress(download.part(), cx)))
+                    .children(elsewhere.map(|button| div().flex().child(button))),
+            )
+            .child(act)
+    }
+
+    /// Nút gọi một việc của [`Ai`].
+    fn ask(
+        &self,
+        act: impl Fn(&mut Ai, &mut Context<Ai>) + 'static,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let ai = self.models.ai.clone();
+        move |_, _, cx| ai.update(cx, |ai, cx| act(ai, cx))
+    }
 }
 
 fn row(ink: gpui::Hsla) -> Div {

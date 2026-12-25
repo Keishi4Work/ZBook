@@ -68,11 +68,72 @@ pub struct ModelFile {
     pub path: PathBuf,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Loading {
+    /// `rate`: byte mỗi giây, `None` khi chưa đủ lâu để biết.
+    Running {
+        rate: Option<u64>,
+    },
+    Paused,
+    /// Mất mạng, có lại thì tự tải tiếp.
+    Offline,
+    /// Tải đủ rồi, đang so với bản gốc.
+    Checking,
+    /// Không khớp bản gốc, đã xóa.
+    Damaged,
+    /// Số byte cần, gồm phần chừa lại, và số byte còn trống.
+    NoSpace {
+        need: u64,
+        free: u64,
+    },
+    Failed(String),
+}
+
+/// Một file model đang tải hoặc tải dở.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Download {
+    /// `id` trong `zbook_ai::model::models`.
+    pub id: String,
+    pub got: u64,
+    pub total: u64,
+    pub state: Loading,
+}
+
+impl Download {
+    /// Đang tự chạy, không cần người dùng làm gì.
+    pub fn is_running(&self) -> bool {
+        matches!(
+            self.state,
+            Loading::Running { .. } | Loading::Offline | Loading::Checking
+        )
+    }
+
+    pub fn part(&self) -> f32 {
+        self.got as f32 / self.total.max(1) as f32
+    }
+
+    pub fn percent(&self) -> u32 {
+        (self.part() * 100.0) as u32
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AiInfo {
     pub state: AiState,
     pub model: Option<ModelFile>,
     pub speed: Speed,
+    /// Tối đa một file đang chạy.
+    pub downloads: Vec<Download>,
+    /// `id` của các model đã có file trên máy, gồm cả model đang dùng.
+    pub ready: Vec<String>,
+}
+
+impl AiInfo {
+    /// File đang tải, không có thì file tải dở.
+    pub fn download(&self) -> Option<&Download> {
+        let running = self.downloads.iter().find(|d| d.is_running());
+        running.or(self.downloads.first())
+    }
 }
 
 /// Đoạn đang bôi đen.
@@ -104,6 +165,17 @@ pub trait AiService: 'static {
 
     /// Dùng file model có sẵn, tại chỗ. Đọc hết vài GB để kiểm nên mất vài chục giây.
     fn choose_model(&self, path: PathBuf, cx: &App) -> Task<Result<()>>;
+
+    /// Tải model `id`, hoặc tải tiếp. Model khác đang tải thì tạm dừng. `to`: lưu vào thư mục này.
+    fn download(&self, id: &str, to: Option<PathBuf>);
+
+    fn pause_download(&self);
+
+    /// Bỏ phần đã tải của model `id`.
+    fn drop_download(&self, id: &str);
+
+    /// Đổi sang model `id`, file của nó đã có trên máy.
+    fn use_model(&self, id: &str, cx: &App) -> Task<Result<()>>;
 
     fn set_enabled(&self, on: bool);
 

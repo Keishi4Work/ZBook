@@ -2,18 +2,18 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (25/12/2026, 05:35 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối, bôi đen bằng chuột thì có thanh định dạng, liên kết về PDF hiện thành chip. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; bật và chọn file model trong Cài đặt. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Lời giải nghĩa của AI chép được sang ghi chú, thành khối "Từ AI" nhìn khác lời của mình. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-10 (dựng từ `1f8a6ef`, có AI, chưa có công thức) đã gửi Keishi.
+**Đang ở (25/12/2026, 06:10 UTC):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối, bôi đen bằng chuột thì có thanh định dạng, liên kết về PDF hiện thành chip. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; model tải ngay trong app (tiếp được sau khi mất mạng) hoặc chọn file có sẵn. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Lời giải nghĩa của AI chép được sang ghi chú, thành khối "Từ AI" nhìn khác lời của mình. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-10 (dựng từ `1f8a6ef`, có AI, chưa có công thức) đã gửi Keishi.
 
 **Làm tiếp theo thứ tự này:**
 
-1. Phần còn lại của AI: tải model ngay trong app, nhật ký lượt AI (`ai_turn`), "Tóm tắt" có giao diện.
+1. Phần còn lại của AI: nhật ký lượt AI (`ai_turn`), "Tóm tắt" có giao diện, menu "…" của model đã có (khởi động lại, mở thư mục, xóa khỏi máy).
 2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, đậm nghiêng, liên kết và công thức hiện đúng kiểu trong ô bảng (hiện còn thấy dấu markdown), nút xóa trên khối "Từ AI".
 3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 4. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
 5. `xtask gen-corpus`, `bench`.
 6. Bản cài kế tiếp: `RELEASE` lớn hơn 10.
 
-**Chạy thử:** `cargo run -p zbook`; thêm `--sample` để xem dữ liệu mẫu. `ZBOOK_DATA_DIR=/tmp/thu` để không đụng dữ liệu thật. Cần PDFium (`cargo run -p xtask -- fetch-pdfium linux <thư mục>`, rồi `ZBOOK_PDFIUM=<thư mục>/libpdfium.so`) và Tesseract có `vie`, `eng`. Muốn có AI: `ZBOOK_LLAMA_SERVER=<đường dẫn llama-server b12939>`, rồi chọn file model trong Cài đặt.
+**Chạy thử:** `cargo run -p zbook`; thêm `--sample` để xem dữ liệu mẫu. `ZBOOK_DATA_DIR=/tmp/thu` để không đụng dữ liệu thật. Cần PDFium (`cargo run -p xtask -- fetch-pdfium linux <thư mục>`, rồi `ZBOOK_PDFIUM=<thư mục>/libpdfium.so`) và Tesseract có `vie`, `eng`. Muốn có AI: `ZBOOK_LLAMA_SERVER=<đường dẫn llama-server b12939>`, rồi tải hoặc chọn file model trong Cài đặt.
 
 ## Mốc
 
@@ -23,7 +23,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
 | M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight; mới chạy trên X11 của máy build. Còn: mục lục, ô nhập số trang, nhập mật khẩu, chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Còn: trung tâm việc nền |
-| M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: tải model trong app, giao diện của Tóm tắt, nhật ký lượt, chạy với GPU |
+| M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, tải model trong app (đã tải thật Bonsai 2 9B từ huggingface.co, tự kiểm rồi dùng), `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: giao diện của Tóm tắt, nhật ký lượt, chạy với GPU |
 | M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-10 (kèm llama.cpp Vulkan) cài, mở, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
 | M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút, phím và kéo thả, bấm trích dẫn về nguồn, dấu ở lề PDF, menu `/`, thanh định dạng, chip nguồn, khối "Từ AI". Còn: gõ tay trên Fedora |
@@ -171,7 +171,13 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | "Tôi không đồng ý" rồi kiểm lại | Đối chiếu lại câu đó mà không cho model biết lý do; hai lần khác nhau thì "Chưa chắc" |
 | Lưu cài đặt AI | `ai.json` trong thư mục dữ liệu, không nằm trong `zbook.db`, vì chỉ đúng với máy này |
 | Không có `llama-server` cạnh app | Ẩn mục AI trong Cài đặt và mọi nút AI |
-| Tải model | Cài đặt chỉ có "Mở trang tải" và "Chọn file". Đổi model thì chọn lại file. App chưa tự tải |
+| Tải model | Mỗi lúc một file; bấm tải file khác thì file đang tải tạm dừng. Tải xong mà chưa có model nào thì dùng luôn, đang có thì chờ bấm "Dùng model này". Vẫn chọn được file có sẵn |
+| Tải model: mất mạng, đóng app | Còn mở app thì tự thử lại mãi, cách nhau 2 đến 30 giây. Mở lại app thì hiện "Đã tạm dừng", chờ bấm "Tải tiếp" chứ không tự nối mạng |
+| Tải model: chỗ trống trên đĩa | Luôn chừa 1 GB để ghi chú còn lưu được; thiếu thì dừng, nói cần bao nhiêu, cho chọn thư mục khác |
+| Tải model: nút "Bỏ" | Xóa phần đã tải mà không hỏi lại, nên chỉ hiện khi đã dừng, và không nằm ở chỗ nút tạm dừng vừa bấm |
+| Tải model khi tắt AI | Tạm dừng, phần đã tải còn nguyên |
+| Luồng tải model | Luồng riêng `model-load`, không phải `net` như `07` mục 4.2: ghi và kiểm vài GB ở `net` thì câu trả lời đang ra bị khựng |
+| Nút đang giữ bàn phím vừa biến mất | Hộp hoặc thẻ chứa nó giữ bàn phím tiếp, để `Esc` vẫn đóng được |
 | Mục đang mở trong Cài đặt | Chỉ nhớ tới khi thoát app |
 | AI đọc đoạn bôi đen | Hỏi: nới ra trọn câu và thêm câu quanh đó. Kiểm tra ý hiểu: đúng phần đã bôi đen |
 | Câu bị ngắt dòng trên trang | Nối lại thành một câu trước khi đưa cho AI, số ký tự không đổi nên vị trí trên trang vẫn đúng |

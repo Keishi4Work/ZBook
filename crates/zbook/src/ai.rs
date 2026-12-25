@@ -2,19 +2,23 @@
 
 mod around;
 mod config;
+mod downloads;
 mod source;
+
+pub use downloads::Site;
 
 use crate::library::Backend;
 use crate::log::Log;
 use anyhow::{Context, Result};
 use config::{Chosen, Config};
+use downloads::Downloads;
 use gpui::{App, Task};
 use source::StoreSource;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::runtime::{Builder, Handle};
-use zbook_ai::model::{ModelProfile, find, identify_file};
+use zbook_ai::model::{ModelProfile, identify_file};
 use zbook_ai::retrieve::PassageSource;
 use zbook_ai::server::{Limits, LlamaServer, LoadedModel, ServerConfig, ServerState, ServerStatus};
 use zbook_ai::tutor::Tutor;
@@ -41,12 +45,32 @@ struct State {
     turn: u64,
     checking: bool,
     tutor: Tutor,
+    /// `id` của các file trong `config.files` còn nguyên trên máy.
+    ready: Vec<String>,
+    downloads: Downloads,
+}
+
+impl State {
+    /// File vừa kiểm xong, để lần sau dùng ngay.
+    fn keep(&mut self, chosen: Chosen) {
+        if !self.ready.contains(&chosen.id) {
+            self.ready.push(chosen.id.clone());
+        }
+        self.config.files.insert(chosen.id.clone(), chosen);
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.ready.retain(|ready| ready != id);
+        self.config.files.remove(id);
+    }
 }
 
 struct Inner {
     backend: Arc<Backend>,
     log: Arc<Log>,
     dir: PathBuf,
+    models_dir: PathBuf,
+    site: Site,
     server: Arc<LlamaServer>,
     has_runtime: bool,
     state: Mutex<State>,
@@ -105,6 +129,7 @@ impl StoreAi {
         backend: Arc<Backend>,
         dirs: &zbook_platform::dirs::Dirs,
         log: Arc<Log>,
+        site: Site,
     ) -> Result<Self> {
         let binary = match locate(SERVER_ENV, "llama", SERVER) {
             Found::At(path) => Some(path),
@@ -115,10 +140,15 @@ impl StoreAi {
             Found::Nowhere => None,
         };
         let net = Net::start().context("không chạy được luồng AI")?;
-        let config = Config::read(&dirs.config, &log);
+        let mut config = Config::read(&dirs.config, &log);
+        if let Some(chosen) = &config.model {
+            (config.files.entry(chosen.id.clone())).or_insert_with(|| chosen.clone());
+        }
+        let ready = config.files.values().filter(|file| file.unchanged());
+        let ready = ready.map(|file| file.id.clone()).collect();
         // File đổi từ lần trước thì phải kiểm lại, không nạp bừa vài GB vào GPU
         let chosen = config.model.as_ref().filter(|m| m.unchanged());
-        let model = chosen.and_then(|m| find(&m.id));
+        let model = chosen.and_then(|m| site.find(&m.id));
         let loaded = model.zip(chosen).map(|(profile, m)| LoadedModel {
             profile: profile.clone(),
             path: m.path.clone(),
@@ -141,6 +171,8 @@ impl StoreAi {
             backend,
             log,
             dir: dirs.config.clone(),
+            models_dir: dirs.data.join("models"),
+            site,
             has_runtime: binary.is_some(),
             state: Mutex::new(State {
                 tutor: tutor(&server, model),
@@ -148,10 +180,13 @@ impl StoreAi {
                 model,
                 turn: 0,
                 checking: false,
+                ready,
+                downloads: Downloads::default(),
             }),
             server,
             tell,
         });
+        inner.find_unfinished();
         net.handle.spawn(follow(inner.clone()));
         if let Some(path) = recheck.flatten() {
             let inner = inner.clone();
@@ -168,6 +203,8 @@ impl StoreAi {
 
     /// Dừng model và chờ nó thoát, để không còn tiến trình nào giữ VRAM sau khi app đóng.
     pub fn close(&self) {
+        // Phần đã tải nằm sẵn trên đĩa, lần sau tải tiếp
+        self.inner.pause_download();
         let server = self.inner.server.clone();
         let (done, wait) = flume::bounded(1);
         self.net.handle.spawn(async move {
@@ -258,7 +295,46 @@ impl Inner {
                 path: chosen.path.clone(),
             }),
             speed,
+            downloads: state.downloads.list.clone(),
+            ready: state.ready.clone(),
         }
+    }
+
+    /// Nạp file đã kiểm cho các câu hỏi từ giờ.
+    fn adopt(&self, state: &mut State, profile: &'static ModelProfile, chosen: Chosen) {
+        let loaded = LoadedModel {
+            profile: profile.clone(),
+            path: chosen.path.clone(),
+        };
+        state.config.model = Some(chosen);
+        state.model = Some(profile);
+        state.tutor = tutor(&self.server, Some(profile));
+        let remembered = state.config.remembered(&profile.id);
+        self.server.set_model(Some(loaded), remembered);
+    }
+
+    /// Đổi sang file đã có. Nó khác đi từ lần trước thì kiểm lại.
+    fn use_ready(&self, id: &str) -> Result<()> {
+        let file = lock(&self.state).config.files.get(id).cloned();
+        let (file, profile) = file.zip(self.site.find(id)).context("chưa có file này")?;
+        if !file.unchanged() {
+            let checked = self.choose(file.path);
+            if checked.is_err() {
+                lock(&self.state).forget(id);
+                self.save();
+                self.changed();
+            }
+            return checked;
+        }
+        let mut state = lock(&self.state);
+        // Đang kiểm file khác thì lựa chọn này mới hơn
+        state.turn += 1;
+        state.checking = false;
+        self.adopt(&mut state, profile, file);
+        drop(state);
+        self.save();
+        self.changed();
+        Ok(())
     }
 
     /// Kiểm rồi dùng một file model. Đọc hết file nên phải chạy ở luồng nền.
@@ -278,15 +354,8 @@ impl Inner {
         state.checking = false;
         let result = match found {
             Ok((profile, chosen)) => {
-                state.config.model = Some(chosen);
-                state.model = Some(profile);
-                state.tutor = tutor(&self.server, Some(profile));
-                let loaded = LoadedModel {
-                    profile: profile.clone(),
-                    path,
-                };
-                let remembered = state.config.remembered(&profile.id);
-                self.server.set_model(Some(loaded), remembered);
+                state.keep(chosen.clone());
+                self.adopt(&mut state, profile, chosen);
                 Ok(())
             }
             Err(e) => {
@@ -385,7 +454,28 @@ impl AiService for StoreAi {
             .spawn(async move { inner.choose(path) })
     }
 
+    fn download(&self, id: &str, to: Option<PathBuf>) {
+        self.inner.download(id, to);
+    }
+
+    fn pause_download(&self) {
+        self.inner.pause_download();
+    }
+
+    fn drop_download(&self, id: &str) {
+        self.inner.drop_download(id);
+    }
+
+    fn use_model(&self, id: &str, cx: &App) -> Task<Result<()>> {
+        let (inner, id) = (self.inner.clone(), id.to_owned());
+        cx.background_executor()
+            .spawn(async move { inner.use_ready(&id) })
+    }
+
     fn set_enabled(&self, on: bool) {
+        if !on {
+            self.inner.pause_download();
+        }
         lock(&self.inner.state).config.enabled = on;
         self.inner.server.set_enabled(on);
         let inner = self.inner.clone();
