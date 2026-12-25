@@ -86,6 +86,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | PDFium im quá 60 giây | Tính là trang làm sập; Tesseract có hạn riêng 50 giây và không tính |
 | Thiếu PDFium hoặc Tesseract | Tạm chặn việc, không trừ lượt thử |
 | Bấm một lần ở sidebar | Mở xem trước, bàn phím ở lại sidebar; bấm đúp, Enter hoặc thả thì giữ tab |
+| Nút bàn tay (kéo trang) | Nhớ theo từng tab tới khi đóng tab, không lưu qua lần mở app. Kéo được cả dọc lẫn ngang. Bấm mà không kéo thì vẫn mở highlight |
 | Màu trang PDF chưa chọn | App tối dùng trang Tối |
 | Kéo thả nội bộ | Tự theo dõi chuột, vì `on_drag` của GPUI có ngưỡng cứng 2 px và vẽ lại cả cửa sổ |
 | `Ctrl+P` khi ô trống | File đang mở xuống dưới, theo chữ trong `ui/library.md`, khác hình `QuickOpen` |

@@ -253,6 +253,7 @@ pub const PREV_PAGE: &str = "Trang trước";
 pub const NEXT_PAGE: &str = "Trang sau";
 pub const ZOOM_OUT: &str = "Thu nhỏ";
 pub const ZOOM_IN: &str = "Phóng to";
+pub const HAND: &str = "Kéo trang bằng chuột";
 pub const SAVED: &str = "Đã lưu";
 pub const NOTE_HINT: &str = "Viết gì đó…";
 pub const NOTE_TITLE_HINT: &str = "Tiêu đề";
