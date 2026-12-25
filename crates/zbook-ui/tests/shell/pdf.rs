@@ -315,6 +315,70 @@ fn drag_selects_and_copies(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx).as_deref(), Some("vong"));
 }
 
+/// Từ nằm dưới con trỏ, lấy bằng cách nhấn đúp rồi chép.
+fn word_under(app: &Zbook, at: Point<Pixels>, cx: &mut TestAppContext) -> String {
+    app.click(at, ClickOptions::default().with_count(2), cx);
+    // Cất thanh thao tác để nó không che chỗ bấm kế tiếp
+    app.press("ctrl-c escape", cx);
+    clipboard(cx).expect("phải chép được")
+}
+
+/// Phóng hết cỡ, 400%: trang rộng 2400, mỗi chữ rộng 96.
+fn zoom_all(app: &Zbook, cx: &mut TestAppContext) {
+    app.press(&["ctrl-="; 13].join(" "), cx);
+}
+
+#[gpui::test]
+fn the_hand_drags_a_zoomed_page_instead_of_selecting(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    zoom_all(&app, cx);
+    let middle = app.pane(0, cx).center();
+    let from = middle + point(px(200.0), px(0.0));
+    assert_eq!(word_under(&app, from, cx), "dieu");
+
+    press_button(&app, "hand", cx);
+    let top = seen(&app, cx);
+    let by = point(px(-480.0), px(0.0));
+    app.drag(from, from + by, cx);
+    assert_eq!(seen(&app, cx), top, "kéo ngang không được cuộn dọc");
+    app.press("ctrl-c", cx);
+    assert_eq!(clipboard(cx).as_deref(), Some("dieu"), "kéo không chọn chữ");
+    app.drag(from, from + point(px(0.0), px(-100.0)), cx);
+    assert!(seen(&app, cx)[0].1 > top[0].1, "kéo lên thì trang đi lên");
+
+    press_button(&app, "hand", cx);
+    assert_eq!(word_under(&app, from + by, cx), "dieu", "trang đi theo tay");
+    assert_eq!(word_under(&app, from, cx), "kien");
+}
+
+#[gpui::test]
+fn the_hand_stops_at_the_edge_of_the_page(cx: &mut TestAppContext) {
+    let (app, _) = open(cx);
+    zoom_all(&app, cx);
+    press_button(&app, "hand", cx);
+    let pane = app.pane(0, cx);
+    // Con trỏ ra khỏi pane, sang tận pane bên kia
+    let far = pane.center() + point(px(700.0), px(0.0));
+    app.drag(pane.center(), far, cx);
+    app.drag(pane.center(), far, cx);
+    press_button(&app, "hand", cx);
+    // Mép trái trang sát mép trái pane: chữ đầu dòng ở 10% trang
+    let first = point(pane.left() + px(0.12 * 2400.0), pane.center().y);
+    assert_eq!(word_under(&app, first, cx), "ky");
+}
+
+#[gpui::test]
+fn the_hand_still_opens_a_highlight(cx: &mut TestAppContext) {
+    let (app, source) = open(cx);
+    sweep(&app, 2, 7, cx);
+    press_button(&app, "highlight", cx);
+    press_button(&app, "hand", cx);
+    let inside = on_first_page(&app, 0.2, 0.28, cx);
+    app.click(inside, ClickOptions::default(), cx);
+    press_button(&app, "remove-highlight", cx);
+    assert!(source.marks.borrow().is_empty());
+}
+
 #[gpui::test]
 fn highlight_recolor_remove_undo(cx: &mut TestAppContext) {
     let (app, source) = open(cx);

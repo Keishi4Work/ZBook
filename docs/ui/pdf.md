@@ -34,6 +34,7 @@ Không vẽ ở đây: tìm trong file (PDF-05, tab Tìm kiếm), mọi trạng 
 - **Vừa bề rộng** là mặc định: `zoom = min(1,25; (bề rộng vùng đọc − 28) / bề rộng trang)`. **[Đề xuất]** Trần 125% để dòng chữ không quá dài trên màn hình rộng; người dùng tự phóng thêm thì không bị chặn.
 - Đổi zoom, mở mục lục, kéo vạch chia: giữ nguyên dòng ở **giữa** vùng đọc. Lưu điểm neo theo tọa độ trang, không theo pixel cuộn.
 - Trong lúc kéo vạch chia: co giãn ảnh trang đã có, dừng kéo mới vẽ nét lại.
+- **Kéo trang** (Keishi, 25/12/2026): nút bàn tay cạnh zoom, bật tắt theo từng tab. Đang bật thì kéo chuột đưa trang đi cả ngang lẫn dọc, không chọn chữ; bấm mà không kéo vẫn mở được highlight. Chưa có phím tắt.
 - Nhấn số trang thành ô nhập, hiện trước tên mục chứa trang đó. Enter để tới, Esc để hủy.
 - Nhấn mức zoom mở menu cách xem và màu trang. Hai thứ này nhớ theo **từng PDF**, khóa theo hash nội dung.
 - Mục lục nằm trong pane, rộng 264, đẩy trang sang bên. **[Đề xuất]** Pane hẹp hơn 720 thì mục lục nổi đè lên trang và tự đóng sau khi chọn.

@@ -8,6 +8,7 @@ mod flash;
 mod found;
 mod geometry;
 mod go_to;
+mod hand;
 mod highlights;
 mod marks;
 mod outline;
@@ -45,13 +46,14 @@ use cards::Cards;
 use flash::Flash;
 use found::{Found, ticks, words};
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Corners, DispatchPhase, Entity, FocusHandle,
-    Hsla, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
+    AnyElement, App, AppContext, Bounds, Context, Corners, CursorStyle, DispatchPhase, Entity,
+    FocusHandle, Hsla, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString,
     StatefulInteractiveElement, Styled, Task, WeakEntity, Window, accesskit::Role, canvas, div,
     fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use gpui_kit::TestSupportExt;
+use hand::Hold;
 use quotes::Quotes;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -222,6 +224,9 @@ pub struct PdfView {
     landed: Option<ViewAnchor>,
     /// Dời ngang so với chính giữa, khi trang rộng hơn pane.
     pan: f64,
+    /// Kéo chuột thì trang đi theo, không chọn chữ.
+    hand: bool,
+    held: Option<Hold>,
     /// Quãng con lăn còn phải trôi.
     glide: f64,
     glided_at: Option<Instant>,
@@ -291,7 +296,9 @@ pub struct PdfView {
 /// Thứ sẽ vẽ trong một khung hình.
 struct Frame {
     pages: Vec<PageFrame>,
-    selecting: bool,
+    /// Đang kéo chọn hoặc kéo trang: nghe chuột trên cả cửa sổ.
+    tracking: bool,
+    held: bool,
 }
 
 struct PageFrame {
@@ -400,6 +407,8 @@ impl PdfView {
             jumped: true,
             landed: Some(first),
             pan: 0.0,
+            hand: false,
+            held: None,
             glide: 0.0,
             glided_at: None,
             down: true,
@@ -862,7 +871,8 @@ impl PdfView {
         };
         let mut frame = Frame {
             pages: Vec::new(),
-            selecting: self.selecting,
+            tracking: self.selecting || self.held.is_some(),
+            held: self.held.is_some(),
         };
         let mut painted = HashSet::new();
         let mut budget = NEW_STRIPS_PER_FRAME;
@@ -1251,7 +1261,10 @@ impl Render for PdfView {
                     }
                 }
             }
-            if frame.selecting {
+            if frame.held {
+                window.set_window_cursor_style(CursorStyle::ClosedHand);
+            }
+            if frame.tracking {
                 let view = follow.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
@@ -1324,7 +1337,13 @@ impl Render for PdfView {
                         MouseButton::Left,
                         cx.listener(|v, e: &MouseUpEvent, _, cx| v.release(e.position, cx)),
                     )
-                    .cursor_text()
+                    .map(|d| {
+                        if self.hand {
+                            d.cursor_grab()
+                        } else {
+                            d.cursor_text()
+                        }
+                    })
                     .map(|d| match &self.load {
                         Load::Loading => d,
                         Load::Failed(error) => d.child(self.message(error, window, cx)),
