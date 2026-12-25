@@ -2,6 +2,7 @@
 
 use super::commands::State;
 use super::dialogs::{Ask, AskDialog, Confirmed, NameDialog, RangeDialog};
+use super::pdf::PdfView;
 use super::placeholder::QuoteAt;
 use super::popup::Place as Spot;
 use super::project_menu::ProjectMenu;
@@ -17,7 +18,8 @@ use crate::strings as s;
 use crate::theme::{IconName, metrics};
 use crate::ui::menu::{MenuEntry, MenuItem};
 use gpui::{
-    AppContext, Context, Div, Focusable, InteractiveElement, PathPromptOptions, Stateful, Window,
+    App, AppContext, Context, Div, Entity, Focusable, InteractiveElement, PathPromptOptions,
+    Stateful, Window,
 };
 use std::path::PathBuf;
 use zbook_core::anchor::TextPos;
@@ -66,6 +68,8 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         ToggleTheme => toggle_theme,
         OpenSettings => open_settings,
         AskTyped => ask_typed,
+        ToggleOutline => toggle_outline,
+        GoToPage => go_to_page,
         UndoLast => undo_last,
         Cancel => cancel,
     );
@@ -171,9 +175,8 @@ impl Shell {
             reading: !layout.shows_home(),
             sidebar: self.models.prefs.read(cx).settings.sidebar_open,
             row: self.cursor(cx).is_some(),
-            ask: self.models.ai.read(cx).shown()
-                && !layout.shows_home()
-                && self.panes.read(cx).pdf_shown(cx).is_some(),
+            pdf: self.pdf_shown(cx).is_some(),
+            ai: self.models.ai.read(cx).shown(),
         };
         let models = self.models.clone();
         let view = cx.new(|cx| QuickOpenView::new(models, query, state, window, cx));
@@ -526,13 +529,36 @@ impl Shell {
         if !self.models.ai.read(cx).shown() {
             return;
         }
+        self.in_pdf(s::ASK_NEEDS_PDF, window, cx, PdfView::ask_typed);
+    }
+
+    fn toggle_outline(&mut self, _: &ToggleOutline, window: &mut Window, cx: &mut Context<Self>) {
+        self.in_pdf(s::NEEDS_PDF, window, cx, PdfView::toggle_outline);
+    }
+
+    fn go_to_page(&mut self, _: &GoToPage, window: &mut Window, cx: &mut Context<Self>) {
+        self.in_pdf(s::NEEDS_PDF, window, cx, PdfView::ask_page);
+    }
+
+    fn pdf_shown(&self, cx: &App) -> Option<(usize, Entity<PdfView>)> {
         let home = self.models.layout.read(cx).shows_home();
-        match self.panes.read(cx).pdf_shown(cx).filter(|_| !home) {
+        self.panes.read(cx).pdf_shown(cx).filter(|_| !home)
+    }
+
+    /// Đưa bàn phím vào PDF đang hiện rồi làm một việc ở đó.
+    fn in_pdf(
+        &mut self,
+        missing: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: fn(&mut PdfView, &mut Window, &mut Context<PdfView>),
+    ) {
+        match self.pdf_shown(cx) {
             Some((pane, pdf)) => {
                 self.focus_pane(pane, window, cx);
-                pdf.update(cx, |pdf, cx| pdf.ask_typed(window, cx));
+                pdf.update(cx, |pdf, cx| act(pdf, window, cx));
             }
-            None => self.say(Toast::new(s::ASK_NEEDS_PDF), cx),
+            None => self.say(Toast::new(missing), cx),
         }
     }
 

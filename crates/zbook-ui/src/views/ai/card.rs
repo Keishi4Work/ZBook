@@ -14,14 +14,14 @@ use crate::service::{Attempt, StuckMark};
 use crate::strings as s;
 use crate::theme::tokens::{font, radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
-use crate::ui::menu::{MenuEntry, MenuItem, float, menu_list};
+use crate::ui::menu::{MenuEntry, MenuItem, Shut, float, menu_list};
 use crate::ui::{Button, IconButton, Tone, field, icon, progress, spinner, tag};
 use futures::StreamExt;
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, accesskit::Role, div,
-    prelude::FluentBuilder, px,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    accesskit::Role, div, prelude::FluentBuilder, px,
 };
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
@@ -179,6 +179,7 @@ pub struct Card {
     /// Dòng đang sáng trong menu "…".
     menu: Option<usize>,
     menu_focus: FocusHandle,
+    menu_shut: Shut,
     ready: bool,
     _events: Vec<Subscription>,
 }
@@ -366,6 +367,7 @@ impl Card {
             drafting: false,
             menu: None,
             menu_focus: cx.focus_handle(),
+            menu_shut: Shut::default(),
             _events: events,
         }
     }
@@ -1009,8 +1011,8 @@ impl Card {
                     this.choose(on, window, cx);
                 }
             }))
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                this.menu = None;
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                (this.menu, this.menu_shut) = (None, Shut::by(event));
                 // Bấm vào chỗ khác thì chỗ đó tự nhận bàn phím sau lệnh này
                 if this.note.is_none() {
                     this.enter(window, cx);
@@ -1047,9 +1049,14 @@ impl Card {
             IconButton::new("more", IconName::Ellipsis, s::MORE_ACTIONS)
                 .small()
                 .pressed(self.menu.is_some())
-                .on_click(move |_, window, cx| {
+                .when(self.menu.is_some(), IconButton::no_tip)
+                .on_click(move |event, window, cx| {
                     view.update(cx, |this, cx| {
-                        this.menu = this.menu.is_none().then_some(0);
+                        // Bấm lại nút lúc menu đang mở là để đóng nó
+                        if this.menu_shut.take(event) {
+                            return;
+                        }
+                        this.menu = Some(0);
                         window.focus(&this.menu_focus, cx);
                         cx.notify();
                     })
@@ -1513,7 +1520,7 @@ impl Card {
         let pick = Button::new("pick-model", s::PICK_MODEL)
             .icon(IconName::FolderOpen)
             .on_click(ask(|ai, _, cx| ai.pick_model(cx), ""));
-        let have = info.ready.first().and_then(|id| find(id));
+        let have = info.ready.first().and_then(|file| find(&file.id));
         let get = match (info.download(), have) {
             (Some(download), _) if download.state == Loading::Checking => return Vec::new(),
             (Some(download), _) if download.is_running() => {

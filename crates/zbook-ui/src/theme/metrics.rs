@@ -1,6 +1,7 @@
 //! Kích thước lấy từ `design/zbook.css` và `design/src/*.py` mà `tokens.json` không có. Chỉ ở đây, không ở view.
 
 use super::TextStep;
+use super::tokens::space;
 
 /// Cỡ chữ gốc của ô nhập trong `gpui-component` (dòng 1,25 rem = 20 px).
 pub const REM: f32 = 16.0;
@@ -96,6 +97,21 @@ pub const TAB_LINE: f32 = 2.0;
 pub const TWO_PANES_MIN: f32 = 721.0;
 /// Pane hẹp hơn mức này thì thanh dưới chỉ còn icon.
 pub const PANE_COMPACT: f32 = 480.0;
+// Mục lục cạnh trang PDF
+pub const OUTLINE_W: f32 = 264.0;
+pub const OUTLINE_HEAD: f32 = 36.0;
+pub const OUTLINE_INDENT: f32 = 14.0;
+/// Chỗ cho tên mục ở cấp ngoài cùng và số trang của nó.
+pub const OUTLINE_TITLE_W: f32 =
+    OUTLINE_W - HAIRLINE - 2.0 * LIST_PAD - space::S6 - ICON_SM - space::S4 - space::S8;
+/// Mục sâu hơn cấp này không thụt thêm, để còn chỗ cho chữ.
+pub const OUTLINE_DEPTH: usize = 5;
+/// Pane hẹp hơn mức này thì mục lục nổi đè lên trang.
+pub const OUTLINE_FLOATS: f32 = 720.0;
+/// Mục đang đọc là mục chứa dòng nằm ở chừng này chiều cao vùng nhìn.
+pub const OUTLINE_LINE: f32 = 0.25;
+pub const PAGE_BOX_W: f32 = 44.0;
+pub const PAGE_BOX_H: f32 = 20.0;
 pub const SPLIT_PDF_NOTE: f32 = 0.55;
 /// Một lần bấm lệnh nới pane.
 pub const SPLIT_STEP: f32 = 0.05;
@@ -150,6 +166,7 @@ pub const BANNER_H: f32 = 36.0;
 /// Hẹp hơn thì các nút của thanh báo xuống dòng dưới.
 pub const BANNER_TEXT_MIN: f32 = 160.0;
 pub const MESSAGE_W: f32 = 380.0;
+pub const PASSWORD_W: f32 = 300.0;
 /// Các dòng của khung chờ: phần bề rộng của cột chữ, theo `design/screens/pdf/Loading.png`.
 pub const PAPER_LINES: [f32; 12] = [
     0.52, 1.0, 0.96, 0.98, 0.72, 0.0, 1.0, 0.94, 0.99, 0.97, 0.4, 0.0,

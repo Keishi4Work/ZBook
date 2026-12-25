@@ -161,6 +161,20 @@ impl Ai {
         }
     }
 
+    pub fn remove_model(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(service) = self.service() {
+            let done = service.remove_model(id, cx);
+            self.settle(done, cx);
+        }
+    }
+
+    pub fn restart(&mut self, cx: &mut Context<Self>) {
+        if let Some(service) = &self.service {
+            service.restart();
+            self.refresh(cx);
+        }
+    }
+
     /// Tắt thì model rời bộ nhớ GPU ngay; file và lựa chọn vẫn giữ.
     pub fn set_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         if let Some(service) = &self.service {

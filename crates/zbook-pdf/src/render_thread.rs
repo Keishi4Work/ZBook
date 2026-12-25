@@ -127,6 +127,7 @@ impl<J> Queue<J> {
 enum Job {
     Layout {
         doc: DocId,
+        source: Source,
         reply: flume::Sender<Result<DocLayout>>,
     },
     Render {
@@ -146,7 +147,7 @@ struct Source {
 struct State {
     queue: Queue<Job>,
     sources: HashMap<DocId, Source>,
-    /// File cần bỏ handle đang giữ: vừa đóng, hoặc vừa mở lại với đường dẫn hay mật khẩu khác.
+    /// File cần bỏ handle đang giữ vì vừa đóng.
     stale: Vec<DocId>,
     heavy: HashSet<(DocId, PageIx)>,
     stop: bool,
@@ -202,12 +203,14 @@ impl RenderThread {
     }
 
     /// Khai báo file và lấy cỡ mọi trang. Gọi lại với mật khẩu khác khi lần trước báo thiếu hoặc sai mật khẩu.
+    /// Mở hỏng thì khai báo cũ còn nguyên: pane khác có thể đang xem chính file này.
     pub fn open(&self, doc: DocId, path: PathBuf, password: Option<String>) -> Ticket<DocLayout> {
         let source = Source { path, password };
-        let mut state = self.shared.lock();
-        state.sources.insert(doc, source);
-        state.stale.push(doc);
-        self.submit(state, Priority::Layout, |reply| Job::Layout { doc, reply })
+        self.submit(self.shared.lock(), Priority::Layout, |reply| Job::Layout {
+            doc,
+            source,
+            reply,
+        })
     }
 
     /// File chưa [`Self::open`] thì báo [`Error::NotFound`].
@@ -222,6 +225,8 @@ impl RenderThread {
     /// Bỏ handle và mật khẩu của file. Gỡ khỏi project hoặc đóng tab cuối cùng thì gọi.
     pub fn close(&self, doc: DocId) {
         let mut state = self.shared.lock();
+        let opens = |job: &Job| matches!(job, Job::Layout { doc: d, .. } if *d == doc);
+        state.queue.0.retain(|(_, job)| !opens(job));
         state.sources.remove(&doc);
         state.heavy.retain(|(d, _)| *d != doc);
         state.stale.push(doc);
@@ -279,12 +284,8 @@ impl Worker {
             self.open.retain(|(doc, _)| !stale.contains(doc));
             let Some(job) = job else { continue };
             match job {
-                Job::Layout { doc, reply } => {
-                    let r = self.guarded(doc, None, |w| {
-                        Ok(DocLayout {
-                            pages: w.file(doc)?.page_sizes(),
-                        })
-                    });
+                Job::Layout { doc, source, reply } => {
+                    let r = self.guarded(doc, None, |w| w.declare(doc, source));
                     let _ = reply.send(r);
                 }
                 Job::Render { doc, spec, reply } => {
@@ -346,6 +347,22 @@ impl Worker {
         })
     }
 
+    fn declare(&mut self, doc: DocId, source: Source) -> Result<DocLayout> {
+        let file = PdfFile::open(&source.path, source.password.as_deref())?;
+        let pages = file.page_sizes();
+        self.open.retain(|(d, _)| *d != doc);
+        self.keep(doc, file);
+        self.shared.lock().sources.insert(doc, source);
+        Ok(DocLayout { pages })
+    }
+
+    fn keep(&mut self, doc: DocId, file: PdfFile) {
+        if self.open.len() == OPEN_DOCS {
+            self.open.remove(0);
+        }
+        self.open.push((doc, file));
+    }
+
     fn file(&mut self, doc: DocId) -> Result<&PdfFile> {
         if let Some(at) = self.open.iter().position(|(d, _)| *d == doc) {
             self.open[at..].rotate_left(1);
@@ -358,10 +375,7 @@ impl Worker {
                 .cloned()
                 .ok_or(Error::NotFound)?;
             let file = PdfFile::open(&source.path, source.password.as_deref())?;
-            if self.open.len() == OPEN_DOCS {
-                self.open.remove(0);
-            }
-            self.open.push((doc, file));
+            self.keep(doc, file);
         }
         Ok(&self.open.last().expect("vừa thêm hoặc vừa đưa về cuối").1)
     }

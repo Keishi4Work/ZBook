@@ -8,7 +8,7 @@ use crate::model::Models;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
-use crate::ui::menu::float;
+use crate::ui::menu::{Shut, float};
 use crate::ui::{IconButton, group_title, icon};
 use gpui::{
     App, Context, DismissEvent, Div, EventEmitter, FocusHandle, Focusable, InteractiveElement,
@@ -44,6 +44,12 @@ impl Section {
 pub struct SettingsView {
     models: Models,
     focus: FocusHandle,
+    /// Menu "…" đang mở của một model.
+    menu: Option<ai::Menu>,
+    menu_focus: FocusHandle,
+    menu_shut: Shut,
+    /// `id` của model đang được hỏi lại trước khi xóa.
+    removing: Option<String>,
 }
 
 impl EventEmitter<DismissEvent> for SettingsView {}
@@ -61,7 +67,20 @@ impl SettingsView {
         Self {
             models,
             focus: cx.focus_handle(),
+            menu: None,
+            menu_focus: cx.focus_handle(),
+            menu_shut: Shut::default(),
+            removing: None,
         }
+    }
+
+    /// Esc đóng từng lớp: menu, câu hỏi lại, rồi mới tới cả hộp.
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.take().is_none() && self.removing.take().is_none() {
+            return cx.emit(DismissEvent);
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     fn sections(&self, cx: &App) -> &'static [Section] {
@@ -82,6 +101,7 @@ impl SettingsView {
     }
 
     fn go(&mut self, section: Section, cx: &mut Context<Self>) {
+        (self.menu, self.removing) = (None, None);
         self.models.prefs.update(cx, |p, cx| {
             p.section = section;
             cx.notify();
@@ -183,7 +203,7 @@ impl Render for SettingsView {
             .role(Role::Dialog)
             .aria_label(s::SETTINGS)
             .occlude()
-            .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DismissEvent)))
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
             .on_action(cx.listener(|this, _: &ListUp, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &ListDown, _, cx| this.step(1, cx)))
             .flex()

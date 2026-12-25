@@ -7,6 +7,7 @@ pub mod tween;
 
 pub use icons::IconName;
 pub use tokens::{Colors, TextStep};
+pub use tween::Tween;
 
 use gpui::{App, BoxShadow, FontWeight, Global, Hsla, Styled, Window, WindowAppearance, point, px};
 use serde::{Deserialize, Serialize};

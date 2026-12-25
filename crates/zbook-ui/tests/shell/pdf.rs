@@ -14,8 +14,8 @@ use zbook_ui::fake::MemoryLibrary;
 use zbook_ui::model::search::HitPos;
 use zbook_ui::service::{AppEvent, DocStatus, ItemId, PdfItem};
 use zbook_ui::views::pdf::{
-    Highlight, MAX_PAGE_WIDTH, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip,
-    PageText, PdfContent, PdfSource, QuoteMark, STRIP,
+    Heading, Highlight, MAX_PAGE_WIDTH, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize,
+    PageStrip, PageText, PdfContent, PdfSource, QuoteMark, STRIP,
 };
 use zbook_ui::views::shell::Options;
 
@@ -25,11 +25,17 @@ pub struct Pages {
     asked: RefCell<Vec<PageRequest>>,
     marks: RefCell<Vec<Highlight>>,
     pub quotes: RefCell<Vec<QuoteMark>>,
+    /// `None`: việc nền chưa đọc xong mục lục.
+    pub outline: RefCell<Option<Vec<Heading>>>,
     removed: RefCell<Vec<Highlight>>,
     /// Mọi lệnh ghi hỏng.
     broken: Cell<bool>,
     /// Không tìm thấy file.
     missing: Cell<bool>,
+    /// File khóa bằng mật khẩu này. Mở được một lần thì nhớ, như nguồn thật.
+    pub password: Cell<Option<&'static str>>,
+    /// Số lần xin việc nền đọc lại file.
+    pub reopened: Cell<usize>,
     /// Vẽ không ra dải nào.
     undrawn: Cell<bool>,
     /// Từ trang này trở đi chưa nhận dạng chữ.
@@ -89,9 +95,19 @@ impl PdfSource for Fake {
         &self,
         _: DocId,
         _: PathBuf,
-        _: Option<String>,
+        password: Option<String>,
         _: &App,
     ) -> Task<Result<Vec<PageSize>, OpenError>> {
+        if let Some(right) = self.0.password.get() {
+            match password {
+                None => return Task::ready(Err(OpenError::NeedsPassword)),
+                Some(typed) if typed != right => {
+                    return Task::ready(Err(OpenError::WrongPassword));
+                }
+                Some(_) => {}
+            }
+            self.0.password.take();
+        }
         if self.0.missing.get() {
             return Task::ready(Err(OpenError::Missing));
         }
@@ -121,6 +137,14 @@ impl PdfSource for Fake {
     fn text(&self, _: DocId, page: PageIx, _: &App) -> Task<anyhow::Result<Option<PageText>>> {
         let ready = self.0.unread_from.get().is_none_or(|from| page.0 < from);
         Task::ready(Ok(ready.then(sample_text)))
+    }
+
+    fn reopen(&self, _: DocId) {
+        self.0.reopened.update(|n| n + 1);
+    }
+
+    fn outline(&self, _: DocId, _: &App) -> Task<anyhow::Result<Option<Vec<Heading>>>> {
+        Task::ready(Ok(self.0.outline.borrow().clone()))
     }
 
     fn quotes(&self, _: DocId, _: &App) -> Task<anyhow::Result<Vec<QuoteMark>>> {
@@ -196,7 +220,7 @@ fn open(cx: &mut TestAppContext) -> (Zbook, Rc<Pages>) {
     open_with(|_| {}, cx)
 }
 
-fn open_with(set: impl FnOnce(&Pages), cx: &mut TestAppContext) -> (Zbook, Rc<Pages>) {
+pub fn open_with(set: impl FnOnce(&Pages), cx: &mut TestAppContext) -> (Zbook, Rc<Pages>) {
     let source = Fake::default();
     set(&source.0);
     let options = Options {
@@ -241,7 +265,7 @@ fn clipboard(cx: &mut TestAppContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|c| c.text())
 }
 
-fn press_button(app: &Zbook, id: impl Into<gpui::ElementId>, cx: &mut TestAppContext) {
+pub fn press_button(app: &Zbook, id: impl Into<gpui::ElementId>, cx: &mut TestAppContext) {
     let id = id.into();
     let at = app.on(cx, |window, _| window.find(id).bounds().center());
     app.click(at, ClickOptions::default(), cx);

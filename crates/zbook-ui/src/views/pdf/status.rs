@@ -1,18 +1,20 @@
 //! Thanh dưới của pane PDF: đã đọc, nhận dạng chữ, số trang, zoom (06 mục 5).
 
 use super::PdfView;
-use crate::actions::keys;
+use crate::actions::{Cancel, keys};
 use crate::service::DocStatus;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
-use crate::theme::{IconName, StyledExt, metrics, theme};
+use crate::theme::{IconName, StyledExt, inset, metrics, theme};
 use crate::ui::{IconButton, Tip, icon, ring};
 use crate::views::progress::read_button;
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window, accesskit::Role, div, prelude::FluentBuilder, px,
 };
 use gpui_kit::TestSupportExt;
+use gpui_kit::component::Sizable;
+use gpui_kit::component::input::Input;
 
 pub struct Status {
     body: Entity<PdfView>,
@@ -25,11 +27,70 @@ impl Status {
     }
 }
 
+impl Status {
+    /// Số trang, nhấn vào thì thành ô nhập.
+    fn number(&self, cx: &Context<Self>) -> AnyElement {
+        let t = theme(cx);
+        let body = self.body.read(cx);
+        let total = body.page_count();
+        let Some(open) = body.page_input() else {
+            let (view, hover) = (self.body.clone(), t.bg_hover);
+            return div()
+                .id("page-number")
+                .test_support()
+                .role(Role::Button)
+                .aria_label(s::GO_TO_PAGE)
+                .h_row()
+                .h(px(size::HIT_MIN))
+                .px(px(space::S4))
+                .rounded(px(radius::CONTROL))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover))
+                .tooltip(Tip::build(s::GO_TO_PAGE, Some(keys::GO_TO_PAGE)))
+                .on_click(move |_, window, cx| view.update(cx, |v, cx| v.ask_page(window, cx)))
+                .child(format!("{} / {total}", body.page().display()))
+                .into_any_element();
+        };
+        let view = self.body.clone();
+        div()
+            .h_row()
+            .gap(px(space::S4))
+            .pr(px(space::S4))
+            .on_action(move |_: &Cancel, window, cx| {
+                view.update(cx, |v, cx| v.close_page_input(window, cx))
+            })
+            .child(
+                div()
+                    .h_row()
+                    .w(px(metrics::PAGE_BOX_W))
+                    .h(px(metrics::PAGE_BOX_H))
+                    .px(px(space::S2))
+                    .rounded(px(radius::CONTROL))
+                    .bg(t.bg_surface)
+                    .text_color(t.text_primary)
+                    .shadow(inset(t.accent, metrics::FOCUS_LINE))
+                    .child(
+                        Input::new(&open.input)
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false)
+                            .aria_label(s::GO_TO_PAGE)
+                            .xsmall()
+                            .px_0()
+                            .text(text::SMALL)
+                            .text_center(),
+                    ),
+            )
+            .child(format!("/ {total}"))
+            .into_any_element()
+    }
+}
+
 impl Render for Status {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let body = self.body.read(cx);
-        let compact = body.width(cx) < metrics::PANE_COMPACT;
+        let compact = body.pane_width(cx) < metrics::PANE_COMPACT;
         let (page, total) = (body.page(), body.page_count());
         let item = body.item(cx);
         let read = item.map(|pdf| read_button(&body.models, pdf, page, compact, cx));
@@ -64,6 +125,17 @@ impl Render for Status {
                 .child(icon(IconName::MessagesSquare, size::ICON, ink))
                 .when(!compact, |d| d.child(s::ASK))
         });
+        let outline = {
+            let view = self.body.clone();
+            IconButton::new("outline", IconName::List, s::OUTLINE)
+                .small()
+                .key(keys::OUTLINE)
+                .on(body.shows_outline(cx))
+                .on_click(move |_, window, cx| {
+                    view.update(cx, |v, cx| v.toggle_outline(window, cx))
+                })
+        };
+        let number = self.number(cx);
         let group = || div().h_row().gap(px(space::S2));
         div()
             .id("pdf-status")
@@ -77,6 +149,7 @@ impl Render for Status {
                 bar.child(
                     group()
                         .flex_1()
+                        .child(outline)
                         .children(read)
                         .children(ask)
                         .children(ocr.map(|(done, total)| {
@@ -99,7 +172,7 @@ impl Render for Status {
                             s::PREV_PAGE,
                             |v, cx| v.turn(-1, cx),
                         ))
-                        .child(format!("{} / {}", page.0 + 1, total))
+                        .child(number)
                         .child(button(
                             "next",
                             IconName::ChevronRight,

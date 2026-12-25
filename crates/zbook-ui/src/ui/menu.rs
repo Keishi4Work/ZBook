@@ -2,8 +2,9 @@ use super::icon::icon;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, theme};
 use gpui::{
-    Action, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, accesskit::Role, div, prelude::FluentBuilder, px,
+    Action, App, ClickEvent, Div, InteractiveElement, IntoElement, MouseDownEvent, ParentElement,
+    Pixels, Point, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    accesskit::Role, div, prelude::FluentBuilder, px,
 };
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::ObservedElement;
@@ -164,6 +165,22 @@ pub fn menu_action(entries: &[MenuEntry], index: usize) -> Option<Box<dyn Action
         })
         .nth(index)
         .map(|item| item.action.boxed_clone())
+}
+
+/// Cú bấm ra ngoài vừa đóng một menu.
+#[derive(Default)]
+pub struct Shut(Option<Point<Pixels>>);
+
+impl Shut {
+    pub fn by(press: &MouseDownEvent) -> Self {
+        Self(Some(press.position))
+    }
+
+    /// Cú bấm này vừa đóng menu, nên nút mở menu không được mở lại nó.
+    pub fn take(&mut self, click: &ClickEvent) -> bool {
+        let shut = self.0.take();
+        matches!(click, ClickEvent::Mouse(click) if Some(click.down.position) == shut)
+    }
 }
 
 /// Nền thẻ nổi: menu, bảng mở nhanh, hộp thoại.

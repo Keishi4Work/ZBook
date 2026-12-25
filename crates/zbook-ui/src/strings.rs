@@ -215,6 +215,15 @@ pub const CMD_OPEN_FOLDER: &str = "Mở thư mục project có sẵn";
 
 // Pane
 pub const OUTLINE: &str = "Mục lục";
+pub const CLOSE_OUTLINE: &str = "Đóng mục lục";
+pub const OUTLINE_LOADING: &str = "Đang đọc mục lục của file…";
+pub const NO_OUTLINE: &str =
+    "File này không có mục lục. Bạn có thể nhấn vào số trang ở thanh dưới để tới trang cần đọc.";
+pub const GO_TO_PAGE: &str = "Tới trang";
+pub const CMD_OUTLINE: &str = "Mở hoặc đóng mục lục";
+pub const CMD_GO_TO_PAGE: &str = "Tới trang số…";
+pub const ENTER_TO_GO: &str = "Enter để tới";
+pub const NEEDS_PDF: &str = "Mở một PDF trước đã.";
 pub const READ: &str = "Đã đọc";
 pub const UNREAD: &str = "Chưa đọc";
 pub const PREV_PAGE: &str = "Trang trước";
@@ -268,7 +277,20 @@ pub const FILE_CHANGED: &str = "File đã đổi nội dung từ lúc thêm vào
 pub const NEEDS_PASSWORD: &str = "Cần mật khẩu";
 /// Cho chỗ hẹp.
 pub const LOCKED: &str = "Có khóa";
-pub const WRONG_PASSWORD: &str = "Mật khẩu chưa đúng";
+pub const PASSWORD: &str = "Mật khẩu";
+pub const PASSWORD_TITLE: &str = "File này có mật khẩu";
+pub const PASSWORD_WHY: &str = "Zbook không lưu mật khẩu này.";
+/// Lý do trong nhật ký viết như một mệnh đề, lên màn hình thì thành câu.
+pub fn sentence(why: &str) -> String {
+    let mut chars = why.trim_end_matches('.').chars();
+    let first = chars.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(chars).chain(['.']).collect()
+}
+
+pub const PASSWORD_WRONG: &str = "Mật khẩu chưa đúng, thử lại nhé.";
+pub const UNLOCK: &str = "Mở";
+pub const TRY_AGAIN: &str = "Thử mở lại";
+pub const TRYING: &str = "Đang thử…";
 pub const PAGE_NOT_SHOWN: &str = "Không hiện được trang này";
 pub const RETRY: &str = "Thử lại";
 pub const PAGE_NOT_READY: &str = "Trang này đang được nhận dạng chữ";
@@ -335,6 +357,15 @@ pub const DROP_DOWNLOAD: &str = "Bỏ, xóa phần đã tải";
 pub const OTHER_DRIVE: &str = "Lưu ở ổ khác";
 pub const PICK_FOLDER: &str = "Lưu vào thư mục này";
 pub const USE_THIS_MODEL: &str = "Dùng model này";
+pub const RESTART_AI: &str = "Khởi động lại AI";
+pub const REVEAL_MODEL: &str = "Mở thư mục";
+pub const REMOVE_MODEL: &str = "Xóa khỏi máy";
+pub const REMOVE_MODEL_ASK: &str = "Xóa hẳn file này khỏi máy?";
+pub const MODEL_IS_LINK: &str = "Đây chỉ là lối tắt tới file thật ở chỗ khác, xóa nó không giải phóng được gì. Bạn mở thư mục để xóa file thật nhé.";
+pub const MODEL_NOT_THERE: &str =
+    "Không thấy file ở chỗ cũ, có thể ổ chứa nó chưa cắm. Zbook chỉ bỏ nó khỏi danh sách.";
+pub const MODEL_CHANGED: &str =
+    "File đã đổi từ lần kiểm trước nên Zbook không xóa. Bạn xem lại file trong thư mục nhé.";
 pub const HAS_FILE: &str = "File đã có trên máy, đã kiểm tra";
 pub const OFFLINE: &str = "Mất mạng";
 pub const DAMAGED: &str = "File lỗi";
@@ -572,6 +603,17 @@ pub fn chapters_of(title: &str) -> String {
 
 pub fn more_passages(n: usize) -> String {
     format!("Xem thêm {n} đoạn")
+}
+
+pub fn only_pages(total: u32) -> String {
+    format!("File này có {total} trang")
+}
+
+pub fn fold_heading(open: bool, title: &str) -> String {
+    match open {
+        true => format!("Gập {title}"),
+        false => format!("Mở {title}"),
+    }
 }
 
 pub fn still_stuck(n: usize) -> String {
@@ -1074,6 +1116,19 @@ fn gb(bytes: u64) -> String {
 
 pub fn get_model(bytes: u64) -> String {
     format!("Tải {} GB", gb(bytes))
+}
+
+pub fn freed(bytes: u64) -> String {
+    let gb = gb(bytes);
+    format!("Giải phóng {gb} GB. Muốn dùng lại model này thì phải tải lại.")
+}
+
+pub fn size_of_model(bytes: u64) -> String {
+    format!("{} GB", gb(bytes))
+}
+
+pub fn model_not_removed(why: &str) -> String {
+    format!("Không xóa được file model: {why}")
 }
 
 pub fn use_model(name: &str) -> String {

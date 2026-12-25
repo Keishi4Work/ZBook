@@ -1,15 +1,42 @@
 use super::{SettingsView, hint, part};
-use crate::ai::{AiInfo, AiState, Download, Loading};
+use crate::actions::{LIST, ListConfirm, ListDown, ListUp};
+use crate::ai::{AiInfo, AiState, Download, Loading, ModelFile};
 use crate::model::ai::Ai;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
+use crate::ui::menu::{MenuEntry, MenuItem, Shut, float, menu_list};
 use crate::ui::{Button, IconButton, Tone, icon, progress, spinner, switch, tag};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, SharedString, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    Anchor, AnyElement, App, ClickEvent, Context, Div, InteractiveElement, IntoElement,
+    MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
+    accesskit::Role, anchored, deferred, div, prelude::FluentBuilder, px,
 };
 use zbook_ai::model::{ModelProfile, models};
+
+/// Menu "…" của một model.
+pub(super) struct Menu {
+    model: String,
+    /// Dòng đang sáng. Giữ tên việc chứ không giữ số thứ tự: model có thể đổi giữa lúc menu mở, danh sách ngắn đi.
+    on: More,
+}
+
+/// Một dòng trong menu đó.
+#[derive(Clone, Copy, PartialEq)]
+enum More {
+    Restart,
+    Folder,
+    Remove,
+}
+
+impl More {
+    fn of(used: bool) -> &'static [Self] {
+        match used {
+            true => &[Self::Restart, Self::Folder, Self::Remove],
+            false => &[Self::Folder, Self::Remove],
+        }
+    }
+}
 
 impl SettingsView {
     pub(super) fn ai(&self, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -58,18 +85,25 @@ impl SettingsView {
     fn model(&self, info: &AiInfo, cx: &Context<Self>) -> Div {
         let t = theme(cx);
         let checking = info.state == AiState::Checking;
-        let used = |m: &ModelProfile| info.model.as_ref().is_some_and(|file| file.name == m.name);
         let rows = models().iter().enumerate().map(|(i, m)| {
-            let row = if used(m) {
-                self.used(m, info, cx)
+            let used = info.model.as_ref().filter(|file| file.id == m.id);
+            let file = used.or_else(|| info.ready.iter().find(|file| file.id == m.id));
+            let row = if let Some(file) = used {
+                let more = self.more(i, m, file, true, cx);
+                self.used(m, info, cx).child(more)
             } else if let Some(download) = info.downloads.iter().find(|d| d.id == m.id) {
                 self.loading(i, m, download, cx)
-            } else if info.ready.contains(&m.id) {
-                self.ready(i, m, cx)
+            } else if let Some(file) = file {
+                let more = self.more(i, m, file, false, cx);
+                self.ready(i, m, cx).child(more)
             } else {
                 self.spare(i, m, info.model.is_none(), cx)
             };
-            row.when(i > 0, |d| d.border_t_1().border_color(t.border_subtle))
+            let removing = file.filter(|file| self.removing.as_ref() == Some(&file.id));
+            div()
+                .when(i > 0, |d| d.border_t_1().border_color(t.border_subtle))
+                .child(row)
+                .children(removing.map(|file| self.confirm(m, file, cx)))
         });
         let pick = Button::new("pick-model", s::OWN_MODEL)
             .ghost()
@@ -135,6 +169,178 @@ impl SettingsView {
                 d.child(spinner("model-starting", size::ICON, t.accent, cx))
             })
             .when(failed, |d| d.child(retry))
+    }
+
+    /// Nút "…" và menu của nó.
+    fn more(
+        &self,
+        i: usize,
+        m: &'static ModelProfile,
+        file: &ModelFile,
+        used: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let open = self.menu.as_ref().filter(|menu| menu.model == m.id);
+        let button = IconButton::new(("more-model", i), IconName::Ellipsis, s::MORE_ACTIONS)
+            .pressed(open.is_some())
+            .when(open.is_some(), IconButton::no_tip)
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                // Bấm lại nút lúc menu đang mở là để đóng nó
+                if this.menu_shut.take(event) {
+                    return;
+                }
+                let model = m.id.clone();
+                (this.menu, this.removing) = (
+                    Some(Menu {
+                        model,
+                        on: More::of(used)[0],
+                    }),
+                    None,
+                );
+                window.focus(&this.menu_focus, cx);
+                cx.notify();
+            }));
+        let menu = open.map(|menu| self.menu(menu.on, m, file, used, cx));
+        div().relative().flex_none().child(button).children(menu)
+    }
+
+    fn menu(
+        &self,
+        on: More,
+        m: &'static ModelProfile,
+        file: &ModelFile,
+        used: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let entry = |more: &More| -> MenuEntry {
+            let item = |icon, label| MenuItem::new(icon, label, ListConfirm);
+            match more {
+                More::Restart => item(IconName::RotateCw, s::RESTART_AI),
+                More::Folder => item(IconName::FolderOpen, s::REVEAL_MODEL),
+                More::Remove => {
+                    let size = s::size_of_model(m.size);
+                    item(IconName::Trash2, s::REMOVE_MODEL).meta(size).danger()
+                }
+            }
+            .into()
+        };
+        let list = More::of(used);
+        let entries: Vec<_> = list.iter().map(entry).collect();
+        let place = move |on: More| list.iter().position(|more| *more == on);
+        let step = move |this: &mut Self, by: usize, cx: &mut Context<Self>| {
+            if let Some(menu) = &mut this.menu {
+                menu.on = list[place(menu.on).map_or(0, |at| (at + by) % list.len())];
+                cx.notify();
+            }
+        };
+        let path = file.path.clone();
+        let choose =
+            move |this: &mut Self, more: More, window: &mut Window, cx: &mut Context<Self>| {
+                this.menu = None;
+                window.focus(&this.focus, cx);
+                match more {
+                    More::Restart => this.models.ai.update(cx, |ai, cx| ai.restart(cx)),
+                    More::Folder => cx.reveal_path(&path),
+                    More::Remove => this.removing = Some(m.id.clone()),
+                }
+                cx.notify();
+            };
+        let (lit, chosen, by_key) = (cx.weak_entity(), cx.weak_entity(), choose.clone());
+        let rows = menu_list(
+            &entries,
+            place(on),
+            cx,
+            move |at, _, cx| {
+                let light = |this: &mut Self, cx: &mut Context<Self>| {
+                    if let Some(menu) = this.menu.as_mut().filter(|menu| menu.on != list[at]) {
+                        menu.on = list[at];
+                        cx.notify();
+                    }
+                };
+                lit.update(cx, light).ok();
+            },
+            move |at, window, cx| {
+                let done = chosen.update(cx, |this, cx| choose(this, list[at], window, cx));
+                done.ok();
+            },
+        );
+        let list = float(cx)
+            .id("model-menu")
+            .role(Role::Menu)
+            .aria_label(s::MORE_ACTIONS)
+            .key_context(LIST)
+            .track_focus(&self.menu_focus)
+            .on_action(cx.listener(move |this, _: &ListUp, _, cx| step(this, list.len() - 1, cx)))
+            .on_action(cx.listener(move |this, _: &ListDown, _, cx| step(this, 1, cx)))
+            .on_action(cx.listener(move |this, _: &ListConfirm, window, cx| {
+                // Dòng đang sáng vừa mất khỏi menu thì Enter không làm gì
+                let on = this.menu.as_ref().map(|menu| menu.on);
+                if let Some(on) = on.filter(|on| list.contains(on)) {
+                    by_key(this, on, window, cx);
+                }
+            }))
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                (this.menu, this.menu_shut) = (None, Shut::by(event));
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }))
+            .w(px(metrics::CARD_MENU_W))
+            .p(px(space::S4))
+            .occlude()
+            .children(rows);
+        // Nổi trên khung danh sách model, vì khung đó cắt phần tràn ra ngoài
+        let list = anchored().anchor(Anchor::TopRight).child(list);
+        div()
+            .absolute()
+            .right_0()
+            .bottom(px(-space::S2))
+            .child(deferred(list).with_priority(1))
+    }
+
+    /// Hỏi lại trước khi xóa vài GB phải tải lại mới có.
+    fn confirm(&self, m: &'static ModelProfile, file: &ModelFile, cx: &Context<Self>) -> Div {
+        let t = theme(cx);
+        let path = SharedString::from(file.path.display().to_string());
+        let keep =
+            Button::new("keep-model", s::KEEP).on_click(cx.listener(|this, _, window, cx| {
+                this.removing = None;
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }));
+        let remove = Button::new("remove-model", s::REMOVE_MODEL)
+            .icon(IconName::Trash2)
+            .color(t.danger)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.removing = None;
+                window.focus(&this.focus, cx);
+                this.models
+                    .ai
+                    .update(cx, |ai, cx| ai.remove_model(&m.id, cx));
+                cx.notify();
+            }));
+        div()
+            .v_stack()
+            .gap(px(space::S8))
+            .p(px(space::S12))
+            // Thẳng hàng với tên model
+            .pl(px(space::S12 + size::ICON + space::S12))
+            .bg(t.bg_sunken)
+            .child(
+                div()
+                    .v_stack()
+                    .gap(px(space::S2))
+                    .child(div().medium().child(s::REMOVE_MODEL_ASK))
+                    .child(hint(s::freed(m.size), cx))
+                    .child(hint(path, cx).w_full().truncate()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(space::S8))
+                    .child(keep)
+                    .child(remove),
+            )
     }
 
     /// Model đã kiểm thử mà chưa có trên máy.

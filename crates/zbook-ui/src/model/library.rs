@@ -1,5 +1,5 @@
 use crate::service::*;
-use gpui::SharedString;
+use gpui::{EventEmitter, SharedString};
 use std::rc::Rc;
 use zbook_core::workspace::{TabKind, sort_key_between};
 use zbook_core::{DocId, NoteId, ProjectId};
@@ -40,6 +40,11 @@ pub struct Library {
     early_notes: Option<(ProjectId, Vec<NoteItem>, u64)>,
     pub service: Rc<dyn LibraryService>,
 }
+
+/// Mật khẩu vừa gõ mở được file này: nơi khác đang hỏi thì mở luôn.
+pub struct Unlocked(pub DocId);
+
+impl EventEmitter<Unlocked> for Library {}
 
 struct Early {
     project: ProjectId,

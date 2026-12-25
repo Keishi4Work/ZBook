@@ -17,10 +17,14 @@ use source::StoreSource;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 use tokio::runtime::{Builder, Handle};
+use zbook_ai::backend::LlmBackend;
 use zbook_ai::model::{ModelProfile, identify_file};
 use zbook_ai::retrieve::PassageSource;
-use zbook_ai::server::{Limits, LlamaServer, LoadedModel, ServerConfig, ServerState, ServerStatus};
+use zbook_ai::server::{
+    Limits, LlamaServer, LoadedModel, Remembered, ServerConfig, ServerState, ServerStatus,
+};
 use zbook_ai::tutor::Tutor;
 use zbook_core::anchor::TextPos;
 use zbook_core::gate::{Passage, PassageSet, SourceRef};
@@ -29,6 +33,7 @@ use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_pdf::runtime::{Found, locate};
 use zbook_store::{page, progress};
 use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Selected, Speed};
+use zbook_ui::strings;
 
 /// Trỏ tới `llama-server` khác, để thử.
 const SERVER_ENV: &str = "ZBOOK_LLAMA_SERVER";
@@ -38,12 +43,16 @@ const SERVER: &str = if cfg!(windows) {
     "llama-server"
 };
 
+/// Chờ tiến trình AI thoát chừng này rồi mới xóa file của nó.
+const STOP_WITHIN: Duration = Duration::from_secs(10);
+
 struct State {
     config: Config,
     model: Option<&'static ModelProfile>,
     /// Lần chọn file mới nhất; lần cũ kiểm xong sau thì bỏ.
     turn: u64,
-    checking: bool,
+    /// File đang được kiểm.
+    checking: Option<PathBuf>,
     tutor: Tutor,
     /// `id` của các file trong `config.files` còn nguyên trên máy.
     ready: Vec<String>,
@@ -56,7 +65,11 @@ impl State {
         if !self.ready.contains(&chosen.id) {
             self.ready.push(chosen.id.clone());
         }
-        self.config.files.insert(chosen.id.clone(), chosen);
+        // Một chỗ chỉ có một file: model từng nằm ở đó đã bị ghi đè
+        let files = &mut self.config.files;
+        files.retain(|_, file| file.path != chosen.path);
+        files.insert(chosen.id.clone(), chosen);
+        self.ready.retain(|id| self.config.files.contains_key(id));
     }
 
     fn forget(&mut self, id: &str) {
@@ -120,8 +133,31 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn file(profile: &ModelProfile, chosen: &Chosen) -> ModelFile {
+    ModelFile {
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        path: chosen.path.clone(),
+    }
+}
+
 fn tutor(server: &Arc<LlamaServer>, model: Option<&ModelProfile>) -> Tutor {
     Tutor::new(server.clone(), model.is_some_and(|m| m.paraphrase_judge))
+}
+
+/// Đọc hết vài GB hay chờ tiến trình AI thoát: làm ở luồng riêng, không chiếm luồng nền chung của giao diện.
+fn apart(cx: &App, work: impl FnOnce() -> Result<()> + Send + 'static) -> Task<Result<()>> {
+    let (done, wait) = flume::bounded(1);
+    let run = move || {
+        let _ = done.send(work());
+    };
+    let started = std::thread::Builder::new()
+        .name("model-file".into())
+        .spawn(run);
+    cx.background_executor().spawn(async move {
+        started?;
+        wait.recv_async().await?
+    })
 }
 
 impl StoreAi {
@@ -179,7 +215,7 @@ impl StoreAi {
                 config,
                 model,
                 turn: 0,
-                checking: false,
+                checking: None,
                 ready,
                 downloads: Downloads::default(),
             }),
@@ -212,7 +248,7 @@ impl StoreAi {
             let _ = done.send(());
         });
         // Server không chịu thoát thì `zbook-platform` vẫn giết nó khi app chết
-        let _ = wait.recv_timeout(std::time::Duration::from_secs(3));
+        let _ = wait.recv_timeout(Duration::from_secs(3));
         self.inner.save();
     }
 }
@@ -281,7 +317,7 @@ impl Inner {
             state: match status.state {
                 _ if !state.config.enabled => AiState::Off,
                 _ if !self.has_runtime => AiState::NoRuntime,
-                _ if state.checking => AiState::Checking,
+                _ if state.checking.is_some() => AiState::Checking,
                 ServerState::Off => AiState::Off,
                 ServerState::NoModel | ServerState::Downloading => AiState::NoModel,
                 ServerState::Stopped => AiState::Idle,
@@ -290,13 +326,12 @@ impl Inner {
                 ServerState::Busy { .. } => AiState::Busy,
                 ServerState::Failed => AiState::Failed,
             },
-            model: model.map(|(profile, chosen)| ModelFile {
-                name: profile.name.clone(),
-                path: chosen.path.clone(),
-            }),
+            model: model.map(|(profile, chosen)| file(profile, chosen)),
             speed,
             downloads: state.downloads.list.clone(),
-            ready: state.ready.clone(),
+            ready: (state.ready.iter())
+                .filter_map(|id| Some(file(self.site.find(id)?, state.config.files.get(id)?)))
+                .collect(),
         }
     }
 
@@ -311,6 +346,70 @@ impl Inner {
         state.tutor = tutor(&self.server, Some(profile));
         let remembered = state.config.remembered(&profile.id);
         self.server.set_model(Some(loaded), remembered);
+    }
+
+    /// Xóa file của một model. `net`: nơi chờ tiến trình AI thoát.
+    fn remove_model(&self, id: &str, net: &Handle) -> Result<()> {
+        let file = lock(&self.state).config.files.get(id).cloned();
+        let file = file.context("chưa có file này")?;
+        let place = std::fs::symlink_metadata(&file.path);
+        // Xóa lối tắt thì vài GB kia vẫn còn, còn xóa đích của nó là đụng tới chỗ người dùng không chỉ
+        if place.as_ref().is_ok_and(|m| m.is_symlink()) {
+            anyhow::bail!(strings::MODEL_IS_LINK);
+        }
+        // Quên trước khi xóa: tắt máy giữa chừng thì cùng lắm còn một file thừa, không phải một lựa chọn hỏng
+        let mut state = lock(&self.state);
+        state.forget(id);
+        // Đang kiểm lại chính file này thì thôi. File khác đang được kiểm thì vẫn là lựa chọn mới nhất
+        if state.checking.as_ref() == Some(&file.path) {
+            state.turn += 1;
+            state.checking = None;
+        }
+        let used = (state.config.model.as_ref()).is_some_and(|m| m.id == id);
+        if used {
+            (state.config.model, state.model) = (None, None);
+            state.tutor = tutor(&self.server, None);
+            self.server.set_model(None, Remembered::default());
+        }
+        drop(state);
+        self.save();
+        self.changed();
+        if used {
+            let server = self.server.clone();
+            let (gone, wait) = flume::bounded(1);
+            net.spawn(async move {
+                server.gone().await;
+                let _ = gone.send(());
+            });
+            let _ = wait.recv_timeout(STOP_WITHIN);
+        }
+        if place.is_err() {
+            anyhow::bail!(strings::MODEL_NOT_THERE);
+        }
+        // Chỗ đó giờ có thể là file khác của người dùng
+        if !file.unchanged() {
+            anyhow::bail!(strings::MODEL_CHANGED);
+        }
+        match std::fs::remove_file(&file.path) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                self.log
+                    .line(&format!("xóa model {}: {e}", file.path.display()));
+                // File vẫn còn đó thì vẫn dùng được
+                let mut state = lock(&self.state);
+                state.keep(file.clone());
+                if let Some(profile) = self.site.find(id)
+                    && used
+                    && state.model.is_none()
+                {
+                    self.adopt(&mut state, profile, file);
+                }
+                drop(state);
+                self.save();
+                self.changed();
+                Err(anyhow::anyhow!(strings::model_not_removed(&e.to_string())))
+            }
+        }
     }
 
     /// Đổi sang file đã có. Nó khác đi từ lần trước thì kiểm lại.
@@ -329,7 +428,7 @@ impl Inner {
         let mut state = lock(&self.state);
         // Đang kiểm file khác thì lựa chọn này mới hơn
         state.turn += 1;
-        state.checking = false;
+        state.checking = None;
         self.adopt(&mut state, profile, file);
         drop(state);
         self.save();
@@ -342,7 +441,7 @@ impl Inner {
         let turn = {
             let mut state = lock(&self.state);
             state.turn += 1;
-            state.checking = true;
+            state.checking = Some(path.clone());
             state.turn
         };
         self.changed();
@@ -352,7 +451,7 @@ impl Inner {
         if state.turn != turn {
             return Ok(());
         }
-        state.checking = false;
+        state.checking = None;
         let result = match found {
             Ok((profile, chosen)) => {
                 state.keep(chosen.clone());
@@ -453,8 +552,7 @@ impl AiService for StoreAi {
 
     fn choose_model(&self, path: PathBuf, cx: &App) -> Task<Result<()>> {
         let inner = self.inner.clone();
-        cx.background_executor()
-            .spawn(async move { inner.choose(path) })
+        apart(cx, move || inner.choose(path))
     }
 
     fn download(&self, id: &str, to: Option<PathBuf>) {
@@ -471,8 +569,7 @@ impl AiService for StoreAi {
 
     fn use_model(&self, id: &str, cx: &App) -> Task<Result<()>> {
         let (inner, id) = (self.inner.clone(), id.to_owned());
-        cx.background_executor()
-            .spawn(async move { inner.use_ready(&id) })
+        apart(cx, move || inner.use_ready(&id))
     }
 
     fn set_enabled(&self, on: bool) {
@@ -488,5 +585,28 @@ impl AiService for StoreAi {
 
     fn retry(&self) {
         self.inner.server.retry();
+    }
+
+    fn remove_model(&self, id: &str, cx: &App) -> Task<Result<()>> {
+        let (inner, id, net) = (self.inner.clone(), id.to_owned(), self.net.handle.clone());
+        apart(cx, move || inner.remove_model(&id, &net))
+    }
+
+    fn restart(&self) {
+        let state = lock(&self.inner.state);
+        let Some((profile, chosen)) = state.model.zip(state.config.model.as_ref()) else {
+            return;
+        };
+        let loaded = LoadedModel {
+            profile: profile.clone(),
+            path: chosen.path.clone(),
+        };
+        let server = self.inner.server.clone();
+        server.set_model(Some(loaded), Remembered::default());
+        drop(state);
+        self.net.handle.spawn(async move {
+            // Không chạy được thì trạng thái của server đã nói
+            let _ = server.ensure_ready().await;
+        });
     }
 }

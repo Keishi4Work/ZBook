@@ -1,6 +1,7 @@
 //! Đưa file vào project và vào hàng đợi của worker (07 mục 5, N1, N7).
 
 use super::{Backend, lock};
+use crate::pdf::Reading;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -10,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 use zbook_core::{DocId, ProjectId};
-use zbook_ingest::{DocJob, FileStamp, HashRun, KnownPage, Picked, hash_file, pick};
+use zbook_ingest::{DocJob, FileStamp, HashRun, KnownPage, Picked, View, hash_file, pick};
 use zbook_store::doc::{Added, DocPath, DocState, NewDoc};
 use zbook_store::{Connection, Error, doc, meta, now_ms, page};
 use zbook_ui::service::{AddReport, AppEvent, ImportFile, ImportPreview};
@@ -135,14 +136,20 @@ fn known(state: page::PageState) -> zbook_ingest::PageState {
     }
 }
 
-/// Việc của một PDF, cùng mọi nơi có thể có file. `None` khi không còn gì để làm.
-fn job(c: &Connection, id: DocId) -> zbook_store::Result<Option<(doc::Doc, Vec<DocPath>, DocJob)>> {
+/// Việc của một PDF, cùng mọi nơi có thể có file. `None` khi không còn gì để làm. `again`: người dùng vừa xin mở lại
+/// file hỏng.
+fn job(
+    c: &Connection,
+    id: DocId,
+    again: bool,
+) -> zbook_store::Result<Option<(doc::Doc, Vec<DocPath>, DocJob)>> {
     let Some(d) = doc::get(c, id)? else {
         return Ok(None);
     };
     // Khóa hoặc hỏng thì chờ người dùng
-    if matches!(d.state, DocState::Locked | DocState::Broken) || doc::projects_of(c, id)?.is_empty()
-    {
+    let recheck = again && d.state == DocState::Broken;
+    let waits = matches!(d.state, DocState::Locked | DocState::Broken) && !recheck;
+    if waits || doc::projects_of(c, id)?.is_empty() {
         return Ok(None);
     }
     let mut pages: Vec<KnownPage> = page::list(c, id)?
@@ -152,13 +159,15 @@ fn job(c: &Connection, id: DocId) -> zbook_store::Result<Option<(doc::Doc, Vec<D
             tries: p.tries,
         })
         .collect();
-    let opened = d.state == DocState::Ok && d.page_count == Some(pages.len() as u32);
+    let opened = d.state != DocState::Checking && d.page_count == Some(pages.len() as u32);
     if !opened {
         pages.clear();
-    } else if !pages.iter().any(|p| {
+    }
+    let left = pages.iter().any(|p| {
         use zbook_ingest::PageState::{NeedOcr, Pending};
         matches!(p.state, Pending | NeedOcr)
-    }) {
+    });
+    if opened && !left && !recheck {
         return Ok(None);
     }
     let job = DocJob {
@@ -168,6 +177,7 @@ fn job(c: &Connection, id: DocId) -> zbook_store::Result<Option<(doc::Doc, Vec<D
         pages,
         want_outline: page::outline(c, id)?.is_none(),
         want_language: page::lang(c, id)?.is_none(),
+        recheck,
     };
     Ok(Some((d, doc::paths(c, id)?, job)))
 }
@@ -178,6 +188,25 @@ fn mtime(m: &Metadata) -> i64 {
         Ok(d) => d.as_millis() as i64,
         Err(before) => -(before.duration().as_millis() as i64),
     })
+}
+
+impl Reading for Backend {
+    fn set_views(&self, views: Vec<View>) {
+        self.with_ingest(|i| i.set_views(views));
+    }
+
+    fn reopen(self: Arc<Self>, doc: DocId, password: Option<String>) {
+        let backend = self.clone();
+        let run = move || {
+            if let Err(e) = backend.read_again(doc, password) {
+                backend.log.line(&format!("mở lại PDF {}: {e:#}", doc.0));
+            }
+        };
+        let started = std::thread::Builder::new().name("reopen".into()).spawn(run);
+        if let Err(e) = started {
+            self.log.line(&format!("mở lại PDF {}: {e}", doc.0));
+        }
+    }
 }
 
 impl Backend {
@@ -362,14 +391,42 @@ impl Backend {
 
     /// Đưa các PDF còn việc vào hàng đợi. File không thấy thì thôi: hàng ở sidebar đã ghi "Thiếu file".
     pub(super) fn queue_now(&self, docs: Vec<DocId>) -> Result<()> {
+        self.queue_with(docs, None, false)?;
+        Ok(())
+    }
+
+    /// File khóa vừa có mật khẩu thì làm tiếp phần còn lại. File hỏng thì vẫn là hỏng tới khi worker mở được: app
+    /// không được mở nó trước worker (07 mục 5.1).
+    fn read_again(&self, id: DocId, password: Option<String>) -> Result<()> {
+        self.store
+            .user(move |c| match doc::get(c, id)? {
+                Some(d) if d.state == DocState::Locked => {
+                    // Biết số trang rồi thì trang đã đọc xong vẫn dùng được
+                    let known = d.page_count.map_or(DocState::Checking, |_| DocState::Ok);
+                    doc::set_state(c, id, known, None)
+                }
+                _ => Ok(()),
+            })
+            .recv()?;
+        self.tell_pdf(id)?;
+        if !self.queue_with(vec![id], password, true)? {
+            // Không có gì để làm, như khi file vừa biến mất: hàng tự nói
+            self.tell_pdf(id)?;
+        }
+        Ok(())
+    }
+
+    /// `false`: không file nào có việc.
+    fn queue_with(&self, docs: Vec<DocId>, password: Option<String>, again: bool) -> Result<bool> {
         let found = self
             .store
             .read(move |c| {
                 docs.into_iter()
-                    .filter_map(|id| job(c, id).transpose())
+                    .filter_map(|id| job(c, id, again).transpose())
                     .collect::<zbook_store::Result<Vec<_>>>()
             })
             .recv()?;
+        let mut queued = false;
         for (d, paths, mut job) in found {
             let (path, why) = match self.locate(&d, &paths)? {
                 Located::At(path) => (Some(path), None),
@@ -381,13 +438,15 @@ impl Backend {
             }
             if let Some(path) = path {
                 job.path = path;
+                job.password.clone_from(&password);
                 self.with_ingest(|i| i.add(vec![job]));
+                queued = true;
             }
         }
         // File mới vào nằm cuối hàng, nên xếp lại mỗi lần thêm
         let order = lock(&self.current).docs.clone();
         self.with_ingest(|i| i.set_order(order));
-        Ok(())
+        Ok(queued)
     }
 
     /// Nơi đang có đúng nội dung này. Giờ sửa hoặc kích thước khác thì băm lại rồi mới tin.

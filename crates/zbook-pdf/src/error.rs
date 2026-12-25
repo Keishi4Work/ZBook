@@ -62,6 +62,9 @@ impl Error {
             }
             PdfiumError::PdfiumLibraryInternalError(I::PasswordError) => Self::PasswordRequired,
             PdfiumError::PdfiumLibraryInternalError(I::SecurityError) => Self::Unsupported,
+            PdfiumError::PdfiumLibraryInternalError(I::FormatError) => {
+                Self::Broken("đây không phải PDF, hoặc file chưa được chép xong".into())
+            }
             e => Self::Broken(format!("{e:?}")),
         }
     }

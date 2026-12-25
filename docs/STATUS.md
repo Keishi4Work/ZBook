@@ -6,10 +6,10 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Làm tiếp theo thứ tự này:**
 
-1. Phần còn lại của AI: nhật ký lượt AI (`ai_turn`), "Tóm tắt" có giao diện, menu "…" của model đã có (khởi động lại, mở thư mục, xóa khỏi máy).
+1. Phần còn lại của AI: nhật ký lượt AI (`ai_turn`), "Tóm tắt" có giao diện.
 2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, đậm nghiêng, liên kết và công thức hiện đúng kiểu trong ô bảng (hiện còn thấy dấu markdown), nút xóa trên khối "Từ AI".
 3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
-4. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
+4. Hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
 5. `xtask gen-corpus`, `bench`.
 6. Bản cài kế tiếp: `RELEASE` lớn hơn 10.
 
@@ -21,9 +21,9 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 |---|---|---|
 | M0 | Gần xong | Editor và `gpui_platform_linux` đã vá trong `vendor/`; app thử gõ ở `spikes/`. llama.cpp do `packaging/linux/package.sh` tải và kiểm SHA-256. Còn: `xtask m0` đo S2 đến S4 |
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
-| M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight; mới chạy trên X11 của máy build. Còn: mục lục, ô nhập số trang, nhập mật khẩu, chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
+| M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight, mục lục, ô nhập số trang, file có mật khẩu; mới chạy trên X11 của máy build. Còn: chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Còn: trung tâm việc nền |
-| M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, tải model trong app (đã tải thật Bonsai 2 9B từ huggingface.co, tự kiểm rồi dùng), `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: giao diện của Tóm tắt, nhật ký lượt, chạy với GPU |
+| M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, tải model trong app (đã tải thật Bonsai 2 9B từ huggingface.co, tự kiểm rồi dùng), khởi động lại AI, xóa model khỏi máy, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: giao diện của Tóm tắt, nhật ký lượt, chạy với GPU |
 | M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-10 (kèm llama.cpp Vulkan) cài, mở, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
 | M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút, phím và kéo thả, bấm trích dẫn về nguồn, dấu ở lề PDF, menu `/`, thanh định dạng, chip nguồn, khối "Từ AI". Còn: gõ tay trên Fedora |
@@ -125,6 +125,12 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Số kết quả của một file | PDF: mỗi trang khớp một kết quả, nhảy tới chỗ đúng dấu nhất và tô mọi chỗ trong trang; ghi chú: mỗi chỗ khớp một kết quả. Đếm từng chỗ trong mọi trang khớp thì phải đọc chữ của tất cả các trang đó. `Ctrl+F` vẫn đếm từng chỗ |
 | Rất nhiều file cùng khớp | Cắt đoạn trích cho tối đa 200 hàng, sau đó mỗi file còn một hàng và nút "Xem thêm" |
 | Chương trong tab Tiến độ khi mục lục bọc trong một mục mang tên sách | Lấy cấp nông nhất có từ hai mục trở lên |
+| Phím mở mục lục và ô nhập số trang | `Ctrl+Shift+O` và `Ctrl+G`, có cả trong bảng lệnh. Đang ở ghi chú thì tác động lên PDF đang hiện |
+| Mục nào được tô trong mục lục | Mục chứa dòng ở 1/4 trên của vùng nhìn. Vừa bấm một mục thì mục đó được tô cho tới khi cuộn, kể cả khi nó ở cuối file và không lên được mép trên |
+| Nhánh nào mở sẵn trong mục lục | Chỉ nhánh đang đọc; đọc sang chương khác thì chương cũ gập lại, trừ nhánh tự tay mở. Cả mục lục bọc trong một mục mang tên sách thì mục đó mở sẵn |
+| Mục lục đang mở mà pane hẹp lại dưới 720 (ví dụ mở ghi chú bên cạnh) | Tạm ẩn để không che trang, pane rộng ra thì hiện lại. Mở khi pane đang hẹp thì nổi trên trang như hình |
+| Bàn phím trong mục lục | Như cây file: mũi tên để đi, `→` mở, `←` gập, `Enter` tới mục rồi trả bàn phím về trang sách, `Esc` đóng |
+| Tên mục hiện trước khi gõ số trang | Mục đầu tiên bắt đầu trên trang đó, không có thì mục chứa trang. Số trang là thứ tự trong file, không phải số in trên giấy |
 | Một đoạn diễn đạt nhiều lần, hoặc vừa diễn đạt vừa còn vướng | Gộp thành một đoạn, lấy lời mới nhất |
 | Đánh dấu còn vướng ở đâu | Nút cờ trên thanh bôi đen (nút thứ 7, dùng được cả khi tắt AI) và menu "…" của mọi thẻ AI, không chỉ thẻ Hỏi. Câu tự gõ thì đánh dấu câu gốc đầu tiên mà thẻ đã dẫn |
 | Dấu còn vướng trên trang | Cờ ở lề trái, xếp dưới dấu trích và trên chấm của thẻ đã thu. Bấm cờ thì đoạn được chọn lại kèm thanh thao tác, để hỏi tiếp hoặc bỏ dấu. Đánh dấu lại đúng đoạn cũ thì vẫn là một dấu, kể cả khi trang vừa được nhận dạng lại |
@@ -236,6 +242,10 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Dán lời AI vào giữa một câu | Thành khối riêng dưới đoạn đó, con trỏ xuống dòng trống mời viết lại. Đang chọn chữ thì chữ đó còn nguyên. Đang ghép dấu thì chờ chốt từ rồi mới chèn |
 | Kiểm tra ý hiểu khi có lời AI xen giữa | Đoạn viết dưới khối "Từ AI" vẫn được so với trích dẫn PDF ở trên khối đó |
 | AI đang nạp hoặc đang trả lời | Nhận dạng chữ trang quét dừng sau trang đang làm, xong thì chạy tiếp |
+| Mật khẩu của PDF | Nhập ngay trong pane. Chỉ giữ trong bộ nhớ tới khi thoát app, lần mở sau hỏi lại. File mở ở hai pane thì gõ một lần. Chữ của file vẫn vào chỉ mục trên máy như mọi file, nên tìm được cả khi chưa nhập lại mật khẩu |
+| File hỏng | Có nút "Thử mở lại". Worker mở thử trước, mở được thì trang mới hiện, vì file có thể từng làm sập PDFium. Trang đã đọc xong thì không đọc lại |
+| Xóa model khỏi máy | Hỏi lại ngay trong hàng của model, không mở thêm hộp thoại. Đang dùng thì dừng AI trước. File đã đổi từ lần kiểm trước, hoặc ổ chứa nó đã rút, thì chỉ bỏ khỏi danh sách và nói rõ. File là lối tắt thì không đụng tới |
+| Khởi động lại AI | Thử lại từ mức nhanh nhất, để máy vừa rảnh VRAM thì được chạy nhanh trở lại |
 
 ## Lượt soát PR 9 tìm ra, chưa sửa
 

@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::anchor::{LinkTarget, TextPos, first_ink, resolve};
 use zbook_core::{DocId, PageIx};
 use zbook_ingest::View;
-use zbook_pdf::{Bitmap, DrawMark, PaperTone, Priority, RenderSpec, RenderThread, Strip};
+use zbook_pdf::{
+    Bitmap, DrawMark, OutlineItem, PaperTone, Priority, RenderSpec, RenderThread, Strip,
+};
 use zbook_store::Connection;
 use zbook_store::mark::{Mark, MarkKind};
 use zbook_store::page::{DocTexts, PageState};
@@ -20,7 +22,7 @@ use zbook_ui::model::search::QuotePlace;
 use zbook_ui::service::PaperTheme;
 use zbook_ui::theme::tokens::paper;
 use zbook_ui::views::pdf::{
-    Highlight, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip, PageText,
+    Heading, Highlight, MAX_REQUEST_PIXELS, OpenError, PageRequest, PageSize, PageStrip, PageText,
     PdfSource, QuoteMark, STRIP, Urgency,
 };
 
@@ -50,10 +52,20 @@ pub struct Pdfium {
     /// `Err`: lý do không chạy được luồng vẽ, hoặc đã đóng.
     thread: RefCell<Result<RenderThread, SharedString>>,
     store: Store,
-    on_views: Box<dyn Fn(Vec<View>)>,
+    ingest: Arc<dyn Reading>,
+    /// Mật khẩu đã mở được file, chỉ giữ tới khi tắt app.
+    passwords: Arc<Mutex<HashMap<DocId, String>>>,
     blocked: BlockedPages,
     /// Highlight đã xóa trong phiên này, để hoàn tác đúng nguyên trạng.
     removed: Arc<Mutex<HashMap<String, Mark>>>,
+}
+
+/// Việc đọc chữ ở nền, chạy song song với việc vẽ trang.
+pub trait Reading: Send + Sync {
+    /// Trang đang xem ở mỗi pane.
+    fn set_views(&self, views: Vec<View>);
+    /// Đọc lại một file đang khóa hoặc bị coi là hỏng. Không chờ gì.
+    fn reopen(self: Arc<Self>, doc: DocId, password: Option<String>);
 }
 
 impl Pdfium {
@@ -64,7 +76,7 @@ impl Pdfium {
         store: Store,
         blocked: BlockedPages,
         log: &Log,
-        on_views: impl Fn(Vec<View>) + 'static,
+        ingest: Arc<dyn Reading>,
     ) -> Self {
         if let Some(DrawMark { doc, page }) = zbook_pdf::take_mark(marker) {
             log.line(&format!("lần trước tắt khi đang vẽ PDF {doc:?}, {page:?}"));
@@ -81,7 +93,8 @@ impl Pdfium {
         Self {
             thread: RefCell::new(thread),
             store,
-            on_views: Box::new(on_views),
+            ingest,
+            passwords: Arc::default(),
             blocked,
             removed: Arc::default(),
         }
@@ -106,12 +119,15 @@ impl PdfSource for Pdfium {
         password: Option<String>,
         cx: &App,
     ) -> Task<Result<Vec<PageSize>, OpenError>> {
+        let typed = password.is_some();
+        let password = password.or_else(|| lock(&self.passwords).get(&doc).cloned());
         let ticket = match &*self.thread.borrow() {
-            Ok(thread) => thread.open(doc, path, password),
+            Ok(thread) => thread.open(doc, path, password.clone()),
             Err(why) => return Task::ready(Err(OpenError::Broken(why.clone()))),
         };
         let pages = self.store.read(move |conn| doc::blocked_pages(conn, doc));
         let blocked = self.blocked.clone();
+        let (passwords, ingest) = (self.passwords.clone(), self.ingest.clone());
         cx.background_spawn(async move {
             // Đọc hỏng thì cứ vẽ: dấu của luồng vẽ vẫn ghi lại nếu trang làm sập lần nữa.
             if let Ok(pages) = pages.await {
@@ -119,10 +135,18 @@ impl PdfSource for Pdfium {
             }
             let layout = ticket.recv().await.map_err(|e| match e {
                 zbook_pdf::Error::NotFound => OpenError::Missing,
+                // Không gõ gì mà sai là mật khẩu đã nhớ của lần trước
+                zbook_pdf::Error::WrongPassword if !typed => OpenError::NeedsPassword,
                 zbook_pdf::Error::WrongPassword => OpenError::WrongPassword,
                 zbook_pdf::Error::PasswordRequired => OpenError::NeedsPassword,
+                zbook_pdf::Error::Broken(why) => OpenError::Broken(why.into()),
                 other => OpenError::Broken(other.to_string().into()),
             })?;
+            // Cả khi dùng mật khẩu đã nhớ: file vừa gỡ rồi thêm lại thì việc nền chưa biết mật khẩu
+            if let Some(password) = password {
+                lock(&passwords).insert(doc, password.clone());
+                ingest.reopen(doc, Some(password));
+            }
             Ok(layout
                 .pages
                 .iter()
@@ -192,7 +216,7 @@ impl PdfSource for Pdfium {
 
     fn set_views(&self, views: Vec<(DocId, PageIx)>) {
         let views = views.into_iter().map(|(doc, page)| View { doc, page });
-        (self.on_views)(views.collect());
+        self.ingest.set_views(views.collect());
     }
 
     fn retry_page(&self, doc: DocId, page: PageIx) {
@@ -222,6 +246,28 @@ impl PdfSource for Pdfium {
 
     fn quotes(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<QuoteMark>>> {
         reply(self.store.read(move |conn| quote_marks(conn, doc)), cx)
+    }
+
+    fn reopen(&self, doc: DocId) {
+        let password = lock(&self.passwords).get(&doc).cloned();
+        self.ingest.clone().reopen(doc, password);
+    }
+
+    fn outline(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Option<Vec<Heading>>>> {
+        let json = reply(self.store.read(move |conn| page::outline(conn, doc)), cx);
+        cx.background_spawn(async move {
+            let Some(json) = json.await? else {
+                return Ok(None);
+            };
+            let items: Vec<OutlineItem> = serde_json::from_str(&json)?;
+            let heading = |item: OutlineItem| Heading {
+                title: item.title.into(),
+                level: item.level,
+                page: item.page,
+                y: item.y.unwrap_or(0.0),
+            };
+            Ok(Some(items.into_iter().map(heading).collect()))
+        })
     }
 
     fn highlights(&self, doc: DocId, cx: &App) -> Task<anyhow::Result<Vec<Highlight>>> {

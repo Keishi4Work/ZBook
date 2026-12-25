@@ -282,7 +282,7 @@ impl Inner {
                 state.downloads.forget(&model.id);
                 state.keep(chosen.clone());
                 // Đang dùng model khác thì để người dùng tự đổi
-                if state.model.is_none() && !state.checking {
+                if state.model.is_none() && state.checking.is_none() {
                     self.adopt(&mut state, model, chosen);
                 }
                 drop(state);

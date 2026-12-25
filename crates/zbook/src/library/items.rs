@@ -159,22 +159,38 @@ fn last_session(c: &Connection, project: ProjectId) -> Result<Option<LastSession
     }))
 }
 
-/// Mục gần nhất bắt đầu trước hoặc ngay tại trang này.
+/// Mục gần nhất bắt đầu trước hoặc ngay tại trang này. Mục lục có thể không xếp theo trang.
 fn heading(outline_json: &str, page: PageIx) -> Option<SharedString> {
     let items: Vec<OutlineItem> = serde_json::from_str(outline_json).ok()?;
     items
         .into_iter()
-        .rfind(|i| i.page.is_some_and(|p| p <= page))
+        .filter(|i| i.page.is_some_and(|p| p <= page))
+        .max_by_key(|i| i.page)
         .map(|i| i.title.into())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ranges;
+    use super::{OutlineItem, PageIx, heading, ranges};
 
     #[test]
     fn pages_become_ranges() {
         assert_eq!(ranges([0, 1, 2, 5, 7, 8].into_iter()), [0..3, 5..6, 7..9]);
         assert!(ranges(std::iter::empty()).is_empty());
+    }
+
+    #[test]
+    fn the_last_heading_ignores_the_order_of_the_outline() {
+        let items =
+            [("Một", 1), ("Hai", 40), ("Mục lục hình", 2)].map(|(title, page)| OutlineItem {
+                title: title.into(),
+                level: 0,
+                page: Some(PageIx(page)),
+                y: None,
+            });
+        let json = serde_json::to_string(&items).unwrap();
+        let at = |page| heading(&json, PageIx(page)).map(String::from);
+        assert_eq!(at(47).as_deref(), Some("Hai"));
+        assert_eq!((at(5).as_deref(), at(0)), (Some("Mục lục hình"), None));
     }
 }

@@ -74,7 +74,7 @@ impl Rows {
                 Some(name) => DocStatus::DriveOff(name),
                 None => DocStatus::Missing,
             };
-        } else if item.status == DocStatus::Checking
+        } else if !matches!(item.status, DocStatus::Ready | DocStatus::Locked)
             && let Some(why) = lock(&self.troubles).get(&item.id)
         {
             item.status = DocStatus::Broken(why.clone().into());
