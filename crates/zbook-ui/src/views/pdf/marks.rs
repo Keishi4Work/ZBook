@@ -133,6 +133,8 @@ impl PdfView {
         self.pointer = event.position;
         // Nhấn đúp hay nhấn ba chọn xong ngay: rê thêm vài pixel không được làm mất.
         self.selecting = event.click_count == 1;
+        // Lần trước có thể đã nhả chuột ngoài cửa sổ
+        self.grabbed = false;
         if event.click_count == 1 && !event.modifiers.shift && self.grab(event.position, cx) {
             return cx.notify();
         }

@@ -97,8 +97,14 @@ fn a_click_on_the_passage_only_clears_it(cx: &mut TestAppContext) {
     assert!(!w.shows("quote", cx));
     w.app.press("ctrl-shift-e", cx);
     assert_eq!(w.text(cx), NOTE);
-    // Quét lại từ chính chỗ đó vẫn chọn được
+    // Quét lại từ chính chỗ đó vẫn chọn được, kể cả khi lần bấm trước nhả ngoài cửa sổ
     choose(&w, cx);
+    w.app.on(cx, |window, cx| {
+        window.pointer_down(on_it, MouseButton::Left, cx);
+        window.pointer_move(on_it, None, cx);
+    });
+    sweep(&w.app, 4, 7, cx);
+    assert!(w.shows("quote", cx));
 }
 
 #[gpui::test]
