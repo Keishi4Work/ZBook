@@ -47,6 +47,7 @@ pub enum PopupKind {
     QuickOpen,
     Dialog,
     Settings,
+    Jobs,
 }
 
 pub(super) struct Open {
@@ -482,6 +483,9 @@ impl Shell {
         self.models
             .search
             .update(cx, |search, _| search.waiting = None);
+        self.models
+            .library
+            .update(cx, |library, _| library.landing = None);
         let Some(id) = self.models.library.read(cx).project_id() else {
             return;
         };
@@ -528,6 +532,7 @@ impl Shell {
         (self.models.search).update(cx, |search, cx| search.leave_project(cx));
         (self.panes).update(cx, |panes, cx| panes.leave_project(cx));
         self.land_waiting(cx);
+        self.land_page(cx);
         self.focus_main(window, cx);
     }
 
@@ -656,7 +661,8 @@ impl Shell {
             return false;
         };
         self.sidebar.update(cx, |sidebar, cx| {
-            if sidebar.menu_for.take().is_some() {
+            let jobs = std::mem::take(&mut sidebar.jobs_open);
+            if sidebar.menu_for.take().is_some() || jobs {
                 cx.notify();
             }
         });
@@ -828,6 +834,12 @@ impl Shell {
                 .absolute()
                 .left(px(space::S8))
                 .top(px(size::TITLEBAR + space::S2))
+                .child(view)
+                .into_any_element(),
+            Place::Foot { left } => div()
+                .absolute()
+                .left(px(left))
+                .bottom(px(size::STATUSBAR + space::S4))
                 .child(view)
                 .into_any_element(),
             Place::Top => div()

@@ -101,6 +101,8 @@ pub struct Status {
     pub activity: Activity,
     /// Trang đang OCR.
     pub ocr: Vec<(DocId, PageIx)>,
+    /// Người dùng đang tạm dừng OCR, kể cả khi `activity` là việc khác hay trang cuối còn làm nốt.
+    pub paused: bool,
     pub docs: Vec<DocProgress>,
 }
 
@@ -111,4 +113,8 @@ pub struct DocProgress {
     pub need_ocr: u32,
     pub ready: u32,
     pub failed: u32,
+    /// Một worker đang làm file này.
+    pub busy: bool,
+    /// Không mở được file: các trang chờ đứng yên tới khi file được mở lại.
+    pub stuck: bool,
 }

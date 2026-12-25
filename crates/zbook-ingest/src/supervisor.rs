@@ -19,6 +19,9 @@ use zbook_platform::proc;
 
 /// Nhịp kiểm tra khi đang có việc; cũng là khoảng tối thiểu giữa hai lần báo tiến độ (4 lần mỗi giây).
 const TICK: Duration = Duration::from_millis(250);
+/// Lý do ghi cho trang mà worker chết hoặc treo khi đang làm.
+pub const DIED: &str = "tiến trình nhận dạng dừng đột ngột";
+pub const SILENT: &str = "quá lâu không phản hồi";
 const MAX_WORKERS: usize = 2;
 /// Số lần worker chết liên tiếp mà không quy được cho trang hay file nào thì thôi, chờ người dùng.
 const MAX_BLIND_DEATHS: u32 = 5;
@@ -53,6 +56,7 @@ enum Event {
     AiBusy(bool),
     Pause,
     Resume,
+    Unblock,
     Parallel(usize),
     Retry(DocId, Option<PageIx>),
     Worker(u64, FromWorker),
@@ -128,9 +132,14 @@ impl Ingest {
         self.send(Event::Pause);
     }
 
-    /// Chạy tiếp sau khi tạm dừng, hoặc thử lại sau khi bị chặn ([`Activity::Blocked`], [`Activity::OcrBlocked`]).
+    /// Chạy tiếp sau khi tạm dừng.
     pub fn resume(&self) {
         self.send(Event::Resume);
+    }
+
+    /// Thử lại sau khi bị chặn ([`Activity::Blocked`], [`Activity::OcrBlocked`]). Đang tạm dừng thì vẫn tạm dừng.
+    pub fn unblock(&self) {
+        self.send(Event::Unblock);
     }
 
     /// Số trang OCR cùng lúc, 1 hoặc 2 (2 khi máy rảnh và cắm điện).
@@ -279,9 +288,16 @@ impl Supervisor {
             Event::Views(views) => self.board.set_views(views),
             Event::Order(order) => self.board.set_order(&order),
             Event::AiBusy(busy) => self.gate.set_ai_busy(busy, Instant::now()),
-            Event::Pause => self.gate.set_paused(true),
+            Event::Pause => {
+                self.gate.set_paused(true);
+                self.reported_at = None;
+            }
             Event::Resume => {
                 self.gate.set_paused(false);
+                self.reported_at = None;
+            }
+            Event::Unblock => {
+                self.reported_at = None;
                 self.fault = None;
                 self.ocr_fault = None;
                 for s in &mut self.slots {
@@ -291,6 +307,7 @@ impl Supervisor {
             }
             Event::Parallel(n) => self.parallel = n.clamp(1, MAX_WORKERS),
             Event::Retry(doc, page) => {
+                self.reported_at = None;
                 if page.is_none() {
                     self.forget(doc);
                 }
@@ -311,7 +328,7 @@ impl Supervisor {
             }
             Event::WorkerGone(id) => {
                 if let Some(slot) = self.slot_of(id) {
-                    self.lost(slot, "tiến trình nhận dạng dừng đột ngột", false);
+                    self.lost(slot, DIED, false);
                 }
             }
             Event::Stop => {}
@@ -524,7 +541,7 @@ impl Supervisor {
             s.ticks += 1;
             if s.running.is_some() {
                 if s.ticks >= limit(self.config.silence) {
-                    self.lost(slot, "quá lâu không phản hồi", true);
+                    self.lost(slot, SILENT, true);
                     self.dirty = true;
                 }
             } else if s.ticks >= limit(self.config.idle_exit)
@@ -673,6 +690,7 @@ impl Supervisor {
         Status {
             activity,
             ocr,
+            paused: self.gate.paused(),
             docs: self.board.progress(),
         }
     }

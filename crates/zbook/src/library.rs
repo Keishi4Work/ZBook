@@ -31,7 +31,7 @@ use zbook_platform::dirs::Dirs;
 use zbook_store::notes::fs::Trash;
 use zbook_store::notes::{Config, NoteEvent, NoteService, ProjectWatch, Timing, real_fs::RealFs};
 use zbook_store::{
-    Fts5, Generation, OpenReport, Store, UserDb, doc, meta, note, now_ms, passage, progress,
+    Fts5, Generation, OpenReport, Store, UserDb, doc, meta, note, now_ms, page, passage, progress,
     progress::DocView, project, project_file, search,
 };
 use zbook_ui::model::progress::ProgressData;
@@ -238,11 +238,8 @@ impl Backend {
             projects: projects.into_iter().map(files::check_folder).collect(),
             current,
             settings: lock(&self.settings).clone(),
-            jobs: JobStatus {
-                label: strings::JOB_IDLE.into(),
-                detail: None,
-                progress: None,
-            },
+            // Hàng đợi tự báo ngay khi nhận được việc còn dở
+            jobs: Jobs::default(),
             notice: lock(&self.notice).take().map(Into::into),
         })
     }
@@ -869,6 +866,40 @@ impl LibraryService for StoreLibrary {
 
     fn forget_search(&self, query: Option<String>, cx: &App) -> Task<Result<()>> {
         self.write(cx, move |c| search::forget(c, query.as_deref()))
+    }
+
+    fn pause_ocr(&self, paused: bool, cx: &App) -> Task<Result<()>> {
+        self.backend.with_ingest(|i| match paused {
+            true => i.pause(),
+            false => i.resume(),
+        });
+        self.write(cx, move |c| meta::set_ocr_paused(c, paused))
+    }
+
+    fn retry_jobs(&self) {
+        self.backend.with_ingest(Ingest::unblock);
+    }
+
+    fn retry_pages(&self, doc: DocId, cx: &App) -> Task<Result<()>> {
+        self.go(cx, move |b| async move {
+            b.store
+                .text(move |c| page::retry_failed(c, doc, None))
+                .await?;
+            b.with_ingest(|i| i.retry(doc, None));
+            Ok(())
+        })
+    }
+
+    fn failed_pages(&self, doc: DocId, cx: &App) -> Task<Result<Vec<FailedPage>>> {
+        self.read(cx, move |c| {
+            let failed = page::failed(c, doc)?.into_iter();
+            Ok(failed
+                .map(|(page, why)| FailedPage {
+                    page,
+                    why: items::page_reason(&why).into(),
+                })
+                .collect())
+        })
     }
 
     fn save_layout(&self, project: ProjectId, layout: SavedLayout, cx: &App) -> Task<Result<()>> {

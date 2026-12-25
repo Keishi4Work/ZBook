@@ -321,6 +321,11 @@ pub const SWITCH_H: f32 = 18.0;
 pub const SETTINGS_W: f32 = 802.0;
 pub const SETTINGS_H: f32 = 602.0;
 pub const SETTINGS_NAV_W: f32 = 184.0;
+/// Bảng Việc nền, và phần cuộn được của nó.
+pub const JOBS_W: f32 = 360.0;
+pub const JOBS_MAX_H: f32 = 340.0;
+/// Cột "Trang 204" trong danh sách trang lỗi.
+pub const JOBS_PAGE_W: f32 = 64.0;
 pub const THEME_CARD_H: f32 = 74.0;
 pub const SKETCH_LINE: f32 = 3.0;
 pub const SKETCH_TITLE: f32 = 5.0;

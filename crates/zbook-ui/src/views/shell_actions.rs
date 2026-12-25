@@ -2,6 +2,7 @@
 
 use super::commands::State;
 use super::dialogs::{Ask, AskDialog, Confirmed, NameDialog, RangeDialog};
+use super::jobs::JobsView;
 use super::pdf::PdfView;
 use super::placeholder::QuoteAt;
 use super::popup::Place as Spot;
@@ -15,6 +16,7 @@ use crate::model::drag::{Drop, Dropped, Source};
 use crate::model::library::Group;
 use crate::service::{AddReport, ItemId, Mark, NoteItem, PageMark};
 use crate::strings as s;
+use crate::theme::tokens::space;
 use crate::theme::{IconName, metrics};
 use crate::ui::menu::{MenuEntry, MenuItem};
 use gpui::{
@@ -67,6 +69,10 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         OpenProgress => open_progress,
         ToggleTheme => toggle_theme,
         OpenSettings => open_settings,
+        OpenJobs => open_jobs,
+        PauseOcr => pause_ocr,
+        RetryPages => retry_pages,
+        RetryJobs => retry_jobs,
         AskTyped => ask_typed,
         ToggleOutline => toggle_outline,
         GoToPage => go_to_page,
@@ -255,6 +261,20 @@ impl Shell {
         let models = self.models.clone();
         models.open_page(action.item.into(), action.page, target, cx);
         self.focus_main(window, cx);
+    }
+
+    /// Trang lỗi ở project khác: project đó vừa mở xong thì tới đúng trang.
+    pub(super) fn land_page(&mut self, cx: &mut Context<Self>) {
+        let library = &self.models.library;
+        let Some((project, doc, page)) = library.update(cx, |library, _| library.landing.take())
+        else {
+            return;
+        };
+        let library = library.read(cx);
+        if library.project_id() == Some(project) && library.has(ItemId::Pdf(doc)) {
+            let models = self.models.clone();
+            models.open_page(TabKind::Pdf(doc), Some(page), Target::Focused, cx);
+        }
     }
 
     /// Kết quả tìm ở project khác: project đó vừa mở xong thì tới đúng chỗ.
@@ -572,6 +592,33 @@ impl Shell {
             window,
             cx,
         );
+    }
+
+    fn open_jobs(&mut self, action: &OpenJobs, window: &mut Window, cx: &mut Context<Self>) {
+        let models = self.models.clone();
+        let view = cx.new(|cx| JobsView::new(models, action.failed, cx));
+        // Không để bảng tràn khỏi mép phải
+        let most = f32::from(window.viewport_size().width) - metrics::JOBS_W - space::S8;
+        let left = action.left.unwrap_or(space::S8).min(most).max(space::S8);
+        self.show(view, PopupKind::Jobs, Spot::Foot { left }, window, cx);
+        self.sidebar.update(cx, |sidebar, cx| {
+            sidebar.jobs_open = action.left.is_none();
+            cx.notify();
+        });
+    }
+
+    fn pause_ocr(&mut self, action: &PauseOcr, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self.models.service.pause_ocr(action.0, cx);
+        self.run(task, window, cx, |_, (), _, _| {});
+    }
+
+    fn retry_pages(&mut self, action: &RetryPages, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self.models.service.retry_pages(action.0, cx);
+        self.run(task, window, cx, |_, (), _, _| {});
+    }
+
+    fn retry_jobs(&mut self, _: &RetryJobs, _: &mut Window, _: &mut Context<Self>) {
+        self.models.service.retry_jobs();
     }
 
     /// Esc đóng lớp trên cùng: kéo, nới, bảng nổi, ô sửa tên, sidebar nổi, thông báo.

@@ -1,9 +1,10 @@
+use super::jobs::foot;
 use super::search_panel::{PanelEvent, SearchPanel};
 use crate::actions::*;
 use crate::model::drag::Source;
 use crate::model::library::Group;
 use crate::model::{Layout, Models};
-use crate::service::{DocStatus, ItemId, JobStatus, PdfItem};
+use crate::service::{DocStatus, ItemId, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::{motion, radius, size, space, text};
 use crate::theme::tween::Tween;
@@ -66,6 +67,8 @@ pub struct Sidebar {
     hovered: Option<ItemId>,
     /// Hàng đang mở menu, vẫn tô nền khi chuột đã rời đi.
     pub menu_for: Option<ItemId>,
+    /// Bảng Việc nền đang mở ngay trên chân sidebar.
+    pub jobs_open: bool,
     editing: Option<Editing>,
     slide: Option<Slide>,
     folds: [Option<Tween<f32>>; 2],
@@ -104,6 +107,7 @@ impl Sidebar {
             followed: None,
             hovered: None,
             menu_for: None,
+            jobs_open: false,
             editing: None,
             slide: None,
             folds: [None, None],
@@ -845,18 +849,11 @@ impl Sidebar {
 
     fn foot(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let t = theme(cx);
-        let mut jobs = self.models.library.read(cx).jobs.clone();
-        // Việc khác xong hết mới nói tới model (`ui/system.md` mục 1)
-        if jobs.label == s::JOB_IDLE
-            && let Some(download) = self.models.ai.read(cx).info().download()
-            && download.is_running()
-        {
-            jobs = JobStatus {
-                label: s::loading_model(download).into(),
-                detail: Some(s::download(download).into()),
-                progress: Some(download.part()),
-            };
-        }
+        let jobs = {
+            let ai = self.models.ai.read(cx);
+            foot(self.models.library.read(cx), ai.info().download())
+        };
+        let hover = t.bg_hover;
         div()
             .h_row()
             .flex_none()
@@ -868,10 +865,6 @@ impl Sidebar {
             .border_color(t.border_subtle)
             .text(text::SMALL)
             .text_color(t.text_tertiary)
-            .children(
-                (jobs.progress.filter(|_| self.search_panel().is_none()))
-                    .map(|part| ring(part, metrics::ICON_SM, cx)),
-            )
             .child(match self.search_panel() {
                 Some(panel) => div()
                     .flex_1()
@@ -879,17 +872,46 @@ impl Sidebar {
                     .overflow_hidden()
                     .child(panel.read(cx).hints(window, cx))
                     .into_any_element(),
-                None => div()
-                    .id("jobs")
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .tooltip(Tip::build(
-                        jobs.detail.clone().unwrap_or(jobs.label.clone()),
-                        None,
-                    ))
-                    .child(jobs.label.clone())
-                    .into_any_element(),
+                None => {
+                    let ink = if jobs.alert {
+                        t.warning
+                    } else {
+                        t.text_tertiary
+                    };
+                    let line = div()
+                        .id("jobs")
+                        .test_support()
+                        .role(Role::Button)
+                        .aria_label(s::jobs(&jobs.label))
+                        .h_row()
+                        .min_w_0()
+                        .gap(px(space::S6))
+                        .h(px(size::HIT_MIN))
+                        .px(px(space::S6))
+                        // Chữ thẳng hàng với tên file ở trên
+                        .ml(px(-space::S6))
+                        .rounded(px(radius::CONTROL))
+                        .text_color(ink)
+                        .map(|d| match self.jobs_open {
+                            true => d.bg(t.bg_pressed).text_color(t.text_primary),
+                            // Bảng nói đủ hơn, nên lúc mở thì thôi chú thích
+                            false => d.hover(move |d| d.bg(hover)).tooltip(Tip::build(
+                                jobs.detail.clone().unwrap_or(jobs.label.clone()),
+                                None,
+                            )),
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.models.dispatch(OpenJobs::default(), window, cx)
+                        }))
+                        .children(
+                            (jobs.alert)
+                                .then(|| icon(IconName::TriangleAlert, metrics::ICON_SM, ink)),
+                        )
+                        .children(jobs.part.map(|part| ring(part, metrics::ICON_SM, cx)))
+                        .child(div().min_w_0().truncate().child(jobs.label.clone()));
+                    let place = div().flex().flex_1().min_w_0().child(line);
+                    place.into_any_element()
+                }
             })
             .child(
                 IconButton::new("settings", IconName::Settings, s::SETTINGS)

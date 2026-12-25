@@ -22,5 +22,5 @@ pub use sink::{
     Activity, DocProgress, IngestSink, OcrReason, PageContent, PageState, SinkError, SinkResult,
     Status, TextSource,
 };
-pub use supervisor::{Ingest, IngestConfig};
+pub use supervisor::{DIED, Ingest, IngestConfig, SILENT};
 pub use worker::{Backend, BackendError, OpenedDoc, PdfBackend, run_worker, serve};

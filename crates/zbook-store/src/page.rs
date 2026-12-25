@@ -184,6 +184,16 @@ pub fn record_failure(
     .ok_or(Error::NotFound("trang"))
 }
 
+/// Trang lỗi của một file và lý do, theo thứ tự trang.
+pub fn failed(conn: &Connection, doc: DocId) -> Result<Vec<(PageIx, String)>> {
+    all(
+        conn,
+        "SELECT page, coalesce(error, '') FROM page WHERE doc_id = ?1 AND state = 'failed' ORDER BY page",
+        [doc.0],
+        |r| Ok((PageIx(r.get(0)?), r.get(1)?)),
+    )
+}
+
 /// "Thử lại" cho trang lỗi (`None`: mọi trang lỗi của file). Trả về số trang vào lại hàng đợi.
 pub fn retry_failed(conn: &Connection, doc: DocId, page: Option<PageIx>) -> Result<usize> {
     exec(

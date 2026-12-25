@@ -106,6 +106,13 @@ pub fn commands(state: State) -> Vec<Command> {
     );
     // Từ đây là lệnh thêm, hình chỉ vẽ tám lệnh trên
     add(
+        true,
+        I::ScanText,
+        s::JOBS,
+        None,
+        Box::new(OpenJobs::default()),
+    );
+    add(
         reading,
         I::FileSearch,
         s::FIND_IN_FILE,

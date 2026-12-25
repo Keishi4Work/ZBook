@@ -955,6 +955,12 @@ fn full_disk_stops_work_without_losing_pages() {
         matches!(r.activity(), Some(Activity::Blocked(_)))
     });
     s.memory.edit(|r| r.disk_full = false);
+    // Đang tạm dừng mà thử lại thì thôi bị chặn, nhưng vẫn tạm dừng
+    s.ingest.pause();
+    s.ingest.unblock();
+    s.memory.until("báo tạm dừng", |r| {
+        r.activity() == Some(&Activity::Paused)
+    });
     s.ingest.resume();
     s.memory.until("đủ 40 trang", |r| r.pages.len() == 40);
     s.memory

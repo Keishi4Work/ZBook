@@ -114,10 +114,11 @@ fn forget(c: &Connection, gone: &Pending) -> zbook_store::Result<()> {
     set_pending(c, &list)
 }
 
-/// PDF còn việc phải làm, theo thứ tự project rồi thứ tự người dùng xếp.
+/// PDF còn việc phải làm hoặc còn trang lỗi để thử lại, theo thứ tự project rồi thứ tự người dùng xếp.
 pub fn unfinished(c: &Connection) -> zbook_store::Result<Vec<DocId>> {
     let mut docs = page::docs_to_open(c)?;
-    for state in [page::PageState::Pending, page::PageState::NeedOcr] {
+    use page::PageState::{Failed, NeedOcr, Pending};
+    for state in [Pending, NeedOcr, Failed] {
         for (doc, _) in page::queue(c, state)? {
             if !docs.contains(&doc) {
                 docs.push(doc);
@@ -136,7 +137,7 @@ fn known(state: page::PageState) -> zbook_ingest::PageState {
     }
 }
 
-/// Việc của một PDF, cùng mọi nơi có thể có file. `None` khi không còn gì để làm. `again`: người dùng vừa xin mở lại
+/// Việc của một PDF, cùng mọi nơi có thể có file. `None` khi mọi trang đã có chữ. `again`: người dùng vừa xin mở lại
 /// file hỏng.
 fn job(
     c: &Connection,
@@ -163,11 +164,8 @@ fn job(
     if !opened {
         pages.clear();
     }
-    let left = pages.iter().any(|p| {
-        use zbook_ingest::PageState::{NeedOcr, Pending};
-        matches!(p.state, Pending | NeedOcr)
-    });
-    if opened && !left && !recheck {
+    let done = |p: &KnownPage| p.state == zbook_ingest::PageState::Ready;
+    if opened && pages.iter().all(done) && !recheck {
         return Ok(None);
     }
     let job = DocJob {
@@ -439,8 +437,11 @@ impl Backend {
             if let Some(path) = path {
                 job.path = path;
                 job.password.clone_from(&password);
+                // Chỉ còn trang lỗi thì file nằm chờ người dùng bấm thử lại
+                let failed = |p: &KnownPage| p.state == zbook_ingest::PageState::Failed;
+                let idle = |p: &KnownPage| failed(p) || p.state == zbook_ingest::PageState::Ready;
+                queued |= job.recheck || job.pages.is_empty() || !job.pages.iter().all(idle);
                 self.with_ingest(|i| i.add(vec![job]));
-                queued = true;
             }
         }
         // File mới vào nằm cuối hàng, nên xếp lại mỗi lần thêm

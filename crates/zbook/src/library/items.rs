@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use zbook_core::{DocId, PageIx, ProjectId};
+use zbook_ingest::{DIED, OcrError, SILENT};
 use zbook_pdf::OutlineItem;
 use zbook_store::doc::{DocState, ProjectDoc};
 use zbook_store::page::{PageCounts, TextStatus};
@@ -14,6 +15,7 @@ use zbook_store::{
     Connection, Error, Result, doc, note, page, passage, progress, project as projects,
 };
 use zbook_ui::service::*;
+use zbook_ui::strings;
 
 /// Cột `doc_view.fit`: vừa bề rộng, hoặc theo đúng mức zoom.
 pub const FIT_WIDTH: &str = "width";
@@ -121,6 +123,17 @@ fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<Pd
         finished: d.doc.finished_at.is_some(),
         rev,
     })
+}
+
+/// Lý do một trang lỗi, viết cho người đọc. Câu gốc đã nằm trong nhật ký.
+pub fn page_reason(why: &str) -> &'static str {
+    if why == SILENT || why == OcrError::TimedOut.to_string() {
+        strings::PAGE_TOO_SLOW
+    } else if why == DIED {
+        strings::PAGE_CRASHED
+    } else {
+        strings::PAGE_UNREADABLE
+    }
 }
 
 /// Gộp các trang tăng dần thành khoảng.

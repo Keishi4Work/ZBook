@@ -333,14 +333,72 @@ impl Default for Settings {
     }
 }
 
-/// Dòng ở chân sidebar.
+/// Việc nền của kho: lấy chữ và nhận dạng chữ của mọi project.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Jobs {
+    pub state: JobState,
+    /// Người dùng đang tạm dừng nhận dạng chữ.
+    pub paused: bool,
+    /// File còn việc hoặc còn trang lỗi, theo thứ tự sẽ làm.
+    pub docs: Vec<DocJob>,
+    /// Phần đã xong của cả hàng đợi, 0 đến 1.
+    pub part: Option<f32>,
+    /// File nhận dạng xong gần nhất trong phiên này và số trang vừa nhận dạng.
+    pub last_done: Option<(SharedString, u32)>,
+    /// Số trang bỏ cuộc trong phiên này, chỉ tăng.
+    pub failures: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum JobState {
+    #[default]
+    Idle,
+    /// Lấy chữ có sẵn trong PDF.
+    Checking,
+    /// Còn trang phải nhận dạng, kể cả khi đang tạm dừng.
+    Ocr,
+    /// Tự nghỉ khi AI trả lời.
+    WaitingForAi,
+    /// Dừng hẳn vì hết chỗ ghi.
+    DiskFull,
+    /// Dừng hẳn, kèm lý do.
+    Blocked(SharedString),
+    /// Chỉ dừng nhận dạng chữ, kèm lý do hoặc cách sửa.
+    OcrBlocked(SharedString),
+}
+
+/// Việc nền của một PDF.
 #[derive(Clone, Debug, PartialEq)]
-pub struct JobStatus {
-    pub label: SharedString,
-    /// Lý do và cách sửa, hiện khi rê chuột. `None` thì chỉ lặp lại `label` cho đủ chữ.
-    pub detail: Option<SharedString>,
-    /// 0 đến 1, `None` khi không có việc nào.
-    pub progress: Option<f32>,
+pub struct DocJob {
+    pub id: DocId,
+    /// Một project đang có file này.
+    pub project: ProjectId,
+    pub title: SharedString,
+    /// Đang được làm, không phải đang chờ tới lượt.
+    pub busy: bool,
+    /// Số trang của file; 0 khi còn chưa mở.
+    pub pages: u32,
+    /// Trang chưa lấy chữ.
+    pub pending: u32,
+    /// Số trang đã nhận dạng và số trang phải nhận dạng.
+    pub ocr: (u32, u32),
+    pub failed: u32,
+    /// Thời gian còn lại, làm tròn lên. `None` khi chưa đủ trang để đoán.
+    pub minutes: Option<u32>,
+}
+
+impl DocJob {
+    /// Còn việc phải làm, không chỉ còn trang lỗi.
+    pub fn is_waiting(&self) -> bool {
+        self.pages == 0 || self.pending > 0 || self.ocr.0 < self.ocr.1
+    }
+}
+
+/// Một trang chưa nhận dạng được và lý do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FailedPage {
+    pub page: PageIx,
+    pub why: SharedString,
 }
 
 /// Thay đổi tới từ nền. UI gộp theo khung hình rồi mới cập nhật.
@@ -371,7 +429,7 @@ pub enum AppEvent {
     /// Việc nền hỏng mà người dùng cần biết, viết thành câu.
     Failed(SharedString),
     Projects(Vec<ProjectSummary>),
-    Jobs(JobStatus),
+    Jobs(Jobs),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -440,7 +498,7 @@ pub struct Startup {
     /// Project mở gần nhất.
     pub current: Option<ProjectData>,
     pub settings: Settings,
-    pub jobs: JobStatus,
+    pub jobs: Jobs,
     /// Chuyện phải báo ngay, ví dụ vừa mở kho từ bản sao lưu.
     pub notice: Option<SharedString>,
 }
@@ -623,6 +681,15 @@ pub trait LibraryService: 'static {
     fn forget_search(&self, _query: Option<String>, _: &App) -> Task<Result<()>> {
         Task::ready(Ok(()))
     }
+
+    /// Tạm dừng hoặc chạy tiếp việc nhận dạng chữ của mọi file. Nhớ qua lần mở app sau.
+    fn pause_ocr(&self, paused: bool, cx: &App) -> Task<Result<()>>;
+    /// Chạy lại việc nền đã dừng hẳn, như sau khi dọn đĩa. Đang tạm dừng thì vẫn tạm dừng.
+    fn retry_jobs(&self);
+    /// Làm lại các trang lỗi của một file.
+    fn retry_pages(&self, doc: DocId, cx: &App) -> Task<Result<()>>;
+    /// Các trang lỗi của một file, theo thứ tự trang.
+    fn failed_pages(&self, doc: DocId, cx: &App) -> Task<Result<Vec<FailedPage>>>;
 
     fn save_layout(&self, project: ProjectId, layout: SavedLayout, cx: &App) -> Task<Result<()>>;
     fn save_settings(&self, settings: Settings, cx: &App) -> Task<Result<()>>;

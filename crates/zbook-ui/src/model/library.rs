@@ -2,7 +2,7 @@ use crate::service::*;
 use gpui::{EventEmitter, SharedString};
 use std::rc::Rc;
 use zbook_core::workspace::{TabKind, sort_key_between};
-use zbook_core::{DocId, NoteId, ProjectId};
+use zbook_core::{DocId, NoteId, PageIx, ProjectId};
 
 /// Hai nhóm cố định trong sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,7 +27,11 @@ impl Group {
 pub struct Library {
     pub projects: Vec<ProjectSummary>,
     pub current: Option<ProjectData>,
-    pub jobs: JobStatus,
+    pub jobs: Jobs,
+    /// [`Jobs::failures`] lúc người dùng xem bảng Việc nền gần nhất.
+    seen_failures: u32,
+    /// Trang ở project khác, chờ project đó mở xong.
+    pub landing: Option<(ProjectId, DocId, PageIx)>,
     /// Hàng vừa được báo là trùng.
     pub flagged: Option<ItemId>,
     /// Tăng mỗi khi đoạn vướng hoặc đoạn đã diễn đạt đổi, để tab Tiến độ nạp lại.
@@ -60,16 +64,29 @@ impl Library {
             notes_version: 0,
             projects: Vec::new(),
             current: None,
-            jobs: JobStatus {
-                label: crate::strings::JOB_IDLE.into(),
-                detail: None,
-                progress: None,
-            },
+            jobs: Jobs::default(),
+            seen_failures: 0,
+            landing: None,
             flagged: None,
             early: Vec::new(),
             early_notes: None,
             service,
         }
+    }
+
+    /// Số trang lỗi cần báo ở chân sidebar: có trang vừa lỗi mà người dùng chưa mở bảng Việc nền.
+    pub fn new_failures(&self) -> Option<u32> {
+        let failed = self.jobs.docs.iter().map(|d| d.failed).sum();
+        (self.jobs.failures > self.seen_failures && failed > 0).then_some(failed)
+    }
+
+    /// `true` khi có trang lỗi chưa xem.
+    pub fn see_failures(&mut self) -> bool {
+        std::mem::replace(&mut self.seen_failures, self.jobs.failures) != self.jobs.failures
+    }
+
+    pub fn job(&self, id: DocId) -> Option<&DocJob> {
+        self.jobs.docs.iter().find(|d| d.id == id)
     }
 
     /// Một lần diễn đạt vừa được lưu; `expressed` là số đoạn đã diễn đạt của project.

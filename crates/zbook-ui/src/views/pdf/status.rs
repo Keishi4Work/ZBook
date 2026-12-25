@@ -1,12 +1,12 @@
 //! Thanh dưới của pane PDF: đã đọc, nhận dạng chữ, số trang, zoom (06 mục 5).
 
 use super::PdfView;
-use crate::actions::{Cancel, keys};
-use crate::service::DocStatus;
+use crate::actions::{Cancel, OpenJobs, keys};
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, inset, metrics, theme};
 use crate::ui::{IconButton, Tip, icon, ring};
+use crate::views::jobs::{Strip, strip};
 use crate::views::progress::read_button;
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
@@ -94,9 +94,47 @@ impl Render for Status {
         let (page, total) = (body.page(), body.page_count());
         let item = body.item(cx);
         let read = item.map(|pdf| read_button(&body.models, pdf, page, compact, cx));
-        let ocr = item.and_then(|p| match p.status {
-            DocStatus::Ocr { done, total } => Some((done, total)),
-            _ => None,
+        let doc = body.doc;
+        let jobs = &body.models.library.read(cx).jobs;
+        let ocr = item.and_then(|p| strip(p, jobs)).map(|strip| {
+            let (sign, label, ink) = match strip {
+                Strip::Ring(part, label) => {
+                    let ring = ring(part, metrics::ICON_SM, cx).into_any_element();
+                    (Some(ring), label, t.text_tertiary)
+                }
+                Strip::Sign(name, label) => {
+                    let sign = icon(name, metrics::ICON_SM, t.text_tertiary);
+                    (Some(sign.into_any_element()), label, t.text_tertiary)
+                }
+                Strip::Failed(label) => {
+                    let sign = icon(IconName::TriangleAlert, metrics::ICON_SM, t.warning);
+                    (Some(sign.into_any_element()), label, t.warning)
+                }
+                Strip::Plain(label) => (None, label.to_owned(), t.text_tertiary),
+            };
+            let failed = (ink == t.warning).then_some(doc);
+            let (hover, models) = (t.bg_hover, body.models.clone());
+            div()
+                .id("ocr-status")
+                .test_support()
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .h_row()
+                .gap(px(metrics::GAP_TIGHT))
+                .h(px(size::HIT_MIN))
+                .px(px(space::S6))
+                .rounded(px(radius::CONTROL))
+                .text_color(ink)
+                .hover(move |d| d.bg(hover))
+                .when(compact, |d| d.tooltip(Tip::build(label.clone(), None)))
+                .on_click(move |event, window, cx| {
+                    let left = Some(f32::from(event.position().x) - space::S24);
+                    models.dispatch(OpenJobs { failed, left }, window, cx)
+                })
+                .map(|d| match sign {
+                    Some(sign) => d.child(sign).when(!compact, |d| d.child(label)),
+                    None => d.child(label),
+                })
         });
         let button =
             |id: &'static str, name, label, act: fn(&mut PdfView, &mut Context<PdfView>)| {
@@ -152,17 +190,7 @@ impl Render for Status {
                         .child(outline)
                         .children(read)
                         .children(ask)
-                        .children(ocr.map(|(done, total)| {
-                            div()
-                                .h_row()
-                                .gap(px(metrics::GAP_TIGHT))
-                                .child(ring(
-                                    done as f32 / total.max(1) as f32,
-                                    metrics::ICON_SM,
-                                    cx,
-                                ))
-                                .when(!compact, |d| d.child(s::ocr(done, total)))
-                        })),
+                        .children(ocr),
                 )
                 .child(
                     group()

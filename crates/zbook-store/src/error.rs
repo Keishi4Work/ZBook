@@ -64,6 +64,8 @@ impl Error {
         match self {
             Self::Sqlite(e) => e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull),
             Self::Io { source, .. } => source.kind() == std::io::ErrorKind::StorageFull,
+            // Câu của SQLite cho `SQLITE_FULL`; mã lỗi đã mất khi báo lại cho từng lệnh của giao dịch gộp
+            Self::CommitFailed(why) => why.contains("disk is full"),
             _ => false,
         }
     }

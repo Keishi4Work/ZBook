@@ -272,6 +272,95 @@ async fn a_new_project_becomes_searchable_and_survives_a_restart(cx: &mut TestAp
     app.backend.close();
 }
 
+impl Zbook {
+    #[track_caller]
+    fn until_jobs(&self, what: &str, done: impl Fn(&Jobs) -> bool) -> Jobs {
+        self.until(what, |e| match e {
+            AppEvent::Jobs(jobs) if done(&jobs) => Some(jobs),
+            _ => None,
+        })
+    }
+}
+
+/// Tạm dừng còn hiệu lực qua lần mở sau, và chỉ dừng việc nhận dạng chữ.
+#[gpui::test]
+async fn a_pause_outlives_the_app(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    ask!(cx, app, startup()).unwrap();
+    ask!(cx, app, pause_ocr(true)).unwrap();
+    let files = ["scan.pdf", "chu-viet.pdf"].map(|f| home.pdf(f)).to_vec();
+    let made = ask!(cx, app, create_project(home.project("Sách", files))).unwrap();
+    let scan = row(&made, "scan").id;
+    let held = |jobs: &Jobs| {
+        let [job] = &jobs.docs[..] else { return false };
+        jobs.paused && jobs.state == JobState::Ocr && job.id == scan && job.ocr.0 == 0
+    };
+    let jobs = app.until_jobs("chỉ còn bản quét, đang dừng", held);
+    assert!(!jobs.docs[0].busy && jobs.docs[0].ocr.1 > 0, "{jobs:?}");
+    assert_eq!(app.pages_with("ky vong co dieu kien").len(), 1);
+    app.backend.close();
+    drop(app);
+
+    let app = home.open(cx);
+    ask!(cx, app, startup()).unwrap();
+    let pages = app.until_jobs("vẫn dừng", held).docs[0].ocr.1;
+    ask!(cx, app, pause_ocr(false)).unwrap();
+    let jobs = app.until_jobs("nhận dạng xong", |jobs| jobs.state == JobState::Idle);
+    assert!(!jobs.paused && jobs.docs.is_empty() && jobs.failures == 0);
+    assert_eq!(jobs.last_done, Some(("scan".into(), pages)));
+    app.backend.close();
+}
+
+/// Trang lỗi từ phiên trước vẫn nằm trong bảng, không báo lại như lỗi mới, và thử lại được.
+#[gpui::test]
+async fn old_failed_pages_can_be_tried_again(cx: &mut TestAppContext) {
+    if !runtime_ready() {
+        return;
+    }
+    let home = Home::new();
+    let app = home.open(cx);
+    ask!(cx, app, startup()).unwrap();
+    let files = vec![home.pdf("scan.pdf")];
+    let made = ask!(cx, app, create_project(home.project("Sách", files))).unwrap();
+    let scan = row(&made, "scan").id;
+    app.until_pdf(scan, &DocStatus::Ready);
+    let slow = zbook_ingest::OcrError::TimedOut.to_string();
+    let fail = move |c: &zbook_store::Connection| {
+        page::need_ocr(c, scan, PageIx(0), page::OcrReason::NoText)?;
+        page::record_failure(c, scan, PageIx(0), &slow)?;
+        page::record_failure(c, scan, PageIx(0), &slow)
+    };
+    app.backend.store.text(fail).recv().unwrap();
+    app.backend.close();
+    drop(app);
+
+    let app = home.open(cx);
+    ask!(cx, app, startup()).unwrap();
+    let jobs = app.until_jobs(
+        "có trang lỗi",
+        |jobs| matches!(&jobs.docs[..], [job] if job.failed == 1 && !job.is_waiting()),
+    );
+    assert_eq!((jobs.state, jobs.failures), (JobState::Idle, 0));
+    let failed = ask!(cx, app, failed_pages(scan)).unwrap();
+    let why = zbook_ui::strings::PAGE_TOO_SLOW.into();
+    assert_eq!(
+        failed,
+        [FailedPage {
+            page: PageIx(0),
+            why
+        }]
+    );
+    ask!(cx, app, retry_pages(scan)).unwrap();
+    let jobs = app.until_jobs("hết trang lỗi", |jobs| jobs.docs.is_empty());
+    assert_eq!(jobs.last_done, Some(("scan".into(), 1)));
+    assert!(ask!(cx, app, failed_pages(scan)).unwrap().is_empty());
+    app.backend.close();
+}
+
 /// Từ worker đọc file, qua kho, tới bảng mục lục cạnh trang.
 #[gpui::test]
 async fn the_outline_of_a_file_reaches_its_panel(cx: &mut TestAppContext) {

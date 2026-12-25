@@ -11,6 +11,7 @@ mod drag;
 mod files;
 mod format;
 mod harness;
+mod jobs;
 mod math;
 mod math_edits;
 mod note;

@@ -42,6 +42,28 @@ pub const JOB_IDLE: &str = "Sẵn sàng";
 pub const JOB_CHECKING: &str = "Đang lấy chữ từ PDF";
 pub const JOB_PAUSED: &str = "Đã tạm dừng nhận dạng chữ";
 pub const JOB_WAITING_AI: &str = "Nhận dạng chữ chờ AI xong";
+pub const JOB_DISK_FULL: &str = "Ổ đĩa đã đầy";
+
+// Bảng Việc nền
+pub const JOBS: &str = "Việc nền";
+pub const JOBS_BACK: &str = "Quay lại việc nền";
+pub const JOBS_PAUSE_ALL: &str = "Dừng tất cả";
+pub const JOBS_RESUME_ALL: &str = "Tiếp tục tất cả";
+pub const PAUSE_OCR: &str = "Tạm dừng nhận dạng chữ";
+pub const RESUME_OCR: &str = "Nhận dạng tiếp";
+pub const JOBS_VIEWED_FIRST: &str = "Trang bạn đang xem luôn được làm trước.";
+pub const JOBS_STILL_READABLE: &str =
+    "Trang chưa nhận dạng vẫn đọc được, chỉ chưa tìm và chưa hỏi AI được.";
+pub const JOBS_ALL_FOUND: &str = "Mọi trang đều tìm được";
+pub const JOBS_NONE: &str = "Không có việc nào đang chạy";
+pub const DISK_FULL_HOW: &str =
+    "Đã dừng việc nền, phần đã xong vẫn còn. Dọn trống thêm khoảng 200 MB rồi thử lại.";
+pub const JOB_OPENING: &str = "Đang mở file";
+pub const JOB_QUEUED: &str = "Đang chờ";
+// Lý do một trang chưa nhận dạng được
+pub const PAGE_TOO_SLOW: &str = "Quá lâu chưa xong";
+pub const PAGE_CRASHED: &str = "Bộ đọc PDF dừng đột ngột ở trang này";
+pub const PAGE_UNREADABLE: &str = "Không đọc được trang này";
 
 // Menu ngữ cảnh
 pub const OPEN_BESIDE: &str = "Mở bên cạnh";
@@ -698,6 +720,10 @@ pub fn pages(n: u32) -> String {
     format!("{} trang", number(n))
 }
 
+pub fn page_n(n: u32) -> String {
+    format!("Trang {n}")
+}
+
 pub fn page(n: u32) -> String {
     format!("tr. {n}")
 }
@@ -715,6 +741,65 @@ pub fn not_started(total: Option<u32>) -> String {
 
 pub fn expressed(n: u32) -> String {
     format!("{n} đoạn đã diễn đạt.")
+}
+
+/// Nhãn của dòng việc nền ở chân sidebar.
+pub fn jobs(label: &str) -> String {
+    format!("{JOBS}: {label}")
+}
+
+fn of_pages((done, total): (u32, u32)) -> String {
+    format!("{}/{}", number(done), number(total))
+}
+
+/// Dòng dưới tên file trong bảng Việc nền.
+pub fn ocr_left(at: (u32, u32), minutes: Option<u32>) -> String {
+    let left = minutes.map(|m| format!(", {}", time_left(u64::from(m) * 60)));
+    format!("{}{}", ocr(at.0, at.1), left.unwrap_or_default())
+}
+
+pub fn ocr_paused_at(at: (u32, u32)) -> String {
+    format!("Đã tạm dừng ở {}", of_pages(at))
+}
+
+pub fn ocr_resting(at: (u32, u32)) -> String {
+    format!("Tạm nghỉ khi AI trả lời, {}", of_pages(at))
+}
+
+pub fn job_queued(at: (u32, u32)) -> String {
+    match at {
+        (0, total) => format!("{JOB_QUEUED}, {}", pages(total)),
+        at => format!("{JOB_QUEUED}, {}", of_pages(at)),
+    }
+}
+
+pub fn reading_text(done: u32, total: u32) -> String {
+    format!("Đang lấy chữ, {} trang", of_pages((done, total)))
+}
+
+pub fn pages_failed(n: u32) -> String {
+    format!("{} chưa nhận dạng được", pages(n))
+}
+
+pub fn retry_failed(n: u32) -> String {
+    format!("{RETRY} {}", pages(n))
+}
+
+pub fn rest_found(n: u32) -> String {
+    format!("{} còn lại đã tìm được.", pages(n))
+}
+
+pub fn just_recognized(title: &str, n: u32) -> String {
+    format!("{title} vừa nhận dạng xong {}", pages(n))
+}
+
+// Thanh dưới của pane PDF
+pub fn ocr_paused(at: (u32, u32)) -> String {
+    format!("Đã tạm dừng, {}", of_pages(at))
+}
+
+pub fn ocr_rests(at: (u32, u32)) -> String {
+    format!("Tạm nghỉ, {}", of_pages(at))
 }
 
 pub fn ocr(done: u32, total: u32) -> String {

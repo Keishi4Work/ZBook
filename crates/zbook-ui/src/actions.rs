@@ -61,6 +61,8 @@ actions!(
         /// Tab Tiến độ.
         OpenProgress,
         OpenSettings,
+        /// Chạy lại việc nền đã dừng hẳn.
+        RetryJobs,
         /// Mở hoặc đóng mục lục của PDF đang xem.
         ToggleOutline,
         /// Ô nhập số trang của PDF đang xem.
@@ -148,6 +150,16 @@ pub struct OpenPage {
     pub place: Place,
 }
 
+/// Mở bảng Việc nền.
+#[derive(Clone, Debug, Default, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct OpenJobs {
+    /// Mở thẳng danh sách trang lỗi của file này.
+    pub failed: Option<DocId>,
+    /// Mép trái của bảng. `None`: trên chân sidebar.
+    pub left: Option<f32>,
+}
+
 /// Trích một đoạn PDF vào ghi chú đang mở ở pane kia, không có thì vào ghi chú kèm.
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = zbook, no_json)]
@@ -223,6 +235,10 @@ item_actions! {
     MarkRange(DocId);
     SetSearchScope(SearchScope);
     LocatePdf(DocId);
+    /// Làm lại các trang chưa nhận dạng được của một PDF.
+    RetryPages(DocId);
+    /// Tạm dừng (`true`) hoặc chạy tiếp việc nhận dạng chữ của mọi file.
+    PauseOcr(bool);
     OpenProject(ProjectId);
     RenameProject(ProjectId);
     RemoveProject(ProjectId);
