@@ -3,6 +3,7 @@
 use crate::ai::{Download, Loading};
 use crate::service::ProjectSummary;
 use jiff::{Timestamp, Zoned};
+use std::ops::Range;
 
 // Khung
 pub const APP: &str = "Zbook";
@@ -1161,6 +1162,34 @@ pub const I_LEARNED_THIS: &str = "Tôi đã học phần này rồi";
 pub const NOT_FOUND_TO_ASK: &str = "Không thấy trong tài liệu của project.";
 pub const CMD_ASK: &str = "Hỏi về tài liệu";
 pub const ASK_NEEDS_PDF: &str = "Mở một PDF rồi hỏi về nó.";
+
+pub const SUMMARY: &str = "Tóm tắt";
+pub const COPY_SUMMARY: &str = "Copy lời tóm tắt";
+pub const MAIN_IDEA: &str = "Theo bạn, ý chính của phần này là gì?";
+pub const WRITE_MAIN_IDEA: &str = "Viết ý chính trong một câu";
+pub const SUM_UP_ANYWAY: &str = "Vẫn tóm tắt";
+pub const AI_SUMMING_UP: &str = "Đang tóm tắt…";
+pub const TOO_LONG_TO_SUM_UP: &str = "Phần này dài hơn mức AI đọc được một lần nên chỉ có dàn ý. Hỏi từng mục, hoặc bôi đen một đoạn.";
+
+/// Phần sách đang được tóm tắt. `pages` đếm từ 0.
+pub fn part(title: Option<&str>, at: &Range<u32>) -> String {
+    let at = match at.end - at.start {
+        0 | 1 => page(at.start + 1),
+        _ => format!("tr. {} đến {}", at.start + 1, at.end),
+    };
+    match title {
+        Some(title) => format!("{title}, {at}"),
+        None => at,
+    }
+}
+
+pub fn more_items(n: usize) -> String {
+    format!("Còn {n} mục nữa")
+}
+
+pub fn left_out(n: u32) -> String {
+    format!("Chưa tính {} bạn chưa đọc.", pages(n))
+}
 
 pub fn open_page(page: u32) -> String {
     format!("Mở trang {page}")

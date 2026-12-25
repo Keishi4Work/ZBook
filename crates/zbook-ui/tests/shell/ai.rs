@@ -13,14 +13,14 @@ use std::sync::{Arc, Mutex};
 use zbook_ai::backend::{AiError, Op, Reason};
 use zbook_ai::retrieve::{PageText, Pages, PassageSource};
 use zbook_ai::scripted::Scripted;
-use zbook_ai::tutor::{Outcome, TurnEvent, Tutor};
+use zbook_ai::tutor::{Outcome, OutlineItem, SummaryTarget, TurnEvent, Tutor};
 use zbook_core::anchor::TextPos;
 use zbook_core::gate::{Passage, PassageSet, SourceRef};
 use zbook_core::guide::Stop;
 use zbook_core::workspace::Tab;
 use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_ui::actions;
-use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Selected};
+use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Section, Selected, TurnLog};
 use zbook_ui::model::Models;
 use zbook_ui::strings as s;
 use zbook_ui::views::ai::Card;
@@ -59,6 +59,11 @@ pub struct Ai {
     shelf: Arc<Shelf>,
     /// Đoạn bôi đen dài quá mức đọc một lần.
     cut: Cell<bool>,
+    /// Tên các mục con của phần cần tóm tắt, mỗi mục một trang.
+    headings: RefCell<Vec<String>>,
+    /// Chỗ đang đọc ở lần nhờ tóm tắt gần nhất.
+    at: Cell<Option<PageIx>>,
+    log: RefCell<Vec<TurnLog>>,
 }
 
 /// Các trang tìm được cho mọi câu hỏi.
@@ -118,6 +123,9 @@ impl Ai {
             asked: RefCell::default(),
             shelf: Arc::default(),
             cut: Cell::default(),
+            headings: RefCell::default(),
+            at: Cell::default(),
+            log: RefCell::default(),
         })
     }
 
@@ -185,6 +193,47 @@ impl AiService for Shared {
             }
             Ok(selected)
         })
+    }
+
+    /// Các trang trên kệ là phần cần tóm tắt.
+    fn section(
+        &self,
+        doc: DocId,
+        (here, _): (PageIx, f32),
+        _: String,
+        _: &App,
+    ) -> Task<Result<Section>> {
+        self.0.at.set(Some(here));
+        let pages = self.0.shelf.0.lock().unwrap().clone();
+        let start = pages.iter().map(|p| p.source.page.0).min().unwrap_or(0);
+        let headings = self.0.headings.borrow();
+        let outline = (start..)
+            .zip(headings.iter())
+            .map(|(page, title)| OutlineItem {
+                title: title.clone(),
+                source: SourceRef {
+                    doc,
+                    page: PageIx(page),
+                    is_read: false,
+                },
+            });
+        let outline = outline.collect();
+        let passage = |p: PageText| Passage {
+            source: p.source,
+            text: p.text,
+        };
+        Task::ready(Ok(Section {
+            title: Some("4.3 Kỳ vọng có điều kiện".into()),
+            pages: start..start + pages.len() as u32,
+            target: SummaryTarget {
+                outline,
+                pages: pages.into_iter().map(passage).collect(),
+            },
+        }))
+    }
+
+    fn log(&self, turn: TurnLog) {
+        self.0.log.borrow_mut().push(turn);
     }
 
     fn choose_model(&self, path: PathBuf, _: &App) -> Task<Result<()>> {
@@ -310,6 +359,12 @@ impl Reading {
         })?
     }
 
+    /// Các lượt đã ghi nhật ký: thao tác, nút đã bấm, kết quả.
+    fn logged(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+        let log = self.ai.log.borrow();
+        log.iter().map(|t| (t.op, t.trigger, t.outcome)).collect()
+    }
+
     /// Bộ gõ trên Linux: chữ đang ghép, rồi chữ đã chốt.
     fn compose(&self, text: &str, done: bool, cx: &mut TestAppContext) {
         let input = self.card(cx, |c| c.input().clone()).expect("thẻ đang mở");
@@ -381,6 +436,23 @@ fn asking_leads_step_by_step(cx: &mut TestAppContext) {
     let (said, outcome) = r.turn(cx);
     assert_eq!(said.as_deref(), Some("Trung bình của X khi biết Y"));
     assert_eq!(outcome, Some(Outcome::Stopped(Stop::Match)));
+    let turns = [
+        ("ask", "start", "answered"),
+        ("ask", "attempt", "answered"),
+        ("ask", "attempt", "answered"),
+    ];
+    assert_eq!(r.logged(), turns);
+    {
+        let log = r.ai.log.borrow();
+        assert!(log.iter().all(|t| t.session == log[0].session));
+        assert_eq!(log.iter().map(|t| t.turn).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(log[1].input.as_deref(), Some("Lấy X"));
+        assert!(log[0].output.contains("Biết Y rồi thì lấy gì của X?"));
+        assert_eq!(log[0].pages.len(), 1);
+        // Đáp án của model chỉ dùng để đối chiếu, không được giữ lại
+        let key = "Trung bình của X theo Y";
+        assert!(log.iter().all(|t| !t.output.contains(key)), "{log:?}");
+    }
     // Điểm dừng: viết lại một câu trong ghi chú, model không viết hộ
     r.w.press_button("rewrite", cx);
     assert!(r.card(cx, |_| ()).is_none());
@@ -911,6 +983,125 @@ fn read_pages_answer_first_and_unread_ones_are_offered(cx: &mut TestAppContext) 
     assert!(r.has("more-hint", cx) && r.has("ask-anyway", cx));
     r.w.press_button("ask-anyway", cx);
     assert!(r.asks(cx).is_some() && !r.has("ask-anyway", cx));
+}
+
+const SUMMARY: &str = r#"{"sentences":[{"source":"s1","text":"Kỳ vọng có điều kiện là trung bình khi biết Y."},{"source":"s2","text":"Giá trị đó đổi theo Y."}]}"#;
+const SUM_UP: &str = "Tóm tắt mục này giúp tôi";
+
+impl Reading {
+    fn lines(&self, cx: &mut TestAppContext) -> Vec<TurnEvent> {
+        self.card(cx, |c| c.turn().lines.clone())
+            .expect("thẻ đang mở")
+    }
+}
+
+#[gpui::test]
+fn a_summary_starts_with_an_outline_and_the_learners_idea(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![(Op::Summary, SUMMARY)]), cx);
+    // Dàn ý không cần model
+    r.ai.set(AiState::NoModel);
+    r.ai.shelf.put(3, true, &format!("{LINE}\n{LINE} theo y."));
+    r.ai.headings
+        .replace(vec!["Định nghĩa".into(), "Ví dụ".into()]);
+    r.ask(SUM_UP, cx);
+    assert!(matches!(&r.lines(cx)[..], [TurnEvent::Outline(items)] if items.len() == 2));
+    assert!(r.says("tr. 4", cx) && r.says("tr. 5", cx));
+    assert_eq!(r.ai.at.get(), Some(PageIx(0)), "chỗ đang đọc");
+    assert_eq!(r.ai.calls(), 0);
+    r.ai.set(AiState::Ready);
+    r.app().settle(cx);
+    // Bấm một mục thì tới trang đó, thẻ còn nguyên
+    r.w.press_button(("outline", 1usize), cx);
+    let view = r.seen.borrow().as_ref().unwrap().upgrade().unwrap();
+    let page = r.app().on(cx, |_, cx| view.read(cx).page());
+    assert_eq!(page, PageIx(4));
+    assert!(r.has("ai-card", cx) && r.has("sum-up", cx));
+    // Viết ý chính rồi gửi: bản tóm tắt hiện dưới lời đó
+    let input = r.card(cx, |c| c.input().clone()).unwrap();
+    r.app().on(cx, |window, cx| {
+        input.update(cx, |input, cx| input.focus(window, cx))
+    });
+    r.app().typed("Là trung bình khi biết Y", cx);
+    r.app().press("enter", cx);
+    let (said, outcome) = r.turn(cx);
+    assert_eq!(said.as_deref(), Some("Là trung bình khi biết Y"));
+    assert_eq!(outcome, Some(Outcome::Answered));
+    assert_eq!(r.sources(cx), [(3, true), (3, true)]);
+    let words = r.app().on(cx, |_, cx| input.read(cx).value().to_string());
+    assert_eq!(words, "", "ý đã gửi thì ô viết trống");
+    // Lưu lời của mình, không phải lời của AI
+    r.w.press_button("rewrite", cx);
+    let text = r.w.text(cx);
+    assert!(text.contains("Là trung bình khi biết Y"), "{text}");
+    assert!(
+        text.contains("> [Giáo trình Xác suất, tr. 4](zbook://"),
+        "{text}"
+    );
+    assert!(!text.contains("Giá trị đó đổi theo Y"), "{text}");
+}
+
+#[gpui::test]
+fn a_summary_never_reads_unread_pages_by_itself(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![(Op::Summary, SUMMARY); 2]), cx);
+    r.ai.shelf.put(3, false, PAGE);
+    r.ask(SUM_UP, cx);
+    r.app().typed("ý của tôi", cx);
+    r.w.press_button("sum-up", cx);
+    assert_eq!(r.ai.calls(), 0);
+    let gate = ["open-unread", "ask-anyway", "learned"];
+    assert!(gate.iter().all(|id| r.has(*id, cx)) && !r.has("write-guess", cx));
+    assert_eq!(r.logged()[1..], [("summary", "again", "gated")]);
+    r.w.press_button("ask-anyway", cx);
+    assert_eq!(r.sources(cx), [(3, false), (3, false)]);
+    {
+        let log = r.ai.log.borrow();
+        let (gated, told) = (&log[1], &log[2]);
+        assert!(gated.pages.is_empty() && !told.pages[0].is_read);
+        assert_eq!(told.input.as_deref(), Some("ý của tôi"));
+    }
+    assert_eq!(
+        r.turn(cx).0.as_deref(),
+        Some("ý của tôi"),
+        "chữ đã gõ không mất"
+    );
+
+    // Một phần đã đọc: chỉ tóm tắt phần đó, và nói ra phần bỏ lại
+    r.ai.shelf.put(4, true, PAGE);
+    r.w.press_button("edit-question", cx);
+    r.app().typed(SUM_UP, cx);
+    r.app().press("enter", cx);
+    r.w.press_button("sum-up", cx);
+    assert_eq!(r.sources(cx), [(4, true), (4, true)]);
+    assert!(r.has("ask-anyway", cx));
+}
+
+#[gpui::test]
+fn a_part_too_long_for_the_model_stays_an_outline(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![]), cx);
+    let long = format!("Mục dài\n{}", "Câu này lặp lại nhiều lần. ".repeat(300));
+    r.ai.shelf.put(3, true, &long);
+    r.ask(SUM_UP, cx);
+    r.w.press_button("sum-up", cx);
+    assert_eq!(r.ai.calls(), 0);
+    assert_eq!(r.turn(cx).1, Some(Outcome::TooLong));
+    assert!(matches!(&r.lines(cx)[..], [TurnEvent::Outline(_)]));
+    assert!(!r.has("sum-up", cx) && r.has("edit-question", cx));
+    // Câu sau là câu hỏi thường: ô viết và các nút trở lại như cũ
+    r.w.press_button("edit-question", cx);
+    r.app().typed("Martingale là gì?", cx);
+    r.app().press("enter", cx);
+    assert!(r.lines(cx).is_empty() || !r.has("sum-up", cx));
+}
+
+#[gpui::test]
+fn summing_up_a_selection_needs_no_gate(cx: &mut TestAppContext) {
+    let r = reading(Ai::new(vec![(Op::Summary, SUMMARY)]), cx);
+    sweep(r.app(), 0, 7, cx);
+    r.ask("Tóm tắt đoạn này", cx);
+    assert!(r.has("sum-up", cx) && !r.has(("outline", 0usize), cx));
+    r.w.press_button("sum-up", cx);
+    assert_eq!(r.turn(cx).1, Some(Outcome::Answered));
+    assert_eq!(r.ai.calls(), 1);
 }
 
 #[gpui::test]

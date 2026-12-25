@@ -212,15 +212,19 @@ impl PdfView {
         }));
     }
 
+    /// Chỗ mắt đang đọc: dưới mép trên của vùng nhìn một quãng.
+    pub(super) fn reading_line(&self) -> ViewAnchor {
+        let top = self.pages.offset(self.center) - self.height() / 2.0;
+        (self.pages).anchor(top + self.height() * f64::from(metrics::OUTLINE_LINE))
+    }
+
     /// Đang giữa lúc dựng khung hình, nên việc tô mục đang đọc để tới khung sau.
     pub(super) fn follow_outline(&mut self, cx: &mut Context<Self>) {
         if !self.outlined || self.picked {
             return;
         }
-        let top = self.pages.offset(self.center) - self.height() / 2.0;
-        let line = top + self.height() * f64::from(metrics::OUTLINE_LINE);
         let outline = self.outline.read(cx);
-        let now = outline.find(self.pages.anchor(line));
+        let now = outline.find(self.reading_line());
         if now != outline.now() {
             let outline = self.outline.clone();
             cx.defer(move |cx| outline.update(cx, |outline, cx| outline.follow(now, cx)));

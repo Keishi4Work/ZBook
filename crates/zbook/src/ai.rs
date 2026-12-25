@@ -3,11 +3,13 @@
 mod around;
 mod config;
 mod downloads;
+mod section;
 mod source;
 
 pub use downloads::Site;
 
 use crate::library::Backend;
+use crate::library::quotes::capture;
 use crate::log::Log;
 use anyhow::{Context, Result};
 use config::{Chosen, Config};
@@ -25,14 +27,14 @@ use zbook_ai::retrieve::PassageSource;
 use zbook_ai::server::{
     Limits, LlamaServer, LoadedModel, Remembered, ServerConfig, ServerState, ServerStatus,
 };
-use zbook_ai::tutor::Tutor;
+use zbook_ai::tutor::{OutlineItem, SummaryTarget, Tutor};
 use zbook_core::anchor::TextPos;
 use zbook_core::gate::{Passage, PassageSet, SourceRef};
 use zbook_core::text::lines::join_lines;
 use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_pdf::runtime::{Found, locate};
-use zbook_store::{page, progress};
-use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Selected, Speed};
+use zbook_store::{Connection, doc, now_ms, page, progress, turn};
+use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Section, Selected, Speed, TurnLog};
 use zbook_ui::strings;
 
 /// Trỏ tới `llama-server` khác, để thử.
@@ -158,6 +160,11 @@ fn apart(cx: &App, work: impl FnOnce() -> Result<()> + Send + 'static) -> Task<R
         started?;
         wait.recv_async().await?
     })
+}
+
+fn read_pages(conn: &Connection, doc: DocId) -> zbook_store::Result<Vec<PageIx>> {
+    let pages = progress::pages(conn, doc)?.into_iter();
+    Ok(pages.filter(|p| p.read).map(|p| p.page).collect())
 }
 
 impl StoreAi {
@@ -499,10 +506,7 @@ impl AiService for StoreAi {
         cx: &App,
     ) -> Task<Result<Selected>> {
         let reply = self.inner.backend.store.read(move |c| {
-            let read: Vec<_> = (progress::pages(c, doc)?.into_iter())
-                .filter(|p| p.read)
-                .map(|p| p.page)
-                .collect();
+            let read = read_pages(c, doc)?;
             let (mut passages, mut exact, mut term) = (Vec::new(), Vec::new(), Vec::new());
             let (mut room, mut cut) = (around::MOST, false);
             for ix in (start.page.0..=end.page.0).map(PageIx) {
@@ -548,6 +552,88 @@ impl AiService for StoreAi {
         });
         cx.background_executor()
             .spawn(async move { Ok(reply.await?) })
+    }
+
+    fn section(
+        &self,
+        id: DocId,
+        here: (PageIx, f32),
+        question: String,
+        cx: &App,
+    ) -> Task<Result<Section>> {
+        let reply = self.inner.backend.store.read(move |c| {
+            let outline = page::outline(c, id)?;
+            // Mục lục hỏng thì như không có
+            let outline = outline.and_then(|json| serde_json::from_str::<Vec<_>>(&json).ok());
+            let count = doc::get(c, id)?.and_then(|d| d.page_count);
+            let count = count.unwrap_or(here.0.0 + 1);
+            let section = section::find(&question, &outline.unwrap_or_default(), here, count);
+            let read = read_pages(c, id)?;
+            let source = |page: PageIx| SourceRef {
+                doc: id,
+                page,
+                is_read: read.contains(&page),
+            };
+            let mut pages = Vec::new();
+            for page in section.pages.clone().map(PageIx) {
+                let Some(text) = page::text(c, id, page)? else {
+                    continue;
+                };
+                let text = join_lines(section.trim(page.0, &text.text));
+                if !text.trim().is_empty() {
+                    let source = source(page);
+                    pages.push(Passage { source, text });
+                }
+            }
+            let item = |(title, page)| OutlineItem {
+                title,
+                source: source(page),
+            };
+            Ok(Section {
+                title: section.title,
+                pages: section.pages,
+                target: SummaryTarget {
+                    outline: section.items.into_iter().map(item).collect(),
+                    pages,
+                },
+            })
+        });
+        cx.background_executor()
+            .spawn(async move { Ok(reply.await?) })
+    }
+
+    fn log(&self, t: TurnLog) {
+        let model = lock(&self.inner.state).model.map(|m| m.id.clone());
+        let inner = self.inner.clone();
+        self.net.handle.spawn(async move {
+            let store = &inner.backend.store;
+            let anchor = match t.span {
+                // File vừa đổi nội dung thì chỗ đó có thể không còn
+                Some(span) => store.read(move |c| capture(c, t.doc, span)).await.ok(),
+                None => None,
+            };
+            let row = turn::Turn {
+                project: t.project,
+                op: t.op,
+                session: t.session,
+                turn: t.turn,
+                trigger: t.trigger,
+                attempt: t.attempt,
+                doc: t.doc,
+                page: t.span.map(|(start, _)| start.page),
+                anchor,
+                input: t.input,
+                output: t.output,
+                outcome: t.outcome,
+                pages: t.pages,
+                model,
+                prompt: zbook_ai::prompt::VERSION,
+                took_ms: t.took_ms,
+            };
+            if let Err(e) = store.user(move |c| turn::log(c, &row, now_ms())).await {
+                inner.log.line(&format!("nhật ký AI: {e}"));
+            }
+        });
     }
 
     fn choose_model(&self, path: PathBuf, cx: &App) -> Task<Result<()>> {
