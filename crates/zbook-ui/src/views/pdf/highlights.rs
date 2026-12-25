@@ -77,6 +77,14 @@ impl Highlights {
         );
     }
 
+    /// Người dùng vừa xóa hết khỏi kho: `Ctrl+Z` không được trả lại cái nào.
+    pub fn cleared(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.list.clear();
+        self.removed.clear();
+        self.load(window, cx);
+        cx.notify();
+    }
+
     /// Lần đọc trước hỏng thì thử lại.
     pub fn load_if_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.loaded {

@@ -2,6 +2,7 @@
 
 pub mod bar;
 pub mod button;
+pub mod check;
 pub mod field;
 pub mod glow;
 pub mod grain;
@@ -12,6 +13,7 @@ pub mod switch;
 pub mod text;
 
 pub use button::{Button, IconButton};
+pub use check::check_box;
 pub use field::field;
 pub use glow::Glow;
 pub use grain::grain;

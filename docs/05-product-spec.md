@@ -95,6 +95,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 | LIB-07 | Bảng lệnh: gõ `>` trong ô `Ctrl+P` | MVP | NC2 |
 | LIB-08 | Thứ tự file do người dùng kéo xếp | MVP | NC2 |
 | LIB-09 | Tab xem trước (chữ nghiêng), thành tab giữ lại khi đọc hoặc sửa | MVP | NC2 |
+| LIB-15 | Xóa dữ liệu của một sách theo từng phần: ghi chú riêng của sách (vào Thùng rác), highlight và đoạn còn vướng, tiến độ đọc, dữ liệu AI. File PDF giữ nguyên | MVP | K (25/12/2026) |
 | LIB-12 | Trang chủ: mọi project dạng kệ sách, tiến độ, lần mở cuối, lọc theo thời gian, tìm theo tên. App luôn mở vào đây, chưa mở project nào nên không có sidebar | MVP | K 25/12 |
 | LIB-13 | Lần đầu chạy: tạo project đầu tiên, lệnh cài Tesseract bấm là copy, chọn model AI, chọn giao diện. Còn việc chưa làm thì nhắc lại ở trang chủ, ẩn được | MVP | K 25/12 |
 | LIB-14 | Nút Home cạnh nút chuyển project; menu chuyển project chỉ liệt kê 3 project mở gần nhất | MVP | K 25/12 |

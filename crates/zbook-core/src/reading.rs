@@ -142,6 +142,14 @@ impl ReadTracker {
         );
     }
 
+    /// Như [`Self::reset`], cho mọi trang đã theo dõi của một file.
+    pub fn reset_file(&mut self, doc: DocId) {
+        let pages: Vec<_> = self.pages.keys().filter(|k| k.0 == doc).copied().collect();
+        for (doc, page) in pages {
+            self.reset(doc, page);
+        }
+    }
+
     /// Phần thời gian chưa phát ra, gọi khi rời trang hoặc thoát app.
     pub fn flush(&mut self) -> Vec<ReadEvent> {
         let mut keys: Vec<Key> = (self.pages.iter())
