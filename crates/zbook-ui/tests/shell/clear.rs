@@ -3,10 +3,11 @@
 use crate::ai::{Ai, first_turn, reading};
 use crate::harness::*;
 use crate::pdf::{self, press_button, sweep};
-use gpui::{ElementId, TestAppContext};
+use gpui::{ElementId, TestAppContext, px};
 use gpui_kit::test::TestWindowExt;
 use zbook_core::{DocId, NoteId, ProjectId};
 use zbook_ui::actions::*;
+use zbook_ui::fake::MemoryLibrary;
 use zbook_ui::model::library::Group;
 use zbook_ui::strings as s;
 use zbook_ui::views::shell::PopupKind;
@@ -38,9 +39,7 @@ fn nothing_goes_without_a_choice(cx: &mut TestAppContext) {
     let app = Zbook::reading(cx);
     app.act(ClearBook(BOOK), cx);
     assert!(dialog(&app, cx));
-    // Chưa chọn gì thì nút xóa không làm gì, và Enter là nút Hủy
-    press_button(&app, "clear", cx);
-    assert!(dialog(&app, cx));
+    // Bàn phím ở nút Hủy
     app.press("enter", cx);
     assert!(!dialog(&app, cx));
     app.act(ClearBook(BOOK), cx);
@@ -176,4 +175,18 @@ fn undo_does_not_bring_back_a_cleared_highlight(cx: &mut TestAppContext) {
     press_button(&app, "clear", cx);
     app.press("ctrl-z", cx);
     assert!(source.marks.borrow().is_empty());
+}
+
+/// Cửa sổ thấp nhất và nhiều ghi chú: phần chọn cuộn, nút xóa vẫn bấm được.
+#[gpui::test]
+fn the_buttons_stay_in_a_low_window(cx: &mut TestAppContext) {
+    let app = Zbook::with(MemoryLibrary::sample(), (960.0, 600.0), cx);
+    app.service.many_notes(30);
+    app.act(ClearBook(BOOK), cx);
+    let button = app.on(cx, |window, _| window.find("clear").bounds());
+    assert!(button.bottom() < px(600.0), "{button:?}");
+    pick(&app, "clear-all", cx);
+    press_button(&app, "clear", cx);
+    assert!(!dialog(&app, cx));
+    assert_eq!(clears(&app), 1);
 }

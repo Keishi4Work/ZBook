@@ -6,7 +6,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Làm tiếp theo thứ tự này:**
 
-1. Góp ý của Keishi sau bản cài thử (25/12), gộp chung vào PR 26 rồi mới chạy CI một lần: trang chủ và hướng dẫn cài đặt, xóa ghi chú và dữ liệu theo sách, nút kéo trang.
+1. Góp ý của Keishi sau bản cài thử (25/12), gộp chung vào PR 26 rồi mới chạy CI một lần: trang chủ và hướng dẫn cài đặt, nút kéo trang; xóa dữ liệu theo sách đã xong trên nhánh `claude/project-thread-o7lskv`.
 2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, đậm nghiêng, liên kết và công thức hiện đúng kiểu trong ô bảng (hiện còn thấy dấu markdown), nút xóa trên khối "Từ AI".
 3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 4. `xtask gen-corpus`, `bench`.
@@ -64,6 +64,10 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 
 | Chỗ tài liệu chưa nói | Đã chọn |
 |---|---|
+| Xóa dữ liệu của một sách | Menu chuột phải ở sidebar, menu của file trong tab Tiến độ, và bảng lệnh khi đang xem PDF. Bốn phần chọn riêng (ghi chú, highlight và đoạn vướng, tiến độ, dữ liệu AI) hoặc tất cả; mở ra không chọn sẵn gì, bàn phím ở nút Hủy. Không bao giờ đụng file PDF, tên hiển thị, chữ đã nhận dạng |
+| Ghi chú nào là "của một sách" | Ghi chú kèm, và ghi chú mà mọi trích dẫn đều về sách đó (kể cả bản cũ của file), chỉ trong project đang mở; bỏ chọn được từng cái. Còn nhắc sách khác hoặc còn chữ chưa vào file thì giữ, và kể tên. Xem lại lần nữa ngay trước khi xóa. Vào Thùng rác của máy |
+| Highlight, tiến độ, dữ liệu AI đã xóa | Mất ở mọi project có sách đó (hộp hỏi kể tên project), không có "Hoàn tác". Bản sao lưu tự động hằng ngày của kho vẫn còn giữ chúng cho tới khi bị bản mới thế chỗ (tối đa 7 bản) |
+| Thẻ AI đang mở khi xóa dữ liệu AI | Đóng, trừ thẻ còn chữ chưa gửi hoặc đang chờ AI |
 | Nhận ra câu nhờ tóm tắt | Trước "tóm tắt", "tóm lược", "summarize", "summary" chỉ có lời nhờ ("giúp tôi", "can you"…). "Kỳ vọng tóm tắt X thế nào?" và "Tóm tắt là gì?" vẫn là câu hỏi thường |
 | Phạm vi tóm tắt | Trang hoặc mục được gọi tên ("trang 4-6", "mục 1.2", "chương 2", nhắc trọn tên mục), "chương này", "cả file"; không gọi tên thì mục nhỏ nhất đang đọc. Không có mục lục thì trang đang đọc. Thẻ ghi rõ phạm vi. Mục bắt đầu giữa trang thì cắt phần chữ của mục khác khi thấy dòng tên mục |
 | Lời dặn cho Tóm tắt | Ít nhất 3 câu, đi hết phần được hỏi, giữ thuật ngữ và kí hiệu, không chép nguyên câu, không lấy tên mục làm câu. Lời dặn cũ làm Bonsai chép 4 dòng đầu trang; lời mới đã thử 3 lượt trên Bonsai (CPU), chưa thử trên Bolt |

@@ -176,19 +176,14 @@ impl ClearDialog {
         let hint = Some(s::CLEAR_NOTES_HINT.into());
         div()
             .v_stack()
+            .flex_none()
             .child(self.row("clear-notes", Part::Notes, s::CLEAR_NOTES, hint, cx))
             .when(!self.data.notes.is_empty(), |d| {
-                d.child(
-                    div()
-                        .pl(px(metrics::CHECK + space::S8))
-                        .id("clear-note-list")
-                        .v_stack()
-                        .max_h(px(metrics::CLEAR_NOTES_H))
-                        .overflow_y_scroll()
-                        .children((self.data.notes.iter().enumerate()).map(|(i, (_, title))| {
-                            self.row("clear-note", Part::Note(i), title.clone(), None, cx)
-                        })),
-                )
+                d.child(div().pl(px(metrics::CHECK + space::S8)).v_stack().children(
+                    (self.data.notes.iter().enumerate()).map(|(i, (_, title))| {
+                        self.row("clear-note", Part::Note(i), title.clone(), None, cx)
+                    }),
+                ))
             })
             .when(!self.data.kept_notes.is_empty(), |d| {
                 d.child(
@@ -204,7 +199,7 @@ impl ClearDialog {
 }
 
 impl Render for ClearDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let d = &self.data;
         let elsewhere = (!d.elsewhere.is_empty()).then(|| {
@@ -236,12 +231,18 @@ impl Render for ClearDialog {
         let marks = s::clear_marks(d.highlights, d.stuck).into();
         let progress = s::clear_progress(d.read_pages).into();
         let ai = s::clear_ai(d.turns, d.attempts).into();
+        // Cửa sổ thấp hoặc nhiều ghi chú thì phần này cuộn, hàng nút luôn thấy
         let rows = div()
+            .id("clear-rows")
             .v_stack()
+            .min_h_0()
+            .flex_shrink(1.0)
+            .overflow_y_scroll()
             .gap(px(space::S2))
             .child(self.row("clear-all", Part::All, s::CLEAR_ALL, None, cx))
             .child(
                 div()
+                    .flex_none()
                     .h(px(size::DIVIDER))
                     .my(px(space::S4))
                     .bg(t.border_subtle),
@@ -261,6 +262,7 @@ impl Render for ClearDialog {
             metrics::DIALOG_WIDE_W,
             cx,
         )
+        .max_h(window.viewport_size().height - px(2.0 * space::S24))
         .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DismissEvent)))
         .child(div().text_color(t.text_secondary).child(s::CLEAR_STAYS))
         .child(rows)

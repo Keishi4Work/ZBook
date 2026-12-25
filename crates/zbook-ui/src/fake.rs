@@ -187,6 +187,12 @@ impl MemoryLibrary {
         go
     }
 
+    /// Giáo trình có chừng này ghi chú riêng.
+    pub fn many_notes(&self, n: i64) {
+        let note = |i| (NoteId(i), format!("Ghi chú {i}").into());
+        self.state.borrow_mut().book.notes = (1..=n).map(note).collect();
+    }
+
     /// Tên các hàm ghi đã được gọi, theo thứ tự.
     pub fn calls(&self) -> Vec<String> {
         self.state.borrow().calls.clone()

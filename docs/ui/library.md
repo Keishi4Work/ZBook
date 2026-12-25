@@ -48,6 +48,7 @@ LIB-05 (kéo mở 2 pane) và LIB-09 (tab xem trước) nằm ở tab Khung ứn
 
 - Gỡ PDF: làm ngay, báo 8 giây kèm **Hoàn tác**, không hỏi trước. Hoàn tác trả lại thứ tự, tab và pane.
 - Xóa ghi chú: chuyển vào Thùng rác của hệ điều hành. Không được thì báo lỗi, tuyệt đối không xóa hẳn.
+- Xóa dữ liệu của sách (LIB-10): hộp `ClearDialog`, mở từ menu của PDF ở sidebar, menu của file trong tab Tiến độ, hoặc bảng lệnh. Bốn phần chọn riêng: ghi chú (bỏ chọn được từng cái), highlight và đoạn còn vướng, tiến độ đọc, dữ liệu AI. Mỗi phần nói rõ đang có bao nhiêu. Không chọn sẵn gì, bàn phím ở nút "Hủy". Ghi chú còn nhắc sách khác thì giữ và kể tên. File PDF không bao giờ bị đụng tới.
 - Gỡ project: có hỏi, vì cả project rời khỏi danh sách. Không đụng file nào trên đĩa.
 
 ## Thiếu file

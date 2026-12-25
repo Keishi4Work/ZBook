@@ -1360,8 +1360,7 @@ impl Shell {
             };
             let title = pdf.title.clone();
             let view = cx.new(|cx| ClearDialog::new(id, title, data, cx));
-            let top = Some(metrics::DIALOG_TOP);
-            this.show_dialog(view, Spot::Modal { top }, window, cx);
+            this.show_dialog(view, Spot::Modal { top: None }, window, cx);
         });
     }
 

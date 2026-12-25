@@ -95,6 +95,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 | LIB-07 | Bảng lệnh: gõ `>` trong ô `Ctrl+P` | MVP | NC2 |
 | LIB-08 | Thứ tự file do người dùng kéo xếp | MVP | NC2 |
 | LIB-09 | Tab xem trước (chữ nghiêng), thành tab giữ lại khi đọc hoặc sửa | MVP | NC2 |
+| LIB-10 | Xóa dữ liệu của một sách theo từng phần: ghi chú riêng của sách (vào Thùng rác), highlight và đoạn còn vướng, tiến độ đọc, dữ liệu AI. File PDF giữ nguyên | MVP | K (25/12/2026) |
 | LIB-10 | Một cấp thư mục con trong nhóm | P1 | NC2 |
 | LIB-11 | Chế độ tập trung: ẩn sidebar, tab, thanh trạng thái | P1 | NC2 |
 

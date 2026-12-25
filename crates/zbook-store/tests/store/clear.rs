@@ -7,7 +7,7 @@ use zbook_core::{DocId, PageIx};
 use zbook_store::clear::{self, Kept, Kinds};
 use zbook_store::mark::{self, MarkKind};
 use zbook_store::passage::{self, Attempt};
-use zbook_store::progress::{self, DocView, ReadSource};
+use zbook_store::progress::{self, DocView};
 use zbook_store::{doc, note};
 
 fn say(db: &Db, file: &str, parent: Option<i64>) -> i64 {
