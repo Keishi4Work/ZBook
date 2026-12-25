@@ -399,7 +399,14 @@ pub(crate) fn hidden_runs(
     reveal_inline: bool,
     md: &SyntaxStyle,
 ) -> (String, Vec<TextRun>, Vec<usize>) {
-    let mut spans = scan(line, md);
+    // Zbook: a space typed at the end of bold words would undo the bold until the
+    // next letter, since a mark after a space closes nothing. Read it as a letter.
+    let typed = caret_col
+        .filter(|c| line[*c..].starts_with(['*', '_', '~', '=']))
+        .map(|c| (line[..c].trim_end_matches(' ').len(), c))
+        .filter(|(from, to)| from < to)
+        .map(|(from, to)| format!("{}{}{}", &line[..from], "a".repeat(to - from), &line[to..]));
+    let mut spans = scan(typed.as_deref().unwrap_or(line), md);
     spans.sort_by_key(|s| s.range.start);
 
     // The construct (a maximal run of adjacent spans: its markers + body) the
@@ -598,6 +605,7 @@ fn scan_styled_body(
     st: &SyntaxStyle,
     out: &mut Vec<Span>,
     style: Style,
+    stars: &[(usize, usize, usize)],
     depth: u8,
     next_id: &mut u16,
 ) {
@@ -609,7 +617,7 @@ fn scan_styled_body(
         return;
     }
     let before = out.len();
-    scan_inline(text, s, e, st, out, &style, depth + 1, next_id);
+    scan_inline(text, s, e, st, out, &style, stars, depth + 1, next_id);
     // Fill the gaps between the inner constructs with the body style.
     let mut covered: Vec<Range<usize>> = out[before..].iter().map(|sp| sp.range.clone()).collect();
     covered.sort_by_key(|r| r.start);
@@ -668,6 +676,7 @@ fn apply_heading(
         st,
         out,
         bold.clone(),
+        &stars_in(text, marker_end..body_end),
         0,
         &mut next_id,
     );
@@ -760,7 +769,18 @@ fn scan_line(text: &str, start: usize, end: usize, st: &SyntaxStyle, out: &mut V
         }
     }
     let mut next_id = 1u16;
-    scan_inline(text, i, end, st, out, &Style::default(), 0, &mut next_id);
+    let stars = stars_in(text, i..end);
+    scan_inline(
+        text,
+        i,
+        end,
+        st,
+        out,
+        &Style::default(),
+        &stars,
+        0,
+        &mut next_id,
+    );
 }
 
 /// The inline scanning loop, recursive so formatting constructs NEST: a
@@ -776,6 +796,8 @@ fn scan_inline(
     st: &SyntaxStyle,
     out: &mut Vec<Span>,
     base: &Style,
+    // The line's pairs, see [`star_pairs`]
+    stars: &[(usize, usize, usize)],
     depth: u8,
     next_id: &mut u16,
 ) {
@@ -785,11 +807,8 @@ fn scan_inline(
     } else {
         Vec::new()
     };
-    let stars = if b[start..end].contains(&b'*') {
-        star_pairs(text, start..end, &math)
-    } else {
-        Vec::new()
-    };
+    // No `~~` from here on closes anything
+    let mut unstruck = false;
     let mut i = start;
     while i < end {
         let c = b[i];
@@ -866,12 +885,13 @@ fn scan_inline(
             i += n;
             continue;
         }
-        // Bold `**text**` and italic `*text*`, paired up front for the segment
+        // Bold `**text**` and italic `*text*`, paired up front for the line
         // (see [`star_pairs`]). A star with no partner is literal text.
         if c == b'*'
             && let Ok(at) = stars.binary_search_by_key(&i, |pair| pair.0)
+            && let (_, close, width) = stars[at]
+            && close + width <= end
         {
-            let (_, close, width) = stars[at];
             let id = *next_id;
             *next_id += 1;
             fmt_marker(out, i..i + width, st.marker, id);
@@ -887,6 +907,7 @@ fn scan_inline(
                     ..Default::default()
                 }
                 .over(base),
+                stars,
                 depth,
                 next_id,
             );
@@ -922,6 +943,7 @@ fn scan_inline(
                         ..Default::default()
                     }
                     .over(base),
+                    stars,
                     depth,
                     next_id,
                 );
@@ -948,6 +970,7 @@ fn scan_inline(
                         ..Default::default()
                     }
                     .over(base),
+                    stars,
                     depth,
                     next_id,
                 );
@@ -978,6 +1001,7 @@ fn scan_inline(
                     ..Default::default()
                 }
                 .over(base),
+                stars,
                 depth,
                 next_id,
             );
@@ -990,7 +1014,7 @@ fn scan_inline(
             && !is_backslash_escaped(b, i)
             && i + 1 < end
             && b[i + 1] == b'~'
-            && let Some(close) = strike_close(b, i + 2, end)
+            && let Some(close) = strike_close(b, i + 2, end, &mut unstruck)
         {
             let id = *next_id;
             *next_id += 1;
@@ -1006,6 +1030,7 @@ fn scan_inline(
                     ..Default::default()
                 }
                 .over(base),
+                stars,
                 depth,
                 next_id,
             );
@@ -1264,7 +1289,17 @@ fn scan_inline(
                     ..Default::default()
                 },
             };
-            scan_styled_body(text, body, close, st, out, style.over(base), depth, next_id);
+            scan_styled_body(
+                text,
+                body,
+                close,
+                st,
+                out,
+                style.over(base),
+                stars,
+                depth,
+                next_id,
+            );
             fmt_marker(out, close..close + close_len, st.marker, id);
             i = close + close_len;
             continue;
@@ -1357,20 +1392,22 @@ fn inline_link(b: &[u8], i: usize, end: usize) -> Option<(usize, usize)> {
 }
 
 /// Zbook: the `~~` that closes the one before `from`. Like the stars, one next
-/// to a space on the inside is literal: `a ~~ b ~~ c`.
-fn strike_close(b: &[u8], from: usize, end: usize) -> Option<usize> {
+/// to a space on the inside is literal: `a ~~ b ~~ c`. `none` keeps that nothing
+/// is left to close with, so a line of openers is searched once.
+fn strike_close(b: &[u8], from: usize, end: usize, none: &mut bool) -> Option<usize> {
     let space = |k: usize| b[k].is_ascii_whitespace();
-    if from >= end || space(from) {
+    if *none || from >= end || space(from) {
         return None;
     }
     let mut at = from;
-    loop {
-        let close = find2_unescaped(b, at, end, b'~', b'~')?;
+    while let Some(close) = find2_unescaped(b, at, end, b'~', b'~') {
         if !space(close - 1) {
             return Some(close);
         }
         at = close + 1;
     }
+    *none = true;
+    None
 }
 
 /// Zbook: where the construct at `i` ends, when markdown inside it means nothing:
@@ -1395,24 +1432,26 @@ fn atom_end(text: &str, i: usize, line: &Range<usize>, math: &[Range<usize>]) ->
     }
 }
 
-/// Zbook: the `*` and `**` pairs in one segment of a line, as (opener, closer,
-/// width), by opener. CommonMark's delimiter algorithm, so marks nest
-/// (`*a **b***`, `***a** b*`) and stars between spaces (`2 ** 3 ** 4`) stay
-/// text. Looser than CommonMark in one way: punctuation counts as a letter, so
-/// `**“a”**b` is bold.
+/// Zbook: the `*` and `**` pairs of a line, as (opener, closer, width), by opener.
+/// CommonMark's delimiter algorithm, so marks nest (`*a **b***`, `***a** b*`) and
+/// stars between spaces (`2 ** 3 ** 4`) stay text. Looser than CommonMark in one
+/// way: `**` also closes after a closing bracket or quote, or opens before an
+/// opening one, when a letter is on its other side (`**“a”**b`).
 fn star_pairs(text: &str, line: Range<usize>, math: &[Range<usize>]) -> Vec<(usize, usize, usize)> {
     struct Run {
         at: usize,
         left: usize,
         len: usize,
         both: bool,
+        loose: bool,
     }
     let b = text.as_bytes();
     let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
-    let sign = |c: Option<char>| c.is_some_and(|c| !c.is_alphanumeric() && !c.is_whitespace());
+    // Accents of decomposed letters belong to the letter
+    let letter = |c: char| c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c);
+    let sign = |c: Option<char>| c.is_some_and(|c| !letter(c) && !c.is_whitespace());
     let mut open: Vec<Run> = Vec::new();
     let mut pairs = Vec::new();
-    let mut fours = Vec::new();
     let mut i = line.start;
     while i < line.end {
         if let Some(end) = atom_end(text, i, &line, math) {
@@ -1426,16 +1465,19 @@ fn star_pairs(text: &str, line: Range<usize>, math: &[Range<usize>]) -> Vec<(usi
         let len = b[i..line.end].iter().take_while(|c| **c == b'*').count();
         let next = text[i + len..line.end].chars().next();
         let prev = text[line.start..i].chars().next_back();
-        let (opens, closes) = (!space(next), !space(prev));
-        // By CommonMark's own rule, where punctuation counts
-        let both = opens && closes && sign(prev) == sign(next);
-        if len == 4 {
-            fours.push(i);
-        }
+        let opens = !space(next) && (!sign(next) || space(prev) || sign(prev));
+        let closes = !space(prev) && (!sign(prev) || space(next) || sign(next));
+        let both = opens && closes;
+        let loose = |c: Option<char>, kinds: &str| len == 2 && c.is_some_and(|c| kinds.contains(c));
+        let loose_open = !opens && loose(next, "([{“‘«\"'");
+        let loose_close = !closes && loose(prev, ")]}”’»\"'.,;:!?%…");
         let (mut at, mut left) = (i, len);
-        while closes && left > 0 {
-            // A run that can do both must not pair up into a multiple of three
+        while (closes || loose_close) && left > 0 {
             let fits = |o: &Run| {
+                if loose_close || o.loose {
+                    return !(loose_close && o.loose) && o.left == 2 && left == 2;
+                }
+                // A run that can do both must not pair up into a multiple of three
                 !(both || o.both)
                     || !(o.len + len).is_multiple_of(3)
                     || (o.len.is_multiple_of(3) && len.is_multiple_of(3))
@@ -1454,25 +1496,32 @@ fn star_pairs(text: &str, line: Range<usize>, math: &[Range<usize>]) -> Vec<(usi
                 open.pop();
             }
         }
-        if opens && left > 0 {
+        if (opens || loose_open) && left > 0 {
             open.push(Run {
                 at,
                 left,
                 len,
                 both,
+                loose: loose_open,
             });
         }
         i += len;
     }
-    // An empty `****`, as toggling bold with nothing selected leaves it
-    let free = |at: &usize| {
-        let inside = |k: usize| (*at..at + 4).contains(&k);
-        !pairs.iter().any(|(o, c, _)| inside(*o) || inside(*c))
-    };
-    let empty: Vec<_> = fours.into_iter().filter(free).collect();
-    pairs.extend(empty.into_iter().map(|at| (at, at + 2, 2)));
     pairs.sort_unstable();
     pairs
+}
+
+/// [`star_pairs`] for a line that may have none.
+fn stars_in(text: &str, line: Range<usize>) -> Vec<(usize, usize, usize)> {
+    if !text.as_bytes()[line.clone()].contains(&b'*') {
+        return Vec::new();
+    }
+    let math = if text[line.clone()].contains('$') {
+        inline_math_spans(&text[..line.end])
+    } else {
+        Vec::new()
+    };
+    star_pairs(text, line, &math)
 }
 
 /// Zbook: the opening and closing mark of everything on a line that has them, as
@@ -1845,10 +1894,23 @@ pub(crate) fn ai_lead(content: &str, range: &Range<usize>) -> &'static str {
         let body = &line[blockquote_prefix(line)?..];
         Some(alert_kind(body))
     };
-    match kind(&content[start..end]) {
-        Some(Some(AlertKind::Ai)) if range.start > start => return "> [!ai] ",
+    let line = &content[start..end];
+    match kind(line) {
+        Some(Some(AlertKind::Ai)) if range.start > start => {
+            let quote = start + blockquote_prefix(line).unwrap_or(0);
+            return match range.start.cmp(&quote) {
+                std::cmp::Ordering::Less => "",
+                std::cmp::Ordering::Equal => "> ",
+                std::cmp::Ordering::Greater => "> [!ai] ",
+            };
+        }
         Some(None) => {}
         _ => return "",
+    }
+    // Only the line's end, then other text
+    let below = content[end + 1..].split('\n').next().map(kind);
+    if content[range.start..end].trim().is_empty() && !matches!(below, Some(Some(None))) {
+        return "";
     }
     let above = content[..start].trim_end_matches('\n');
     if start - above.len() != 1 {
@@ -4224,6 +4286,17 @@ pub(crate) mod tests {
             ("**a** và **b**", "‹a› và ‹b›"),
             ("**một**hai", "‹một›hai"),
             ("**“a”**b", "‹“a”›b"),
+            ("b**(a)**", "b‹(a)›"),
+            ("một (*x*)**hai** ba", "một (‹x›)‹hai› ba"),
+            ("*một (x)**hai** ba*", "‹một (x)‹hai› ba›"),
+            // Marks inside brackets and quotes
+            ("**Kỳ vọng (*expectation*)**", "‹Kỳ vọng (‹expectation›)›"),
+            ("*xem (**quan trọng**) nhé*", "‹xem (‹quan trọng›) nhé›"),
+            ("**“*hai*” ba**", "‹“‹hai›” ba›"),
+            ("**a/*b* c**", "‹a/‹b› c›"),
+            ("*2 ~~**hai**~~ ba*", "‹2 ~~‹hai›~~ ba›"),
+            ("5*(3+2)*4", "5*(3+2)*4"),
+            ("*e\u{302}\u{301}*b", "‹e\u{302}\u{301}›b"),
             // Stars between spaces, or without a partner, are text
             ("2 * 3 * 4", "2 * 3 * 4"),
             ("2 ** 3 ** 4", "2 ** 3 ** 4"),
@@ -4237,6 +4310,8 @@ pub(crate) mod tests {
             ("*a [b*](c*d) e*", "‹a [b*](c*d) e›"),
             (r"*a \* b*", r"‹a \* b›"),
             ("*a https://b.c/x*y d*", "‹a https://b.c/x*y d›"),
+            ("**https://a.b/c**.", "‹https://a.b/c›."),
+            ("1234****5678 ****", "1234****5678 ****"),
         ] {
             let math = inline_math_spans(line);
             let mut cuts: Vec<(usize, usize, char)> = Vec::new();
@@ -4251,8 +4326,27 @@ pub(crate) mod tests {
             }
             assert_eq!(got, want, "{line:?}");
         }
-        assert_eq!(strike_close(b"~~a ~~ b~~", 2, 10), Some(8));
-        assert_eq!(strike_close(b"~~ a~~", 2, 6), None);
+        let struck = |line: &str| strike_close(line.as_bytes(), 2, line.len(), &mut false);
+        assert_eq!(struck("~~a ~~ b~~"), Some(8));
+        assert_eq!(struck("~~ a~~"), None);
+    }
+
+    /// Zbook: a space typed at the end of bold words leaves them bold.
+    #[test]
+    fn zbook_a_trailing_space_keeps_the_mark() {
+        let st = test_style();
+        let shown = |line: &str, caret: usize| {
+            let (font, c) = (gpui::font("body"), hsla(0., 0., 0., 1.));
+            let diag = DiagnosticStyle::default();
+            let caret = Some(caret);
+            hidden_runs(line, &font, c, &[], &diag, None, caret, 0, 0, false, &st).0
+        };
+        assert_eq!(shown("**một ** hai", 8), "một  hai");
+        assert_eq!(shown("**một  **", 9), "một  ");
+        assert_eq!(shown("~~một ~~", 8), "một ");
+        // Elsewhere on the line, or without a mark that opens, it is text
+        assert_eq!(shown("**một ** hai", 0), "**một ** hai");
+        assert_eq!(shown("2 * 3 * 4", 6), "2 * 3 * 4");
     }
 
     #[test]
@@ -4341,6 +4435,10 @@ pub(crate) mod tests {
         assert_eq!(from("ộ", "t"), "ột");
         assert_eq!(from("a", "một"), "a\n\n> [!ai] Từ AI\n> một");
         assert_eq!(from("> y", "z"), "> y\n> z");
+        let last = text.find("hai").unwrap() + 3;
+        assert_eq!(ai_lead(text, &(last..text.len())), "");
+        let title = text.find("[!ai]").unwrap();
+        assert_eq!(ai_lead(text, &(title..last)), "> ");
     }
 
     #[test]
@@ -4397,7 +4495,8 @@ pub(crate) mod tests {
             vec![(0..2, 3..5), (5..7, 8..10)]
         );
         // An empty pair (post-delete state) is still a pair.
-        assert_eq!(fmt_marker_pairs("****", &st), vec![(0..2, 2..4)]);
+        // Zbook: CommonMark reads this as four stars
+        assert_eq!(fmt_marker_pairs("****", &st), vec![]);
         // Structural markers (links) aren't formatting pairs.
         assert_eq!(fmt_marker_pairs("[t](u)", &st), vec![]);
         assert_eq!(fmt_marker_pairs("<u>x</u>", &st), vec![(0..3, 4..8)]);

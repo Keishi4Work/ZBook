@@ -3768,10 +3768,16 @@ impl EditorState {
             self.write_clipboard(self.copied(), cx);
             // Zbook: a card cut from its title on goes with its hidden marker
             let range = self.copy_range();
+            let alert = |line: &str| {
+                let quote = markdown_syntax::blockquote_prefix(line)?;
+                Some(markdown_syntax::alert_kind(&line[quote..]).is_some())
+            };
             let title = self.content[range.clone()].lines().next().unwrap_or("");
-            if markdown_syntax::blockquote_prefix(title)
-                .is_some_and(|p| markdown_syntax::alert_kind(&title[p..]).is_some())
-            {
+            // What the selection leaves of it still needs the marker
+            let (rest, below) = (self.content[range.end..].split_once('\n'))
+                .unwrap_or((&self.content[range.end..], ""));
+            let below = below.split('\n').next().unwrap_or("");
+            if alert(title) == Some(true) && rest.trim().is_empty() && alert(below) != Some(false) {
                 self.selected_range = range;
             }
             self.replace_text_in_range(None, "", window, cx);

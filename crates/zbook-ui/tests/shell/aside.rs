@@ -301,3 +301,18 @@ fn a_title_may_start_with_a_bang(cx: &mut TestAppContext) {
     w.app.press("ctrl-v", cx);
     assert_eq!(w.text(cx), format!("một hai\n\n{block}\n\n"));
 }
+
+/// Cắt từ tiêu đề tới giữa khối: những dòng còn lại vẫn là lời của AI.
+#[gpui::test]
+fn cutting_the_top_of_a_card_keeps_the_rest_marked(cx: &mut TestAppContext) {
+    let text = format!("đầu\n\n{AI}\n\ncuối");
+    let w = Writing::on(&text, cx);
+    let end = text.find("lời AI").unwrap();
+    select(&w, text.find("Từ AI").unwrap(), end, cx);
+    w.app.press("ctrl-x", cx);
+    let now = w.text(cx);
+    assert!(now.contains("> [!ai] lời AI\n"), "{now:?}");
+    assert!(scan_note(&now).iter().all(|l| l.quote.is_empty()));
+    w.app.press("ctrl-z", cx);
+    assert_eq!(w.text(cx), text);
+}

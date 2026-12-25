@@ -212,7 +212,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Màu công thức trong khối trích và việc đã xong | Như chữ thường, chưa mờ theo |
 | Thanh định dạng hiện khi nào | Chỉ khi bôi đen bằng chuột, lúc thả chuột. Chọn bằng phím thì dùng phím tắt. `Esc` ẩn thanh, chữ vẫn chọn |
 | Định dạng một vùng chọn qua nhiều dòng | Mỗi dòng một cặp dấu, vì markdown không nối đậm nghiêng qua đoạn. Dấu đầu dòng, khối code, bảng, đường kẻ và phần khai báo đầu file giữ nguyên |
-| Chọn nửa chừng một cụm đã có dấu | Nới ra cho trọn cụm. Chọn một từ nằm trong cụm đậm rồi bấm Đậm thì chỉ từ đó hết đậm. Chọn chữ trong nhãn liên kết thì cả liên kết mang dấu |
+| Chọn nửa chừng một cụm đã có dấu | Nới ra cho trọn cụm. Chọn một từ nằm trong cụm đậm rồi bấm Đậm thì chỉ từ đó hết đậm. Chọn chữ trong nhãn liên kết thì cả liên kết mang dấu. Chọn chữ sát một cụm cùng kiểu thì nối vào cụm đó |
 | Kiểu không đặt được ở chỗ đang chọn | Nút không làm gì, thay vì để lại dấu lẻ: code hay công thức ôm một liên kết, công thức trong code |
 | Nút liên kết khi đang chọn trong một liên kết | Đưa con trỏ tới địa chỉ của nó để sửa |
 | Dấu `*`, `**`, `~~` đứng giữa hai dấu cách | Là chữ, hiện đủ, như CommonMark: `2 * 3 * 4` không thành chữ nghiêng |

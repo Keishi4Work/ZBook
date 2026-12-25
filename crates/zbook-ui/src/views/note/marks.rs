@@ -184,9 +184,14 @@ impl Piece {
     }
 
     fn take_off(&self, text: &str, pair: &Pair, mark: Mark) -> Edits {
-        let (inner, with) = (pair.inner(), mark.text());
+        let (mut inner, with) = (pair.inner(), mark.text());
+        // `~~**…**~~`: cặp ôm sát ngay bên trong thì coi như nằm ngoài, kiểu này chui vào trong nó để cắt
+        let tight = |inner: &Range<usize>| self.around().find(|p| p.outer() == *inner);
+        while let Some(next) = tight(&inner).filter(|p| !p.is_raw()) {
+            inner = next.inner();
+        }
         // Cặp nằm giữa thì đi cùng đoạn chọn, để dấu mới không cắt ngang nó
-        let between = (self.around()).take_while(|p| p.outer().len() < pair.outer().len());
+        let between = (self.around()).filter(|p| covers(&inner, &p.outer()));
         let off = between.fold(self.range.clone(), |r, p| union(&r, &p.outer()));
         let left = text[inner.start..off.start].trim_end();
         let right = text[off.end..inner.end].trim_start();
@@ -196,19 +201,16 @@ impl Piece {
             return self.checked(text, edits, mark, false);
         }
         // Phần còn lại hai bên vẫn giữ kiểu cũ. Dấu `_` không cắt được giữa một từ nên đổi luôn thành `*`
-        let mut edits: Edits = Vec::new();
-        if left.is_empty() {
-            edits.push((pair.open.clone(), ""));
-        } else {
+        let mut edits: Edits = vec![(pair.open.clone(), "")];
+        if !left.is_empty() {
             let end = inner.start + left.len();
-            edits.extend([(pair.open.clone(), with), (end..end, with)]);
+            edits.extend([(inner.start..inner.start, with), (end..end, with)]);
         }
-        if right.is_empty() {
-            edits.push((pair.close.clone(), ""));
-        } else {
+        if !right.is_empty() {
             let start = inner.end - right.len();
-            edits.extend([(start..start, with), (pair.close.clone(), with)]);
+            edits.extend([(start..start, with), (inner.end..inner.end, with)]);
         }
+        edits.push((pair.close.clone(), ""));
         self.checked(text, edits, mark, false)
     }
 
@@ -216,14 +218,24 @@ impl Piece {
     fn put_on(&self, text: &str, mark: Mark) -> Edits {
         let place = self.outside_raw();
         let with = mark.text();
-        let mut edits: Edits = vec![(place.start..place.start, with)];
+        // Sát một cặp cùng loại thì nối vào nó: `*một**hai*` không phải hai cụm nghiêng
+        let same = |p: &&Pair| p.kind == Kind::Mark(mark);
+        let before = (self.pairs.iter()).find(|p| same(p) && p.outer().end == place.start);
+        let after = (self.pairs.iter()).find(|p| same(p) && p.outer().start == place.end);
+        let mut edits: Edits = match before {
+            Some(p) => vec![(p.open.clone(), with), (p.close.clone(), "")],
+            None => vec![(place.start..place.start, with)],
+        };
         // Dấu cùng loại nằm bên trong: gỡ đi để cả đoạn chỉ còn một cặp
         for pair in &self.pairs {
             if pair.kind == Kind::Mark(mark) && covers(&place, &pair.outer()) {
                 edits.extend([(pair.open.clone(), ""), (pair.close.clone(), "")]);
             }
         }
-        edits.push((place.end..place.end, with));
+        match after {
+            Some(p) => edits.extend([(p.open.clone(), ""), (p.close.clone(), with)]),
+            None => edits.push((place.end..place.end, with)),
+        }
         // Công thức trong code, địa chỉ của liên kết thành chữ, hay `$` trong công thức, thì không ai muốn
         let link = |p: &Pair| p.kind == Kind::Link && covers(&place, &p.outer());
         let signs = |text: &str| text.matches('$').count();
@@ -251,11 +263,12 @@ impl Piece {
         let Some(chosen) = chosen else {
             return Vec::new();
         };
-        let raw = |p: &Pair| p.is_raw() && covers(&p.outer(), &chosen);
         let is_on = |p: &Pair| p.kind == Kind::Mark(mark) && covers(&p.inner(), &chosen);
-        // Dấu trong code và công thức là chữ, nên ở đó các cặp cũ mất đi là đúng
-        let others = |all: &[Pair]| all.iter().filter(|p| p.kind != Kind::Mark(mark)).count();
-        let same = after.iter().any(raw) || mark.is_raw() || others(&after) == others(&self.pairs);
+        // Chữ nhìn thấy phải như cũ. Trong code và công thức thì dấu là chữ, nên ở đó khác đi là đúng
+        let same = mark.is_raw() || {
+            let old = &text[self.line.clone()];
+            shown(&line, &after) == shown(old, &pairs(old, 0))
+        };
         if after.iter().any(is_on) == on && same {
             edits
         } else {
@@ -324,6 +337,16 @@ fn pieces(text: &str, selection: &Range<usize>) -> Vec<Piece> {
         }
     }
     out
+}
+
+/// Chữ còn thấy khi dấu đã ẩn.
+fn shown(line: &str, pairs: &[Pair]) -> String {
+    let mut marks: Vec<_> = (pairs.iter())
+        .flat_map(|p| [p.open.clone(), p.close.clone()])
+        .map(|mark| (mark, ""))
+        .collect();
+    marks.sort_by_key(|(mark, _)| mark.start);
+    apply(line, 0..line.len(), &marks)
 }
 
 /// Các cặp dấu của một dòng bắt đầu ở `start`.
@@ -519,6 +542,9 @@ mod tests {
             ("**một ‹hai›**", Mark::Bold, "**một** ‹hai›"),
             ("**a‹b›c**", Mark::Bold, "**a**‹b›**c**"),
             ("_a‹b›c_", Mark::Italic, "*a*‹b›*c*"),
+            ("***một ‹hai› ba***", Mark::Italic, "***một* ‹hai› *ba***"),
+            ("***một ‹hai› ba***", Mark::Bold, "***một** ‹hai› **ba***"),
+            ("~~**‹một› hai**~~", Mark::Strike, "**‹một› ~~hai~~**"),
             // Cặp ở giữa không bị cắt ngang
             (
                 "**một *hai ‹ba›* bốn**",
@@ -531,6 +557,32 @@ mod tests {
             ("$a+‹b›$", Mark::Math, "a+‹b›"),
         ] {
             assert_eq!(press(before, mark), after, "{before:?}");
+        }
+    }
+
+    #[test]
+    fn words_side_by_side_share_one_mark() {
+        for (before, mark, after) in [
+            ("*một*‹hai›", Mark::Italic, "*một‹hai›*"),
+            ("‹một›**hai**", Mark::Bold, "**‹một›hai**"),
+            ("**a**‹b›**c**", Mark::Bold, "**a‹b›c**"),
+            ("`a`‹b›", Mark::Code, "`a‹b›`"),
+            ("**một** ‹hai›", Mark::Bold, "**một** **‹hai›**"),
+        ] {
+            assert_eq!(press(before, mark), after, "{before:?}");
+        }
+        // Trong ngoặc, trong nháy, và địa chỉ web
+        for (before, mark, after) in [
+            (
+                "**Kỳ vọng (‹expectation›)**",
+                Mark::Italic,
+                "**Kỳ vọng (*‹expectation›*)**",
+            ),
+            ("*một “‹hai›”*", Mark::Bold, "*một “**‹hai›**”*"),
+            ("‹xem https://a.b/c›", Mark::Bold, "**‹xem https://a.b/c›**"),
+        ] {
+            assert_eq!(press(before, mark), after, "{before:?}");
+            assert_eq!(press(after, mark), before, "{after:?}");
         }
     }
 

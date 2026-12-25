@@ -63,10 +63,16 @@ const BUTTONS: [(&str, IconName, &str, TextMark, Option<&str>); 5] = [
 impl NoteView {
     /// Nhả chuột, ở trong hay ngoài ghi chú. Chọn bằng bàn phím rồi bấm chuột ở chỗ khác thì không phải bôi đen.
     pub(super) fn released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.pressed) {
-            // Trình soạn chốt vùng chọn ở chính lần nhả này, nên chờ nó xong
-            cx.defer_in(window, |this, _, cx| this.chosen(cx));
-        }
+        let Some(before) = self.pressed.take() else {
+            return;
+        };
+        // Trình soạn chốt vùng chọn ở chính lần nhả này, nên chờ nó xong
+        cx.defer_in(window, move |this, _, cx| {
+            // Bấm mũi tên gập, kéo tay nắm: vùng chọn còn nguyên thì không phải bôi đen
+            if this.editor.read(cx).selection() != before {
+                this.chosen(cx);
+            }
+        });
     }
 
     /// Vừa bôi đen xong. Chọn bằng bàn phím thì tay đang ở phím tắt, thanh chỉ che chữ.

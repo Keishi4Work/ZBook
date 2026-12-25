@@ -81,8 +81,9 @@ impl NoteView {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_margin))
-            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
-                this.pressed = event.button == MouseButton::Left;
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                let left = event.button == MouseButton::Left;
+                this.pressed = left.then(|| this.editor.read(cx).selection());
             }))
             .on_mouse_up(
                 MouseButton::Left,

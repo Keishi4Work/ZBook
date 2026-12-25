@@ -199,8 +199,8 @@ pub struct NoteView {
     placed: bool,
     slash: Option<Slash>,
     format: Option<Bar>,
-    /// Chuột đang nhấn từ trong ghi chú.
-    pressed: bool,
+    /// Chuột đang nhấn từ trong ghi chú, và vùng chọn lúc nhấn.
+    pressed: Option<Range<usize>>,
     sources: style::Sources,
     /// Đoạn trích tới lúc file còn đang đọc, hoặc đang ghép dấu.
     quotes: Vec<quote::Waiting>,
@@ -373,7 +373,7 @@ impl NoteView {
             placed: false,
             slash: None,
             format: None,
-            pressed: false,
+            pressed: None,
             sources,
             quotes: Vec::new(),
             held: None,
