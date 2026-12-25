@@ -231,6 +231,10 @@ pub const STUCK: &str = "Vướng";
 pub const NO_STUCK: &str = "Không còn đoạn nào vướng.";
 pub const NO_SAID: &str = "Chưa diễn đạt đoạn nào.";
 pub const CLEARED: &str = "Đã gỡ khỏi Còn vướng";
+pub const MARK_STUCK: &str = "Đánh dấu còn vướng";
+pub const UNMARK_STUCK: &str = "Bỏ đánh dấu còn vướng";
+pub const MARKED_STUCK: &str = "Đã đánh dấu còn vướng";
+pub const STUCK_HERE: &str = "Đoạn còn vướng";
 pub const SKIPPED_PAGES: &str = "Bỏ qua";
 pub const SKIP_PAGES: &str = "Bỏ qua khỏi tiến độ";
 pub const COUNT_PAGES: &str = "Tính lại vào tiến độ";
@@ -301,6 +305,10 @@ pub fn quoted_into(note: &str) -> String {
 
 pub fn quote_too_long(pages: u32) -> String {
     format!("Mỗi đoạn trích dài tối đa {pages} trang")
+}
+
+pub fn stuck_too_long(pages: u32) -> String {
+    format!("Mỗi đoạn đánh dấu dài tối đa {pages} trang")
 }
 
 pub fn highlight_too_long(pages: u32) -> String {

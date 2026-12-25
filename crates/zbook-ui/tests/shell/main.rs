@@ -21,3 +21,4 @@ mod quote;
 mod search;
 mod settings;
 mod slash;
+mod stuck;

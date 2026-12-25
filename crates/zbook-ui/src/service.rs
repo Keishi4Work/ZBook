@@ -398,6 +398,39 @@ pub struct QuoteSource {
     pub passage: Option<(TextPos, TextPos)>,
 }
 
+/// Một đoạn còn vướng trên trang.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StuckMark {
+    /// Như [`Passage::id`](crate::model::progress::Passage::id).
+    pub id: i64,
+    pub start: TextPos,
+    pub end: TextPos,
+}
+
+/// Một lần Kiểm tra ý hiểu vừa xong.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attempt {
+    pub doc: DocId,
+    pub span: (TextPos, TextPos),
+    /// Lời của người học.
+    pub said: String,
+    /// Lần trước, khi "Sửa và kiểm lại".
+    pub parent: Option<i64>,
+    /// `None`: viết trong thẻ cạnh trang.
+    pub note: Option<NoteId>,
+    /// `None`: người học tự so, AI không kết luận.
+    pub headline: Option<&'static str>,
+    /// Nhận xét từng ý, dạng JSON.
+    pub result: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedAttempt {
+    pub id: i64,
+    /// Số đoạn đã diễn đạt trong project.
+    pub expressed: u32,
+}
+
 /// Dữ liệu khi mở app.
 #[derive(Clone, Debug)]
 pub struct Startup {
@@ -539,6 +572,23 @@ pub trait LibraryService: 'static {
     }
     /// Đánh dấu hoặc gỡ "còn vướng" của một đoạn.
     fn set_stuck(&self, _passage: i64, _stuck: bool, _: &App) -> Task<Result<()>> {
+        Task::ready(Err(anyhow::anyhow!("chưa nối dữ liệu tiến độ")))
+    }
+    /// Đánh dấu một đoạn còn vướng, trả về [`StuckMark::id`]. `quote` khác rỗng thì đoạn là câu đó, tìm từ `span`.
+    fn mark_stuck(
+        &self,
+        _: DocId,
+        _span: (TextPos, TextPos),
+        _quote: String,
+        _: &App,
+    ) -> Task<Result<i64>> {
+        Task::ready(Err(anyhow::anyhow!("chưa nối dữ liệu tiến độ")))
+    }
+    /// Các đoạn còn vướng của một PDF, ở chỗ hiện tại của chúng trên trang.
+    fn stuck(&self, _: DocId, _: &App) -> Task<Result<Vec<StuckMark>>> {
+        Task::ready(Ok(Vec::new()))
+    }
+    fn save_attempt(&self, _: ProjectId, _: Attempt, _: &App) -> Task<Result<SavedAttempt>> {
         Task::ready(Err(anyhow::anyhow!("chưa nối dữ liệu tiến độ")))
     }
 

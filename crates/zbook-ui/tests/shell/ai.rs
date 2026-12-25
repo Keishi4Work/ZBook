@@ -123,6 +123,11 @@ impl Ai {
         self.say.send(()).unwrap();
     }
 
+    /// Trang tìm được cho câu tự gõ; `page` đếm từ 0.
+    pub fn put(&self, page: u32, is_read: bool, text: &str) {
+        self.shelf.put(page, is_read, text);
+    }
+
     pub fn calls(&self) -> usize {
         self.llm.requests().len()
     }
@@ -214,7 +219,7 @@ pub struct Reading {
 }
 
 /// Giáo trình ở pane trái, ghi chú ở pane phải, bàn phím ở PDF.
-fn reading(ai: Rc<Ai>, cx: &mut TestAppContext) -> Reading {
+pub fn reading(ai: Rc<Ai>, cx: &mut TestAppContext) -> Reading {
     reading_beside("# Kỳ vọng\n\nmột", ai, cx)
 }
 
@@ -298,7 +303,7 @@ impl Reading {
     }
 }
 
-fn first_turn() -> Vec<(Op, &'static str)> {
+pub fn first_turn() -> Vec<(Op, &'static str)> {
     vec![
         (Op::AskPoint, POINT),
         (Op::Solve, SOLVE),

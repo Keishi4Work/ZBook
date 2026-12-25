@@ -235,8 +235,10 @@ pub const QUOTE_HEAD: usize = 24;
 /// Nét gạch dưới câu trích đang được hỏi, và cụm lệch.
 pub const FOCUS_UNDER: f32 = 2.0;
 /// Bề rộng thanh đoạn chọn khi có chữ trên nút.
-pub const SELECTION_BAR_W: f32 = 176.0;
-pub const SELECTION_BAR_AI_W: f32 = 444.0;
+pub const SELECTION_BAR_W: f32 = 206.0;
+pub const SELECTION_BAR_AI_W: f32 = 474.0;
+/// Pane hẹp hơn thì thanh đoạn chọn chỉ còn icon.
+pub const SELECTION_BAR_MIN_PANE: f32 = 500.0;
 
 // Kéo thả
 pub const GHOST_DX: f32 = 10.0;

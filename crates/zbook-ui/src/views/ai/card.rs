@@ -4,9 +4,12 @@
 use super::look::{self, Verdict};
 use super::turn::Turn;
 use super::typed::Typed;
-use crate::actions::{Cancel, LIST, ListConfirm, ListDown, ListUp, keys};
+use crate::actions::{
+    Cancel, LIST, ListConfirm, ListDown, ListUp, MarkStuck, SetStuck, ShowError, keys,
+};
 use crate::ai::{AiService, AiState, Selected};
 use crate::model::Models;
+use crate::service::Attempt;
 use crate::strings as s;
 use crate::theme::tokens::{font, radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
@@ -27,12 +30,12 @@ use zbook_ai::tutor::{
     AskEvent, AskSession, CheckSession, ClaimResult, Outcome, Remark, Status, TurnEvent,
     TurnStream, Tutor,
 };
-use zbook_core::DocId;
 use zbook_core::anchor::{PageLink, TextPos, ai_block};
 use zbook_core::gate::{AskAnyway, SourceRef};
 use zbook_core::guide::{self, ExplainButton, Stop};
-use zbook_core::verdict::Label;
+use zbook_core::verdict::{Headline, Label};
 use zbook_core::verify::Cited;
+use zbook_core::{DocId, NoteId};
 
 /// Ngữ cảnh phím của khối kiểm tra trong ghi chú.
 pub const CHECK_BLOCK: &str = "CheckBlock";
@@ -82,6 +85,7 @@ pub enum CardEvent {
 
 /// Khối nằm trong ghi chú, ngay dưới đoạn văn: lời của người học là chính đoạn đó, không có ô viết.
 struct InNote {
+    id: NoteId,
     words: String,
     /// Đủ rộng để đặt lời của người học cạnh câu gốc.
     wide: bool,
@@ -120,6 +124,8 @@ enum More {
     /// Lời giải nghĩa hoặc giải thích của AI.
     CopyWords,
     CopyQuote,
+    /// Đánh dấu còn vướng, hoặc bỏ dấu.
+    Stuck,
 }
 
 pub struct Card {
@@ -153,6 +159,10 @@ pub struct Card {
     reason: Entity<InputState>,
     /// Ý mà lý do trong ô `reason` đang nói tới, chưa đọc lại xong.
     reason_for: Option<usize>,
+    /// Lần diễn đạt vừa lưu: lần kiểm sau nối vào nó.
+    attempt: Option<i64>,
+    /// Dấu còn vướng của đoạn `span`.
+    stuck: Option<i64>,
     /// Xin giải thích lúc đang viết dở: ô viết vẫn hiện, chữ đó đi theo sang ghi chú.
     drafting: bool,
     /// Dòng đang sáng trong menu "…".
@@ -206,17 +216,23 @@ impl Card {
 
     /// Kiểm tra đoạn vừa viết trong ghi chú với đoạn trích ở trên nó.
     pub fn in_note(
-        doc: DocId,
-        span: (TextPos, TextPos),
-        words: String,
+        (doc, span): (DocId, (TextPos, TextPos)),
+        (id, words): (NoteId, String),
         models: Models,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::blank(Kind::Check, doc, Some(span), models, window, cx);
-        this.note = Some(InNote { words, wide: false });
+        let wide = false;
+        this.note = Some(InNote { id, words, wide });
         this.run(Step::Check { anyway: false }, window, cx);
         this
+    }
+
+    /// Dấu còn vướng ở đoạn của thẻ vừa đổi.
+    pub fn set_stuck(&mut self, mark: Option<i64>, cx: &mut Context<Self>) {
+        self.stuck = mark;
+        cx.notify();
     }
 
     /// Đoạn văn trong ghi chú vừa đổi.
@@ -339,6 +355,8 @@ impl Card {
             disputing: None,
             reason,
             reason_for: None,
+            attempt: None,
+            stuck: None,
             drafting: false,
             menu: None,
             menu_focus: cx.focus_handle(),
@@ -613,6 +631,12 @@ impl Card {
             done => {
                 self.running = None;
                 let before = self.before.take();
+                // "Bất kể AI nhận xét gì" (05 mục 4.6). Phản đối mà nhãn không đổi thì không có gì mới
+                let judged = match last {
+                    Some(Step::Check { .. }) => true,
+                    Some(Step::Dispute { .. }) => done == Outcome::Answered,
+                    _ => false,
+                };
                 match last {
                     Some(Step::Ask(AskEvent::Attempt(_) | AskEvent::Guess(_))) => {
                         self.clear_words(window, cx);
@@ -623,9 +647,50 @@ impl Card {
                 }
                 self.editing = false;
                 self.turn.push(TurnEvent::Done(done));
+                if judged {
+                    self.save_attempt(window, cx);
+                }
                 self.keep_focus(window, cx);
             }
         }
+    }
+
+    /// Lời người học vừa được kiểm thì đoạn đó là "đã diễn đạt".
+    fn save_attempt(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.models.library.read(cx).project_id();
+        let (Some(project), Some(span), Some(said)) = (project, self.span, &self.turn.said) else {
+            return;
+        };
+        let attempt = Attempt {
+            doc: self.doc,
+            span,
+            said: said.clone(),
+            parent: self.attempt,
+            note: self.note.as_ref().map(|n| n.id),
+            headline: self.turn.headline().map(Headline::code),
+            result: self.turn.result().map(|r| r.to_string()),
+        };
+        let models = self.models.clone();
+        let saved = models.service.save_attempt(project, attempt, cx);
+        // Thẻ có thể đóng trước khi ghi xong
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = match saved.await {
+                Ok(saved) => saved,
+                Err(error) => {
+                    let why = ShowError(format!("{error:#}"));
+                    let tell = |window: &mut Window, cx: &mut App| models.dispatch(why, window, cx);
+                    cx.update(tell).ok();
+                    return;
+                }
+            };
+            this.update(cx, |this, _| this.attempt = Some(saved.id))
+                .ok();
+            models.library.update(cx, |library, cx| {
+                library.said(project, saved.expressed);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn failed(&mut self, error: AiError, window: &mut Window, cx: &mut Context<Self>) {
@@ -723,7 +788,27 @@ impl Card {
         if !self.turn.sources().is_empty() {
             more.push(More::CopyQuote);
         }
+        if self.place_to_mark().is_some() {
+            more.push(More::Stuck);
+        }
         more
+    }
+
+    /// Đoạn được hỏi. Câu tự gõ thì là câu gốc đầu tiên thẻ đã dẫn.
+    fn place_to_mark(&self) -> Option<MarkStuck> {
+        if let Some(span) = self.span {
+            let (doc, quote) = (self.doc, String::new());
+            return Some(MarkStuck { doc, span, quote });
+        }
+        let sources = self.turn.sources();
+        let first = sources.first()?;
+        let SourceRef { doc, page, .. } = *first.source();
+        let start = TextPos { page, ch: 0 };
+        Some(MarkStuck {
+            doc,
+            span: (start, start),
+            quote: first.text().to_owned(),
+        })
     }
 
     fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -742,6 +827,14 @@ impl Card {
                 let quotes: Vec<_> = quotes.iter().map(|q| s::quoted(q.text())).collect();
                 cx.write_to_clipboard(ClipboardItem::new_string(quotes.join("\n")));
             }
+            Some(More::Stuck) => match (self.stuck, self.place_to_mark()) {
+                (Some(passage), _) => {
+                    let stuck = false;
+                    (self.models).dispatch(SetStuck { passage, stuck }, window, cx)
+                }
+                (None, Some(mark)) => self.models.dispatch(mark, window, cx),
+                (None, None) => {}
+            },
             None => {}
         }
         cx.notify();
@@ -819,6 +912,8 @@ impl Card {
                     }
                     More::CopyWords => (IconName::Copy, s::COPY_EXPLANATION),
                     More::CopyQuote => (IconName::Quote, s::COPY_QUOTE),
+                    More::Stuck if self.stuck.is_some() => (IconName::Flag, s::UNMARK_STUCK),
+                    More::Stuck => (IconName::Flag, s::MARK_STUCK),
                 };
                 MenuItem::new(icon, label, ListConfirm).into()
             })

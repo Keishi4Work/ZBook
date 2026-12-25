@@ -91,6 +91,7 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         MarkUnfinished => mark_unfinished,
         MarkPages => mark_pages,
         MarkRange => mark_range,
+        MarkStuck => mark_stuck,
         SetStuck => set_stuck,
         OpenPage => open_page,
         QuotePassage => quote_passage,
@@ -1285,14 +1286,31 @@ impl Shell {
         });
     }
 
+    fn mark_stuck(&mut self, action: &MarkStuck, window: &mut Window, cx: &mut Context<Self>) {
+        let MarkStuck { doc, span, quote } = action.clone();
+        let task = self.models.service.mark_stuck(doc, span, quote, cx);
+        self.run(task, window, cx, move |this, passage, _, cx| {
+            this.passages_changed(cx);
+            let undo = SetStuck {
+                passage,
+                stuck: false,
+            };
+            this.say(Toast::new(s::MARKED_STUCK).action(s::UNDO, undo), cx);
+        });
+    }
+
+    fn passages_changed(&self, cx: &mut Context<Self>) {
+        self.models.library.update(cx, |library, cx| {
+            library.passages_version += 1;
+            cx.notify();
+        });
+    }
+
     fn set_stuck(&mut self, action: &SetStuck, window: &mut Window, cx: &mut Context<Self>) {
         let SetStuck { passage, stuck } = *action;
         let task = self.models.service.set_stuck(passage, stuck, cx);
         self.run(task, window, cx, move |this, (), _, cx| {
-            this.models.library.update(cx, |library, cx| {
-                library.passages_version += 1;
-                cx.notify();
-            });
+            this.passages_changed(cx);
             if stuck {
                 this.toast.update(cx, |toast, cx| toast.dismiss(cx));
             } else {

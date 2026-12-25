@@ -6,7 +6,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Làm tiếp theo thứ tự này:**
 
-1. Phần còn lại của AI: tải model ngay trong app, "Đánh dấu còn vướng", nhật ký lượt AI (`ai_turn`, `attempt`), "Tóm tắt" có giao diện.
+1. Phần còn lại của AI: tải model ngay trong app, nhật ký lượt AI (`ai_turn`), "Tóm tắt" có giao diện.
 2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, đậm nghiêng, liên kết và công thức hiện đúng kiểu trong ô bảng (hiện còn thấy dấu markdown), nút xóa trên khối "Từ AI".
 3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 4. Hộp nhập mật khẩu PDF, hộp "file đã đổi nội dung", trung tâm việc nền (tạm dừng, thử lại).
@@ -23,11 +23,11 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M1 | Gần xong | Xong phần code, app chạy với kho thật. Còn: thử tay trên Fedora |
 | M2 | Gần xong | Đọc PDF thật trong app: cuộn, zoom, chọn chữ, highlight; mới chạy trên X11 của máy build. Còn: mục lục, ô nhập số trang, nhập mật khẩu, chọn chữ bằng bàn phím, đo N1 đến N3, `gen-corpus`, `bench` |
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Còn: trung tâm việc nền |
-| M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: tải model trong app, giao diện của Tóm tắt, "Đánh dấu còn vướng", nhật ký lượt, chạy với GPU |
+| M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Còn: tải model trong app, giao diện của Tóm tắt, nhật ký lượt, chạy với GPU |
 | M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
 | M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-10 (kèm llama.cpp Vulkan) cài, mở, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
 | M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút, phím và kéo thả, bấm trích dẫn về nguồn, dấu ở lề PDF, menu `/`, thanh định dạng, chip nguồn, khối "Từ AI". Còn: gõ tay trên Fedora |
-| M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc: chạy trên kho thật. Nhớ chỗ đang đọc và mức zoom của từng PDF. Còn: thử tay trên Fedora |
+| M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc, đoạn còn vướng và đoạn đã diễn đạt: chạy trên kho thật. Nhớ chỗ đang đọc và mức zoom của từng PDF. Còn: thử tay trên Fedora |
 
 ## Tiêu chí
 
@@ -126,6 +126,10 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Rất nhiều file cùng khớp | Cắt đoạn trích cho tối đa 200 hàng, sau đó mỗi file còn một hàng và nút "Xem thêm" |
 | Chương trong tab Tiến độ khi mục lục bọc trong một mục mang tên sách | Lấy cấp nông nhất có từ hai mục trở lên |
 | Một đoạn diễn đạt nhiều lần, hoặc vừa diễn đạt vừa còn vướng | Gộp thành một đoạn, lấy lời mới nhất |
+| Đánh dấu còn vướng ở đâu | Nút cờ trên thanh bôi đen (nút thứ 7, dùng được cả khi tắt AI) và menu "…" của mọi thẻ AI, không chỉ thẻ Hỏi. Câu tự gõ thì đánh dấu câu gốc đầu tiên mà thẻ đã dẫn |
+| Dấu còn vướng trên trang | Cờ ở lề trái, xếp dưới dấu trích và trên chấm của thẻ đã thu. Bấm cờ thì đoạn được chọn lại kèm thanh thao tác, để hỏi tiếp hoặc bỏ dấu. Đánh dấu lại đúng đoạn cũ thì vẫn là một dấu |
+| Thanh bôi đen | Pane dưới 500 (trước là 480) thì chỉ còn icon, vì thanh dài thêm một nút |
+| Lần diễn đạt được lưu lúc nào | Khi Kiểm tra ý hiểu trả lời xong, gồm lời của người học, kết luận và nhận xét từng ý. Bấm Dừng, AI hỏng, hoặc lời gần như chép nguyên văn mà không bấm "Vẫn kiểm tra" thì chưa lưu. "Tôi không đồng ý" mà nhãn đổi thì lưu thành lần sau của cùng chuỗi |
 | Có trang mới nhận dạng xong khi đang tìm | Gom 1 giây rồi tìm lại một lần, kết quả mới gắn "Mới" |
 | Nút "Quay lại" sau khi nhảy tới trang | Tự ẩn khi đã cuộn quá 2 trang |
 | `Ctrl+F` khi đang gõ | Tính từ trang đang xem, không trôi theo từng chữ |
