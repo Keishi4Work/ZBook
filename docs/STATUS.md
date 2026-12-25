@@ -205,7 +205,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | `$` trong câu thường ("từ $5 đến $10") | Không phải công thức, khi ngay sau `$` mở là dấu cách, ngay trước `$` đóng là dấu cách, hoặc ngay sau `$` đóng là chữ số. `$` trong code và trong địa chỉ của liên kết cũng không |
 | Công thức trong ô bảng | Hiện mã, chưa vẽ |
 | `Backspace`, `Delete` (cả với `Ctrl`) giữa dòng chữ và dấu `$$` | Chỉ đưa con trỏ qua, vì nối chữ vào `$$` là hỏng khối. Dòng trống thì xóa như thường |
-| `$$` chưa có dấu đóng | Không lấy chữ bên dưới làm công thức, các khối khác giữ nguyên. Dấu lẻ là dấu mà bỏ nó đi thì các khối còn lại ít dòng trống nhất |
+| `$$` chưa có dấu đóng | Không lấy chữ bên dưới làm công thức, các khối khác giữ nguyên. Khi số dấu `$$` lẻ, dấu bị coi là thừa là dấu mà bỏ nó đi thì các khối còn lại ít dòng trống nhất |
 | Màu công thức trong khối trích và việc đã xong | Như chữ thường, chưa mờ theo |
 | AI đang nạp hoặc đang trả lời | Nhận dạng chữ trang quét dừng sau trang đang làm, xong thì chạy tiếp |
 

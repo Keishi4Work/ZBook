@@ -1,7 +1,9 @@
 //! Xóa, chọn, bấm chuột quanh công thức: chỗ nào hình che mất chữ thì phím không được sửa nhầm chữ bị che.
 
 use crate::note::{Writing, press_as_user};
-use gpui::{ClipboardItem, EntityInputHandler, MouseButton, Pixels, Point, TestAppContext};
+use gpui::{
+    ClipboardItem, EntityInputHandler, InputEvent, MouseButton, Pixels, Point, TestAppContext,
+};
 use gpui::{point, px};
 use gpui_kit::test::{ClickOptions, TestEventExt, TestWindowExt};
 use std::ops::Range;
@@ -177,6 +179,44 @@ fn word_deletion_takes_a_drawn_formula_whole(cx: &mut TestAppContext) {
     let text = "a $x^2$ b";
     assert_eq!(Writing::after(text, after, "ctrl-backspace", cx), "a | b");
     assert_eq!(Writing::after(text, before, "ctrl-delete", cx), "a | b");
+}
+
+/// Kể cả khi đã cuộn đi chỗ khác, con trỏ vẫn ở cạnh một công thức đang là hình.
+#[gpui::test]
+fn a_formula_out_of_view_is_deleted_whole(cx: &mut TestAppContext) {
+    let rest = "đoạn\n\n".repeat(400);
+    let w = Writing::on(&format!("a $x^2+y$ b\n\n{rest}"), cx);
+    w.put_caret("a $x^2+y$".len(), cx);
+    w.app.settle(cx);
+    let at = w.formulas(cx)[0].1.center();
+    w.app.on(cx, |window, cx| {
+        let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(-3000.)));
+        let wheel = gpui::ScrollEvent {
+            position: at,
+            delta,
+            ..Default::default()
+        };
+        window.dispatch_event(wheel.to_platform_input(), cx);
+    });
+    w.app.settle(cx);
+    assert_eq!(w.formulas(cx).len(), 0);
+    press_as_user(&w, "ctrl-backspace", cx);
+    assert_eq!(w.text(cx), format!("a  b\n\n{rest}"));
+}
+
+/// Bấm một công thức rồi bấm đúp một từ ở chỗ khác: từ đó vẫn được chọn.
+#[gpui::test]
+fn a_double_click_elsewhere_selects_the_word(cx: &mut TestAppContext) {
+    let text = "a $x^2$ b\n\nxem [bangso](https://x.vn/a) chu";
+    let w = Writing::on(text, cx);
+    w.click_formula(0, cx);
+    let word = text.find("bangso").unwrap();
+    let at = w
+        .editor(cx, |e, _, _| e.bounds_for_offset(word + 3))
+        .unwrap();
+    w.app
+        .click(at.center(), ClickOptions::default().with_count(2), cx);
+    assert_eq!(w.selected(cx), word..word + "bangso".len());
 }
 
 /// Đang gõ một khối mới ở trên thì các khối bên dưới vẫn là chúng.

@@ -28,7 +28,7 @@ impl Writing {
         self.editor(cx, |e, _, _| e.drawn_math())
     }
 
-    fn click_formula(&self, index: usize, cx: &mut TestAppContext) {
+    pub fn click_formula(&self, index: usize, cx: &mut TestAppContext) {
         let mut all = self.formulas(cx);
         all.sort_by_key(|(at, _)| *at);
         let at = all[index].1.center();

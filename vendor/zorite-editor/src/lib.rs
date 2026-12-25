@@ -1108,6 +1108,9 @@ pub struct EditorState {
     /// inner LaTeX (from the last paint), so a click can open its structural editor and the
     /// seated editor can be positioned at the formula's spot.
     inline_math_rects: Vec<(Range<usize>, SharedString, Bounds<Pixels>)>,
+    /// Zbook: the source of every inline formula shown as an image, also of
+    /// those scrolled out of view.
+    drawn_inline: Vec<Range<usize>>,
     /// Zbook: the same for `$$` blocks, by their first row.
     block_math_rects: Vec<(usize, Bounds<Pixels>)>,
     /// An inline `$…$` formula under structural edit: its byte range + the host's editor view,
@@ -1274,6 +1277,7 @@ impl EditorState {
             utf16_anchor: std::cell::Cell::new((0, 0, 0)),
             editing_block: None,
             inline_math_rects: Vec::new(),
+            drawn_inline: Vec::new(),
             block_math_rects: Vec::new(),
             editing_inline: None,
             prop_pill_rects: Vec::new(),
@@ -1733,13 +1737,12 @@ impl EditorState {
     /// Zbook: a step from `off` that lands inside a drawn inline formula goes to
     /// its far side, so the formula is selected or deleted whole.
     fn past_drawn_math(&self, off: usize, to: usize) -> usize {
-        let Some((range, ..)) = (self.inline_math_rects.iter())
-            .filter(|(_, latex, _)| self.math_as_text && !latex.is_empty())
-            .find(|(range, ..)| range.start < to && to < range.end)
-        else {
-            return to;
-        };
-        if to < off { range.start } else { range.end }
+        let inside = |range: &&Range<usize>| range.start < to && to < range.end;
+        match self.drawn_inline.iter().find(inside) {
+            Some(range) if self.math_as_text && to < off => range.start,
+            Some(range) if self.math_as_text => range.end,
+            _ => to,
+        }
     }
 
     /// Zbook: how far a word deletion reaches. It stops at the edge of the line
@@ -3996,6 +3999,10 @@ impl EditorState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Zbook: a new click, not the second half of one on a formula.
+        if event.click_count == 1 {
+            self.math_press = None;
+        }
         // Every hit-test below reads the last paint. If the text changed since,
         // a row or rect from it can point past the new document (an index out
         // of bounds, in a callback that can't unwind) or at the wrong line (a
@@ -4324,9 +4331,7 @@ impl EditorState {
         self.code_lang_menu = None;
         self.goal_x = None;
         self.last_edit = EditKind::Other;
-        if event.click_count == 1 {
-            self.math_press = None;
-        } else if self.math_press.is_some() {
+        if event.click_count > 1 && self.math_press.is_some() {
             // Zbook: the first click already showed this formula's source, and
             // what is under the pointer now is not what was clicked.
             return;

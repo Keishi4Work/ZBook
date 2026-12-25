@@ -1906,13 +1906,11 @@ pub(crate) struct MathRegion {
 }
 
 /// Zbook: the `$$` lines that open and close a block, in order. Each one pairs
-/// with the next, but while a `$$` has no partner yet that would swap every
-/// formula below it with the words in between. So this takes the pairing that
-/// leaves the fewest blank lines inside formulas: TeX allows none there, and
-/// words usually stand between two.
+/// with the next. With an odd number one has no partner yet, and pairing past it
+/// would swap every formula below with the words in between. TeX allows no
+/// blank line in a formula and words usually have some around them, so the odd
+/// one is that whose absence leaves the fewest blank lines inside formulas.
 fn math_fences(lines: &[&str]) -> Vec<(usize, usize)> {
-    const UNPAIRED: u32 = 3;
-    const BROKEN: u32 = 2;
     // Each fence, and how many lines above it cannot be inside a formula.
     let mut fences: Vec<(usize, usize)> = Vec::new();
     let (mut in_code, mut breaks) = (false, 0);
@@ -1926,27 +1924,21 @@ fn math_fences(lines: &[&str]) -> Vec<(usize, usize)> {
             breaks += 1;
         }
     }
-    let broken = |i: usize| fences[i].1 != fences[i + 1].1;
-    let mut cost = vec![0; fences.len() + 2];
-    let mut pairs = vec![false; fences.len()];
-    for i in (0..fences.len()).rev() {
-        cost[i] = cost[i + 1] + UNPAIRED;
-        if i + 1 < fences.len() {
-            let pair = cost[i + 2] + if broken(i) { BROKEN } else { 0 };
-            pairs[i] = pair <= cost[i];
-            cost[i] = cost[i].min(pair);
+    if fences.len() % 2 == 1 {
+        let broken = |i: usize| i32::from(fences[i].1 != fences[i + 1].1);
+        let mut cost: i32 = (1..fences.len() - 1).step_by(2).map(broken).sum();
+        let (mut least, mut odd) = (cost, 0);
+        for i in (2..fences.len()).step_by(2) {
+            cost += broken(i - 2) - broken(i - 1);
+            if cost <= least {
+                (least, odd) = (cost, i);
+            }
         }
+        fences.remove(odd);
     }
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < fences.len() {
-        if pairs[i] {
-            out.push((fences[i].0, fences[i + 1].0));
-            i += 1;
-        }
-        i += 1;
-    }
-    out
+    (fences.as_chunks::<2>().0.iter())
+        .map(|[open, close]| (open.0, close.0))
+        .collect()
 }
 
 pub(crate) fn math_regions(content: &str) -> Vec<MathRegion> {
@@ -2069,12 +2061,22 @@ pub(crate) fn inline_math_spans(line: &str) -> Vec<Range<usize>> {
     let bytes = line.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
-    // Nothing closes a `$` from here on, so no later one can close either.
-    let mut unclosed = false;
+    // Nothing closes a `$` from here on, so no later one can close either. The
+    // same for a link's address.
+    let (mut unclosed, mut no_address) = (false, false);
     while i < bytes.len() {
-        if let Some(end) = skip_literal(bytes, i) {
+        if let Some(end) = code_span_end(bytes, i) {
             i = end;
             continue;
+        }
+        if bytes[i..].starts_with(b"](") && !no_address && !is_backslash_escaped(bytes, i) {
+            match bytes[i..].iter().position(|c| *c == b')') {
+                Some(end) => {
+                    i += end + 1;
+                    continue;
+                }
+                None => no_address = true,
+            }
         }
         if bytes[i] != b'$' || is_backslash_escaped(bytes, i) {
             i += 1;
@@ -2087,8 +2089,9 @@ pub(crate) fn inline_math_spans(line: &str) -> Vec<Range<usize>> {
         if bytes.get(i + 1) == Some(&b'$') {
             let mut j = i + 2;
             let mut close = None;
+            let mut depth = 0;
             while j + 1 < bytes.len() {
-                if let Some(end) = code_span_end(bytes, j) {
+                if let Some(end) = code_in_math(bytes, j, &mut depth) {
                     j = end;
                     continue;
                 }
@@ -2127,8 +2130,9 @@ pub(crate) fn inline_math_spans(line: &str) -> Vec<Range<usize>> {
         // the scan continues for a later valid one, as pandoc does.
         let mut j = i + 1;
         let mut close = None;
+        let mut depth = 0;
         while !unclosed && j < bytes.len() {
-            if let Some(end) = code_span_end(bytes, j) {
+            if let Some(end) = code_in_math(bytes, j, &mut depth) {
                 j = end;
                 continue;
             }
@@ -2156,13 +2160,16 @@ pub(crate) fn inline_math_spans(line: &str) -> Vec<Range<usize>> {
     out
 }
 
-/// Where a code span or a link's `](address)` starting at `i` ends.
-fn skip_literal(b: &[u8], i: usize) -> Option<usize> {
-    if b[i] == b']' && b.get(i + 1) == Some(&b'(') && !is_backslash_escaped(b, i) {
-        let end = b[i..].iter().position(|c| *c == b')')?;
-        return Some(i + end + 1);
+/// [`code_span_end`] on the way from a `$` to the one that closes it. Backticks
+/// in braces are LaTeX quotes: ``\text{``a''}``.
+fn code_in_math(b: &[u8], i: usize, depth: &mut u32) -> Option<usize> {
+    match b[i] {
+        b'{' => *depth += 1,
+        b'}' => *depth = depth.saturating_sub(1),
+        _ if *depth == 0 => return code_span_end(b, i),
+        _ => {}
     }
-    code_span_end(b, i)
+    None
 }
 
 /// The end of the code span whose opening run of backticks starts at `i`. A
@@ -2919,6 +2926,8 @@ pub(crate) mod tests {
         // A closed block keeps its blank lines: they appear while it is typed.
         assert_eq!(sources("$$\n\n$$"), [""]);
         assert_eq!(sources("$$\na\n\n$$\nwords\n$$\ny\n$$"), ["a\n", "y"]);
+        let whole = "$$\na\n\nb\n$$\nwords\n".repeat(4);
+        assert_eq!(sources(&whole), ["a\n\nb"; 4]);
         // Code between two fences keeps them apart.
         assert_eq!(sources("$$\n```\n$$\n```\n$$\ny\n$$"), ["y"]);
     }
@@ -2929,6 +2938,8 @@ pub(crate) mod tests {
         assert!(inline_math_spans("`$HOME` and `$PATH`").is_empty());
         assert!(inline_math_spans("``a ` $x$`` [t](https://x.vn/$id$/a)").is_empty());
         assert_eq!(inline_math_spans("$5 `$a$` b$"), [0..11]);
+        // LaTeX quotes are not code.
+        assert_eq!(inline_math_spans(r"$\text{`a'}$ $\text{``b''}$").len(), 2);
         // A lone backtick opens nothing.
         assert_eq!(inline_math_spans("a ` $x$"), [4..7]);
         assert_eq!(inline_math_spans("[$x$](y) $z$"), [1..4, 9..12]);

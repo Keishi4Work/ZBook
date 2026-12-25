@@ -2536,6 +2536,10 @@ impl Element for EditorElement {
             editor.table_rows = table_rows;
             editor.image_rects = image_rects;
             editor.inline_math_rects = inline_math_rects;
+            editor.drawn_inline = (prepaint.inline_maths.iter().flatten())
+                .filter(|im| !im.latex.is_empty())
+                .map(|im| im.source.clone())
+                .collect();
             editor.block_math_rects = block_math_rects;
             editor.prop_pill_rects = prop_pill_rects;
             editor.link_rects = std::mem::take(&mut prepaint.link_rects);
