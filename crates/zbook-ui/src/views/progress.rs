@@ -1250,6 +1250,7 @@ impl Render for ProgressView {
             .relative()
             .size_full()
             .bg(t.bg_surface)
+            .children(crate::ui::wood(crate::ui::Wood::Leaf, cx))
             .text(text::UI)
             .child(body)
             .when(self.picking.is_some(), |d| d.child(self.pick_bar(cx)))

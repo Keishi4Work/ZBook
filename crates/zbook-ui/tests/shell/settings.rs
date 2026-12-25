@@ -40,6 +40,12 @@ fn every_theme_can_be_picked(cx: &mut TestAppContext) {
         ("theme-light", ThemeMode::Light, false, PaperTheme::Original),
         ("theme-dark", ThemeMode::Dark, true, PaperTheme::Dark),
         ("theme-mono", ThemeMode::Mono, false, PaperTheme::Original),
+        (
+            "theme-mono-dark",
+            ThemeMode::MonoDark,
+            true,
+            PaperTheme::Dark,
+        ),
         ("theme-wood", ThemeMode::Wood, true, PaperTheme::Soft),
     ] {
         app.on(cx, |window, cx| window.click(id, cx));
@@ -49,7 +55,7 @@ fn every_theme_can_be_picked(cx: &mut TestAppContext) {
         app.on(cx, |_, cx| {
             let prefs = app.shell.read(cx).models.prefs.read(cx);
             assert_eq!(prefs.paper(is_dark), paper);
-            assert_eq!(theme(cx).grain, mode == ThemeMode::Wood);
+            assert_eq!(theme(cx).wood, mode == ThemeMode::Wood);
             seen.push(theme(cx).bg_chrome);
         });
     }
@@ -64,6 +70,26 @@ fn every_theme_can_be_picked(cx: &mut TestAppContext) {
     app.on(cx, |window, cx| window.click("theme-system", cx));
     app.settle(cx);
     assert_eq!(saved(&app, cx).theme, ThemeMode::Light);
+}
+
+#[gpui::test]
+fn mono_follows_the_system_and_stays_mono(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
+    let app = Zbook::home(cx);
+    app.act(OpenSettings, cx);
+    app.on(cx, |window, cx| window.click("theme-mono-dark", cx));
+    app.settle(cx);
+    app.on(cx, |window, cx| window.click("theme-system", cx));
+    app.settle(cx);
+    assert_eq!(saved(&app, cx).theme, ThemeMode::MonoSystem);
+    // Máy trong test đang ở chế độ sáng
+    let shown = |cx: &mut TestAppContext| app.on(cx, |_, cx| theme(cx).shown);
+    assert_eq!(shown(cx), ThemeMode::Mono);
+    app.press("escape", cx);
+    app.act(ToggleTheme, cx);
+    assert_eq!(shown(cx), ThemeMode::MonoDark);
+    app.act(ToggleTheme, cx);
+    assert_eq!(shown(cx), ThemeMode::Mono);
 }
 
 #[gpui::test]

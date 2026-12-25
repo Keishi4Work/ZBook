@@ -1,5 +1,6 @@
 use super::icon::icon;
 use super::text::Tip;
+use super::wood::rounded_face;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use gpui::{
@@ -151,7 +152,7 @@ impl RenderOnce for Button {
             .h(px(self.height))
             .px(px(pad))
             .rounded(px(radius::CONTROL))
-            .bg(bg)
+            .bg(rounded_face(bg, cx))
             .text(text::UI)
             .medium()
             .text_color(fg)

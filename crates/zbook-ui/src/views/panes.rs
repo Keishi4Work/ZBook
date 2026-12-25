@@ -10,7 +10,7 @@ use crate::strings as s;
 use crate::theme::tokens::{size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::menu::{MenuEntry, float};
-use crate::ui::{Button, KeepFocus, icon};
+use crate::ui::{Button, KeepFocus, Wood, icon, wood};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, CursorStyle, Entity, EventEmitter,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -290,6 +290,7 @@ impl PaneArea {
                             .justify_center()
                             .overflow_hidden()
                             .relative()
+                            .children(wood(Wood::Leaf, cx))
                             .child(div().flex_none().w(px(at.content)).h_full().children(body))
                             .children(find)
                             .children(chip),
@@ -298,8 +299,10 @@ impl PaneArea {
                         div()
                             .flex_none()
                             .w_full()
+                            .relative()
                             .h(px(size::STATUSBAR))
                             .bg(t.bg_chrome)
+                            .children(wood(Wood::Strip, cx))
                             .border_t_1()
                             .border_color(t.border_subtle)
                             .children(status),
@@ -354,7 +357,9 @@ impl PaneArea {
                 .flex()
                 .items_center()
                 .justify_center()
+                .relative()
                 .bg(t.bg_sunken)
+                .children(wood(Wood::Desk, cx))
                 .child(
                     div()
                         .v_stack()

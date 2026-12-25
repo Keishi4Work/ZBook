@@ -1,5 +1,5 @@
 /* Zbook design system. Nguồn duy nhất cho token và component trên canvas.
-   Dùng: <div class="z" data-theme="light|dark|mono|wood">…</div>. Giá trị lấy từ docs/02-ux-research.md mục 5. */
+   Dùng: <div class="z" data-theme="light|dark|mono|mono-dark|wood">…</div>. Giá trị lấy từ docs/02-ux-research.md mục 5. */
 .z{
   --bg-chrome:#F7F7F5; --bg-surface:#FFFFFF; --bg-sunken:#EFEFEC; --bg-raised:#FFFFFF;
   --bg-hover:#1F20230D; --bg-pressed:#1F20231A; --bg-selected:#DDE1EF;
@@ -48,13 +48,27 @@
   --shadow-float:0 4px 16px #00000024; --shadow-drag:0 8px 24px #00000033;
   --read:#1111118C;
 }
+/* Đơn sắc bản tối: phấn trên bảng. */
+.z[data-theme="mono-dark"]{
+  color-scheme:dark;
+  --bg-chrome:#1D1D1D; --bg-surface:#121212; --bg-sunken:#0A0A0A; --bg-raised:#272727;
+  --bg-hover:#FFFFFF12; --bg-pressed:#FFFFFF21; --bg-selected:#3B3B3B;
+  --border-subtle:#313131; --border-control:#7E7E7E;
+  --text-primary:#E8E8E8; --text-secondary:#B4B4B4; --text-tertiary:#9A9A9A;
+  --accent:#F2F2F2; --accent-on:#111111; --accent-soft:#F2F2F22E;
+  --kind-pdf:#F2F2F2; --kind-note:#A6A6A6;
+  --success:#DEDEDE; --warning:#B8B8B8; --danger:#F08A80;
+  --success-soft:#F2F2F214; --warning-soft:#F2F2F21F; --danger-soft:#F08A801F;
+  --shadow-float:0 6px 20px #00000099; --shadow-drag:0 10px 28px #000000B8;
+  --read:#F2F2F28C;
+}
 /* Gỗ: óc chó sẫm, chữ kem, nhấn màu mật ong. Trang PDF mặc định là giấy dịu. */
 .z[data-theme="wood"]{
   color-scheme:dark;
-  --bg-chrome:#2C2018; --bg-surface:#211811; --bg-sunken:#17100B; --bg-raised:#37291F;
-  --bg-hover:#FFE3BF12; --bg-pressed:#FFE3BF21; --bg-selected:#4B3625;
-  --border-subtle:#403023; --border-control:#927962;
-  --text-primary:#EBDFCE; --text-secondary:#C4B19B; --text-tertiary:#B09C86;
+  --bg-chrome:#342114; --bg-surface:#21160E; --bg-sunken:#160D07; --bg-raised:#3D2919;
+  --bg-hover:#FFE3BF12; --bg-pressed:#FFE3BF21; --bg-selected:#5A3C25;
+  --border-subtle:#4A3322; --border-control:#9A7E64;
+  --text-primary:#EBDFCE; --text-secondary:#D0BDA6; --text-tertiary:#BCA68E;
   --accent:#DDA962; --accent-on:#21160D; --accent-soft:#DDA9622E;
   --kind-pdf:#EA9478; --kind-note:#A3C093;
   --success:#9CC687; --warning:#EBD070; --danger:#F5917F;

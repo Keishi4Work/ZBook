@@ -11,7 +11,7 @@ use crate::theme::tween::Tween;
 use crate::theme::{IconName, StyledExt, inset, metrics, still, theme};
 use crate::ui::field::bare_input;
 use crate::ui::{
-    Button, IconButton, KeepFocus, Tip, grain, icon, kind_icon, link, progress, ring, spinner,
+    Button, IconButton, KeepFocus, Tip, Wood, icon, kind_icon, link, progress, ring, spinner, wood,
 };
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -390,6 +390,7 @@ impl Sidebar {
                 .pr(px(space::S8))
                 .rounded(px(radius::CONTROL))
                 .bg(t.bg_sunken)
+                .shadow(crate::ui::wood::carved(cx))
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .hover(move |d| d.border_color(border))
@@ -1031,7 +1032,7 @@ impl Render for Sidebar {
             .size_full()
             .v_stack()
             .bg(t.bg_chrome)
-            .children(grain(false, cx))
+            .children(wood(Wood::Panel, cx))
             .text(text::UI)
             .on_action(cx.listener(|this, _: &RowUp, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &RowDown, _, cx| this.step(1, cx)))

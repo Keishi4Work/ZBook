@@ -66,12 +66,14 @@ impl Prefs {
         }
     }
 
-    /// Lệnh "Đổi giao diện sáng hoặc tối": theo màu đang thấy, kể cả khi đang theo hệ thống.
+    /// Lệnh "Đổi giao diện sáng hoặc tối": theo màu đang thấy, kể cả khi đang theo hệ thống. Đơn sắc thì vẫn là
+    /// Đơn sắc; Gỗ chỉ có bản tối nên sang Sáng.
     pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        let next = if theme::theme(cx).dark {
-            ThemeMode::Light
-        } else {
-            ThemeMode::Dark
+        let next = match (self.settings.theme.is_mono(), theme::theme(cx).dark) {
+            (true, true) => ThemeMode::Mono,
+            (true, false) => ThemeMode::MonoDark,
+            (false, true) => ThemeMode::Light,
+            (false, false) => ThemeMode::Dark,
         };
         self.update_settings(cx, |s| s.theme = next);
     }

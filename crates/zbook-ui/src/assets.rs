@@ -1,4 +1,4 @@
-//! Icon, vân gỗ và font đóng gói trong app.
+//! Icon, ảnh gỗ và font đóng gói trong app.
 
 use crate::theme::IconName;
 use crate::theme::tokens::size;
@@ -7,29 +7,35 @@ use std::borrow::Cow;
 
 const PREFIX: &str = "zb/";
 
-/// Vân gỗ sinh bởi `design/grain.py`: thớ dọc cho sidebar, thớ ngang cho thanh tiêu đề.
-pub const GRAIN_DOWN: &str = "zb-grain/down.png";
-pub const GRAIN_ACROSS: &str = "zb-grain/across.png";
+/// Ảnh gỗ sinh bởi `design/wood.py`.
+pub mod wood {
+    pub const PANEL: &str = "zb-wood/panel.webp";
+    pub const BEAM: &str = "zb-wood/beam.webp";
+    pub const BOARD: &str = "zb-wood/board.webp";
+    pub const DESK: &str = "zb-wood/desk.webp";
+}
+
+fn wood_image(path: &str) -> Option<&'static [u8]> {
+    Some(match path {
+        wood::PANEL => include_bytes!("../../../assets/wood/panel.webp"),
+        wood::BEAM => include_bytes!("../../../assets/wood/beam.webp"),
+        wood::BOARD => include_bytes!("../../../assets/wood/board.webp"),
+        wood::DESK => include_bytes!("../../../assets/wood/desk.webp"),
+        _ => return None,
+    })
+}
 
 /// Đường dẫn icon có kèm cỡ, để nét luôn dày 1,5 px dù icon 12 hay 16.
 pub fn icon_path(name: IconName, px: f32) -> SharedString {
     format!("{PREFIX}{}/{px}", name.file()).into()
 }
 
-macro_rules! grain {
-    ($file:literal) => {
-        include_bytes!(concat!("../../../assets/grain/", $file)).as_slice()
-    };
-}
-
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match path {
-            GRAIN_DOWN => return Ok(Some(Cow::Borrowed(grain!("down.png")))),
-            GRAIN_ACROSS => return Ok(Some(Cow::Borrowed(grain!("across.png")))),
-            _ => {}
+        if let Some(image) = wood_image(path) {
+            return Ok(Some(Cow::Borrowed(image)));
         }
         let Some(rest) = path.strip_prefix(PREFIX) else {
             // Icon riêng của ô nhập trong gpui-component
@@ -102,9 +108,9 @@ mod tests {
     }
 
     #[test]
-    fn grain_loads() {
-        for path in [GRAIN_DOWN, GRAIN_ACROSS] {
-            assert!(Assets.load(path).unwrap().unwrap().starts_with(b"\x89PNG"));
+    fn wood_loads() {
+        for path in [wood::PANEL, wood::BEAM, wood::BOARD, wood::DESK] {
+            assert_eq!(&Assets.load(path).unwrap().unwrap()[8..12], b"WEBP");
         }
     }
 }

@@ -200,10 +200,15 @@ fn look(models: &Models, cx: &App) -> Step {
     let modes = [
         (ThemeMode::Light, s::LIGHT),
         (ThemeMode::Dark, s::DARK),
+        (ThemeMode::MonoSystem, s::MONO_BOTH),
+        (ThemeMode::Wood, s::WOOD),
         (ThemeMode::System, s::follow_system()),
     ];
     let prefs = models.prefs.clone();
-    let now = prefs.read(cx).settings.theme;
+    let now = match prefs.read(cx).settings.theme {
+        mode if mode.is_mono() => ThemeMode::MonoSystem,
+        mode => mode,
+    };
     let choose = segmented("setup-theme", &modes, now, cx, move |mode, _, cx| {
         prefs.update(cx, |p, cx| p.update_settings(cx, |s| s.theme = mode));
     });

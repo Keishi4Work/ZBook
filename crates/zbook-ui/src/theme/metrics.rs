@@ -373,9 +373,26 @@ pub const GAP_TIGHT: f32 = 5.0;
 pub const DIALOG_MAX_FRAC: f32 = 0.94;
 /// Bề rộng trang giấy trong hình xem trước của thẻ Đọc tiếp.
 pub const PREVIEW_PAGE_W: f32 = 0.9;
-/// Vân gỗ: bề ngang của ảnh, vuông góc với thớ. Bằng `sidebar-max` và `titlebar`.
-pub const GRAIN_DOWN_W: f32 = 400.0;
-pub const GRAIN_ACROSS_H: f32 = 36.0;
+// Theme Gỗ (`ui/wood.rs`). Cỡ ảnh trên màn hình, trước khi giãn dọc theo thớ.
+pub const WOOD_PANEL_W: f32 = 400.0;
+pub const WOOD_BEAM_W: f32 = 3600.0;
+/// Dải tab và thanh dưới lấy vân từ chỗ này của thanh gỗ.
+pub const WOOD_STRIP_X: f32 = -900.0;
+pub const WOOD_BOARD_W: f32 = 600.0;
+pub const WOOD_DESK: (f32, f32) = (1920.0, 1200.0);
+/// Bóng của thanh tiêu đề và dải tab đổ xuống tấm bên dưới; cạnh vát của thanh.
+pub const WOOD_FALL: f32 = 10.0;
+pub const WOOD_BEVEL: f32 = 5.0;
+pub const WOOD_SHINE: f32 = 0.14;
+pub const WOOD_SHADE: f32 = 0.55;
+/// Nút hơi cong: mức sáng ở đỉnh và tối ở đáy.
+pub const WOOD_FACE: f32 = 0.22;
+/// Bóng của vật đặt trên gỗ: lệch xuống, độ nhòe.
+pub const WOOD_REST: (f32, f32) = (5.0, 16.0);
+pub const WOOD_STAND: (f32, f32) = (5.0, 5.0);
+/// Độ rõ của vân ở chỗ đọc và viết.
+pub const WOOD_LEAF: f32 = 0.45;
+pub const WOOD_SHELF_EDGE: f32 = 12.0;
 /// Phần sidebar trong thẻ chọn theme.
 pub const SKETCH_SIDE: f32 = 0.26;
 
