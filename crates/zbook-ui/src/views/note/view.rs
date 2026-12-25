@@ -102,7 +102,8 @@ impl NoteView {
                                 .child(self.editor.clone())
                                 .child(invitation(self.editor.clone(), step, family))
                                 .children(self.check_layer(cx))
-                                .children(self.flash_layer()),
+                                .children(self.flash_layer())
+                                .children(self.drop_gaps(cx)),
                         ),
                 ),
             )

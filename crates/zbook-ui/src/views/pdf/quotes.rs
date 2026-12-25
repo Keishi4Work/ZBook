@@ -191,19 +191,25 @@ impl PdfView {
             let item = MenuItem::new(IconName::NotebookPen, title, open(mark));
             // Cùng một ghi chú thì phân biệt bằng chữ đã trích
             let same = marks.iter().filter(|m| m.note == mark.note).count() > 1;
-            Some(match self.first_words(mark.start).filter(|_| same) {
-                Some(words) => item.meta(words).into(),
-                None => item.into(),
-            })
+            Some(
+                match self
+                    .first_words(mark.start, metrics::QUOTE_HEAD)
+                    .filter(|_| same)
+                {
+                    Some(words) => item.meta(words).into(),
+                    None => item.into(),
+                },
+            )
         });
         let entries = entries.collect();
         let at = self.view.origin + point(px(left), px(top + size::HIT_MIN + space::S4));
         (self.models.menus).update(cx, |menus, cx| menus.open(entries, at, cx));
     }
 
-    fn first_words(&self, at: TextPos) -> Option<String> {
+    /// Mấy chữ đầu của một đoạn, gọn thành một dòng.
+    pub(super) fn first_words(&self, at: TextPos, most: usize) -> Option<String> {
         let text = self.chars(at.page)?.chars.get(at.ch as usize..)?;
-        let words: String = text.iter().take(metrics::QUOTE_HEAD).collect();
+        let words: String = text.iter().take(most).collect();
         Some(format!(
             "{}…",
             words.split_whitespace().collect::<Vec<_>>().join(" ")

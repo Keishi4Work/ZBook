@@ -215,7 +215,7 @@ fn pages(source: &Pages) -> Vec<u32> {
 }
 
 /// Điểm trên trang đầu theo phần của trang, khi trang đầu đang ở mép trên pane.
-fn on_first_page(app: &Zbook, x: f32, y: f32, cx: &mut TestAppContext) -> Point<Pixels> {
+pub fn on_first_page(app: &Zbook, x: f32, y: f32, cx: &mut TestAppContext) -> Point<Pixels> {
     let pane: Bounds<Pixels> = app.pane(0, cx);
     let zoom = ((f32::from(pane.size.width) - 28.0) / PAGE.width).clamp(0.4, 1.25);
     let left = f32::from(pane.origin.x) + (f32::from(pane.size.width) - PAGE.width * zoom) / 2.0;

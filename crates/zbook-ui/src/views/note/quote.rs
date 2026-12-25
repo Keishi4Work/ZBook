@@ -43,14 +43,22 @@ impl NoteView {
 
     /// `typing`: bàn phím đang ở ghi chú này.
     fn insert_quote(&mut self, block: &str, at: QuoteAt, typing: bool, cx: &mut Context<Self>) {
-        let here = at == QuoteAt::Caret;
+        let here = at != QuoteAt::End;
         let placed = self.placed;
         self.editor.update(cx, |editor, cx| {
             let caret = editor.cursor();
-            let near = (here && placed).then_some(caret);
-            let new = edits::insert_block(editor.text(), near, block);
+            let text = editor.text();
+            let new = match at {
+                QuoteAt::Gap(0) => edits::insert_at(text, 0, block),
+                // Chữ có thể đã đổi từ lúc thả: vẫn phải là cuối một khối
+                QuoteAt::Gap(gap) => {
+                    edits::insert_block(text, Some(text.floor_char_boundary(gap)), block)
+                }
+                QuoteAt::Caret if placed => edits::insert_block(text, Some(caret), block),
+                QuoteAt::Caret | QuoteAt::End => edits::insert_block(text, None, block),
+            };
             // Đang viết dở một dòng thì con trỏ ở yên, để chữ gõ tiếp không rơi xuống dưới đoạn trích
-            let stays = (!here || typing) && !edits::on_blank_line(editor.text(), caret);
+            let stays = (!here || typing) && !edits::on_blank_line(text, caret);
             let caret = if stays || !here && caret != new.at {
                 edits::follow(caret, &(new.at..new.at), new.text.len())
             } else {
@@ -67,7 +75,9 @@ impl NoteView {
         if self.refuses_quotes() && !waiting.is_empty() {
             return self.say_refused(cx);
         }
-        for at in [QuoteAt::Caret, QuoteAt::End] {
+        let mut places: Vec<QuoteAt> = waiting.iter().map(|w| w.1).collect();
+        places.dedup();
+        for at in places {
             // Chèn một lần cho cả nhóm, nếu không đoạn tới sau sẽ nằm trên đoạn tới trước
             let blocks = (waiting.iter()).filter(|w| w.1 == at).map(|w| &*w.0);
             let blocks: Vec<_> = blocks.collect();

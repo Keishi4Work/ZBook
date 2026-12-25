@@ -3,6 +3,7 @@
 
 mod check;
 mod compare;
+mod drop;
 mod edits;
 mod flash;
 mod found;
@@ -294,6 +295,12 @@ impl NoteView {
         })
         .detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.drag, |_, drag, cx| {
+            if drag.read(cx).quoting() {
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe(&models.layout, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.ai, |this, _, cx| this.place_check(cx))

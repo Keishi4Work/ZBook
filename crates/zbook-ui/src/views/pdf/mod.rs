@@ -242,6 +242,10 @@ pub struct PdfView {
     bar: bool,
     highlights: Entity<Highlights>,
     quotes: Quotes,
+    /// Vừa bấm vào đoạn đang chọn: rê đi là kéo, nhả ra là bỏ chọn.
+    grabbed: bool,
+    /// Đang kéo đoạn chọn của tab này.
+    carried: bool,
     /// Highlight đang mở thanh sửa.
     editing: Option<SharedString>,
     /// Đoạn đang ghi xuống kho, để bấm hai lần không tô hai lần.
@@ -292,6 +296,10 @@ impl PdfView {
         })
         .detach();
         cx.observe(&highlights, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.drag, |this, _, cx| this.follow_drag(cx))
+            .detach();
+        cx.subscribe(&models.drag, |this, _, event, cx| this.dropped(event, cx))
+            .detach();
         cx.observe(&models.layout, |this, _, cx| {
             this.report_views(cx);
             cx.notify();
@@ -372,6 +380,8 @@ impl PdfView {
             bar: false,
             highlights,
             quotes: Quotes::default(),
+            grabbed: false,
+            carried: false,
             editing: None,
             saving: None,
             copying: None,

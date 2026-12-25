@@ -5,6 +5,7 @@ use super::{
     PageChars, PdfView, Selection, contains, hit, line_at, line_rects, selected_text, word_at,
 };
 use crate::actions::{Cancel, QuotePassage, ShowError, UndoLast};
+use crate::model::drag::{Dropped, Source};
 use crate::service::PaperTheme;
 use crate::strings as s;
 use crate::theme::{Theme, metrics, theme, tokens};
@@ -91,6 +92,18 @@ impl PdfView {
         Some(TextPos { page, ch })
     }
 
+    /// Con trỏ có nằm trên chữ của đoạn không.
+    fn holds(&self, selection: Selection, at: Point<Pixels>) -> bool {
+        let Some((page, at, _)) = self.place(at) else {
+            return false;
+        };
+        let text = self.chars(page);
+        text.is_some_and(|text| {
+            let range = selection.on_page(page, text.chars.len() as u32);
+            range.is_some_and(|range| contains(text, range, at))
+        })
+    }
+
     fn highlight_at(&self, at: Point<Pixels>, cx: &App) -> Option<SharedString> {
         let (page, at, _) = self.place(at)?;
         let text = self.chars(page)?;
@@ -120,6 +133,9 @@ impl PdfView {
         self.pointer = event.position;
         // Nhấn đúp hay nhấn ba chọn xong ngay: rê thêm vài pixel không được làm mất.
         self.selecting = event.click_count == 1;
+        if event.click_count == 1 && !event.modifiers.shift && self.grab(event.position, cx) {
+            return cx.notify();
+        }
         let span = |page: PageIx, r: Range<u32>| Selection {
             anchor: TextPos { page, ch: r.start },
             head: TextPos { page, ch: r.end },
@@ -137,6 +153,46 @@ impl PdfView {
             self.bar = self.selection.is_some_and(|s| !s.is_empty());
         }
         cx.notify();
+    }
+
+    /// Bấm vào đoạn đang chọn: có thể là bắt đầu kéo nó sang ghi chú, nên chưa bỏ chọn.
+    fn grab(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let Some(selection) = self.selection.filter(|s| self.holds(*s, at)) else {
+            return false;
+        };
+        self.selecting = false;
+        self.grabbed = true;
+        let span = selection.ordered();
+        let source = Source::Passage {
+            doc: self.doc,
+            span,
+        };
+        let words = self.first_words(span.0, metrics::GHOST_QUOTE);
+        let label = words.unwrap_or_default().into();
+        (self.models.drag).update(cx, |drag, _| drag.press(source, label, at));
+        true
+    }
+
+    /// Bắt đầu kéo thì cất thanh; hủy thì đoạn còn chọn và thanh hiện lại.
+    pub(super) fn follow_drag(&mut self, cx: &mut Context<Self>) {
+        let mine = self.grabbed && self.models.drag.read(cx).quoting();
+        if mine {
+            self.grabbed = false;
+            self.carried = true;
+        } else if self.carried && !self.models.drag.read(cx).quoting() {
+            self.carried = false;
+            self.bar = self.selection.is_some();
+            cx.notify();
+        }
+    }
+
+    /// Đã thả vào ghi chú: bỏ chọn như khi bấm Trích.
+    pub(super) fn dropped(&mut self, event: &Dropped, cx: &mut Context<Self>) {
+        if self.carried && matches!(event.source, Source::Passage { .. }) {
+            self.selection = None;
+            self.keep_tab(cx);
+            cx.notify();
+        }
     }
 
     /// Kéo chọn: nghe cả ngoài pane, vì tay hay trượt ra khỏi mép.
@@ -167,6 +223,11 @@ impl PdfView {
     }
 
     pub(super) fn release(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.grabbed) {
+            // Chỉ bấm chứ không kéo
+            self.selecting = true;
+            self.selection = None;
+        }
         if !self.selecting {
             return;
         }
@@ -367,6 +428,10 @@ impl PdfView {
     pub(super) fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         if self.fold_card(window, cx) {
             return;
+        }
+        if self.carried {
+            // Khung hủy lượt kéo, đoạn vẫn đang chọn
+            return cx.propagate();
         }
         let edited = self.editing.take().is_some();
         let selected = self.selection.take().is_some();

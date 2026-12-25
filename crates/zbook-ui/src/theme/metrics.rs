@@ -236,6 +236,13 @@ pub const SELECTION_BAR_AI_W: f32 = 444.0;
 pub const GHOST_DX: f32 = 10.0;
 pub const GHOST_DY: f32 = 8.0;
 pub const GHOST_MAX: f32 = 220.0;
+/// Bóng của đoạn PDF đang kéo.
+pub const GHOST_QUOTE_MAX: f32 = 256.0;
+/// Số chữ đầu của đoạn cho vào bóng kéo.
+pub const GHOST_QUOTE: usize = 80;
+/// Kéo tới cách mép ghi chú chừng này thì ghi chú cuộn theo; sát mép là nhanh nhất, tính bằng pixel mỗi giây.
+pub const DRAG_EDGE: f32 = 48.0;
+pub const DRAG_EDGE_SPEED: f32 = 900.0;
 /// Nới vùng nhận quanh danh sách khi xếp lại.
 pub const REORDER_SLOP: (f32, f32) = (10.0, 20.0);
 
