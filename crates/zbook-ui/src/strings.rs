@@ -928,6 +928,9 @@ pub const EXPLAIN_STEP: &str = "Giải thích bước này";
 pub const NEXT_STEP: &str = "Giải thích bước sau";
 pub const REWRITE: &str = "Viết lại một câu";
 pub const COPY_QUOTE: &str = "Copy câu trích";
+pub const COPY_MEANING: &str = "Copy lời giải nghĩa";
+pub const COPY_EXPLANATION: &str = "Copy lời giải thích";
+pub const EXPLANATION: &str = "Giải thích";
 pub const YOU_WROTE: &str = "Bạn đã viết";
 pub const NOT_MATCHED: &str = "Ý này chưa khớp với câu gốc.";
 pub const NOT_JUDGED: &str =
@@ -1039,6 +1042,16 @@ pub fn quoted(text: &str) -> String {
 
 pub fn supported_models(names: &str) -> String {
     format!("Dùng được: {names} (file .gguf).")
+}
+
+/// Nhãn của lời AI trong ghi chú, ví dụ `Từ AI, Giải nghĩa “kỳ vọng”`.
+pub fn from_ai(what: &str, of: Option<&str>) -> String {
+    let of = of.map(|of| format!(" {}", quoted(of))).unwrap_or_default();
+    format!("Từ AI, {what}{of}")
+}
+
+pub fn general_knowledge(text: &str) -> String {
+    format!("{GENERAL_KNOWLEDGE}: {text}")
 }
 
 pub fn this_step(step: &str) -> String {

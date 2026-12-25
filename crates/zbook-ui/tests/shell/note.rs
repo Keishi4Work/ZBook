@@ -1,7 +1,9 @@
 //! `NoteView` với đường lưu giả: gõ, tự lưu, nạp lại, xung đột, lỗi ghi, thoát app.
 
 use crate::harness::{DISTRIBUTIONS, EXPECTATION, Zbook};
-use gpui::{App, EntityInputHandler, SharedString, Task, TestAppContext, WeakEntity, Window};
+use gpui::{
+    App, ClipboardItem, EntityInputHandler, SharedString, Task, TestAppContext, WeakEntity, Window,
+};
 use gpui_kit::test::{ClickOptions, TestQueryExt, TestWindowExt};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -716,6 +718,58 @@ fn links_and_formulas_wrap_the_selection(cx: &mut TestAppContext) {
     w.app.press("ctrl-end enter ctrl-m", cx);
     w.app.typed("x^2", cx);
     assert_eq!(w.text(cx), "[bảng tra](https://a.vn)\n$x^2$");
+}
+
+/// Chiều cao dòng và lề trái của chỗ bắt đầu `words`.
+fn line_of(w: &Writing, words: &str, cx: &mut TestAppContext) -> (f32, f32) {
+    let at = w.text(cx).find(words).unwrap();
+    let row = w.editor(cx, |e, _, _| e.bounds_for_offset(at)).unwrap();
+    let left = w
+        .editor(cx, |e, _, _| e.bounds_for_offset(0))
+        .unwrap()
+        .left();
+    (row.size.height.into(), (row.left() - left).into())
+}
+
+#[gpui::test]
+fn chips_and_ai_words_have_their_own_size(cx: &mut TestAppContext) {
+    let link = "[Giáo trình, tr. 4](zbook://doc/0000000000000001?p=4&s=0&e=9&r=1)";
+    let text = format!(
+        "Đầu\n\n> trích\n> {link}\n\nxem {link} nhé\n\n> [!ai] Từ AI\n> lời AI\n> {link}\n\ncuối"
+    );
+    let w = Writing::on(&text, cx);
+    let body = line_of(&w, "cuối", cx).0;
+    let share = |words: &str, cx: &mut TestAppContext| line_of(&w, words, cx).0 / body;
+    assert_eq!(share("trích", cx), 1.0);
+    // Dòng chỉ có chip dùng cỡ chữ nhãn, chip trong câu thì theo cỡ của câu
+    assert_eq!(share("Giáo trình", cx), 0.75);
+    assert_eq!(share("xem", cx), 1.0);
+    assert_eq!(share("Từ AI", cx), 0.75);
+    assert_eq!(share("lời AI", cx), 0.875);
+    assert!(
+        line_of(&w, "Từ AI", cx).1 > line_of(&w, "lời AI", cx).1,
+        "chừa chỗ cho icon"
+    );
+}
+
+#[gpui::test]
+fn only_a_whole_ai_block_is_pasted_as_a_block(cx: &mut TestAppContext) {
+    let paste = |text: &str, at: usize, cx: &mut TestAppContext| {
+        let w = Writing::on("một hai\n\nba", cx);
+        w.put_caret(at, cx);
+        cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+        w.app.press("ctrl-v", cx);
+        w.text(cx)
+    };
+    let block = "> [!ai] Từ AI\n> lời AI";
+    let after = format!("một hai\n\n{block}\n\n\n\nba");
+    assert_eq!(paste(block, 5, cx), after);
+    assert_eq!(
+        paste(&format!("{}\r\n", block.replace('\n', "\r\n")), 3, cx),
+        after
+    );
+    assert_eq!(paste("> trích", 5, cx), "một> trích hai\n\nba");
+    assert_eq!(paste("x\n> [!ai] y", 0, cx), "x\n> [!ai] ymột hai\n\nba");
 }
 
 #[gpui::test]

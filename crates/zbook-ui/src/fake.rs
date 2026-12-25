@@ -224,8 +224,10 @@ impl State {
 
     fn pdf_from_path(&mut self, path: &Path, after: Option<&str>) -> PdfItem {
         let title = stem(path);
+        let id = DocId(self.fresh_id());
         PdfItem {
-            id: DocId(self.fresh_id()),
+            id,
+            link: link_of(id),
             page_count: known_pages(&title),
             title,
             path: path.to_owned(),
@@ -599,6 +601,11 @@ fn keys(n: usize) -> Vec<String> {
     out
 }
 
+/// Thay cho hash của file: số của PDF.
+fn link_of(id: DocId) -> [u8; 8] {
+    id.0.to_be_bytes()
+}
+
 fn sample_project() -> Project {
     let folder = PathBuf::from("Documents/Zbook/Xác suất");
     let pdfs: Vec<PdfItem> = SAMPLE_PDFS
@@ -607,6 +614,7 @@ fn sample_project() -> Project {
         .enumerate()
         .map(|(i, ((title, pages, read, last), sort_key))| PdfItem {
             id: DocId(i as i64 + 1),
+            link: link_of(DocId(i as i64 + 1)),
             title: (*title).into(),
             path: PathBuf::from(format!("D:/Tài liệu/{title}.pdf")),
             sort_key,
@@ -707,6 +715,7 @@ const YESTERDAY_2240_MS: i64 = NOW_MS - 10 * HOUR_MS - 20 * 60_000;
 pub fn sample_pdf(pages: u32, read: &[Range<u32>]) -> PdfItem {
     PdfItem {
         id: DocId(1),
+        link: link_of(DocId(1)),
         title: "Mẫu".into(),
         path: PathBuf::from("mau.pdf"),
         sort_key: "a".to_owned(),
@@ -735,6 +744,7 @@ fn small_project(
         .enumerate()
         .map(|(i, (&(title, pages, read), sort_key))| PdfItem {
             id: DocId(id * 10 + i as i64),
+            link: link_of(DocId(id * 10 + i as i64)),
             title: title.to_owned().into(),
             path: PathBuf::from(format!("D:/Tài liệu/{title}.pdf")),
             sort_key,

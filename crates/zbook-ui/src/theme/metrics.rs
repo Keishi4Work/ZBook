@@ -118,6 +118,12 @@ pub const MATH_SCALE: f32 = 1.15;
 pub const NOTE_BOTTOM: f32 = 160.0;
 /// Kết quả tìm nằm ở khoảng này của vùng nhìn, tính từ trên.
 pub const NOTE_FOUND_AT: f32 = 0.3;
+/// Chữ trong khối "Từ AI".
+pub const NOTE_AI: TextStep = TextStep {
+    size: 14.0,
+    line: 22.0,
+    weight: 400.0,
+};
 /// Chỗ khớp và đoạn nguồn của trích dẫn nằm ở chừng này chiều cao vùng nhìn sau khi nhảy tới.
 pub const FOUND_AT: f64 = 0.5;
 pub const PASSAGE_AT: f64 = 1.0 / 3.0;

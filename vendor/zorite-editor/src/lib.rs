@@ -48,7 +48,8 @@ use unicode_segmentation::UnicodeSegmentation;
 mod markdown_syntax;
 use markdown_syntax::line_height_ratio;
 pub use markdown_syntax::{
-    AlertIcons, MathAlign, PropertyIconFn, SyntaxStyle, TypeScale, set_type_scale,
+    AlertIcons, AsideStyle, Chip, ChipFn, ChipStyle, MathAlign, PropertyIconFn, SyntaxStyle,
+    TypeScale, set_type_scale,
 };
 
 mod tables;
@@ -272,6 +273,16 @@ const CODE_INSET: f32 = 12.;
 /// block. Reserved as layout space (a gap in the line tops + total height) so the
 /// box doesn't overlap adjacent lines, with no blank line required.
 const CODE_PAD: f32 = 8.;
+
+/// Zbook: room above the title and below the last line of a `> [!ai]` card, and
+/// from its icon to its title.
+const ASIDE_PADS: (f32, f32) = (10., 12.);
+const ASIDE_ICON_GAP: f32 = 6.;
+/// Zbook: that icon's size, relative to the title's text.
+const ASIDE_ICON: f32 = 1.15;
+
+/// Zbook: height of a link chip, relative to its text.
+const CHIP_HEIGHT: f32 = 1.5;
 
 /// Horizontal inset (px) of blockquote text from the editor's left edge, leaving
 /// room for the left border (2px) + a gap, matching the reading view's `pl(12)`.
@@ -577,6 +588,9 @@ pub enum EditorEvent {
     /// A `[[wiki-link]]` or `#tag` was left-clicked — the host opens the page
     /// with this title (Logseq semantics, matching the reading view).
     OpenWikiLink(SharedString),
+    /// Zbook: the clipboard held a block, by [`EditorState::set_block_paste`].
+    /// Nothing was inserted: the host places it.
+    PasteBlock(SharedString),
     /// The caret / selection moved without a text change — so a host can update a
     /// caret-anchored affordance (e.g. the table-alignment toolbar).
     SelectionChanged,
@@ -960,6 +974,8 @@ pub struct EditorState {
     /// view (W1), `None` = the raw view (plain text). Set by the host via
     /// [`Self::set_markdown_style`].
     markdown_style: Option<SyntaxStyle>,
+    /// Zbook: see [`Self::set_block_paste`].
+    block_paste: Option<fn(&str) -> bool>,
     /// Host-injectable UI labels for context menus / chrome; English by
     /// default, localized through [`Self::set_labels`].
     labels: Labels,
@@ -1228,6 +1244,7 @@ impl EditorState {
             diagnostics: Vec::new(),
             diagnostic_style: DiagnosticStyle::default(),
             markdown_style: None,
+            block_paste: None,
             labels: Labels::default(),
             menu: None,
             table_menu: None,
@@ -1501,6 +1518,12 @@ impl EditorState {
     pub fn set_markdown_style(&mut self, style: SyntaxStyle, cx: &mut Context<Self>) {
         self.markdown_style = Some(style);
         cx.notify();
+    }
+
+    /// Zbook: a paste for which `is_block` answers yes is left to the host, as
+    /// [`EditorEvent::PasteBlock`].
+    pub fn set_block_paste(&mut self, is_block: fn(&str) -> bool) {
+        self.block_paste = Some(is_block);
     }
 
     /// Set the host-localized labels for the context menus / chrome. Replace
@@ -3504,6 +3527,10 @@ impl EditorState {
                 } else {
                     text
                 };
+                if self.block_paste.is_some_and(|is_block| is_block(&text)) {
+                    cx.emit(EditorEvent::PasteBlock(text.into()));
+                    return;
+                }
                 // Inside a table cell, a raw paste of newlines/pipes would
                 // break the `| … |` row markup (Enter is guarded the same
                 // way): flatten newlines and escape pipes so the paste stays
@@ -7409,6 +7436,9 @@ struct CodeBg {
     width: Pixels,
     top: bool,
     bottom: bool,
+    /// Zbook: the card of a `> [!ai]` block, whose lines are ordinary quote
+    /// lines, and its corner radius. `None`: a fenced code block.
+    aside: Option<f32>,
 }
 
 /// A table row rendered as a grid (W4c): its cells, per-column alignment, the
@@ -7454,7 +7484,11 @@ enum LineMark {
     /// Blockquote: a left border (`bar`); the `>` markers are hidden. `text`
     /// colors the body — `Some` = muted quote tone, `None` = the editor's
     /// normal text color (alert bodies).
-    Quote { bar: Hsla, text: Option<Hsla> },
+    /// `bar` is `None` in a `> [!ai]` card.
+    Quote {
+        bar: Option<Hsla>,
+        text: Option<Hsla>,
+    },
     /// A GitHub alert's marker line (`> [!NOTE]` …): the marker is hidden and
     /// a bold `label` paints in the alert color; any same-line body insets to
     /// `text_inset` (QUOTE_INSET + the label's measured width + a gap) — the
@@ -7471,6 +7505,8 @@ enum LineMark {
         fold: Option<bool>,
         chevron_x: Pixels,
     },
+    /// Zbook: the title line of a `> [!ai]` card, with its icon.
+    Aside { icon: Pixels, color: Hsla },
     /// List item: a painted bullet (`•`) or number (`N.`) at `bullet_x` (where the
     /// hidden source marker began), muted; the body sits at `text_inset` — the
     /// measured width of the whole source prefix, so the rendered + raw views
@@ -7515,6 +7551,7 @@ impl LineMark {
     fn inset(self) -> Pixels {
         match self {
             LineMark::Quote { .. } => px(QUOTE_INSET),
+            LineMark::Aside { icon, .. } => px(QUOTE_INSET + ASIDE_ICON_GAP) + icon,
             LineMark::Alert { text_inset, .. } => text_inset,
             LineMark::List { text_inset, .. }
             | LineMark::Check { text_inset, .. }
@@ -7567,12 +7604,13 @@ impl ShapedDoc {
         h: Pixels,
         widget: Option<Block>,
         mark: Option<LineMark>,
+        bg: Option<CodeBg>,
         rows: usize,
     ) {
         self.wrapped.push(WrappedLine::default());
         self.heights.push(h);
         self.widgets.push(widget);
-        self.backgrounds.push(None);
+        self.backgrounds.push(bg);
         self.tables.push(None);
         self.maps.push(None);
         self.marks.push(mark);
@@ -7961,6 +7999,11 @@ fn line_run_epoch(font: &Font, st: Option<&SyntaxStyle>, diag: &DiagnosticStyle)
         }
         st.mono.family.hash(&mut h);
         st.block_label_gen.hash(&mut h);
+        if let Some(chips) = &st.chips {
+            chips.generation.hash(&mut h);
+            chips.font.family.hash(&mut h);
+            chips.font.weight.0.to_bits().hash(&mut h);
+        }
     }
     hash_text_style(diag.color, diag.underline, &mut h);
     h.finish()

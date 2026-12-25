@@ -95,6 +95,8 @@ impl DocStatus {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PdfItem {
     pub id: DocId,
+    /// 8 byte đầu của hash, là phần nằm trong liên kết `zbook://` của ghi chú.
+    pub link: [u8; 8],
     pub title: SharedString,
     pub path: PathBuf,
     pub sort_key: String,

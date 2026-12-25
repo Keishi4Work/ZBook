@@ -22,6 +22,7 @@ use zbook_core::{DocId, PageIx, ProjectId};
 use zbook_ui::actions;
 use zbook_ui::ai::{AiInfo, AiService, AiState, ModelFile, Selected};
 use zbook_ui::model::Models;
+use zbook_ui::strings as s;
 use zbook_ui::views::ai::Card;
 use zbook_ui::views::pdf::{PdfContent, PdfView};
 use zbook_ui::views::placeholder::{ContentProvider, TabContent};
@@ -633,6 +634,62 @@ fn the_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
     r.app().press("enter", cx);
     assert!(r.has("next-step", cx));
     assert!(!r.says("Gợi ý thêm", cx));
+}
+
+/// Nội dung khay nhớ sau khi chọn "Copy" lời của AI trong menu của thẻ.
+fn copy_words(r: &Reading, cx: &mut TestAppContext) -> String {
+    r.w.press_button("more", cx);
+    r.app().press("enter", cx);
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    copied.expect("phải có chữ trong khay nhớ")
+}
+
+#[gpui::test]
+fn copied_ai_words_are_marked_in_the_note(cx: &mut TestAppContext) {
+    let replies = vec![(
+        Op::Define,
+        r#"{"sentences":[{"source":"s1","text":"Trung bình có *trọng số*."},{"source":"s1","text":"Tính được từ bảng."}]}"#,
+    )];
+    let r = reading(Ai::new(replies), cx);
+    r.open(3, "define", cx);
+    let copied = copy_words(&r, cx);
+    let (head, body) = copied.split_once('\n').unwrap();
+    assert!(head.starts_with("> [!ai] Từ AI, Giải nghĩa “"), "{head}");
+    assert_eq!(
+        body,
+        "> Trung bình có \\*trọng số\\*.\n\
+         > Tính được từ bảng.\n\
+         > [Giáo trình Xác suất, tr. 1](zbook://doc/0000000000000001?p=1)"
+    );
+    // Dán giữa câu: thành khối riêng bên dưới, con trỏ chờ ở dòng trống
+    r.app().act(actions::FocusRightPane, cx);
+    let before = r.w.text(cx);
+    let at = before.find("một").unwrap() + 1;
+    r.w.put_caret(at, cx);
+    r.app().press("ctrl-v", cx);
+    let text = r.w.text(cx);
+    assert_eq!(text, format!("{before}\n\n{copied}\n\n"));
+    let caret = r.w.caret(cx);
+    assert!(text[..caret].ends_with(&format!("{copied}\n\n")));
+    r.app().press("ctrl-z", cx);
+    assert_eq!(r.w.text(cx), before, "một lần hoàn tác là gỡ cả khối");
+}
+
+#[gpui::test]
+fn a_leading_question_is_not_offered_for_copying(cx: &mut TestAppContext) {
+    let mut replies = first_turn();
+    replies.push((Op::AskExplain, EXPLAIN));
+    let r = reading(Ai::new(replies), cx);
+    r.open(0, "ask", cx);
+    r.w.press_button("more", cx);
+    assert!(!r.says(s::COPY_EXPLANATION, cx));
+    r.app().press("enter", cx);
+    assert!(r.has("next-step", cx));
+    let copied = copy_words(&r, cx);
+    assert!(
+        copied.starts_with("> [!ai] Từ AI, Giải thích\n> "),
+        "{copied}"
+    );
 }
 
 #[gpui::test]

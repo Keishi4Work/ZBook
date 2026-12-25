@@ -43,6 +43,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zbook_core::NoteId;
+use zbook_core::anchor::is_ai_block;
 use zbook_core::workspace::{Tab, TabKind};
 use zorite_editor::{EditorEvent, EditorState};
 
@@ -197,6 +198,7 @@ pub struct NoteView {
     placed: bool,
     slash: Option<Slash>,
     format: Option<Bar>,
+    sources: style::Sources,
     /// Đoạn trích tới lúc file còn đang đọc, hoặc đang ghép dấu.
     quotes: Vec<quote::Waiting>,
     /// Giữ view tới khi đọc xong file, để đóng tab ngay thì đoạn trích đang chờ vẫn vào ghi chú.
@@ -234,9 +236,11 @@ impl NoteView {
         let held = scroll.clone();
         let (formulas, wanted) = Formulas::new();
         let drawn = formulas.clone();
+        let mut sources = style::Sources::default();
+        sources.update(models.library.read(cx).links());
         let editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx).with_placeholder(s::NOTE_HINT);
-            editor.set_markdown_style(style::syntax(theme(cx)), cx);
+            editor.set_markdown_style(style::syntax(theme(cx), &sources), cx);
             editor.set_diagnostic_style(style::wrong_words(theme(cx)), cx);
             editor.set_labels(style::labels(), cx);
             editor.set_scroll_compensator(move |by, _, _| {
@@ -244,6 +248,7 @@ impl NoteView {
                 held.set_offset(point(at.x, at.y - by));
             });
             editor.set_math_as_text();
+            editor.set_block_paste(is_ai_block);
             editor.set_block_math_provider(move |latex, display, size| {
                 drawn.get(latex, display, size * metrics::MATH_SCALE)
             });
@@ -269,10 +274,10 @@ impl NoteView {
         cx.subscribe_in(
             &editor,
             window,
-            |this, _, event: &EditorEvent, window, cx| {
-                if let EditorEvent::OpenLink(url) = event {
-                    this.open_link(url, window, cx);
-                }
+            |this, _, event: &EditorEvent, window, cx| match event {
+                EditorEvent::OpenLink(url) => this.open_link(url, window, cx),
+                EditorEvent::PasteBlock(block) => this.paste_block(block, cx),
+                _ => {}
             },
         )
         .detach();
@@ -295,8 +300,9 @@ impl NoteView {
         })
         .detach();
         cx.observe_global_in::<Theme>(window, |this, _, cx| {
+            let style = style::syntax(theme(cx), &this.sources);
             this.editor.update(cx, |editor, cx| {
-                editor.set_markdown_style(style::syntax(theme(cx)), cx);
+                editor.set_markdown_style(style, cx);
                 editor.set_diagnostic_style(style::wrong_words(theme(cx)), cx);
             });
         })
@@ -309,7 +315,14 @@ impl NoteView {
         })
         .detach();
         cx.observe(&models.layout, |_, _, cx| cx.notify()).detach();
-        cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.library, |this, library, cx| {
+            if this.sources.update(library.read(cx).links()) {
+                let style = style::syntax(theme(cx), &this.sources);
+                (this.editor).update(cx, |editor, cx| editor.set_markdown_style(style, cx));
+            }
+            cx.notify();
+        })
+        .detach();
         cx.observe(&models.ai, |this, _, cx| this.place_check(cx))
             .detach();
         cx.observe(&models.search, |this, _, cx| this.follow_search(cx))
@@ -357,6 +370,7 @@ impl NoteView {
             placed: false,
             slash: None,
             format: None,
+            sources,
             quotes: Vec::new(),
             held: None,
             window: window.window_handle(),

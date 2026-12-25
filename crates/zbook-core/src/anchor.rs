@@ -77,6 +77,13 @@ pub struct LinkTarget {
     pub text_rev: u32,
 }
 
+impl LinkTarget {
+    /// Liên kết tới cả trang, không tới đoạn nào.
+    pub fn is_page(&self) -> bool {
+        self.start == self.end
+    }
+}
+
 /// `zbook://doc/3f9a1c0be27d4418?p=42&s=1203&e=1388&r=1`, thêm `p2` khi vắt trang.
 pub fn format_link(anchor: &Anchor) -> String {
     let (start, end) = (anchor.start, anchor.end);
@@ -166,19 +173,60 @@ pub fn to_markdown(anchor: &Anchor, doc_title: &str) -> String {
         out.push('\n');
     }
     out += "> [";
-    let title: Vec<char> = doc_title
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .collect();
-    escape_into(&mut out, &title, true);
+    escape_into(&mut out, &one_line(doc_title), true);
     let (first, last) = (anchor.start.page.display(), anchor.end.page.display());
     out += &format!(", tr. {first}");
     if last != first {
         out += &format!("-{last}");
     }
     out + &format!("]({})", format_link(anchor))
+}
+
+fn one_line(text: &str) -> Vec<char> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.join(" ").chars().collect()
+}
+
+/// Trang mà lời của AI dựa vào.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageLink {
+    pub doc_prefix: [u8; 8],
+    pub title: String,
+    pub page: PageIx,
+}
+
+/// Khối `> [!ai]` cho lời của AI mà người dùng chép sang ghi chú: nhãn, mỗi ý một dòng, rồi các trang nguồn.
+pub fn ai_block(label: &str, lines: &[String], sources: &[PageLink]) -> String {
+    let mut out = String::from("> [!ai] ");
+    escape_into(&mut out, &one_line(label), false);
+    for line in lines {
+        out += "\n> ";
+        escape_into(&mut out, &one_line(line), false);
+    }
+    for (i, source) in sources.iter().enumerate() {
+        out += if i == 0 { "\n> [" } else { " [" };
+        escape_into(&mut out, &one_line(&source.title), true);
+        let doc: String = (source.doc_prefix.iter())
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let page = source.page.display();
+        out += &format!(", tr. {page}]({SCHEME}doc/{doc}?p={page})");
+    }
+    out
+}
+
+/// `text` là đúng một khối `> [!ai]`, không kèm chữ nào khác.
+pub fn is_ai_block(text: &str) -> bool {
+    let mut lines = text.trim().lines();
+    let head = lines.next().map(strip_quote_marks);
+    head.is_some_and(|(depth, body)| depth == 1 && marks_ai(body))
+        && lines.all(|line| line.starts_with('>') && !strip_quote_marks(line).1.starts_with("[!"))
+}
+
+/// Dòng đầu của một khối `[!ai]`, đã bỏ dấu `>`.
+fn marks_ai(body: &str) -> bool {
+    let kind = body.trim_start().get(..5);
+    kind.is_some_and(|kind| kind.eq_ignore_ascii_case("[!ai]"))
 }
 
 const SCHEME: &str = "zbook://";
@@ -304,7 +352,7 @@ pub fn scan_note(markdown: &str) -> Vec<NoteLink> {
             continue;
         }
         if depth > 0 && body.starts_with("[!") {
-            from_ai = body[2..].to_lowercase().starts_with("ai]");
+            from_ai = marks_ai(body);
             continue;
         }
 
@@ -1030,5 +1078,57 @@ mod tests {
                 "{}", md
             );
         }
+    }
+
+    #[test]
+    fn ai_words_are_a_callout_the_note_can_tell_apart() {
+        let source = |page| PageLink {
+            doc_prefix: [0x3f, 0x9a, 0x1c, 0x0b, 0xe2, 0x7d, 0x44, 0x18],
+            title: "Đề [2024]".into(),
+            page: PageIx(page),
+        };
+        let lines = [
+            "# Là *trung bình*\n của X.".to_owned(),
+            "[!NOTE] hai".into(),
+        ];
+        let block = ai_block("Từ AI, Giải nghĩa", &lines, &[source(41), source(6)]);
+        assert_eq!(
+            block,
+            "> [!ai] Từ AI, Giải nghĩa\n\
+             > \\# Là \\*trung bình\\* của X.\n\
+             > \\[!NOTE] hai\n\
+             > [Đề \\[2024\\], tr. 42](zbook://doc/3f9a1c0be27d4418?p=42) \
+             [Đề \\[2024\\], tr. 7](zbook://doc/3f9a1c0be27d4418?p=7)"
+        );
+        assert!(is_ai_block(&block) && is_ai_block(&format!("\n{block}\r\n\n")));
+        // Lời AI không bao giờ được coi là chữ của PDF
+        let links = scan_note(&block);
+        assert_eq!(links.len(), 2);
+        assert!(
+            links
+                .iter()
+                .all(|l| l.quote.is_empty() && l.target.is_page())
+        );
+        assert!(
+            !scan_note("[A](zbook://doc/3f9a1c0be27d4418?p=1&s=1&e=2&r=1)")[0]
+                .target
+                .is_page()
+        );
+        for other in [
+            "",
+            "chữ thường",
+            "> trích",
+            "> [!NOTE] x",
+            "> > [!ai] x",
+            "[!ai] x",
+            "> [!aí] x",
+            "> [!ai] x\n\n> y",
+            "> [!ai] x\ny",
+            "> [!ai] x\n> [!NOTE] y",
+        ] {
+            assert!(!is_ai_block(other), "{other:?}");
+        }
+        assert!(is_ai_block("> [!AI]-") && is_ai_block(">[!ai]\n>x"));
+        assert_eq!(ai_block("Từ AI", &[], &[]), "> [!ai] Từ AI");
     }
 }

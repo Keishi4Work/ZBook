@@ -14,15 +14,19 @@ pub enum AlertKind {
     Important,
     Warning,
     Caution,
+    /// Zbook: words copied from the app's AI, `> [!ai] title`.
+    Ai,
 }
 
 /// `(kind, marker text)` for each alert, in matching order.
-pub const ALERT_MARKERS: [(AlertKind, &str); 5] = [
+pub const ALERT_MARKERS: [(AlertKind, &str); 7] = [
     (AlertKind::Note, "[!NOTE]"),
     (AlertKind::Tip, "[!TIP]"),
     (AlertKind::Important, "[!IMPORTANT]"),
     (AlertKind::Warning, "[!WARNING]"),
     (AlertKind::Caution, "[!CAUTION]"),
+    (AlertKind::Ai, "[!ai]"),
+    (AlertKind::Ai, "[!AI]"),
 ];
 
 impl AlertKind {
@@ -34,6 +38,7 @@ impl AlertKind {
             Self::Important => "Important",
             Self::Warning => "Warning",
             Self::Caution => "Caution",
+            Self::Ai => "AI",
         }
     }
 }

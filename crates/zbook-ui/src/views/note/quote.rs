@@ -51,6 +51,16 @@ impl NoteView {
         true
     }
 
+    /// Dán lời của AI: thành khối riêng dưới khối có con trỏ, không chen vào giữa câu của người học.
+    pub(super) fn paste_block(&mut self, block: &str, cx: &mut Context<Self>) {
+        if self.refuses_quotes() {
+            return self.say_refused(cx);
+        }
+        (self.editor).update(cx, |editor, cx| editor.finish_composing(cx));
+        self.placed = true;
+        self.insert_quote(block, QuoteAt::Caret, false, cx);
+    }
+
     fn refuses_quotes(&self) -> bool {
         matches!(self.load, Load::Failed(_))
             || self.compare.is_some()

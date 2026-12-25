@@ -90,7 +90,51 @@ pub struct SyntaxStyle {
     /// Zbook: offer text and highlight colors, written as HTML, in the
     /// selection's menu.
     pub color_menu: bool,
+    /// Zbook: links drawn as a chip. `None` leaves every link as colored text.
+    pub chips: Option<ChipStyle>,
+    /// Zbook: `> [!ai]` blocks drawn as a card. `None` gives them the bar and
+    /// label of the other alerts.
+    pub aside: Option<AsideStyle>,
 }
+
+/// Zbook: the chip for a link's address, or `None` for a plain link.
+pub type ChipFn = std::rc::Rc<dyn Fn(&str) -> Option<Chip>>;
+
+/// Zbook: which links are chips and what a chip looks like.
+#[derive(Clone)]
+pub struct ChipStyle {
+    pub of: ChipFn,
+    /// Bumped by the host when `of` starts to answer differently.
+    pub generation: u64,
+    pub font: Font,
+    /// Text size of a line that holds nothing but chips, relative to the body.
+    pub scale: f32,
+    pub radius: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chip {
+    pub color: Hsla,
+    pub bg: Hsla,
+    pub strike: bool,
+}
+
+/// Zbook: the card behind a `> [!ai]` block.
+#[derive(Clone)]
+pub struct AsideStyle {
+    pub bg: Hsla,
+    pub icon: SharedString,
+    pub title_weight: FontWeight,
+    /// Text sizes relative to the body.
+    pub title_scale: f32,
+    pub body_scale: f32,
+    pub radius: f32,
+}
+
+/// Zbook: the empty room inside a chip, left and right of its label. It stands
+/// in for the hidden brackets, so the text around a chip makes way for it, and
+/// it never breaks a line.
+pub(crate) const CHIP_ROOM: &str = "\u{a0}\u{a0}";
 
 impl Style {
     /// `self` layered over `base` (the enclosing construct's style): the
@@ -129,6 +173,8 @@ struct Style {
     mono: bool,
     color: Option<Hsla>,
     bg: Option<Hsla>,
+    /// Zbook: a chip's label, set in the chip font.
+    chip: bool,
     /// A syntax marker (`**`, `#`, `[`, …) — dimmed when shown, and removed
     /// entirely when the line's markers are hidden (W6, reveal-on-caret).
     hide: bool,
@@ -210,10 +256,7 @@ pub(crate) fn styled_runs(
             .filter(|(r, _)| r.start <= a && a < r.end)
             .map(|(_, h)| *h);
 
-        let mut font = match style {
-            Some(s) if s.mono => md.map_or_else(|| base_font.clone(), |m| m.mono.clone()),
-            _ => base_font.clone(),
-        };
+        let mut font = font_for(style, base_font, md);
         if let Some(s) = style {
             if s.bold {
                 font.weight = FontWeight::BOLD;
@@ -250,6 +293,15 @@ pub(crate) fn styled_runs(
     runs
 }
 
+fn font_for(style: Option<&Style>, base: &Font, md: Option<&SyntaxStyle>) -> Font {
+    let font = match (style, md) {
+        (Some(s), Some(md)) if s.mono => Some(&md.mono),
+        (Some(s), Some(md)) if s.chip => md.chips.as_ref().map(|c| &c.font),
+        _ => None,
+    };
+    font.unwrap_or(base).clone()
+}
+
 /// Build a `TextRun` of byte length `len` from a scanned span's style (or the
 /// base style when `None`). Shared by the hidden-line renderer.
 fn run_for(
@@ -261,10 +313,7 @@ fn run_for(
     diag: Option<&DiagnosticStyle>,
     hover: Option<&LinkHoverStyle>,
 ) -> TextRun {
-    let mut font = match style {
-        Some(s) if s.mono => md.map_or_else(|| base_font.clone(), |m| m.mono.clone()),
-        _ => base_font.clone(),
-    };
+    let mut font = font_for(style, base_font, md);
     if let Some(s) = style {
         if s.bold {
             font.weight = FontWeight::BOLD;
@@ -1152,9 +1201,23 @@ fn scan_inline(
             } else {
                 i
             };
-            marker(out, marker_start..i + 1, st.marker);
+            let chip = (marker_start == i)
+                .then(|| st.chip(&text[rb + 2..rp]))
+                .flatten();
+            let edge = |range| Span {
+                range,
+                style: Style {
+                    color: Some(st.marker),
+                    hide: true,
+                    replace: chip.map(|_| CHIP_ROOM.into()),
+                    ..Default::default()
+                },
+            };
+            out.push(edge(marker_start..i + 1));
             let label = Style {
-                color: Some(st.link),
+                color: Some(chip.map_or(st.link, |c| c.color)),
+                chip: chip.is_some(),
+                strike: chip.is_some_and(|c| c.strike),
                 ..Default::default()
             }
             .over(base);
@@ -1169,7 +1232,7 @@ fn scan_inline(
                 }
             }
             push(out, from..rb, label);
-            marker(out, rb..rp + 1, st.marker);
+            out.push(edge(rb..rp + 1));
             i = rp + 1;
             continue;
         }
@@ -1494,6 +1557,7 @@ impl AlertIcons {
             AlertKind::Important => self.important.clone(),
             AlertKind::Warning => self.warning.clone(),
             AlertKind::Caution => self.caution.clone(),
+            AlertKind::Ai => self.note.clone(),
         }
     }
 }
@@ -1507,7 +1571,36 @@ impl SyntaxStyle {
             AlertKind::Important => self.alert_important,
             AlertKind::Warning => self.alert_warning,
             AlertKind::Caution => self.alert_caution,
+            AlertKind::Ai => self.quote,
         }
+    }
+
+    pub(crate) fn chip(&self, url: &str) -> Option<Chip> {
+        (self.chips.as_ref()?.of)(url.trim())
+    }
+
+    /// Zbook: [`line_scale`], and smaller text for a line of chips.
+    pub(crate) fn scale(&self, line: &str) -> f32 {
+        match &self.chips {
+            Some(chips) if self.only_chips(line) => chips.scale,
+            _ => line_scale(line),
+        }
+    }
+
+    fn only_chips(&self, line: &str) -> bool {
+        let mut rest = line[blockquote_prefix(line).unwrap_or(0)..].trim();
+        if !rest.starts_with('[') {
+            return false;
+        }
+        while let Some((range, zorite_markdown::syntax::LinkHit::Url(url))) =
+            links(rest).into_iter().next()
+        {
+            if range.start != 0 || self.chip(&url).is_none() {
+                return false;
+            }
+            rest = rest[range.end..].trim_start();
+        }
+        rest.is_empty()
     }
 }
 
@@ -3229,6 +3322,8 @@ pub(crate) mod tests {
             property_icon: None,
             pages: true,
             color_menu: true,
+            chips: None,
+            aside: None,
         }
     }
 
@@ -3683,6 +3778,54 @@ pub(crate) mod tests {
         assert_eq!(alert_kind("[!NOTE] text after"), Some(AlertKind::Note));
         for s in ["[!note]", "[!NOTEXT]", "note", ""] {
             assert_eq!(alert_kind(s), None, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn zbook_chips() {
+        let chip = Chip {
+            color: hsla(0.1, 1., 0.5, 1.),
+            bg: hsla(0.1, 1., 0.5, 0.1),
+            strike: true,
+        };
+        let st = SyntaxStyle {
+            chips: Some(ChipStyle {
+                of: std::rc::Rc::new(move |url| url.starts_with("zbook:").then_some(chip)),
+                generation: 0,
+                font: gpui::font("Chip"),
+                scale: 0.75,
+                radius: 4.,
+            }),
+            pages: false,
+            ..test_style()
+        };
+        let show = |line: &str, caret| {
+            let (font, c) = (gpui::font("Body"), hsla(0., 0., 0., 1.));
+            let diag = DiagnosticStyle::default();
+            let (text, runs, map) =
+                hidden_runs(line, &font, c, &[], &diag, None, caret, 0, 0, false, &st);
+            assert_eq!(map.len(), text.len() + 1);
+            assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), text.len());
+            let label = runs.iter().find(|r| r.font.family == "Chip");
+            (text, label.map(|r| (r.color, r.strikethrough.is_some())))
+        };
+        let look = Some((chip.color, true));
+        let line = "a [b](zbook:1) c";
+        assert_eq!(show(line, None), (format!("a {CHIP_ROOM}b{CHIP_ROOM} c"), look));
+        assert_eq!(show(line, Some(4)), (line.to_owned(), look));
+        assert_eq!(show("a [b](https://x) c", None), ("a b c".to_owned(), None));
+        assert_eq!(show("![b](zbook:1)", None).1, None, "an image is not a chip");
+        for (line, scale) in [
+            ("> [a](zbook:1)", 0.75),
+            ("[a](zbook:1) [b\\]](zbook:2) ", 0.75),
+            ("> [a](zbook:1) b", 1.),
+            ("[a](zbook:1)[b](https://x)", 1.),
+            ("[a](https://x)", 1.),
+            ("[a] b", 1.),
+            ("# [a](zbook:1)", line_scale("# a")),
+            ("", 1.),
+        ] {
+            assert_eq!(st.scale(line), scale, "{line:?}");
         }
     }
 

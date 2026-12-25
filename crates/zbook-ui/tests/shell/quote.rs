@@ -229,10 +229,18 @@ fn links_that_lead_nowhere_are_explained(cx: &mut TestAppContext) {
         ("zbook://doc/hỏng?p=1".into(), s::failed(s::BAD_LINK)),
     ] {
         follow(&w, &url, cx);
-        let (said, _) = w.app.toast(cx).expect("phải nói lý do");
+        let (said, action) = w.app.toast(cx).expect("phải nói lý do");
+        // PDF không có trong project: thêm lại được ngay từ đây
+        assert_eq!(action.is_some(), said == s::QUOTE_NO_SOURCE);
         assert_eq!(said, why);
         assert_eq!(w.app.panes(cx), before);
     }
+    // Liên kết tới cả trang thì mở trang, không có đoạn nào để báo là mất
+    w.app.service.quote_lost.set(true);
+    follow(&w, "zbook://doc/0000000000000001?p=90", cx);
+    assert_eq!(seen(&w.app, cx)[0].0, 89);
+    let toast = w.app.toast(cx).map(|(said, _)| said);
+    assert_ne!(toast.as_deref(), Some(s::QUOTE_MOVED));
     // Chữ của PDF đã khác: vẫn tới đúng trang
     w.app.service.quote_lost.set(true);
     follow(&w, &link(1, 120, 4), cx);

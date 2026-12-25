@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
-use zbook_core::anchor::{LinkTarget, NoteLink, scan_note};
+use zbook_core::anchor::{LinkTarget, NoteLink, is_ai_block, scan_note};
 
 /// Đoạn khác nhau giữa hai bản: thay `range` của `old` bằng phần trả về thì được `new`.
 pub fn patch<'a>(old: &str, new: &'a str) -> (Range<usize>, &'a str) {
@@ -415,16 +415,25 @@ pub fn own_words(text: &str, at: usize) -> Option<OwnWords> {
     })
 }
 
-/// Trích dẫn PDF ngay trên dòng có `at`, chỉ cách bằng dòng trống.
+/// Trích dẫn PDF ngay trên dòng có `at`, chỉ cách bằng dòng trống và lời chép từ AI.
 pub fn source_above(text: &str, at: usize) -> Option<NoteLink> {
+    let mut block = quoted_above(text, at)?;
+    while is_ai_block(&text[block.clone()]) {
+        block = quoted_above(text, block.start)?;
+    }
+    let link = scan_note(&text[block]).pop()?;
+    (!link.quote.is_empty()).then_some(link)
+}
+
+/// Các dòng `>` liền nhau ở trên dòng có `at`, chỉ cách bằng dòng trống.
+fn quoted_above(text: &str, at: usize) -> Option<Range<usize>> {
     let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let above = text[..line].trim_end();
     let quoted = |l: &&str| l.trim_start().starts_with('>');
     let lines = above.split('\n').rev().take_while(quoted);
     let len = lines.map(|l| l.len() + 1).sum::<usize>();
-    let block = &above[(above.len() + 1).checked_sub(len).filter(|_| len > 0)?..];
-    let link = scan_note(block).pop()?;
-    (!link.quote.is_empty()).then_some(link)
+    let start = (above.len() + 1).checked_sub(len).filter(|_| len > 0)?;
+    Some(start..above.len())
 }
 
 /// Khối trích chứa liên kết `link`, từ dòng chữ trích đầu tiên tới dòng có liên kết. Trích hai lần cùng một đoạn thì
@@ -457,8 +466,19 @@ pub fn paragraphs_under(text: &str, link: &LinkTarget) -> Vec<Range<usize>> {
     let mine = |l: &NoteLink| l.target == *link && !l.quote.is_empty();
     let mut all: Vec<_> = (scan_note(text).into_iter().filter(mine))
         .filter_map(|l| {
-            let below = &text[*ends.get(l.line as usize)?..];
-            own_words(text, text.len() - below.trim_start().len())
+            let mut at = *ends.get(l.line as usize)?;
+            loop {
+                let below = text[at..].trim_start();
+                at = text.len() - below.len();
+                let quoted = below
+                    .split_inclusive('\n')
+                    .take_while(|l| l.starts_with('>'));
+                let len = quoted.map(str::len).sum::<usize>();
+                if len == 0 || !is_ai_block(&below[..len]) {
+                    break own_words(text, at);
+                }
+                at += len;
+            }
         })
         .filter(|own| own.source.target == *link)
         .map(|own| own.at)
@@ -467,14 +487,16 @@ pub fn paragraphs_under(text: &str, link: &LinkTarget) -> Vec<Range<usize>> {
     all
 }
 
-/// Con trỏ ở dòng trống ngay dưới một trích dẫn PDF: mời viết lại bằng lời của mình.
+/// Con trỏ ở dòng trống ngay dưới một trích dẫn PDF hoặc lời của AI: mời viết lại bằng lời của mình.
 pub fn wants_own_words(text: &str, caret: usize) -> bool {
     if !on_blank_line(text, caret) {
         return false;
     }
-    let line = text[..caret].rfind('\n').map_or(0, |i| i + 1);
-    let above = text[..line].trim_end().lines().next_back();
-    above.is_some_and(|l| l.trim_start().starts_with('>') && l.contains("](zbook://doc/"))
+    quoted_above(text, caret).is_some_and(|block| {
+        let block = &text[block];
+        let last = block.lines().next_back().unwrap_or_default();
+        last.contains("](zbook://doc/") || is_ai_block(block)
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -600,6 +622,17 @@ mod tests {
         // Trích dẫn không phải từ PDF, hoặc là lời của AI
         assert_eq!(own("> Kỳ vọng.\n\nmột", "một"), None);
         assert_eq!(own(&format!("> [!ai] AI\n{QUOTE}\n\nmột"), "một"), None);
+        // Chép lời AI xen vào giữa thì đoạn mình viết vẫn là về trích dẫn đó
+        let asked = format!("{QUOTE}\n\n> [!ai] Từ AI\n> lời AI\n\n> [!ai] Từ AI\n> nữa\n\nmột");
+        assert_eq!(own(&asked, "một"), quoted("một"));
+        let link = scan_note(&asked).remove(0).target;
+        let under = paragraphs_under(&asked, &link);
+        assert_eq!(under.len(), 1);
+        assert_eq!(&asked[under[0].clone()], "một");
+        assert_eq!(
+            own(&asked.replace("Từ AI\n> nữa", "x\n\n> khác"), "một"),
+            None
+        );
     }
 
     #[test]
@@ -851,6 +884,7 @@ mod tests {
             (format!("{quote}\n\nđã viết|"), false),
             (format!("{quote}\n\nđã viết\n\n|"), false),
             ("> câu thường\n\n|".into(), false),
+            ("> [!ai] Từ AI\n> lời AI\n\n|".into(), true),
             ("|".into(), false),
         ] {
             let caret = text.find('|').unwrap();
