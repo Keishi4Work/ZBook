@@ -296,7 +296,7 @@ fn tokens_rs(t: &Value) -> Result<String> {
 
 fn icons_rs(names: &[String]) -> String {
     let mut s = String::from(HEADER);
-    s.push_str("/// Icon Lucide có trong `assets/icons/`.\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\npub enum IconName {\n");
+    s.push_str("/// Icon riêng của Zbook, vẽ trong `design/icons.py`.\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\npub enum IconName {\n");
     for n in names {
         let _ = writeln!(s, "{},", camel(n));
     }

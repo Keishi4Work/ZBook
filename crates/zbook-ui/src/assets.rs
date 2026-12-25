@@ -1,4 +1,4 @@
-//! Icon và font đóng gói trong app.
+//! Icon, vân gỗ và font đóng gói trong app.
 
 use crate::theme::IconName;
 use crate::theme::tokens::size;
@@ -7,15 +7,30 @@ use std::borrow::Cow;
 
 const PREFIX: &str = "zb/";
 
+/// Vân gỗ sinh bởi `design/grain.py`: thớ dọc cho sidebar, thớ ngang cho thanh tiêu đề.
+pub const GRAIN_DOWN: &str = "zb-grain/down.png";
+pub const GRAIN_ACROSS: &str = "zb-grain/across.png";
+
 /// Đường dẫn icon có kèm cỡ, để nét luôn dày 1,5 px dù icon 12 hay 16.
 pub fn icon_path(name: IconName, px: f32) -> SharedString {
     format!("{PREFIX}{}/{px}", name.file()).into()
+}
+
+macro_rules! grain {
+    ($file:literal) => {
+        include_bytes!(concat!("../../../assets/grain/", $file)).as_slice()
+    };
 }
 
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match path {
+            GRAIN_DOWN => return Ok(Some(Cow::Borrowed(grain!("down.png")))),
+            GRAIN_ACROSS => return Ok(Some(Cow::Borrowed(grain!("across.png")))),
+            _ => {}
+        }
         let Some(rest) = path.strip_prefix(PREFIX) else {
             // Icon riêng của ô nhập trong gpui-component
             return gpui_kit::assets::Assets.load(path);
@@ -83,6 +98,13 @@ mod tests {
             };
             assert!(load(12.0).contains("stroke-width=\"3\""), "{icon:?}");
             assert!(load(16.0).contains("stroke-width=\"2.25\""), "{icon:?}");
+        }
+    }
+
+    #[test]
+    fn grain_loads() {
+        for path in [GRAIN_DOWN, GRAIN_ACROSS] {
+            assert!(Assets.load(path).unwrap().unwrap().starts_with(b"\x89PNG"));
         }
     }
 }
