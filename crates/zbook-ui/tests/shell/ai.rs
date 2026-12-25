@@ -1366,8 +1366,8 @@ fn the_idea_goes_along_when_more_pages_are_read(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn an_idea_for_a_part_that_is_too_long_can_be_kept(cx: &mut TestAppContext) {
+/// Ý đã viết, nhưng phần cần tóm tắt dài quá nên thẻ chỉ có dàn ý.
+fn idea_for_a_long_part(cx: &mut TestAppContext) -> Reading {
     let long = "Câu này lặp lại nhiều lần. ".repeat(300);
     // Chỉ quá dài khi đọc cả trang chưa đọc
     let r = reading(Ai::new(vec![(Op::Summary, SUMMARY)]), cx);
@@ -1383,6 +1383,12 @@ fn an_idea_for_a_part_that_is_too_long_can_be_kept(cx: &mut TestAppContext) {
         (said.as_deref(), outcome),
         (Some("ý của tôi"), Some(Outcome::TooLong))
     );
+    r
+}
+
+#[gpui::test]
+fn an_idea_for_a_part_that_is_too_long_can_be_kept(cx: &mut TestAppContext) {
+    let r = idea_for_a_long_part(cx);
     r.w.press_button("rewrite", cx);
     r.app().settle(cx);
     let note = r.w.text(cx);
@@ -1399,6 +1405,18 @@ fn swap(r: &Reading, text: &str, cx: &mut TestAppContext) {
     r.w.press_button("use-new", cx);
     r.app().settle(cx);
     assert!(r.card(cx, |_| ()).is_none(), "thẻ thu lại");
+}
+
+/// Trang trong bản mới có thể đã là mục khác: không gắn lời người học vào một dòng không liên quan.
+#[gpui::test]
+fn an_idea_is_not_tied_to_a_line_of_another_version(cx: &mut TestAppContext) {
+    let r = idea_for_a_long_part(cx);
+    swap(&r, "chuong khac han ve ma tran", cx);
+    r.app().press("ctrl-j", cx);
+    r.w.press_button("rewrite", cx);
+    r.app().settle(cx);
+    assert!(!r.w.text(cx).contains("Đoạn vừa trích."));
+    assert_eq!(r.turn(cx).0.as_deref(), Some("ý của tôi"));
 }
 
 /// Bấm chấm của thẻ đầu tiên đang thu.

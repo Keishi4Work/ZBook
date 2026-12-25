@@ -44,6 +44,8 @@ struct TypedCard {
     /// Đoạn đang chọn lúc mở.
     about: Option<About>,
     card: Entity<Card>,
+    /// File đã có bản mới từ lúc mở thẻ.
+    outdated: bool,
     _events: Subscription,
 }
 
@@ -226,6 +228,7 @@ impl PdfView {
             self.cards.typed = Some(TypedCard {
                 about: about.map(|at| self.about(at)),
                 card,
+                outdated: false,
                 _events: events,
             });
         }
@@ -279,6 +282,7 @@ impl PdfView {
 
     /// File có bản mới: các đoạn chờ được tìm lại trong chữ mới. Chữ người học đã viết trong thẻ thì giữ nguyên.
     pub(super) fn lose_passages(&mut self, cx: &mut Context<Self>) {
+        self.cards.typed.iter_mut().for_each(|t| t.outdated = true);
         for (about, card) in self.cards.about() {
             about.lose();
             card.update(cx, |card, cx| card.move_to(None, cx));
@@ -375,17 +379,22 @@ impl PdfView {
         cx: &mut Context<Self>,
     ) {
         let turn = card.read(cx).turn();
-        let (quote, cited) = (turn.first_quote(self.doc), !turn.sources().is_empty());
-        let Some((page, quote)) = quote.filter(|(page, _)| page.0 < self.page_count()) else {
+        // Tên mục trong mục lục có thể khác dòng trên trang: khi đó trích dòng đầu của trang ấy. File đã có bản mới
+        // thì không biết trang ấy còn là mục đó không
+        let same = |t: &TypedCard| t.card == *card && t.about.is_none() && !t.outdated;
+        let by_title = turn.sources().is_empty() && self.cards.typed.as_ref().is_some_and(same);
+        let Some((page, quote)) = turn
+            .first_quote(self.doc)
+            .filter(|(page, _)| page.0 < self.page_count())
+        else {
             return self.not_found(&said, window, cx);
         };
         let text = self.source.text(self.doc, page, cx);
         cx.spawn_in(window, async move |this, cx| {
             let text = text.await.ok().flatten();
-            // Tên mục trong mục lục có thể khác dòng trên trang: khi đó trích dòng đầu của trang ấy
             let place = text.and_then(|text| {
                 find_quote(&text.chars, &quote, 0)
-                    .or_else(|| (!cited).then(|| first_line(&text.chars)).flatten())
+                    .or_else(|| by_title.then(|| first_line(&text.chars)).flatten())
             });
             let to_note = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 let Some(place) = place else {

@@ -90,10 +90,18 @@ impl About {
                 (i == last || blank(&chars[at.end as usize..]))
                     && (i == 0 || blank(&chars[..at.start as usize]))
             };
-            // Phần không có chữ (trang ảnh, hay đoạn dừng ngay đầu trang) thì không có gì để mất
-            let same = part.found && now.0.as_ref() == Some(text) && whole(&now.1);
-            if text.trim().is_empty() || same {
-                part.found = true;
+            if part.found && now.0.as_ref() == Some(text) && whole(&now.1) {
+                continue;
+            }
+            // Phần không có chữ (trang ảnh, hay đoạn chạm mép trang) thì không có gì để tìm, miễn là chỗ đó vẫn trống
+            if text.trim().is_empty() {
+                let (from, to) = (now.1.start as usize, now.1.end as usize);
+                let from = if i == 0 { from } else { 0 };
+                let to = if i == last { to } else { chars.len() };
+                part.found = blank(&chars[from..to]);
+                if part.found {
+                    (part.text, part.at) = now;
+                }
                 continue;
             }
             let found = find_quote(chars, text, part.at.start).filter(whole);
@@ -191,6 +199,21 @@ mod tests {
             about.follow(PageIx(ix), text);
         }
         assert!(about.place().is_some());
+    }
+
+    #[test]
+    fn words_added_where_there_were_none_are_not_the_passage() {
+        let (one, two) = (page("cuối trang"), page("rồi hết. Câu sau"));
+        let chars = |page: PageIx| Some(if page.0 == 2 { &*one } else { &*two });
+        // Bắt đầu kéo ngay sau chữ cuối của trang 2
+        let selection = select((2, 10), (3, 8));
+        let mut about = About::new(selection, chars);
+        about.lose();
+        about.follow(PageIx(3), &two);
+        assert!(about.follow(PageIx(2), &one));
+        assert_eq!(about.place(), Some(selection));
+        assert!(about.follow(PageIx(2), &page("cuối trang và một đoạn mới")));
+        assert_eq!(about.place(), None);
     }
 
     #[test]
