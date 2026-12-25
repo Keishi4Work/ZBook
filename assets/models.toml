@@ -1,4 +1,5 @@
 # Các model Zbook đã kiểm thử. Đổi mặc định là chuyển dòng `default`, không đụng code.
+# `url` ghim theo commit của trang phát hành, nên file ở đó đổi thì bản này vẫn tải đúng file cũ.
 # Bậc 0 nhanh nhất; bậc `ngl = 0` chạy CPU (`--device none -ngl 0`). Xem `docs/07` mục 9.1, 9.3.
 
 [[model]]
@@ -7,6 +8,9 @@ name = "Bonsai 2 9B"
 file = "Ternary-Bonsai-2-9B-Q2_0.gguf"
 sha256 = "1f884aa56aacd2bbbb2e4b7abaead2b1102b74a9c75a23fc33dab916813a384d"
 page = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf"
+url = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/82265ccc78ddaac4700286a35e9badcc32376dd9/Ternary-Bonsai-2-9B-Q2_0.gguf"
+size = 2_556_640_128
+vram_gb = 3.2                       # Keishi đo, ở bậc 0
 license = "Apache-2.0"
 min_build = 11556                   # bản cũ hơn nạp được nhưng ra chữ vô nghĩa
 ladder = [ {ngl=33, ctx=16384}, {ngl=33, ctx=8192}, {ngl=24, ctx=8192}, {ngl=0, ctx=8192} ]
@@ -21,6 +25,9 @@ name = "Nemotron 3.5 Bolt E4B"
 file = "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf"
 sha256 = "813360d24b7a366bd376f6ad479d4064d33c00568a9ca69eee514832f31f6514"
 page = "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB"
+url = "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/f42033d1f1cbbb6c01610ee05d33644e7a611f49/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf"
+size = 6_180_446_624
+vram_gb = 3.3                       # phần còn lại nằm ở RAM
 license = "OpenMDW-1.1"
 min_build = 11459                   # bản NVIDIA hướng dẫn
 ladder = [ {ngl=37, ctx=8192}, {ngl=30, ctx=8192}, {ngl=20, ctx=8192}, {ngl=0, ctx=8192} ]

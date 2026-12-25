@@ -54,6 +54,8 @@ pub struct Ai {
     pub held: RefCell<Option<flume::Receiver<()>>>,
     retried: Cell<bool>,
     chosen: RefCell<Vec<PathBuf>>,
+    /// Các việc về file model mà giao diện đã nhờ.
+    pub asked: RefCell<Vec<String>>,
     shelf: Arc<Shelf>,
     /// Đoạn bôi đen dài quá mức đọc một lần.
     cut: Cell<bool>,
@@ -113,13 +115,18 @@ impl Ai {
             held: RefCell::default(),
             retried: Cell::default(),
             chosen: RefCell::default(),
+            asked: RefCell::default(),
             shelf: Arc::default(),
             cut: Cell::default(),
         })
     }
 
     pub fn set(&self, state: AiState) {
-        self.info.borrow_mut().state = state;
+        self.change(|info| info.state = state);
+    }
+
+    pub fn change(&self, how: impl FnOnce(&mut AiInfo)) {
+        how(&mut self.info.borrow_mut());
         self.say.send(()).unwrap();
     }
 
@@ -183,6 +190,26 @@ impl AiService for Shared {
     fn choose_model(&self, path: PathBuf, _: &App) -> Task<Result<()>> {
         self.0.chosen.borrow_mut().push(path);
         self.0.set(AiState::Idle);
+        Task::ready(Ok(()))
+    }
+
+    fn download(&self, id: &str, to: Option<PathBuf>) {
+        self.0.asked.borrow_mut().push(match to {
+            Some(to) => format!("download {id} {}", to.display()),
+            None => format!("download {id}"),
+        });
+    }
+
+    fn pause_download(&self) {
+        self.0.asked.borrow_mut().push("pause".into());
+    }
+
+    fn drop_download(&self, id: &str) {
+        self.0.asked.borrow_mut().push(format!("drop {id}"));
+    }
+
+    fn use_model(&self, id: &str, _: &App) -> Task<Result<()>> {
+        self.0.asked.borrow_mut().push(format!("use {id}"));
         Task::ready(Ok(()))
     }
 
@@ -290,7 +317,8 @@ impl Reading {
         self.app().settle(cx);
     }
 
-    pub fn has(&self, id: &'static str, cx: &mut TestAppContext) -> bool {
+    pub fn has(&self, id: impl Into<gpui::ElementId>, cx: &mut TestAppContext) -> bool {
+        let id = id.into();
         (self.app()).on(cx, |window, _| window.try_find(id).is_some())
     }
 
@@ -406,7 +434,7 @@ fn enter_while_composing_belongs_to_the_input_method(cx: &mut TestAppContext) {
 fn ai_buttons_follow_the_setting(cx: &mut TestAppContext) {
     let r = reading(Ai::new(first_turn()), cx);
     sweep(r.app(), 0, 7, cx);
-    assert!(["define", "ask", "check"].iter().all(|id| r.has(id, cx)));
+    assert!(["define", "ask", "check"].iter().all(|id| r.has(*id, cx)));
     r.w.press_button("ask", cx);
     assert!(r.has("ai-card", cx));
     // Tắt AI: thẻ và các nút biến mất, phần đọc và trích vẫn đủ
@@ -414,11 +442,11 @@ fn ai_buttons_follow_the_setting(cx: &mut TestAppContext) {
     r.app().settle(cx);
     assert!(!r.has("ai-card", cx) && !r.has("card-dot", cx));
     sweep(r.app(), 2, 7, cx);
-    assert!(!["define", "ask", "check"].iter().any(|id| r.has(id, cx)));
+    assert!(!["define", "ask", "check"].iter().any(|id| r.has(*id, cx)));
     assert!(
         ["highlight", "quote", "copy"]
             .iter()
-            .all(|id| r.has(id, cx))
+            .all(|id| r.has(*id, cx))
     );
     r.app().press("escape", cx);
     r.ai.set(AiState::Ready);
@@ -802,7 +830,7 @@ fn an_unread_page_stays_closed_until_asked_for(cx: &mut TestAppContext) {
     // Lời nhắc do code dựng, chưa có gì tới model
     assert_eq!(r.ai.calls(), 0);
     let gate = ["open-unread", "write-guess", "ask-anyway", "learned"];
-    assert!(gate.iter().all(|id| r.has(id, cx)));
+    assert!(gate.iter().all(|id| r.has(*id, cx)));
     r.w.press_button("ask-anyway", cx);
     assert!(r.asks(cx).is_some());
     assert_eq!(r.sources(cx), [(299, false)]);

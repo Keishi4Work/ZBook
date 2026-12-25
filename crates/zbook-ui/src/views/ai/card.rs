@@ -7,18 +7,19 @@ use super::typed::Typed;
 use crate::actions::{
     Cancel, LIST, ListConfirm, ListDown, ListUp, MarkStuck, SetStuck, ShowError, keys,
 };
-use crate::ai::{AiService, AiState, Selected};
+use crate::ai::{AiService, AiState, Loading, Selected};
 use crate::model::Models;
+use crate::model::ai::Ai;
 use crate::service::{Attempt, StuckMark};
 use crate::strings as s;
 use crate::theme::tokens::{font, radius, size, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::menu::{MenuEntry, MenuItem, float, menu_list};
-use crate::ui::{Button, IconButton, Tone, field, icon, spinner, tag};
+use crate::ui::{Button, IconButton, Tone, field, icon, progress, spinner, tag};
 use futures::StreamExt;
 use gpui::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
+    AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
     StatefulInteractiveElement, Styled, Subscription, Task, Window, accesskit::Role, div,
     prelude::FluentBuilder, px,
 };
@@ -26,6 +27,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use std::ops::Range;
 use zbook_ai::backend::AiError;
+use zbook_ai::model::{default_model, find};
 use zbook_ai::tutor::{
     AskEvent, AskSession, CheckSession, ClaimResult, Outcome, Remark, Status, TurnEvent,
     TurnStream, Tutor,
@@ -1441,16 +1443,27 @@ impl Card {
         let mut out: Vec<AnyElement> = Vec::new();
         match ai.info().state {
             AiState::NoModel => {
-                out.push(div().child(s::NEEDS_MODEL).into_any_element());
-                let names = (zbook_ai::model::models().iter())
-                    .map(|m| &*m.name)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let names = div()
-                    .text(text::LABEL)
-                    .text_color(secondary)
-                    .child(s::supported_models(&names));
-                out.push(names.into_any_element());
+                let suggested = default_model();
+                match ai.info().download() {
+                    Some(download) => {
+                        let name = find(&download.id).map(|m| &*m.name);
+                        let name = div().medium().child(name.unwrap_or_default());
+                        out.push(name.into_any_element());
+                        let line = div().text_color(secondary).child(s::download(download));
+                        out.push(line.into_any_element());
+                        if download.got > 0 {
+                            out.push(progress(download.part(), cx).into_any_element());
+                        }
+                        if download.is_running() {
+                            let hint = div().text_color(secondary).child(s::READ_ON);
+                            out.push(hint.into_any_element());
+                        }
+                    }
+                    None => {
+                        let need = s::needs_model(&suggested.name, suggested.size);
+                        out.push(div().child(need).into_any_element());
+                    }
+                }
             }
             AiState::Checking => {
                 out.push(waiting_line(s::CHECKING_MODEL.into(), cx).into_any_element())
@@ -1486,6 +1499,53 @@ impl Card {
         buttons.map(IntoElement::into_any_element).collect()
     }
 
+    /// Chưa có model: tải, tải tiếp, hoặc chỉ file có sẵn.
+    fn model_buttons(&self, cx: &Context<Self>) -> Vec<Button> {
+        let info = self.models.ai.read(cx).info();
+        let ask = |act: fn(&mut Ai, &str, &mut Context<Ai>), id: &str| {
+            let id = id.to_owned();
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.models.ai.update(cx, |ai, cx| act(ai, &id, cx));
+                // Nút vừa bấm sắp biến mất
+                this.rest(window, cx);
+            })
+        };
+        let pick = Button::new("pick-model", s::PICK_MODEL)
+            .icon(IconName::FolderOpen)
+            .on_click(ask(|ai, _, cx| ai.pick_model(cx), ""));
+        let have = info.ready.first().and_then(|id| find(id));
+        let get = match (info.download(), have) {
+            (Some(download), _) if download.state == Loading::Checking => return Vec::new(),
+            (Some(download), _) if download.is_running() => {
+                let stop = Button::new("pause-model", s::PAUSE_DOWNLOAD).icon(IconName::Pause);
+                return vec![stop.on_click(ask(|ai, _, cx| ai.pause_download(cx), ""))];
+            }
+            (Some(download), _) if download.needs_folder() => {
+                Button::new("move-model", s::OTHER_DRIVE)
+                    .icon(IconName::FolderOpen)
+                    .on_click(ask(Ai::download_elsewhere, &download.id))
+            }
+            (Some(download), _) => {
+                let (label, sign) = match download.state {
+                    Loading::Paused => (s::RESUME_DOWNLOAD, IconName::Play),
+                    Loading::Damaged => (s::RELOAD, IconName::RotateCw),
+                    _ => (s::RETRY, IconName::RotateCw),
+                };
+                (Button::new("get-model", label).icon(sign))
+                    .on_click(ask(Ai::download, &download.id))
+            }
+            (None, Some(model)) => Button::new("use-model", s::use_model(&model.name))
+                .on_click(ask(Ai::switch_model, &model.id)),
+            (None, None) => {
+                let model = default_model();
+                Button::new("get-model", s::get_model(model.size))
+                    .icon(IconName::Download)
+                    .on_click(ask(Ai::download, &model.id))
+            }
+        };
+        vec![get.primary(), pick]
+    }
+
     fn turn_buttons(&self, cx: &mut Context<Self>) -> Vec<Button> {
         let view = cx.entity();
         let button = |id: &'static str,
@@ -1497,13 +1557,7 @@ impl Card {
         };
         if self.waiting.is_some() {
             return match self.models.ai.read(cx).info().state {
-                AiState::NoModel => {
-                    let pick = button("pick-model", s::PICK_MODEL, |this, _, cx| {
-                        let ai = this.models.ai.clone();
-                        ai.update(cx, |ai, cx| ai.pick_model(cx));
-                    });
-                    vec![pick.primary().icon(IconName::FolderOpen)]
-                }
+                AiState::NoModel => self.model_buttons(cx),
                 AiState::Checking => Vec::new(),
                 _ => vec![
                     button("restart-ai", s::RETRY, |this, window, cx| {

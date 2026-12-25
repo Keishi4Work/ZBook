@@ -1,13 +1,17 @@
 //! Thư viện thật từ đầu tới cuối: kho trên đĩa, worker là chính `zbook --worker`, PDF mẫu trong `tests/fixtures`.
 
 use gpui::TestAppContext;
+use sha2::{Digest, Sha256};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use zbook::ai::StoreAi;
+use zbook::ai::{Site, StoreAi};
 use zbook::library::{Backend, StoreLibrary, StoreNotes};
 use zbook::log::Log;
+use zbook_ai::model::{ModelProfile, default_model};
 use zbook_ai::scripted::Scripted;
 use zbook_ai::tutor::{Opened, Tutor};
 use zbook_core::anchor::{LinkTarget, TextPos, scan_note};
@@ -20,7 +24,7 @@ use zbook_platform::dirs::Dirs;
 use zbook_store::index::Match;
 use zbook_store::notes::trash_bin::DirTrash;
 use zbook_store::{Fts5, Scope, meta, page, search};
-use zbook_ui::ai::AiService;
+use zbook_ui::ai::{AiInfo, AiService, Loading};
 use zbook_ui::model::reading::ReadPlace;
 use zbook_ui::model::search::{KindFilter, SearchRequest, SearchScope, SearchStep};
 use zbook_ui::service::*;
@@ -71,6 +75,14 @@ impl Home {
         self.dir.path().join(rel)
     }
 
+    fn dirs(&self) -> Dirs {
+        Dirs {
+            config: self.path("config"),
+            data: self.path("data"),
+            documents: self.path("Tài liệu"),
+        }
+    }
+
     /// Chép một PDF mẫu vào `pdf/`.
     fn pdf(&self, name: &str) -> PathBuf {
         let to = self.path("pdf").join(name);
@@ -81,11 +93,7 @@ impl Home {
     fn open(&self, cx: &TestAppContext) -> Zbook {
         // Kết quả tới từ luồng thật, nên test phải được phép chờ
         cx.executor().allow_parking();
-        let dirs = Dirs {
-            config: self.path("config"),
-            data: self.path("data"),
-            documents: self.path("Tài liệu"),
-        };
+        let dirs = self.dirs();
         std::fs::create_dir_all(&dirs.data).unwrap();
         let worker = WorkerCommand {
             program: env!("CARGO_BIN_EXE_zbook").into(),
@@ -922,13 +930,9 @@ async fn a_typed_question_only_reads_what_was_read(cx: &mut TestAppContext) {
     let made = ask!(cx, app, create_project(made)).unwrap();
     let (project, viet) = (made.summary.id, row(&made, "chu-viet").id);
     app.until_pdf(viet, &DocStatus::Ready);
-    let dirs = Dirs {
-        config: home.path("config"),
-        data: home.path("data"),
-        documents: home.path("Tài liệu"),
-    };
+    let dirs = home.dirs();
     let log = Arc::new(Log::open(&dirs.data));
-    let ai = StoreAi::start(app.backend.clone(), &dirs, log).unwrap();
+    let ai = StoreAi::start(app.backend.clone(), &dirs, log, Site::default()).unwrap();
     let source = ai.library(project);
     // Không soạn sẵn câu trả lời nào: gọi model là hỏng
     let tutor = Tutor::new(Arc::new(Scripted::new(Vec::new())), true);
@@ -973,6 +977,238 @@ async fn a_typed_question_only_reads_what_was_read(cx: &mut TestAppContext) {
     assert!(found.text.contains(&selected.term) && !selected.cut);
     let whole = &selected.exact.passages()[0].text;
     assert!(whole.contains(&selected.term) && selected.exact.len() == 1);
+    ai.close();
+    app.backend.close();
+}
+
+/// Trang tải trên máy này. Lần nối đầu tiên gửi nửa file rồi im.
+fn site(files: &'static [(&str, Vec<u8>)]) -> Site {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let models = files.iter().map(|(name, body)| ModelProfile {
+        id: (*name).into(),
+        name: name.to_uppercase(),
+        file: format!("{name}.gguf"),
+        url: format!("http://{at}/{name}"),
+        size: body.len() as u64,
+        sha256: (Sha256::digest(body).iter())
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+        ..default_model().clone()
+    });
+    let models: Vec<_> = models.collect();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for to in listener.incoming() {
+            let mut to = to.unwrap();
+            let mut lines = BufReader::new(to.try_clone().unwrap()).lines();
+            let head: Vec<String> = (lines.by_ref())
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+                .collect();
+            // Bên tải bỏ kết nối giữa chừng
+            if head.is_empty() {
+                continue;
+            }
+            let find = |key: &str| head.iter().find_map(|line| line.strip_prefix(key));
+            let (_, body) = (files.iter())
+                .find(|(name, _)| head[0].contains(&format!("/{name} ")))
+                .unwrap();
+            let from = find("range: bytes=").and_then(|r| r.strip_suffix('-')?.parse().ok());
+            let (from, code): (usize, _) = match from {
+                Some(from) => (from, "206 Partial Content"),
+                None => (0, "200 OK"),
+            };
+            let (part, end) = (&body[from..], body.len() - 1);
+            let head = format!(
+                "HTTP/1.1 {code}\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{end}/{}\r\n\r\n",
+                part.len(),
+                body.len(),
+            );
+            let _ = to.write_all(head.as_bytes());
+            if held.is_empty() {
+                let _ = to.write_all(&part[..part.len() / 2]);
+                held.push(to);
+            } else {
+                let _ = to.write_all(part);
+            }
+        }
+    });
+    Site {
+        models: Vec::leak(models),
+        client: || {
+            zbook_ai::download::client()?;
+            reqwest::Client::builder().no_proxy().build()
+        },
+    }
+}
+
+fn until(ai: &StoreAi, what: &str, done: impl Fn(&AiInfo) -> bool) -> AiInfo {
+    let start = Instant::now();
+    loop {
+        let info = ai.info();
+        if done(&info) {
+            return info;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{what}: {info:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[gpui::test]
+async fn a_model_is_loaded_paused_and_put_to_use(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let dirs = home.dirs();
+    let files: Vec<(&str, Vec<u8>)> = ["bon", "bolt"]
+        .map(|name| (name, name.repeat(50_000).into_bytes()))
+        .into();
+    let site = site(Vec::leak(files));
+    let size = site.models[0].size;
+    let start = || {
+        let log = Arc::new(Log::open(&dirs.data));
+        StoreAi::start(app.backend.clone(), &dirs, log, site).unwrap()
+    };
+    let state = |info: &AiInfo| info.downloads.first().map(|d| (d.got, d.state.clone()));
+
+    let part = home.path("data/models/bon.gguf.part");
+    let half = || std::fs::metadata(&part).is_ok_and(|m| m.len() == size / 2);
+    let ai = start();
+    ai.download("bon", None);
+    until(&ai, "nửa file", |_| half());
+    ai.pause_download();
+    let paused = Some((size / 2, Loading::Paused));
+    until(&ai, "tạm dừng", |i| state(i) == paused);
+    ai.close();
+    drop(ai);
+
+    // Mở lại app: chờ người dùng bấm chứ không tự tải
+    let ai = start();
+    assert_eq!(state(&ai.info()), paused);
+    ai.download("bon", None);
+    let info = until(&ai, "tải xong", |i| i.model.is_some());
+    assert_eq!(
+        (info.downloads.len(), &*info.ready),
+        (0, &["bon".to_owned()][..])
+    );
+    let file = info.model.unwrap();
+    assert_eq!(
+        (&*file.name, file.path.clone()),
+        ("BON", home.path("data/models/bon.gguf"))
+    );
+
+    // Model thứ hai, lưu chỗ khác: tải xong vẫn dùng model cũ tới khi được bảo đổi
+    let to = home.path("ổ khác");
+    ai.download("bolt", Some(to.clone()));
+    let info = until(&ai, "tải xong", |i| i.ready.len() == 2);
+    assert_eq!(info.model.unwrap().name, "BON");
+    cx.update(|cx| ai.use_model("bolt", cx)).await.unwrap();
+    assert_eq!(ai.info().model.unwrap().path, to.join("bolt.gguf"));
+    ai.close();
+    drop(ai);
+
+    let ai = start();
+    let info = ai.info();
+    assert_eq!(
+        (info.model.unwrap().name, info.ready.len()),
+        ("BOLT".into(), 2)
+    );
+    // File bị xóa ngoài app: nói ra, và cho tải lại
+    std::fs::remove_file(home.path("data/models/bon.gguf")).unwrap();
+    assert!(cx.update(|cx| ai.use_model("bon", cx)).await.is_err());
+    let info = ai.info();
+    assert_eq!(
+        (info.model.unwrap().name, &*info.ready),
+        ("BOLT".into(), &["bolt".to_owned()][..])
+    );
+    ai.close();
+    drop(ai);
+
+    // File đang dùng cũng mất, và đã tải lại được một phần
+    std::fs::remove_file(to.join("bolt.gguf")).unwrap();
+    std::fs::write(to.join("bolt.gguf.part"), "bolt").unwrap();
+    let ai = start();
+    assert_eq!(state(&ai.info()), Some((4, Loading::Paused)));
+    ai.close();
+    app.backend.close();
+}
+
+#[gpui::test]
+fn giving_up_a_download_frees_the_disk(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let dirs = home.dirs();
+    let site = site(Vec::leak(vec![("bon", vec![7; 100_000])]));
+    let log = Arc::new(Log::open(&dirs.data));
+    let ai = StoreAi::start(app.backend.clone(), &dirs, log, site).unwrap();
+    let part = home.path("data/models/bon.gguf.part");
+    ai.download("bon", None);
+    until(&ai, "có phần đã tải", |_| part.exists());
+    ai.drop_download("bon");
+    until(&ai, "xóa phần đã tải", |i| {
+        i.downloads.is_empty() && !part.exists()
+    });
+    // Bỏ rồi tải lại ngay: lượt mới không vướng lượt cũ
+    ai.download("bon", None);
+    until(&ai, "tải xong", |i| i.model.is_some());
+    ai.close();
+    app.backend.close();
+}
+
+/// Chọn chỗ lưu không ghi được, như ổ đã rút: phần đã tải còn nguyên và tải tiếp được ở chỗ cũ.
+#[gpui::test]
+fn a_folder_that_takes_nothing_changes_nothing(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let dirs = home.dirs();
+    let site = site(Vec::leak(vec![("bon", vec![7; 100_000])]));
+    let log = Arc::new(Log::open(&dirs.data));
+    let ai = StoreAi::start(app.backend.clone(), &dirs, log, site).unwrap();
+    let part = home.path("data/models/bon.gguf.part");
+    let half = || std::fs::metadata(&part).is_ok_and(|m| m.len() == 50_000);
+    ai.download("bon", None);
+    until(&ai, "nửa file", |_| half());
+    std::fs::write(home.path("rút"), b"").unwrap();
+    let to = home.path("rút/ổ");
+    ai.download("bon", Some(to.clone()));
+    let bad = Some((50_000, Loading::Unwritable(to)));
+    let state = |info: &AiInfo| info.downloads.first().map(|d| (d.got, d.state.clone()));
+    until(&ai, "không ghi được", |i| state(i) == bad);
+    assert!(half());
+
+    // Chỗ khác ghi được: phần cũ được dọn khi chỗ mới đã nhận dữ liệu
+    let to = home.path("ổ khác");
+    ai.download("bon", Some(to.clone()));
+    let info = until(&ai, "tải xong", |i| i.model.is_some());
+    assert_eq!(info.model.unwrap().path, to.join("bon.gguf"));
+    assert!(!part.exists());
+    ai.close();
+    app.backend.close();
+}
+
+/// Đang tải thì chọn đúng file đó, có sẵn ở nơi khác.
+#[gpui::test]
+async fn choosing_the_file_ends_its_download(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let dirs = home.dirs();
+    let site = site(Vec::leak(vec![("bon", vec![7; 100_000])]));
+    let log = Arc::new(Log::open(&dirs.data));
+    let ai = StoreAi::start(app.backend.clone(), &dirs, log, site).unwrap();
+    let part = home.path("data/models/bon.gguf.part");
+    ai.download("bon", None);
+    until(&ai, "có phần đã tải", |_| part.exists());
+    let own = home.path("của tôi.gguf");
+    std::fs::write(&own, vec![7; 100_000]).unwrap();
+    let chosen = cx.update(|cx| ai.choose_model(own.clone(), cx));
+    chosen.await.unwrap();
+    assert_eq!(ai.info().model.unwrap().path, own);
+    until(&ai, "xóa phần đã tải", |i| {
+        i.downloads.is_empty() && !part.exists()
+    });
     ai.close();
     app.backend.close();
 }

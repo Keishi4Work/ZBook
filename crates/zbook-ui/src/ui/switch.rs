@@ -2,8 +2,8 @@ use crate::theme::tokens::{radius, space, text};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::icon;
 use gpui::{
-    App, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, accesskit::Role, div, prelude::FluentBuilder, px,
+    App, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, accesskit::Role, div, prelude::FluentBuilder, px,
 };
 use gpui_kit::TestSupportExt;
 
@@ -51,7 +51,7 @@ pub enum Tone {
 }
 
 /// Nhãn nhỏ cạnh tên (`z-tag`).
-pub fn tag(label: &'static str, tone: Tone, name: Option<IconName>, cx: &App) -> Div {
+pub fn tag(label: impl Into<SharedString>, tone: Tone, name: Option<IconName>, cx: &App) -> Div {
     let t = theme(cx);
     let (ink, bg) = match tone {
         Tone::Plain => (t.text_secondary, t.bg_hover),
@@ -72,5 +72,5 @@ pub fn tag(label: &'static str, tone: Tone, name: Option<IconName>, cx: &App) ->
         .whitespace_nowrap()
         .text_color(ink)
         .children(name.map(|name| icon(name, metrics::ICON_SM, ink)))
-        .child(label)
+        .child(label.into())
 }

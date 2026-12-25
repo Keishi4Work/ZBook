@@ -46,8 +46,12 @@ pub struct ModelProfile {
     pub default: bool,
     pub file: String,
     pub sha256: String,
-    /// Trang phát hành, để người dùng tự tải.
+    /// Trang phát hành, để xem giấy phép hoặc tự tải.
     pub page: String,
+    pub url: String,
+    pub size: u64,
+    /// VRAM dùng ở bậc nhanh nhất.
+    pub vram_gb: f32,
     pub license: String,
     /// Bản llama.cpp cũ nhất chạy đúng model này.
     pub min_build: u32,
@@ -91,15 +95,17 @@ pub fn find(id: &str) -> Option<&'static ModelProfile> {
 
 /// Nhận diện file người dùng chọn bằng SHA-256, không dựa vào tên file.
 /// Đọc hết vài GB nên phải gọi ở luồng nền.
-pub fn identify_file(path: &Path) -> Result<&'static ModelProfile, ModelFileError> {
+pub fn identify_file(
+    path: &Path,
+    among: &'static [ModelProfile],
+) -> Result<&'static ModelProfile, ModelFileError> {
     let sum = sha256_hex(File::open(path)?)?;
-    MODELS
-        .iter()
+    (among.iter())
         .find(|m| m.sha256 == sum)
         .ok_or(ModelFileError::NotTested)
 }
 
-fn sha256_hex(mut reader: impl Read) -> std::io::Result<String> {
+pub(crate) fn sha256_hex(mut reader: impl Read) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
@@ -130,6 +136,7 @@ mod tests {
                 m.sha256.len() == 64 && m.sha256.bytes().all(|b| b"0123456789abcdef".contains(&b))
             );
             assert!(m.min_build <= LLAMA_BUILD);
+            assert!(m.url.starts_with(&m.page) && m.url.ends_with(&m.file));
             assert_eq!(
                 m.ladder.iter().position(|r| r.is_cpu()),
                 Some(m.ladder.len() - 1)
@@ -150,9 +157,12 @@ mod tests {
     fn unknown_file_is_refused() {
         let path = std::env::temp_dir().join(format!("zbook-model-{}.gguf", std::process::id()));
         std::fs::write(&path, b"GGUF").unwrap();
-        let err = identify_file(&path).unwrap_err();
+        let err = identify_file(&path, models()).unwrap_err();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(err.to_string(), "File này không phải bản Zbook đã kiểm thử");
-        assert!(matches!(identify_file(&path), Err(ModelFileError::Io(_))));
+        assert!(matches!(
+            identify_file(&path, models()),
+            Err(ModelFileError::Io(_))
+        ));
     }
 }

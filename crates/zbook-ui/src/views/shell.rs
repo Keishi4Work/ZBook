@@ -210,9 +210,13 @@ impl Shell {
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| {
-                // Thứ đang giữ bàn phím vừa biến mất, như thẻ AI khi tắt AI
-                if this.popup.is_none() {
-                    this.focus_main(window, cx);
+                // Thứ đang giữ bàn phím vừa biến mất: nút "Tải" thì hộp chứa nó giữ tiếp,
+                // cả thẻ AI (khi tắt AI) thì về cửa sổ đang xem
+                let around = window.focus_lost_restore_target(cx);
+                match around.filter(|around| *around != this.models.root) {
+                    Some(around) => window.focus(&around, cx),
+                    None if this.popup.is_none() => this.focus_main(window, cx),
+                    None => {}
                 }
             }),
             cx.on_app_quit(|this, cx| {
