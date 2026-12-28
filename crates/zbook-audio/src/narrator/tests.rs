@@ -607,3 +607,15 @@ fn a_new_voice_stays_at_the_sentence_even_when_it_is_first_in_the_file() {
     let said = r.fake.take();
     assert!(said.iter().all(|l| !l.contains("đầu")), "{said:?}");
 }
+
+#[test]
+fn the_clock_runs_inside_a_sentence() {
+    let one = "Một câu dài gồm rất nhiều chữ để nghe được lâu hơn hẳn một nhịp vẽ của giao diện.";
+    let r = rig(pages(&[&[one]]), Fake::default(), 1.0);
+    r.narrator.send(Command::Listen { page: 0, char: 0 });
+    let v = r.until(|v| v.section.0 > 1.0);
+    assert_eq!(v.phase, Phase::Playing);
+    assert!(v.section.0 < v.section.1 && v.section.1 <= v.section.2);
+    r.narrator.send(Command::Skip(0));
+    r.until(|v| v.section.0 < 0.5);
+}

@@ -285,6 +285,8 @@ struct Control {
     lines: Vec<Line>,
     end: bool,
     current: usize,
+    /// Đã nghe chừng này giây của câu đó.
+    within: f64,
     /// Câu kế tiếp chưa đưa cho loa.
     fed: usize,
     finished: bool,
@@ -325,6 +327,7 @@ impl Control {
             lines: Vec::new(),
             end: false,
             current: 0,
+            within: 0.0,
             fed: 0,
             finished: false,
             speed: Speed::default(),
@@ -456,6 +459,7 @@ impl Control {
     fn jump(&mut self, to: usize) {
         self.output.clear();
         (self.current, self.fed, self.finished) = (to, to, false);
+        self.within = 0.0;
         self.view.sentence = self.lines.get(to).map(|l| l.sentence.clone());
         self.view.words = None;
         if self.wanted {
@@ -615,6 +619,7 @@ impl Control {
                 self.count(past);
             }
             self.current = index;
+            self.within = f64::from(ms) / 1000.0;
             self.follow(index, ms);
         }
         let (ready, rest) = self.supply();
@@ -793,6 +798,9 @@ impl Control {
         let lines = &self.lines[section.clone()];
         let done = self.current.saturating_sub(section.start).min(lines.len());
         let past = sum(&lines[..done]);
+        let now = lines
+            .get(done)
+            .map_or(0.0, |l| l.seconds().min(self.within));
         let ready = lines[done..]
             .iter()
             .take_while(|l| l.frames.is_some())
@@ -802,7 +810,7 @@ impl Control {
         self.view.section = if matches!(self.view.phase, Phase::Finished) {
             (total, total, total)
         } else {
-            (past, past + ready, total)
+            (past + now, past + ready, total)
         };
         self.view.section_title = lines
             .first()
