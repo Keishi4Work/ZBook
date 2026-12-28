@@ -29,6 +29,9 @@ use zbook_ui::views::placeholder::{ContentProvider, Placeholders, QuoteAt, TabCo
 use zbook_ui::views::shell::Options;
 use zorite_editor::EditorState;
 
+/// AI và trình nghe: bản chạy với dữ liệu mẫu có thể không có.
+type Helpers = (Option<Rc<dyn AiService>>, Option<Rc<dyn ListenService>>);
+
 /// Một file duy nhất cho mọi ghi chú, ghi lại mọi việc giao diện nhờ làm.
 #[derive(Default)]
 pub struct Disk {
@@ -242,7 +245,7 @@ impl Writing {
     pub fn with_ai(
         next: Rc<dyn ContentProvider>,
         fake: Fake,
-        (ai, listen): (Option<Rc<dyn AiService>>, Option<Rc<dyn ListenService>>),
+        (ai, listen): Helpers,
         cx: &mut TestAppContext,
     ) -> Self {
         let seen = Rc::default();

@@ -5,7 +5,7 @@ use crate::harness::Zbook;
 use crate::pdf::{LINE, on_first_page, press_button, seen, sees, sweep};
 use anyhow::Result;
 use gpui::{App, Task, TestAppContext};
-use gpui_kit::test::{ClickOptions, TestQueryExt, TestWindowExt};
+use gpui_kit::test::{ClickOptions, TestWindowExt};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;

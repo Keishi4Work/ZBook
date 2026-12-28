@@ -8,9 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use zbook_audio::narrator::Narrator;
 use zbook_audio::player::Player;
-use zbook_audio::script::Choice;
 use zbook_audio::shelf::Shelf;
-use zbook_audio::studio::{PageText, Studio};
+use zbook_audio::studio::{PageText, Reader, Studio};
 use zbook_audio::voice::{Files, Voice};
 use zbook_audio::worker::{Launch, LayoutFiles, RemoteEyes, RemoteMouth};
 use zbook_core::{DocId, PageIx};
@@ -161,12 +160,13 @@ fn start(plan: Plan, waiting: Arc<AtomicU32>) -> Result<Narrator> {
         Studio::open(
             &text.pages,
             &text.outline,
-            Choice::default(),
             Shelf::open(&shelf_path(&plan.audio_dir, &text.hash))?,
             Box::new(eyes),
-            Box::new(mouth),
-            plan.voice,
-            aligns,
+            Reader {
+                mouth: Box::new(mouth),
+                voice: plan.voice,
+                aligns,
+            },
             progress,
         )
     };

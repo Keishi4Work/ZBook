@@ -6,9 +6,8 @@ use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use zbook_audio::export::{Job, Step, Target, export};
-use zbook_audio::script::Choice;
 use zbook_audio::shelf::Shelf;
-use zbook_audio::studio::{PageText, Studio};
+use zbook_audio::studio::{PageText, Reader, Studio};
 use zbook_audio::voice::{Files, Voice};
 use zbook_audio::worker::{Launch, LayoutFiles, RemoteEyes, RemoteMouth, run_worker};
 use zbook_core::PageIx;
@@ -81,12 +80,13 @@ fn main() -> Result<std::process::ExitCode> {
     let mut studio = Studio::open(
         &pages,
         &file.outline(),
-        Choice::default(),
         Shelf::open(Path::new(shelf))?,
         Box::new(eyes),
-        Box::new(mouth),
-        Voice::read(Path::new(voice))?,
-        aligns,
+        Reader {
+            mouth: Box::new(mouth),
+            voice: Voice::read(Path::new(voice))?,
+            aligns,
+        },
         |_, _| {},
     )?;
     eprintln!("mở sách {:.1} s", began.elapsed().as_secs_f32());

@@ -32,6 +32,9 @@ use zbook_ui::views::placeholder::{ContentProvider, Placeholders};
 use zbook_ui::views::shell::{Options, Shell, window_min};
 use zbook_ui::{actions, assets, strings};
 
+/// AI và trình nghe: bản chạy với dữ liệu mẫu có thể không có.
+type Helpers = (Option<Rc<dyn AiService>>, Option<Rc<dyn ListenService>>);
+
 /// Cỡ cửa sổ lần mở đầu tiên.
 const FIRST_SIZE: (f32, f32) = (1440.0, 900.0);
 
@@ -162,7 +165,7 @@ fn open(
 fn run(
     service: Rc<dyn LibraryService>,
     content: Rc<dyn ContentProvider>,
-    (ai, listen): (Option<Rc<dyn AiService>>, Option<Rc<dyn ListenService>>),
+    (ai, listen): Helpers,
     first: Request,
     instance: Option<Rc<Instance>>,
     quit: flume::Receiver<()>,

@@ -103,7 +103,7 @@ fn input(page: &Bitmap) -> Vec<f32> {
     for (line, out) in page
         .data
         .chunks_exact(w * 4)
-        .zip(rows.chunks_exact_mut(SIDE * 3))
+        .zip(rows.as_chunks_mut::<{ SIDE * 3 }>().0)
     {
         for (taps, px) in across.iter().zip(out.as_chunks_mut::<3>().0) {
             for &(at, weight) in taps {

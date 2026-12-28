@@ -41,10 +41,15 @@ pub struct Studio {
     script: Script,
     shelf: Shelf,
     eyes: Box<dyn Eyes>,
-    mouth: Box<dyn Mouth>,
-    voice: Voice,
+    reader: Reader,
+}
+
+/// Ai đọc: miệng nào, giọng nào.
+pub struct Reader {
+    pub mouth: Box<dyn Mouth>,
+    pub voice: Voice,
     /// Có model căn chữ thì câu cũ thiếu mốc từ sẽ được căn thêm.
-    aligns: bool,
+    pub aligns: bool,
 }
 
 impl Studio {
@@ -52,12 +57,9 @@ impl Studio {
     pub fn open(
         pages: &[PageText],
         outline: &[OutlineItem],
-        choice: Choice,
         mut shelf: Shelf,
         mut eyes: Box<dyn Eyes>,
-        mouth: Box<dyn Mouth>,
-        voice: Voice,
-        aligns: bool,
+        reader: Reader,
         mut progress: impl FnMut(u32, u32),
     ) -> Result<Self> {
         let total = pages.len() as u32;
@@ -87,7 +89,7 @@ impl Studio {
                 Page::new(i, &p.text, &p.geom, styles, look.height)
             })
             .collect();
-        let mut script = Script::new(pages, outline, choice);
+        let mut script = Script::new(pages, outline, Choice::default());
         for (page, layout) in shelf.layouts()? {
             script.set_layout(page, layout);
         }
@@ -95,9 +97,7 @@ impl Studio {
             script,
             shelf,
             eyes,
-            mouth,
-            voice,
-            aligns,
+            reader,
         })
     }
 
@@ -161,7 +161,7 @@ impl Studio {
 
     pub fn key(&self, sentence: &Sentence) -> Key {
         let mut hash = blake3::Hasher::new();
-        for part in [RECIPE, &self.voice.codes, &self.voice.speaker] {
+        for part in [RECIPE, &self.reader.voice.codes, &self.reader.voice.speaker] {
             hash.update(part.as_bytes()).update(b"\0");
         }
         for w in &sentence.words {
@@ -173,28 +173,28 @@ impl Studio {
     /// Câu đã có đủ thứ cần cho việc nghe chưa, và dài mấy khung.
     pub fn ready(&self, key: &Key) -> Result<Option<usize>> {
         let has = self.shelf.has(key)?;
-        Ok(has.and_then(|(frames, marks)| (marks || !self.aligns).then_some(frames)))
+        Ok(has.and_then(|(frames, marks)| (marks || !self.reader.aligns).then_some(frames)))
     }
 
     pub fn speech(&mut self, sentence: &Sentence) -> Result<Arc<Speech>> {
         let key = self.key(sentence);
         let words: Vec<&str> = sentence.words.iter().map(|w| w.text.as_str()).collect();
         if let Some(mut speech) = self.shelf.speech(&key)? {
-            if speech.marks.is_none() && self.aligns {
-                let marks = self.mouth.align(&words, &speech.frames)?;
+            if speech.marks.is_none() && self.reader.aligns {
+                let marks = self.reader.mouth.align(&words, &speech.frames)?;
                 self.shelf.put_marks(&key, &marks)?;
                 speech.marks = Some(marks);
             }
             return Ok(Arc::new(speech));
         }
-        let (frames, marks) = self.mouth.speak(&words, &self.voice)?;
+        let (frames, marks) = self.reader.mouth.speak(&words, &self.reader.voice)?;
         let speech = Speech { frames, marks };
         self.shelf.put_speech(&key, &speech)?;
         Ok(Arc::new(speech))
     }
 
     pub fn set_voice(&mut self, voice: Voice) {
-        self.voice = voice;
+        self.reader.voice = voice;
     }
 
     pub(crate) fn shelf(&self) -> &Shelf {
@@ -291,19 +291,25 @@ pub(crate) mod tests {
             .collect()
     }
 
+    pub fn reader(mouth: impl Mouth + 'static, aligns: bool) -> Reader {
+        let voice = Voice {
+            codes: "1".into(),
+            speaker: "2".into(),
+        };
+        Reader {
+            mouth: Box::new(mouth),
+            voice,
+            aligns,
+        }
+    }
+
     pub fn studio(dir: &std::path::Path, book: &[PageText], fake: &Fake) -> Studio {
         Studio::open(
             book,
             &[],
-            Choice::default(),
             Shelf::open(&dir.join("a.db")).unwrap(),
             Box::new(fake.clone()),
-            Box::new(fake.clone()),
-            Voice {
-                codes: "1".into(),
-                speaker: "2".into(),
-            },
-            fake.marks,
+            reader(fake.clone(), fake.marks),
             |_, _| {},
         )
         .unwrap()

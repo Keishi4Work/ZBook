@@ -260,11 +260,14 @@ pub enum Fault {
     Gone(String),
 }
 
+/// `None`: tiến trình con đã đóng ống ra.
+type Reply = io::Result<Option<(Told, Vec<u8>)>>;
+
 /// Một tiến trình con đang chạy. Bỏ đi là tắt nó.
 pub struct Worker {
     child: Child,
     input: Option<BufWriter<ChildStdin>>,
-    replies: flume::Receiver<io::Result<Option<(Told, Vec<u8>)>>>,
+    replies: flume::Receiver<Reply>,
 }
 
 impl Worker {

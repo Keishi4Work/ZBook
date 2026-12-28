@@ -1,8 +1,7 @@
 use super::*;
 use crate::export::Target;
-use crate::script::Choice;
 use crate::studio::PageText;
-use crate::studio::tests::{Fake, pages, studio};
+use crate::studio::tests::{Fake, pages, reader, studio};
 use crate::voice::aac::{FRAME, RATE};
 use crate::worker::Mouth;
 use std::collections::VecDeque;
@@ -202,15 +201,9 @@ fn a_slow_machine_says_how_long_and_can_be_overruled() {
             Studio::open(
                 &book(),
                 &[],
-                Choice::default(),
                 Shelf::open(&path)?,
                 Box::new(Fake::default()),
-                Box::new(Slow(Fake::default(), Duration::from_millis(700))),
-                Voice {
-                    codes: "1".into(),
-                    speaker: "2".into(),
-                },
-                false,
+                reader(Slow(Fake::default(), Duration::from_millis(700)), false),
                 |_, _| {},
             )
         },
