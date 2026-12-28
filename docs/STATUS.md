@@ -4,6 +4,8 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Đang ở (25/12/2026, 11:30 UTC, sau PR 26):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối, bôi đen bằng chuột thì có thanh định dạng, liên kết về PDF hiện thành chip. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; "Tóm tắt …" thì đưa dàn ý và mời viết ý chính trước; model tải ngay trong app (tiếp được sau khi mất mạng) hoặc chọn file có sẵn, và được nạp sẵn khi mở app. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Lời giải nghĩa của AI chép được sang ghi chú, thành khối "Từ AI" nhìn khác lời của mình. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-12 (dựng từ `6a0b4b3`) đã gửi Keishi.
 
+**Đợt 28/12, chưa merge, chưa chạy CI (nhánh `claude/project-thread-jx98ge`):** thư mục nhiều cấp trong project (LIB-10), dời file bằng kéo thả, `Ctrl+Shift+M` và chọn nhiều, có hoàn tác. Kho lên phiên bản 3.
+
 **Làm tiếp theo thứ tự này:**
 
 1. Góp ý của Keishi sau khi dùng bản 0.1.0-12.
@@ -42,6 +44,8 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N10 | đạt trên máy build | Test trên kho thật: trích, ghi vào ghi chú, từ liên kết về đúng đoạn, kể cả khi chữ của trang đã nhận dạng lại (`zbook/tests/library.rs`, `zbook-core/tests/anchor.rs`); test khung: đoạn nằm trong vùng nhìn; đã xem trong app thật | Cloud |
 | N7 | đạt | Giết tiến trình thật 8 lần giữa lúc ghi trang; giết worker giữa chừng | Cloud |
 | N8 | đạt | `proptest` trên `Workspace`, cộng test khung bằng action | Cloud |
+| LIB-10 (thư mục) | đạt trên máy build, chờ thử trên máy Keishi | Test trên kho thật: dời note đang gõ, đổi tên và gỡ thư mục, app khác đổi tên hay xóa thư mục, mở lại app. Dữ liệu tạo bằng code của 0.1.0-12 mở lên đủ PDF và ghi chú. Đã kéo thả, gom, hoàn tác trong app thật trên X11; chưa thử trên Wayland và Windows | Cloud |
+| D14 (dời note và thư mục) | đạt trên máy build | 7 test `d14_*` ở `notes/durability.rs`, gồm chết ở từng bước | Cloud |
 | D1 đến D13 | đạt trên máy build | 20 test ở `notes/durability.rs`; thêm test cho từng lỗi do hai lượt soát độc lập và CI Windows tìm ra; bài ngẫu nhiên `notes/sim.rs` 9.000 chuỗi không mất chữ (Windows trên CI: 400 chuỗi, từ nay 120) | Cloud, Ubuntu, hệ file thật, không `fsync` trong bài ngẫu nhiên |
 | N9 (≤ 2 giây) | đạt trên máy build, chờ đo trên Fedora | Giết tiến trình 50 lần khi đang gõ, nhịp thật: chữ cuối bị mất gõ trước lúc chết nhiều nhất 1,50 giây | Cloud, Ubuntu |
 | Mất điện thật, ổ mạng thật, USB rút thật | chờ đo | Mới giả lập ở tầng lời gọi hệ thống | |
@@ -70,6 +74,11 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Tốc độ, giọng, cách tô | Chung cho mọi sách |
 | Tiếng đã tạo của sách đã bỏ khỏi app | Giữ lại, tính vào "Tiếng đã tạo" trong Cài đặt, xóa bằng "Xóa hết" |
 | "Đã đọc" bằng tai | Nghe từ 80% số chữ được đọc của trang trở lên |
+| Một cây hay hai cây thư mục | Một cây chung cho PDF và ghi chú, **Keishi chưa xác nhận**. Đổi sang hai cây về sau không mất dữ liệu |
+| Thư mục con đã có sẵn trong thư mục project | File `.md` trong đó giờ hiện ra trong app (trước đây bị bỏ qua) |
+| Ảnh trong ghi chú được dời | Liên kết ảnh tương đối không tự sửa theo; liên kết `zbook://` không bị ảnh hưởng |
+| Gỡ thư mục | Không xóa file, không hỏi, có hoàn tác. Đang chọn nhiều hàng mà bấm Del thì chỉ nhắc, không xóa |
+| Thả một thư mục của hệ điều hành vào sidebar | Lấy các PDF bên trong, không dựng lại cây thư mục của nó |
 | Xóa dữ liệu của một sách | Menu chuột phải ở sidebar, menu của file trong tab Tiến độ, và bảng lệnh khi đang xem PDF. Bốn phần chọn riêng (ghi chú, highlight và đoạn vướng, tiến độ, dữ liệu AI) hoặc tất cả; mở ra không chọn sẵn gì, bàn phím ở nút Hủy. Không bao giờ đụng file PDF, tên hiển thị, chữ đã nhận dạng |
 | Ghi chú nào là "của một sách" | Ghi chú kèm, và ghi chú mà mọi trích dẫn đều về sách đó (kể cả bản cũ của file), chỉ trong project đang mở; bỏ chọn được từng cái. Còn nhắc sách khác hoặc còn chữ chưa vào file thì giữ, và kể tên. Xem lại lần nữa ngay trước khi xóa. Vào Thùng rác của máy |
 | Highlight, tiến độ, dữ liệu AI đã xóa | Mất ở mọi project có sách đó (hộp hỏi kể tên project), không có "Hoàn tác". Bản sao lưu tự động hằng ngày của kho vẫn còn giữ chúng cho tới khi bị bản mới thế chỗ (tối đa 7 bản) |

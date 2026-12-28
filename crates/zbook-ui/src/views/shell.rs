@@ -24,7 +24,8 @@ use crate::model::prefs::{Prefs, SaveFailed};
 use crate::model::reading::ReadPlace;
 use crate::model::{Ai, Drag, Listen, Models, Reading, Search, Setup};
 use crate::service::{
-    AppEvent, JobState, LibraryService, PdfItem, ProjectData, SavedLayout, Settings,
+    AppEvent, Entry, JobState, LibraryService, Move, NewFolder, PdfItem, ProjectData, SavedLayout,
+    Settings,
 };
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
@@ -44,7 +45,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use zbook_core::reading::ReadEvent;
-use zbook_core::{NoteId, ProjectId};
+use zbook_core::{FolderId, NoteId, ProjectId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
@@ -54,6 +55,7 @@ pub enum PopupKind {
     Dialog,
     Settings,
     Jobs,
+    MoveTo,
 }
 
 pub(super) struct Open {
@@ -65,8 +67,23 @@ pub(super) struct Open {
     _events: Vec<Subscription>,
 }
 
-/// PDF vừa gỡ, giữ 8 giây để Hoàn tác.
-pub(super) struct Undo {
+/// Một bước để Hoàn tác.
+pub(super) enum Undo {
+    Removed(Box<Removed>),
+    /// Đưa các dòng về chỗ cũ; `drop` là thư mục đã tạo cho lần gom đó.
+    Move {
+        back: Vec<Move>,
+        drop: Option<FolderId>,
+    },
+    /// Dựng lại thư mục vừa gỡ.
+    Folder {
+        new: NewFolder,
+        open: bool,
+    },
+}
+
+/// PDF vừa gỡ.
+pub(super) struct Removed {
     pub removed: PdfItem,
     pub before: SavedLayout,
     pub after: SavedLayout,
@@ -110,7 +127,9 @@ pub struct Shell {
     home: Entity<Home>,
     pub start: Entity<Start>,
     pub(super) popup: Option<Open>,
-    pub(super) undo: Option<Undo>,
+    /// Bước cuối cùng là bước vừa làm. Số kèm theo để nút trên toast hoàn tác đúng bước của nó.
+    pub(super) undo: Vec<(u64, Undo)>,
+    pub(super) last_undo: u64,
     /// Sidebar hiện nổi trên các pane khi cửa sổ không đủ chỗ.
     pub(super) peek: bool,
     pub(super) side_width: f32,
@@ -291,7 +310,8 @@ impl Shell {
             panes,
             models,
             popup: None,
-            undo: None,
+            undo: Vec::new(),
+            last_undo: 0,
             peek: false,
             side_width,
             resizing_side: false,
@@ -597,7 +617,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.undo = None;
+        self.undo.clear();
         // Màn hình vừa có project: kết quả của lần bấm trước đó tới sau thì bỏ
         self.opening += 1;
         self.entering = false;
@@ -770,15 +790,17 @@ impl Shell {
 
     fn sidebar_event(&mut self, event: &SidebarEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            SidebarEvent::Menu { item, at } => {
-                let entries = super::shell_actions::item_menu(*item);
-                self.menu(entries, *at, window, cx);
-            }
+            SidebarEvent::Menu { entry, at } => self.entry_menu(*entry, *at, window, cx),
             SidebarEvent::Rename {
-                item,
+                entry: Entry::Item(item),
                 name,
                 then_open,
             } => self.rename(*item, name, *then_open, window, cx),
+            SidebarEvent::Rename {
+                entry: Entry::Folder(id),
+                name,
+                ..
+            } => self.name_folder(*id, name, window, cx),
             SidebarEvent::Done => window.focus(&self.sidebar.focus_handle(cx), cx),
             SidebarEvent::Read => {
                 self.peek = false;

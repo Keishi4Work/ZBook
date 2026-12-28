@@ -85,6 +85,14 @@ pub const INSERT_LINE: f32 = 2.0;
 pub const INSERT_DOT: f32 = 7.0;
 /// Khoảng đệm hai bên danh sách hàng.
 pub const LIST_PAD: f32 = 6.0;
+/// Mỗi cấp thư mục thụt vào chừng này, để chữ còn chỗ ở cấp sâu nhất.
+pub const TREE_INDENT: f32 = 12.0;
+/// Phần mép trên và mép dưới của một thư mục nhận việc xếp cạnh; ở giữa là đưa vào trong.
+pub const INTO_EDGE: f32 = 0.25;
+/// Kéo dừng trên một thư mục đang gập chừng này thì nó mở ra.
+pub const HOVER_OPEN_MS: u64 = 600;
+/// Số bước Hoàn tác giữ lại.
+pub const UNDO_STEPS: usize = 20;
 /// Ô đổi tên lùi ra để chữ không nhảy.
 pub const RENAME_H: f32 = 24.0;
 pub const EMPTY_DROP_H: f32 = 116.0;

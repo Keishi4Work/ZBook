@@ -1,11 +1,13 @@
 //! Pane, tab, vạch chia, nhóm gập. Luật mở và đóng nằm ở `zbook_core::workspace`; ở đây chỉ thêm phần nhìn.
 
+use crate::model::tree::Section;
 use crate::service::{ItemId, SavedLayout};
 use crate::theme::tokens::{motion, size};
 use crate::theme::tween::Tween;
 use crate::theme::{metrics, still};
 use gpui::{Context, Task};
 use std::time::Duration;
+use zbook_core::FolderId;
 use zbook_core::workspace::{Opened, Pane, Side, Tab, TabId, TabKind, Target, Workspace};
 
 /// Pane đang mở ra hoặc khép lại trong 200 ms.
@@ -27,6 +29,9 @@ pub struct Layout {
     /// Phần bề rộng của pane trái.
     pub split: f32,
     pub folded: [bool; 2],
+    pub tree_folded: bool,
+    /// Các thư mục đang mở ra trong sidebar.
+    pub open_folders: Vec<FolderId>,
     /// File dùng gần nhất trước.
     pub recent: Vec<ItemId>,
     pub motion: Option<PaneMotion>,
@@ -65,6 +70,8 @@ impl Layout {
             home,
             split: saved.split.clamp(0.1, 0.9),
             folded: saved.folded,
+            tree_folded: saved.tree_folded,
+            open_folders: saved.open_folders,
             recent: saved.recent.into_iter().filter(|i| exists(*i)).collect(),
             pane_ids: [1, 2],
             last_pane: 2,
@@ -108,6 +115,8 @@ impl Layout {
             workspace: self.workspace.clone(),
             split: self.split,
             folded: self.folded,
+            tree_folded: self.tree_folded,
+            open_folders: self.open_folders.clone(),
             recent: self.recent.clone(),
         }
     }
@@ -401,11 +410,32 @@ impl Layout {
         }
     }
 
-    pub fn set_folded(&mut self, group: usize, folded: bool, cx: &mut Context<Self>) {
-        if self.folded[group] != folded {
-            self.folded[group] = folded;
+    pub fn is_folded(&self, section: Section) -> bool {
+        match section {
+            Section::Tree => self.tree_folded,
+            Section::Loose(group) => self.folded[group.index()],
+        }
+    }
+
+    pub fn set_folded(&mut self, section: Section, folded: bool, cx: &mut Context<Self>) {
+        let now = match section {
+            Section::Tree => &mut self.tree_folded,
+            Section::Loose(group) => &mut self.folded[group.index()],
+        };
+        if std::mem::replace(now, folded) != folded {
             cx.notify();
         }
+    }
+
+    pub fn open_folder(&mut self, id: FolderId, open: bool, cx: &mut Context<Self>) {
+        if self.open_folders.contains(&id) == open {
+            return;
+        }
+        match open {
+            true => self.open_folders.push(id),
+            false => self.open_folders.retain(|f| *f != id),
+        }
+        cx.notify();
     }
 
     /// Đưa file đang mở lên đầu danh sách dùng gần nhất.

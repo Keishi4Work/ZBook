@@ -11,6 +11,7 @@ pub mod progress;
 pub mod reading;
 pub mod search;
 pub mod setup;
+pub mod tree;
 
 pub use ai::Ai;
 pub use drag::Drag;

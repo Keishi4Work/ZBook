@@ -148,13 +148,21 @@ impl Backend {
 
     async fn open_note(self: Arc<Self>, note: NoteId) -> Result<OpenNote, OpenError> {
         let failed = |e: String| OpenError::Failed(e.into());
-        let at = self.ref_now(note).map_err(|e| failed(format!("{e:#}")))?;
+        let find = || self.ref_now(note).map_err(|e| failed(format!("{e:#}")));
+        let mut at = find()?;
         let (listening, changes) = self.open_notes.listen(note);
         let mut tries = 1;
         let opened = loop {
             match done(self.notes.open(at.clone())).await {
                 Err(NoteError::Interrupted) if tries < OPEN_TRIES => tries += 1,
-                Err(NoteError::Missing) => return Err(OpenError::Missing),
+                Err(NoteError::Missing) => {
+                    // Vừa được dời sang thư mục khác trong lúc đang mở
+                    let now = find()?;
+                    if now.rel_path == at.rel_path || tries >= OPEN_TRIES {
+                        return Err(OpenError::Missing);
+                    }
+                    (at, tries) = (now, tries + 1);
+                }
                 Err(NoteError::NotText) => return Err(OpenError::NotText),
                 Err(e) => return Err(failed(e.to_string())),
                 Ok(opened) => break opened,

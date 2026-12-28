@@ -1,10 +1,11 @@
 //! Dựng các dòng của giao diện từ kho. Chỉ SQL: việc file còn trên đĩa hay không ở [`super::files`].
 
 use gpui::SharedString;
+use std::collections::HashMap;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use zbook_core::{DocId, PageIx, ProjectId};
+use zbook_core::{DocId, FolderId, PageIx, ProjectId};
 use zbook_ingest::{DIED, OcrError, SILENT};
 use zbook_pdf::OutlineItem;
 use zbook_store::doc::{DocState, ProjectDoc};
@@ -12,7 +13,8 @@ use zbook_store::page::{PageCounts, TextStatus};
 use zbook_store::progress::PageRead;
 use zbook_store::project::Project;
 use zbook_store::{
-    Connection, Error, Result, doc, note, page, passage, progress, project as projects,
+    Connection, Error, Result, doc, folder, note, note_key, page, passage, progress,
+    project as projects,
 };
 use zbook_ui::service::*;
 use zbook_ui::strings;
@@ -57,6 +59,8 @@ pub fn project(c: &Connection, id: ProjectId) -> Result<ProjectData> {
     let rev = next_rev();
     let p = projects::get(c, id)?.ok_or(Error::NotFound("project"))?;
     let folder = p.folder.clone();
+    let folders = folder::list(c, id)?;
+    let tree = Tree::new(&folders);
     let counts = page::counts_in_project(c, id)?;
     let counts_of = |id| {
         counts
@@ -73,8 +77,9 @@ pub fn project(c: &Connection, id: ProjectId) -> Result<ProjectData> {
         .collect::<Result<_>>()?;
     let notes = note::list(c, id)?
         .into_iter()
-        .map(|n| note_item(&folder, n))
+        .map(|n| note_item(&folder, &tree, n))
         .collect();
+    let folders = tree.items(&folder, folders);
     // Bố cục của bản app khác mà không đọc được thì về mặc định, không cản việc mở project.
     let layout = projects::layout(c, id)?
         .and_then(|json| serde_json::from_str(&json).ok())
@@ -84,6 +89,7 @@ pub fn project(c: &Connection, id: ProjectId) -> Result<ProjectData> {
         summary: summary(c, p)?,
         pdfs,
         notes,
+        folders,
         expressed: passage::expressed(c, id)?,
         layout,
         last_session: last_session(c, id)?,
@@ -116,6 +122,7 @@ fn row(c: &Connection, d: ProjectDoc, counts: PageCounts, rev: u64) -> Result<Pd
         title: d.doc.title.into(),
         path: d.path.unwrap_or_default(),
         sort_key: d.sort_key,
+        folder: d.folder,
         page_count: d.doc.page_count,
         read: having(|p| p.read),
         skipped: having(|p| p.skipped),
@@ -163,11 +170,39 @@ fn ranges(pages: impl Iterator<Item = u32>) -> Vec<Range<u32>> {
     out
 }
 
-pub fn note_item(folder: &std::path::Path, n: note::Note) -> NoteItem {
+/// Tra thư mục chứa một đường dẫn trong project.
+pub struct Tree(HashMap<String, FolderId>);
+
+impl Tree {
+    pub fn new(folders: &[folder::Folder]) -> Self {
+        let key = |f: &folder::Folder| (note_key(&f.rel_path), f.id);
+        Self(folders.iter().map(key).collect())
+    }
+
+    fn above(&self, rel_path: &str) -> Option<FolderId> {
+        let dir = folder::parent(rel_path)?;
+        self.0.get(&note_key(dir)).copied()
+    }
+
+    /// `dir` là thư mục project.
+    pub fn items(&self, dir: &Path, folders: Vec<folder::Folder>) -> Vec<FolderItem> {
+        let item = |f: folder::Folder| FolderItem {
+            id: f.id,
+            parent: self.above(&f.rel_path),
+            name: f.name().to_owned().into(),
+            path: dir.join(&f.rel_path),
+            sort_key: f.sort_key,
+        };
+        folders.into_iter().map(item).collect()
+    }
+}
+
+pub fn note_item(dir: &Path, tree: &Tree, n: note::Note) -> NoteItem {
     NoteItem {
+        folder: tree.above(&n.rel_path),
         id: n.id,
         title: n.title.into(),
-        path: folder.join(PathBuf::from(n.rel_path)),
+        path: dir.join(PathBuf::from(n.rel_path)),
         sort_key: n.sort_key,
         modified_ms: 0,
     }

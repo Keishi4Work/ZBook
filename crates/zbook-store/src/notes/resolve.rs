@@ -80,6 +80,9 @@ impl Engine {
         let Some(disk) = disk else {
             // Tên cũ có thể vừa bị chiếm, kể cả bởi một tên chỉ khác hoa thường: note theo tên mới.
             let path = note.path();
+            if let Some(dir) = note.rel_path.parent() {
+                self.ensure_dir(&note.project_dir, dir)?;
+            }
             let got = self.put_new(note, &path, 1, bytes)?;
             if got != path {
                 self.moved_to(i, &got);

@@ -10,6 +10,7 @@ mod closed;
 mod download;
 mod drag;
 mod files;
+mod folders;
 mod format;
 mod harness;
 mod jobs;

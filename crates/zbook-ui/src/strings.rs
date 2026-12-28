@@ -27,6 +27,11 @@ pub const PDF: &str = "PDF";
 pub const NOTES: &str = "Ghi chú";
 pub const ADD_PDF: &str = "Thêm PDF";
 pub const NEW_NOTE: &str = "Ghi chú mới";
+pub const FOLDERS: &str = "Thư mục";
+pub const NEW_FOLDER: &str = "Thư mục mới";
+/// Tiêu đề hai nhóm khi project đã có thư mục.
+pub const LOOSE_PDFS: &str = "PDF chưa xếp";
+pub const LOOSE_NOTES: &str = "Ghi chú chưa xếp";
 pub const NOT_STARTED: &str = "Chưa bắt đầu";
 pub const QUEUED: &str = "Đang chờ";
 pub const CHECKING: &str = "Đang kiểm tra";
@@ -155,6 +160,22 @@ pub const TABLE_DELETE: &str = "Xóa bảng";
 pub const PROPERTIES_EDIT: &str = "Sửa thuộc tính";
 pub const PROPERTY_DELETE: &str = "Xóa thuộc tính";
 pub const IMAGE_DELETE: &str = "Xóa ảnh";
+
+// Thư mục
+pub const NEW_SUBFOLDER: &str = "Thư mục con mới";
+pub const ADD_PDF_HERE: &str = "Thêm PDF vào đây";
+pub const NEW_NOTE_HERE: &str = "Ghi chú mới ở đây";
+pub const MOVE_TO: &str = "Chuyển tới…";
+pub const GROUP_NEW: &str = "Gom vào thư mục mới";
+pub const OPEN_IN_FILES: &str = "Mở trong trình quản lý file";
+pub const DISSOLVE: &str = "Gỡ thư mục, giữ file";
+pub const OUTSIDE: &str = "Ngoài thư mục";
+pub const MOVE_PLACEHOLDER: &str = "Tìm thư mục, hoặc gõ tên để tạo mới";
+pub const MOVE_NOWHERE: &str = "Chưa có thư mục nào khác. Gõ tên để tạo thư mục mới.";
+pub const HINT_MOVE: &str = "Chuyển";
+pub const PICKED_REMOVE: &str = "Mỗi lần chỉ gỡ hoặc xóa được một file.";
+pub const OUT_OF_FOLDERS: &str = "Đưa ra ngoài thư mục";
+pub const INTO_NEW_FOLDER: &str = "Tạo thư mục mới từ các mục này";
 
 // Kéo thả
 pub const DROP_OPEN_LEFT: &str = "Mở bên trái";
@@ -1246,6 +1267,53 @@ pub fn drop_add(n: usize, project: &str) -> String {
 
 pub fn pdf_count(n: usize) -> String {
     format!("{n} PDF")
+}
+
+pub fn into_folder(name: &str) -> String {
+    format!("Chuyển vào “{name}”")
+}
+
+/// `folder` là `None` khi ra ngoài mọi thư mục.
+pub fn moved(count: usize, first: &str, folder: Option<&str>) -> String {
+    let what = match count {
+        1 => format!("“{first}”"),
+        n => format!("{n} mục"),
+    };
+    match folder {
+        Some(folder) => format!("Đã chuyển {what} vào “{folder}”"),
+        None => format!("Đã đưa {what} ra ngoài thư mục"),
+    }
+}
+
+pub fn dissolved(name: &str) -> String {
+    format!("Đã gỡ thư mục “{name}”. File bên trong vẫn còn.")
+}
+
+pub fn not_moved(first: &str, more: usize) -> String {
+    match more {
+        0 => first.to_owned(),
+        n => format!("{first} (và {n} mục khác)"),
+    }
+}
+
+/// Dòng không dời được, và vì sao.
+pub fn stayed(name: &str, why: &str) -> String {
+    format!("“{name}” vẫn ở chỗ cũ: {why}")
+}
+
+pub fn create_folder(name: &str) -> String {
+    format!("Tạo thư mục “{name}”")
+}
+
+pub fn move_title(count: usize, first: &str) -> String {
+    match count {
+        1 => format!("Chuyển “{first}” vào thư mục"),
+        n => format!("Chuyển {n} mục vào thư mục"),
+    }
+}
+
+pub fn picked_rows(count: usize) -> String {
+    format!("{count} mục đang chọn")
 }
 
 pub fn find_content(query: &str) -> String {
