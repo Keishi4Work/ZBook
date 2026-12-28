@@ -83,6 +83,10 @@ debug = "line-tables-only"
 opt-level = 1
 debug = false
 
+# Mã nguồn FDK ép inline qua con trỏ hàm, GCC chỉ làm được từ -O2
+[profile.dev.package.fdk-aac-sys]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 strip = "debuginfo"

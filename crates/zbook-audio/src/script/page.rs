@@ -53,7 +53,7 @@ impl Page {
         for (at, ch) in text.chars().enumerate() {
             let (size, bold) = styles.next().unwrap_or((0.0, false));
             if ch.is_whitespace() {
-                out.tokens.extend(open.take());
+                out.push(open.take(), &mut first, height);
                 if ch == '\n' {
                     out.end_line(first, height);
                     first = out.tokens.len();
@@ -78,9 +78,24 @@ impl Page {
             token.bold &= bold;
             token.chars.end = at + 1;
         }
-        out.tokens.extend(open);
+        out.push(open, &mut first, height);
         out.end_line(first, height);
         out
+    }
+
+    /// PDFium đôi khi nhập vài dòng liền nhau thành một: từ nằm hẳn trên hoặc hẳn dưới từ trước nó thì mở dòng mới.
+    fn push(&mut self, token: Option<Token>, first: &mut usize, height: f32) {
+        let Some(mut token) = token else {
+            return;
+        };
+        if let Some(before) = self.tokens[*first..].last()
+            && (token.rect[1] >= before.rect[3] || token.rect[3] <= before.rect[1])
+        {
+            self.end_line(*first, height);
+            *first = self.tokens.len();
+        }
+        token.line = self.lines.len();
+        self.tokens.push(token);
     }
 
     fn end_line(&mut self, first: usize, height: f32) {
@@ -137,6 +152,21 @@ pub fn median(values: impl IntoIterator<Item = f32>) -> f32 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn lines_merged_by_the_reader_are_split_again() {
+        let mut geom = Vec::new();
+        for (row, chars) in [(3, 5), (1, 4), (2, 3)] {
+            geom.extend((0..chars).map(|x| [x * 100, row * 1000, x * 100 + 90, row * 1000 + 800]));
+        }
+        let p = Page::new(0, "hội. các xã.", &geom, &[], 800.0);
+        let lines: Vec<&str> = p.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(lines, ["hội.", "các", "xã."]);
+        assert_eq!(
+            p.tokens.iter().map(|t| t.line).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+    }
 
     /// Trang thử: mỗi dòng là (chữ, x, y, cỡ chữ). Mỗi ký tự rộng 0,01.
     pub(crate) fn page(ix: u32, lines: &[(&str, f32, f32, f32)]) -> Page {

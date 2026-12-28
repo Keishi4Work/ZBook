@@ -548,7 +548,37 @@ fn order(page: &Page, all: &[Region], of: &[Option<usize>], kinds: Vec<Kind>) ->
         }
     }
     found.sort_by_key(|((at, line, _), _)| (*at, *line));
-    found.into_iter().map(|(_, b)| b).collect()
+    found
+        .into_iter()
+        .map(|((at, ..), mut b)| {
+            // Trong một vùng của model chỉ có một cột
+            if at % 2 == 0 && !all.is_empty() {
+                straighten(page, &mut b.words);
+            }
+            b
+        })
+        .collect()
+}
+
+/// Vài file ghi dòng cuối của đoạn trước các dòng trên nó. Chỉ xếp lại khi có dòng nằm hẳn phía trên dòng đọc trước nó:
+/// số mũ và chữ nhỏ lệch dòng thì giữ thứ tự của file.
+fn straighten(page: &Page, words: &mut Vec<usize>) {
+    let mut lines: Vec<(Rect, Vec<usize>)> = Vec::new();
+    for &i in words.iter() {
+        let w = &page.tokens[i];
+        match lines.last_mut() {
+            Some((rect, line)) if page.tokens[line[0]].line == w.line => {
+                *rect = union(*rect, w.rect);
+                line.push(i);
+            }
+            _ => lines.push((w.rect, vec![i])),
+        }
+    }
+    let above = |a: Rect, b: Rect| a[3] <= b[1] + 0.2 * (b[3] - b[1]);
+    if lines.windows(2).any(|w| above(w[1].0, w[0].0)) {
+        lines.sort_by(|a, b| (a.0[1] + a.0[3]).total_cmp(&(b.0[1] + b.0[3])));
+        *words = lines.into_iter().flat_map(|l| l.1).collect();
+    }
 }
 
 /// Chữ nhỏ mà model bỏ quên, nằm sát chú thích hoặc bảng thì theo vùng đó.
@@ -617,6 +647,22 @@ pub(crate) mod tests {
                 (Kind::Body, "Cột trái".into()),
                 (Kind::Body, "Cột phải".into())
             ]
+        );
+    }
+
+    #[test]
+    fn a_last_line_written_first_goes_back_to_its_place() {
+        let p = page(
+            0,
+            &[
+                ("hội.", 0.1, 0.14, 10.0),
+                ("các mối quan hệ xã", 0.1, 0.1, 10.0),
+            ],
+        );
+        let l = layout(&[(Label::Text, [0.05, 0.05, 0.95, 0.9])]);
+        assert_eq!(
+            read(&p, &l, &mut Carry::default()),
+            [(Kind::Body, "các mối quan hệ xã hội.".into())]
         );
     }
 

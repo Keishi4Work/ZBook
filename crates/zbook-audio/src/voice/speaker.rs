@@ -1,0 +1,262 @@
+//! Một câu vào, tiếng đã nén kèm mốc từng từ ra. Chạy trong tiến trình con làm giọng.
+
+use super::aac::{self, Decoder, FRAME, Frames, RATE};
+use super::engine::{Engine, Pcm, Session};
+use super::say::{groups, prepare, spoken};
+use crate::script::is_vietnamese;
+use anyhow::{Context as _, Result, ensure};
+use sea_g2p_rs::g2p::G2PEngine;
+use sea_g2p_rs::lang::vi::Normalizer;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Dưới mức này là im lặng, tính trên từng ô 10 ms.
+const QUIET: f32 = 0.004;
+/// Chừa lại ở hai đầu khi cắt im lặng, để không cụt phụ âm gió.
+const KEEP_HEAD_MS: usize = 40;
+const KEEP_TAIL_MS: usize = 80;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Files {
+    /// `libaudiocpp`.
+    pub library: PathBuf,
+    pub model: PathBuf,
+    /// `sea_g2p.bin`.
+    pub dictionary: PathBuf,
+    /// Model căn chữ. Không có thì chỉ biết câu nào đang đọc, không biết từ nào.
+    pub aligner: Option<PathBuf>,
+}
+
+/// Nội dung hai file tả một giọng có sẵn của VieNeu.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Voice {
+    pub codes: String,
+    pub speaker: String,
+}
+
+impl Voice {
+    pub fn read(dir: &Path) -> Result<Self> {
+        let read = |name: &str| {
+            let path = dir.join(name);
+            std::fs::read_to_string(&path)
+                .with_context(|| format!("không đọc được {}", path.display()))
+        };
+        Ok(Self {
+            codes: read("ref_codes.txt")?,
+            speaker: read("speaker.emb.txt")?,
+        })
+    }
+}
+
+/// Các từ in từ `first` tới hết `last` được đọc trong khoảng này, tính từ đầu tiếng của câu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    pub first: u16,
+    pub last: u16,
+    pub start_ms: u32,
+    pub end_ms: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Speech {
+    /// Rỗng khi câu không có gì để đọc.
+    pub frames: Frames,
+    /// `None` khi thiếu model căn chữ. Rỗng khi căn không được.
+    pub marks: Option<Vec<Mark>>,
+}
+
+pub struct Speaker {
+    normalizer: Normalizer,
+    g2p: G2PEngine,
+    voice: Session,
+    aligner: Option<Session>,
+}
+
+impl Speaker {
+    pub fn load(files: &Files, threads: usize) -> Result<Self> {
+        let dictionary = files
+            .dictionary
+            .to_str()
+            .context("đường dẫn từ điển không phải UTF-8")?;
+        let g2p =
+            G2PEngine::new(dictionary).with_context(|| format!("không mở được {dictionary}"))?;
+        let engine = Engine::load(&files.library)?;
+        Ok(Self {
+            normalizer: Normalizer::new("vi", Some(dictionary)),
+            g2p,
+            voice: engine.open(&files.model, "vieneu_v3_turbo", "tts", threads)?,
+            aligner: files
+                .aligner
+                .as_ref()
+                .map(|model| engine.open(model, "cohere_asr2", "align", threads))
+                .transpose()?,
+        })
+    }
+
+    /// `words`: các từ in của câu, theo đúng thứ tự.
+    pub fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<Speech> {
+        let (prepared, normalized) = self.reading(words);
+        let said = spoken(&normalized);
+        let phonemes = self.g2p.phonemize(&normalized);
+        if said.is_empty() || phonemes.trim().is_empty() {
+            return Ok(Speech::default());
+        }
+        let codes = voice.codes.split_whitespace().collect::<Vec<_>>().join(" ");
+        let pcm = self.voice.speak(
+            &phonemes,
+            &[
+                ("reference_codes", &codes),
+                ("speaker_embedding", voice.speaker.trim()),
+                // Cùng câu thì cùng tiếng
+                ("seed", "1"),
+            ],
+        )?;
+        ensure!(pcm.rate == RATE, "giọng ra {} Hz, cần {RATE}", pcm.rate);
+        let pcm = trim(pcm);
+        ensure!(!pcm.samples.is_empty(), "model không ra tiếng");
+        let (frames, delay) = aac::encode(&pcm.samples)?;
+        // Căn hỏng thì vẫn còn tiếng: câu này chỉ tô cả câu
+        let marks = self
+            .aligner
+            .as_mut()
+            .map(|a| marks(a, &prepared, &said, &pcm, delay).unwrap_or_default());
+        Ok(Speech { frames, marks })
+    }
+
+    /// Mốc từng từ cho tiếng đã tạo từ trước, lúc chưa có model căn chữ.
+    pub fn align(&mut self, words: &[&str], frames: &Frames) -> Result<Vec<Mark>> {
+        let (prepared, normalized) = self.reading(words);
+        let said = spoken(&normalized);
+        let aligner = self.aligner.as_mut().context("chưa có model căn chữ")?;
+        if said.is_empty() || frames.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut decoder = Decoder::new()?;
+        let mut samples = Vec::with_capacity(frames.len() * FRAME);
+        let mut buf = [0; FRAME];
+        for frame in frames.iter() {
+            decoder.decode(frame, &mut buf)?;
+            samples.extend(buf.iter().map(|&s| f32::from(s) / 32768.0));
+        }
+        samples.drain(..decoder.lag().min(samples.len()));
+        // Mốc đã tính từ khung đầu, gồm cả phần trễ của bộ nén
+        marks(
+            aligner,
+            &prepared,
+            &said,
+            &Pcm {
+                samples,
+                rate: RATE,
+            },
+            0,
+        )
+    }
+
+    /// Chữ đưa cho sea-g2p theo từng từ in, và chữ nó trả về.
+    fn reading(&self, words: &[&str]) -> (Vec<String>, String) {
+        let prepared = prepare(words);
+        let text: Vec<&str> = prepared
+            .iter()
+            .map(String::as_str)
+            .filter(|w| !w.is_empty())
+            .collect();
+        let normalized = self.normalizer.normalize(&text.join(" "), true);
+        (prepared, normalized)
+    }
+}
+
+fn marks(
+    aligner: &mut Session,
+    prepared: &[String],
+    said: &[String],
+    pcm: &Pcm,
+    delay: usize,
+) -> Result<Vec<Mark>> {
+    let language = if said.iter().any(|w| w.chars().any(is_vietnamese)) {
+        "vi"
+    } else {
+        "en"
+    };
+    let heard = aligner.align(&said.join(" "), language, pcm)?;
+    ensure!(
+        heard.len() == said.len(),
+        "căn ra {} từ, cần {}",
+        heard.len(),
+        said.len()
+    );
+    let ms = |sample: i64| {
+        let at = (sample.max(0) as usize).min(pcm.samples.len()) + delay;
+        (at as u64 * 1000 / u64::from(pcm.rate)) as u32
+    };
+    groups(prepared, said)
+        .into_iter()
+        .map(|g| {
+            Ok(Mark {
+                first: u16::try_from(g.printed.start)?,
+                last: u16::try_from(g.printed.end - 1)?,
+                start_ms: ms(heard[g.spoken.start].start),
+                end_ms: ms(heard[g.spoken.end - 1].end),
+            })
+        })
+        .collect()
+}
+
+/// Bỏ im lặng ở hai đầu: quãng nghỉ giữa các câu do app đặt.
+fn trim(mut pcm: Pcm) -> Pcm {
+    let window = pcm.rate as usize / 100;
+    if window == 0 {
+        return pcm;
+    }
+    let loud: Vec<bool> = pcm
+        .samples
+        .chunks(window)
+        .map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt() > QUIET)
+        .collect();
+    let Some((first, last)) = loud
+        .iter()
+        .position(|&l| l)
+        .zip(loud.iter().rposition(|&l| l))
+    else {
+        pcm.samples.clear();
+        return pcm;
+    };
+    let from = (first * window).saturating_sub(KEEP_HEAD_MS * window / 10);
+    let to = ((last + 1) * window + KEEP_TAIL_MS * window / 10).min(pcm.samples.len());
+    pcm.samples.truncate(to);
+    pcm.samples.drain(..from);
+    // Chỗ cắt có thể rơi vào giữa một dao động nhỏ
+    let n = pcm.samples.len();
+    let ramp = window.min(n / 2);
+    for i in 0..ramp {
+        let gain = i as f32 / ramp as f32;
+        pcm.samples[i] *= gain;
+        pcm.samples[n - 1 - i] *= gain;
+    }
+    pcm
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silence_is_cut_but_the_edges_keep_some_room() {
+        let mut samples = vec![0.0005; 48_000];
+        samples.extend(vec![0.3; 24_000]);
+        samples.extend(vec![0.0; 48_000]);
+        let out = trim(Pcm {
+            samples,
+            rate: RATE,
+        });
+        assert_eq!(
+            out.samples.len(),
+            24_000 + 48 * (KEEP_HEAD_MS + KEEP_TAIL_MS)
+        );
+        assert!(out.samples[0] == 0.0 && out.samples[48 * KEEP_HEAD_MS] == 0.3);
+        let quiet = trim(Pcm {
+            samples: vec![0.0; 9_000],
+            rate: RATE,
+        });
+        assert!(quiet.samples.is_empty());
+    }
+}

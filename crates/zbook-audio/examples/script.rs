@@ -23,6 +23,7 @@ fn main() -> Result<()> {
         pages.push(Page::new(i, &e.text, &e.geom, &style, size.height));
     }
     let read = start.elapsed();
+    let lines: Vec<_> = pages.iter().map(|p| p.lines.clone()).collect();
     let mut script = Script::new(pages, &file.outline(), Choice::default());
     eprintln!(
         "{} trang: đọc chữ {read:?}, so trang {:?}",
@@ -54,6 +55,11 @@ fn main() -> Result<()> {
         script.set_layout(p, layout);
     }
     eprintln!("bố cục: {:?} mỗi trang", start.elapsed() / (to - from));
+    if std::env::var_os("ZBOOK_SHOW_REGIONS").is_some() {
+        for l in &lines[from as usize] {
+            println!("~ {:.3?} {}", l.rect, l.text);
+        }
+    }
     let start = Instant::now();
     let passage = script.read(from);
     eprintln!(
