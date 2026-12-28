@@ -147,10 +147,8 @@ impl ExportDialog {
                 let to = if many {
                     // Mỗi sách một thư mục, để vài chục file không trộn vào thư mục đang có
                     Target::Tracks(path.join(name))
-                } else if path.extension().is_none() {
-                    Target::Book(path.with_extension("m4b"))
                 } else {
-                    Target::Book(path)
+                    Target::Book(book_path(path))
                 };
                 let (doc, part) = (this.doc, (pages, chapter));
                 (this.models.listen)
@@ -330,6 +328,29 @@ impl Render for ExportDialog {
     }
 }
 
+/// Người dùng xóa mất đuôi file thì thêm lại. Hộp lưu chưa hỏi về tên mới này, nên không ghi đè file đang có.
+fn book_path(path: PathBuf) -> PathBuf {
+    let known = |e: &std::ffi::OsStr| {
+        let e = e.to_ascii_lowercase();
+        ["m4b", "m4a", "mp4"].iter().any(|k| e == *k)
+    };
+    if path.extension().is_some_and(known) {
+        return path;
+    }
+    let with = |tail: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(tail);
+        PathBuf::from(name)
+    };
+    let mut free = with(".m4b");
+    let mut n = 2;
+    while free.exists() {
+        free = with(&format!(" ({n}).m4b"));
+        n += 1;
+    }
+    free
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +365,16 @@ mod tests {
         assert_eq!(chapter_at(&all, 2, 20), None);
         assert_eq!(chapter_at(&all, 9, 20), Some((0, 3..11)));
         assert_eq!(chapter_at(&all, 10, 20), Some((1, 10..20)));
+    }
+
+    #[test]
+    fn a_name_without_its_ending_gets_one_and_never_replaces_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        assert_eq!(book_path(at("a.M4B")), at("a.M4B"));
+        assert_eq!(book_path(at("Tập 1.5")), at("Tập 1.5.m4b"));
+        std::fs::write(at("b.m4b"), "").unwrap();
+        assert_eq!(book_path(at("b.m4b")), at("b.m4b"));
+        assert_eq!(book_path(at("b")), at("b (2).m4b"));
     }
 }

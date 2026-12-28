@@ -81,15 +81,18 @@ impl Speaker {
         let g2p =
             G2PEngine::new(dictionary).with_context(|| format!("không mở được {dictionary}"))?;
         let engine = Engine::load(&files.library)?;
+        // Thiếu phần tô từ thì vẫn nghe được
+        let aligner = files.aligner.as_ref().and_then(|model| {
+            engine
+                .open(model, "cohere_asr2", "align", threads)
+                .inspect_err(|e| eprintln!("nghe sách: không mở được model căn chữ: {e:#}"))
+                .ok()
+        });
         Ok(Self {
             normalizer: Normalizer::new("vi", Some(dictionary)),
             g2p,
             voice: engine.open(&files.model, "vieneu_v3_turbo", "tts", threads)?,
-            aligner: files
-                .aligner
-                .as_ref()
-                .map(|model| engine.open(model, "cohere_asr2", "align", threads))
-                .transpose()?,
+            aligner,
         })
     }
 

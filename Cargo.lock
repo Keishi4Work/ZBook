@@ -9840,6 +9840,7 @@ dependencies = [
  "ratex-types",
  "serde",
  "serde_json",
+ "tempfile",
  "tiny-skia",
  "ttf-parser",
  "unicode-normalization",

@@ -4,6 +4,7 @@ use super::select::line_rects;
 use super::{Jump, PdfView, Selection, ViewAnchor, paper_bg};
 use crate::actions::{ExportBook, ListenPaint, ListenRate, OpenVoiceSettings, StopExport};
 use crate::listen::{Paint, Phase, RATES, Sentence, Span, View};
+use crate::model::Listen;
 use crate::service::PaperTheme;
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space, text};
@@ -82,7 +83,7 @@ impl PdfView {
             return self.models.open_settings(Section::Voice, window, cx);
         }
         if listen.view(self.doc).is_some() {
-            return self.models.listen.update(cx, |l, _| l.toggle());
+            return self.models.listen.update(cx, Listen::toggle);
         }
         let selected = self.selection.filter(|s| !s.is_empty());
         let from = selected.map_or_else(|| self.first_seen(), |s| s.ordered().0);
@@ -437,7 +438,8 @@ impl PdfView {
 
     fn play_button(&self, view: &View, cx: &Context<Self>) -> impl IntoElement + use<> {
         let t = theme(cx);
-        let waiting = matches!(view.phase, Phase::Opening(..) | Phase::Preparing { .. });
+        let opening = matches!(view.phase, Phase::Opening(..)) && view.wanted;
+        let waiting = opening || matches!(view.phase, Phase::Preparing { .. });
         let playing = matches!(view.phase, Phase::Playing);
         let label = if playing || waiting {
             s::LISTEN_PAUSE
@@ -469,7 +471,7 @@ impl PdfView {
             .bg(bg)
             .focus_visible(move |d| d.shadow(ring))
             .tooltip(Tip::build(label, Some(crate::actions::keys::LISTEN)))
-            .on_click(move |_, _, cx| listen.update(cx, |l, _| l.toggle()))
+            .on_click(move |_, _, cx| listen.update(cx, Listen::toggle))
             .child(if waiting {
                 spinner("listen-waiting", size::ICON, ink, cx)
             } else {
@@ -507,12 +509,14 @@ impl PdfView {
             Phase::Preparing { .. } => s::LISTEN_PREPARING.to_owned(),
             Phase::Ready => s::LISTEN_READY.to_owned(),
             Phase::Finished => s::LISTEN_DONE.to_owned(),
-            Phase::Fault(_) => s::LISTEN_BROKEN.to_owned(),
+            Phase::Fault(why) => s::listen_broken(why),
             Phase::Idle | Phase::Playing | Phase::Paused => {
                 format!("{} / {}", s::length(past), s::length(total))
             }
         };
         let bad = matches!(view.phase, Phase::Fault(_));
+        // Lý do có thể dài hơn chỗ trống
+        let whole = bad.then(|| state.clone());
         let ink = if bad { t.danger } else { t.text_tertiary };
         let share = |v: f64| relative((v / total.max(1.0)).clamp(0.0, 1.0) as f32);
         let fill = |to, color| {
@@ -553,6 +557,7 @@ impl PdfView {
                             .min_w_0()
                             .truncate()
                             .text_color(ink)
+                            .when_some(whole, |d, why| d.tooltip(Tip::build(why, None)))
                             .child(state),
                     )
                     .children(anyway),

@@ -3,7 +3,7 @@
 use super::{Ai, Layout};
 use crate::ai::AiState;
 use crate::listen::{
-    Command, Exporting, Job, Kit, ListenService, Paint, Phase, Report, Step, Talk, Target, View,
+    Command, Exporting, Job, Kit, ListenService, Paint, Report, Step, Talk, Target, View,
     VoiceInfo, VoiceState, reader,
 };
 use anyhow::Result;
@@ -27,6 +27,8 @@ struct Book {
     hidden: bool,
     /// Hộp xuất của sách này đang mở.
     dialog: bool,
+    /// Trang và ký tự của lần bấm nghe gần nhất.
+    from: (PageIx, u32),
     _watch: Task<()>,
 }
 
@@ -181,10 +183,14 @@ impl Listen {
         }
     }
 
-    /// Mở sách, hoặc lấy lại sách đang mở.
+    /// Mở sách, hoặc lấy lại sách đang mở. Lần trước mở không được thì thử lại.
     fn open(&mut self, doc: DocId, cx: &mut Context<Self>) -> Option<usize> {
+        let mut dialog = false;
         if let Some(at) = self.books.iter().position(|b| b.doc == doc) {
-            return Some(at);
+            if !self.books[at].view.dead {
+                return Some(at);
+            }
+            dialog = self.books.remove(at).dialog;
         }
         let talk = self.service.as_ref()?.open(doc);
         let changes = talk.changes();
@@ -205,7 +211,8 @@ impl Listen {
             talk,
             told: 0,
             hidden: true,
-            dialog: false,
+            dialog,
+            from: (PageIx(0), 0),
             _watch: watch,
         });
         Some(self.books.len() - 1)
@@ -269,6 +276,7 @@ impl Listen {
         };
         let book = &mut self.books[at];
         book.hidden = false;
+        book.from = (page, char);
         let page = page.0;
         book.talk.send(Command::Listen { page, char });
         self.held = false;
@@ -286,12 +294,16 @@ impl Listen {
     }
 
     /// Nút phát.
-    pub fn toggle(&mut self) {
+    pub fn toggle(&mut self, cx: &mut Context<Self>) {
         self.held = false;
-        let Some((_, view)) = self.current() else {
+        let Some(book) = self.books.iter().find(|b| !b.hidden) else {
             return;
         };
-        let on = matches!(view.phase, Phase::Playing | Phase::Preparing { .. });
+        if book.view.dead {
+            let (doc, (page, char)) = (book.doc, book.from);
+            return self.listen(doc, page, char, cx);
+        }
+        let on = book.view.wanted;
         self.send(if on { Command::Pause } else { Command::Play });
     }
 
@@ -305,11 +317,10 @@ impl Listen {
 
     /// Thẻ AI của sách đang nghe mở ra (`true`) hoặc đóng lại.
     pub fn hold(&mut self, doc: DocId, on: bool) {
-        let playing = |v: &View| matches!(v.phase, Phase::Playing | Phase::Preparing { .. });
         let now = self
             .current()
             .filter(|(d, _)| *d == doc)
-            .map(|(_, v)| playing(v));
+            .map(|(_, v)| v.wanted);
         match (on, now) {
             (true, Some(true)) => {
                 self.held = true;

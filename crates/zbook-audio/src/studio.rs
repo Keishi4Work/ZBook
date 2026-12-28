@@ -1,11 +1,11 @@
 //! Từ chữ trong kho tới tiếng từng câu: nhìn bố cục trang nào thì mới tách câu trang đó, câu nào có rồi thì không
 //! làm lại. Không có luồng nào ở đây; bên gọi quyết định làm gì trước.
 
-use crate::script::{Chapter, Choice, Page, Passage, Pause, Script, Sentence, Span};
+use crate::script::{Chapter, Choice, Layout, Page, Passage, Pause, Script, Sentence, Span};
 use crate::shelf::{Key, Shelf};
 use crate::voice::aac::{FRAME, RATE};
 use crate::voice::{Speech, Voice};
-use crate::worker::{Eyes, Look, Mouth, text_hash};
+use crate::worker::{Eyes, Fault, Look, Mouth, text_hash};
 use anyhow::{Result, ensure};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -16,6 +16,10 @@ use zbook_pdf::{CharBox, OutlineItem};
 const RECIPE: &str = "vieneu-v3-turbo-q8 1";
 /// Mỗi lần hỏi kiểu chữ của chừng này trang.
 const LOOK_BATCH: u32 = 64;
+/// Point, cho trang không mở được để đo.
+const A4_HEIGHT: f32 = 842.0;
+/// Chừng này trang liền nhau không nhìn được bố cục thì dừng.
+const MAX_BLIND: u32 = 3;
 /// Im lặng sẵn có giữa hai câu: phần chừa ở hai đầu và phần đệm của bộ nén.
 const SLACK_MS: u32 = 190;
 
@@ -42,6 +46,13 @@ pub struct Studio {
     shelf: Shelf,
     eyes: Box<dyn Eyes>,
     reader: Reader,
+    /// Số trang liền nhau không nhìn được bố cục.
+    blind: u32,
+}
+
+/// Tiến trình con trả lời được, chỉ là việc này không làm được. Khác với khi nó sập hay không mở được.
+fn refused(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref(), Some(Fault::Refused(_)))
 }
 
 /// Ai đọc: miệng nào, giọng nào.
@@ -68,8 +79,7 @@ impl Studio {
         while at < total {
             let end = (at + LOOK_BATCH).min(total);
             if !(at..end).all(|p| looks.contains_key(&p)) {
-                let got = eyes.look(at..end)?;
-                ensure!(got.len() == (end - at) as usize, "thiếu kiểu chữ của trang");
+                let got = look(&mut *eyes, at..end)?;
                 shelf.put_looks(at, &got)?;
                 looks.extend((at..).zip(got));
             }
@@ -98,6 +108,7 @@ impl Studio {
             shelf,
             eyes,
             reader,
+            blind: 0,
         })
     }
 
@@ -118,10 +129,25 @@ impl Studio {
     }
 
     pub fn ensure_layout(&mut self, page: u32) -> Result<()> {
-        if !self.script.has_layout(page) {
-            let layout = self.eyes.layout(page)?;
-            self.shelf.put_layout(page, &layout)?;
-            self.script.set_layout(page, layout);
+        if self.script.has_layout(page) {
+            return Ok(());
+        }
+        match self.eyes.layout(page) {
+            Ok(layout) => {
+                self.shelf.put_layout(page, &layout)?;
+                self.script.set_layout(page, layout);
+                self.blind = 0;
+            }
+            // Một trang hỏng thì đọc theo chữ của nó, không lưu để lần mở sau thử lại. Hỏng liền mấy trang thì
+            // lỗi là của máy chứ không của trang
+            Err(e) => {
+                self.blind += 1;
+                if self.blind >= MAX_BLIND {
+                    return Err(e.context("không nhìn được bố cục trang"));
+                }
+                eprintln!("nghe sách: không nhìn được trang {}: {e:#}", page + 1);
+                self.script.set_layout(page, Layout::default());
+            }
         }
         Ok(())
     }
@@ -181,16 +207,31 @@ impl Studio {
         let words: Vec<&str> = sentence.words.iter().map(|w| w.text.as_str()).collect();
         if let Some(mut speech) = self.shelf.speech(&key)? {
             if speech.marks.is_none() && self.reader.aligns {
-                let marks = self.reader.mouth.align(&words, &speech.frames)?;
+                // Căn không được thì vẫn còn tiếng: câu này chỉ tô cả câu
+                let marks = match self.reader.mouth.align(&words, &speech.frames) {
+                    Err(e) if refused(&e) => {
+                        eprintln!("nghe sách: không căn được chữ: {e:#}");
+                        Vec::new()
+                    }
+                    got => got?,
+                };
                 self.shelf.put_marks(&key, &marks)?;
                 speech.marks = Some(marks);
             }
             return Ok(Arc::new(speech));
         }
         let (frames, marks) = self.reader.mouth.speak(&words, &self.reader.voice)?;
+        if marks.is_none() && !frames.is_empty() {
+            // Model căn chữ không mở được: đừng chờ mốc từ nữa
+            self.reader.aligns = false;
+        }
         let speech = Speech { frames, marks };
         self.shelf.put_speech(&key, &speech)?;
         Ok(Arc::new(speech))
+    }
+
+    pub fn voice(&self) -> &Voice {
+        &self.reader.voice
     }
 
     pub fn set_voice(&mut self, voice: Voice) {
@@ -202,10 +243,44 @@ impl Studio {
     }
 }
 
+/// Có trang làm tiến trình đọc PDF sập thì hỏi lại từng trang, và chỉ bỏ kiểu chữ của những trang đó.
+fn look(eyes: &mut dyn Eyes, pages: Range<u32>) -> Result<Vec<Look>> {
+    let count = pages.len();
+    let got = match eyes.look(pages.clone()) {
+        Err(e) if count > 1 && !refused(&e) => {
+            eprintln!("nghe sách: xem lại từng trang vì {e:#}");
+            let mut run = 0;
+            let mut one = |page| match eyes.look(page..page + 1) {
+                Err(e) => {
+                    run += 1;
+                    let plain = Look {
+                        text: String::new(),
+                        styles: Vec::new(),
+                        height: A4_HEIGHT,
+                    };
+                    if run >= MAX_BLIND {
+                        Err(e)
+                    } else {
+                        Ok(vec![plain])
+                    }
+                }
+                got => {
+                    run = 0;
+                    got
+                }
+            };
+            let each: Vec<_> = pages.map(&mut one).collect::<Result<_>>()?;
+            each.concat()
+        }
+        got => got?,
+    };
+    ensure!(got.len() == count, "thiếu kiểu chữ của trang");
+    Ok(got)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::script::Layout;
     use crate::voice::Mark;
     use crate::voice::aac::{Frames, silence};
     use anyhow::bail;
@@ -381,5 +456,89 @@ pub(crate) mod tests {
         let mut s = studio(dir.path(), &book, &Fake::default());
         let all = s.sentences(1..2, |_, _| Ok(())).unwrap();
         assert_eq!(texts(&all), ["Câu này kết thúc ở trang sau."]);
+    }
+
+    /// Căn chữ, nhìn trang hay đọc trang đều có lúc hỏng.
+    struct Clumsy {
+        fake: Fake,
+        /// Trang làm tiến trình đọc PDF sập.
+        kills: Vec<u32>,
+        /// Những trang không nhìn được bố cục.
+        dark: Range<u32>,
+    }
+
+    impl Eyes for Clumsy {
+        fn look(&mut self, pages: Range<u32>) -> Result<Vec<Look>> {
+            if self.kills.iter().any(|p| pages.contains(p)) {
+                return Err(Fault::Gone("sập".into()).into());
+            }
+            self.fake.look(pages)
+        }
+
+        fn layout(&mut self, page: u32) -> Result<Layout> {
+            ensure!(!self.dark.contains(&page), "trang to quá");
+            self.fake.layout(page)
+        }
+    }
+
+    impl Mouth for Clumsy {
+        fn speak(&mut self, words: &[&str], v: &Voice) -> Result<(Frames, Option<Vec<Mark>>)> {
+            self.fake.speak(words, v)
+        }
+
+        fn align(&mut self, _: &[&str], _: &Frames) -> Result<Vec<Mark>> {
+            Err(Fault::Refused("căn ra 3 từ, cần 4".into()).into())
+        }
+    }
+
+    fn clumsy(dir: &std::path::Path, kills: &[u32], dark: Range<u32>, aligns: bool) -> Studio {
+        let hand = || Clumsy {
+            fake: Fake::default(),
+            kills: kills.to_vec(),
+            dark: dark.clone(),
+        };
+        Studio::open(
+            &pages(&[
+                &["Hoa nở đầu mùa."],
+                &["Chim hót trên cây."],
+                &["Sông chảy ra biển."],
+                &["Mây trôi về núi."],
+                &["Trăng lên muộn."],
+                &["Mưa rơi cả đêm."],
+            ]),
+            &[],
+            Shelf::open(&dir.join("a.db")).unwrap(),
+            Box::new(hand()),
+            reader(hand(), aligns),
+            |_, _| {},
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn old_sound_that_cannot_be_aligned_is_still_heard() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = clumsy(dir.path(), &[], 0..0, false);
+        let all = s.sentences(0..1, |_, _| Ok(())).unwrap();
+        s.speech(&all[0]).unwrap();
+        drop(s);
+        let mut s = clumsy(dir.path(), &[], 0..0, true);
+        assert_eq!(s.speech(&all[0]).unwrap().marks, Some(Vec::new()));
+        assert!(s.ready(&s.key(&all[0])).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_seen_is_read_without_its_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = clumsy(dir.path(), &[1, 4], 2..4, false);
+        assert_eq!(s.sentences(0..6, |_, _| Ok(())).unwrap().len(), 6);
+        drop(s);
+        // Lần mở sau thử nhìn lại
+        let s = clumsy(dir.path(), &[], 0..0, false);
+        assert!(s.has_layout(1) && !s.has_layout(2));
+        // Không nhìn được trang nào thì là lỗi, không phải sách không có bố cục
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = clumsy(dir.path(), &[], 0..6, false);
+        assert!(s.sentences(0..6, |_, _| Ok(())).is_err());
     }
 }

@@ -29,12 +29,25 @@ fn unjson<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     Ok(serde_json::from_slice(&zstd::decode_all(bytes)?)?)
 }
 
+fn broken(e: &anyhow::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    let code = |e: &rusqlite::Error| e.sqlite_error_code();
+    matches!(
+        e.downcast_ref().and_then(code),
+        Some(DatabaseCorrupt | NotADatabase)
+    )
+}
+
 impl Shelf {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         Self::try_open(path).or_else(|e| {
+            // Hết chỗ trống hay đang bị khóa thì tệp vẫn tốt, trong đó có thể là nhiều giờ làm giọng
+            if !broken(&e) {
+                return Err(e);
+            }
             eprintln!("nghe sách: bỏ {} vì {e:#}", path.display());
             Self::remove(path)?;
             Self::try_open(path)
@@ -241,6 +254,20 @@ mod tests {
         s.put_marks(&[7; 32], &[mark]).unwrap();
         assert_eq!(s.speech(&[7; 32]).unwrap().unwrap().marks, Some(vec![mark]));
         assert_eq!(s.duration().unwrap().as_millis(), 42);
+    }
+
+    #[test]
+    fn a_busy_file_is_not_thrown_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let shelf = Shelf::open(&path).unwrap();
+        shelf.put_speech(&[1; 32], &speech()).unwrap();
+        // Bản của app cũ, đang bị một chương trình khác giữ
+        shelf.conn.pragma_update(None, "user_version", 0).unwrap();
+        shelf.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(Shelf::open(&path).is_err());
+        shelf.conn.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(shelf.has(&[1; 32]).unwrap(), Some((2, false)));
     }
 
     #[test]

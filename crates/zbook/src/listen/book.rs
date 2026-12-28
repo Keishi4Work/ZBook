@@ -196,6 +196,7 @@ impl Talk for Book {
             Ok(narrator) => narrator.view(),
             Err(why) => View {
                 phase: Phase::Fault(why.clone()),
+                dead: true,
                 ..View::default()
             },
         };

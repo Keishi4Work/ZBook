@@ -34,6 +34,8 @@ pub struct Deck {
     late: Option<usize>,
     stretch: Stretcher,
     rate: f64,
+    /// Đã đẩy nốt phần cuối ra.
+    ended: bool,
 }
 
 impl Deck {
@@ -46,10 +48,12 @@ impl Deck {
             late: None,
             stretch: Stretcher::new(rate),
             rate,
+            ended: false,
         })
     }
 
     pub fn push(&mut self, index: usize, speech: Arc<Speech>, gap: usize) {
+        self.ended = false;
         self.starts.push_back((self.total, index));
         self.total += ((speech.frames.len() + gap) * FRAME) as u64;
         self.items.push_back(Item {
@@ -93,8 +97,12 @@ impl Deck {
         }
     }
 
-    /// Hết sách: đẩy nốt phần còn nằm trong các bộ đệm ra bằng im lặng.
+    /// Hết sách: đẩy nốt phần còn nằm trong các bộ đệm ra bằng im lặng. Gọi lại thì không thêm gì, nếu không
+    /// loa sẽ nhận im lặng mãi và không bao giờ hết.
     pub fn finish(&mut self) {
+        if std::mem::replace(&mut self.ended, true) {
+            return;
+        }
         if self.late.is_some() && self.items.is_empty() {
             let short = self.total.saturating_sub(self.stretch.fed()) as usize;
             self.stretch
@@ -191,6 +199,8 @@ mod tests {
             let mut all = drain(&mut deck);
             deck.finish();
             all.extend(drain(&mut deck));
+            deck.finish();
+            assert!(drain(&mut deck).is_empty(), "hết rồi mà vẫn còn tiếng");
             let heard = all.len() as f64 * HOP as f64 / f64::from(RATE) * rate;
             assert!((heard - secs).abs() < 0.12, "{heard} {secs}");
             for (index, on) in [(7, on_a), (8, on_b)] {

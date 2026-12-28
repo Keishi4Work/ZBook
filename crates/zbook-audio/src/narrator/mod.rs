@@ -14,7 +14,7 @@ use crate::shelf::Shelf;
 use crate::studio::{Studio, gap};
 use crate::voice::{Mark, Speech, Voice};
 use anyhow::Result;
-use maker::{Desk, Maker, chars_by_page};
+use maker::{Desk, Maker, chars_by_page, holds};
 use pace::{AHEAD, HUNGRY, PATIENCE, Speed, cushion, wait};
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
@@ -116,6 +116,10 @@ pub enum Exporting {
 #[derive(Clone, Debug, Default)]
 pub struct View {
     pub phase: Phase,
+    /// Người dùng đang muốn nghe, kể cả khi còn phải chờ mở sách hay chờ tiếng.
+    pub wanted: bool,
+    /// Sách không mở được: phải bỏ đi và mở lại từ đầu.
+    pub dead: bool,
     pub sentence: Option<Arc<Sentence>>,
     /// Các từ đang đọc trong `sentence`. `None`: chỉ biết tới câu.
     pub words: Option<RangeInclusive<usize>>,
@@ -266,6 +270,8 @@ impl Drop for Narrator {
 struct Control {
     /// Số lần nhờ xuất đã nhận.
     exports: u32,
+    /// Việc xuất đang chạy.
+    job: Option<Arc<Job>>,
     desk: Arc<Desk>,
     output: Box<dyn Output>,
     shelf_path: PathBuf,
@@ -325,6 +331,7 @@ impl Control {
             yielding: false,
             marks: None,
             exports: 0,
+            job: None,
             sizes: HashMap::new(),
             heard: HashMap::new(),
             counted: HashSet::new(),
@@ -368,19 +375,7 @@ impl Control {
         match command {
             Command::Listen { page, char } => {
                 let at = (page, char);
-                let inside = self
-                    .lines
-                    .first()
-                    .is_some_and(|l| l.sentence.start() <= at)
-                    .then(|| {
-                        self.lines
-                            .iter()
-                            .rposition(|l| l.sentence.start() <= at)
-                            // Câu cuối dãy chưa chắc chứa chỗ này
-                            .filter(|&i| i + 1 < self.lines.len() || self.end)
-                    })
-                    .flatten();
-                match inside {
+                match self.lines.iter().position(|l| holds(&l.sentence, at)) {
                     Some(i) => self.jump(i),
                     None => self.restart(at),
                 }
@@ -423,18 +418,24 @@ impl Control {
             Command::Export(job) => {
                 self.view.export = Some(begun(&job));
                 self.exports += 1;
+                self.job = Some(job.clone());
                 self.desk.set(|g| g.export = Some(job));
             }
             Command::StopExport => {
                 self.view.export = None;
+                self.job = None;
                 self.desk.set(|g| g.export = None);
             }
-            Command::Yield(on) => self.yielding = on,
+            Command::Yield(on) => {
+                self.yielding = on;
+                self.desk.set(|g| g.yielding = on);
+            }
         }
     }
 
     fn want(&mut self, on: bool) {
         self.wanted = on;
+        self.view.wanted = on;
         self.anyway &= on;
         if on {
             self.waiting.get_or_insert_with(Instant::now);
@@ -464,7 +465,6 @@ impl Control {
         self.reel += 1;
         self.jump(0);
         let reel = self.reel;
-        // Lỗi trước đó đã đặt mục tiêu về 0 ở phía bên kia
         self.asked = (0, 0.0, 0.0);
         self.desk.set(|g| {
             (g.reel, g.start, g.current) = (reel, start, 0);
@@ -511,13 +511,16 @@ impl Control {
             News::Skipped(page, spans) => {
                 self.view.skipped.insert(page, spans);
             }
-            News::Export(step) => {
-                // Tin tới sau khi đã bấm dừng thì bỏ
-                if self.view.export.is_some() {
+            News::Export(job, step) => {
+                if self.exports_now(&job) {
                     self.view.export = Some(Exporting::Working(step));
                 }
             }
-            News::Exported(result) => {
+            News::Exported(job, result) => {
+                if !self.exports_now(&job) {
+                    return;
+                }
+                self.job = None;
                 self.view.export = match result {
                     Ok(report) => Some(Exporting::Done(report)),
                     Err(why) if why == STOPPED => None,
@@ -528,8 +531,16 @@ impl Control {
         }
     }
 
+    fn exports_now(&self, job: &Arc<Job>) -> bool {
+        self.job.as_ref().is_some_and(|j| Arc::ptr_eq(j, job))
+    }
+
     fn fail(&mut self, why: String) {
         self.want(false);
+        self.view.dead = !self.opened;
+        self.view.hungry = false;
+        // Luồng làm giọng đã bỏ mục tiêu cũ, nên lần thử sau phải nhờ lại dù y như trước
+        self.asked = (0, 0.0, 0.0);
         self.output.play(false);
         self.view.phase = Phase::Fault(why);
     }
@@ -792,6 +803,7 @@ fn at(marks: &[Mark], ms: u32) -> Option<RangeInclusive<usize>> {
 #[derive(PartialEq)]
 struct Seen {
     phase: Phase,
+    wanted: bool,
     /// Địa chỉ của câu, chỉ để so khác nhau.
     sentence: Option<usize>,
     words: Option<RangeInclusive<usize>>,
@@ -816,6 +828,7 @@ impl Seen {
         let (a, b, c) = v.section;
         Self {
             phase,
+            wanted: v.wanted,
             sentence: v.sentence.as_ref().map(|s| Arc::as_ptr(s).addr()),
             words: v.words.clone(),
             section: [a, b, c].map(|s| s as i64),

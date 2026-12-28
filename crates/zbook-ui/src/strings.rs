@@ -270,7 +270,6 @@ pub const LISTEN_ANYWAY: &str = "Nghe ngay";
 pub const LISTEN_HERE: &str = "Về chỗ đang đọc";
 pub const LISTEN_READY: &str = "Nghe được rồi";
 pub const LISTEN_DONE: &str = "Đã nghe hết";
-pub const LISTEN_BROKEN: &str = "Không đọc được. Bấm phát để thử lại.";
 pub const LISTEN_LOOKING: &str = "Đang xem qua cuốn sách";
 pub const LISTEN_PREPARING: &str = "Đang chuẩn bị giọng đọc";
 pub const LISTEN_REFILL: &str = "Đang tạo tiếp";
@@ -279,6 +278,7 @@ pub const LISTEN_NO_TEXT: &str = "sách này không có chữ nào để đọc"
 pub const LISTEN_NO_FILE: &str = "không thấy file PDF ở chỗ cũ";
 pub const LISTEN_SETTINGS: &str = "Cài đặt giọng đọc";
 pub const EXPORT_BOOK: &str = "Xuất sách nói";
+pub const EXPORTING_ALREADY: &str = "Cuốn này đang được xuất.";
 pub const STOP_EXPORT: &str = "Dừng xuất";
 pub const EXPORT_ONE: &str = "Một file có chương (.m4b)";
 pub const EXPORT_ONE_HINT: &str = "Mở bằng app sách nói trên điện thoại. Nhảy được chương.";
@@ -299,6 +299,10 @@ pub fn length(seconds: f64) -> String {
         0 => format!("{}:{:02}", s / 60, s % 60),
         h => format!("{h}:{:02}:{:02}", s / 60 % 60, s % 60),
     }
+}
+
+pub fn listen_broken(why: &str) -> String {
+    format!("Không đọc được: {why}. Bấm phát để thử lại.")
 }
 
 pub fn listen_ocr(pages: u32) -> String {

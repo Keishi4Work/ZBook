@@ -310,3 +310,155 @@ fn the_tail_of_a_sentence_does_not_count_as_its_first_page() {
     assert_eq!(r.heard.lock().unwrap().len(), 2);
     assert_eq!(*v.heard, [1]);
 }
+
+fn slow(voice: u64) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.db");
+    let fake = Fake::default();
+    let eyes = fake.clone();
+    let open = move |_: &mut dyn FnMut(u32, u32)| {
+        let mouth = Slow(eyes.clone(), Duration::from_millis(voice));
+        Studio::open(
+            &book(),
+            &[],
+            Shelf::open(&path)?,
+            Box::new(eyes),
+            reader(mouth, false),
+            |_, _| {},
+        )
+    };
+    let tape = Tape {
+        fast: 1.0,
+        ..Tape::default()
+    };
+    Rig {
+        narrator: Narrator::start(open, Box::new(tape), 1.0).unwrap(),
+        _dir: dir,
+        heard: Arc::default(),
+        fake,
+    }
+}
+
+impl Rig {
+    fn export(&self, name: &str) {
+        self.narrator.send(Command::Export(Arc::new(Job {
+            pages: 0..3,
+            chapter: None,
+            title: "Sách".into(),
+            author: None,
+            cover: None,
+            target: Target::Book(self._dir.path().join(name)),
+        })));
+    }
+
+    fn exported(&self) -> bool {
+        let v = self.until(|v| !matches!(v.export, Some(Exporting::Working(_))));
+        matches!(v.export, Some(Exporting::Done(_)))
+    }
+}
+
+#[test]
+fn a_new_voice_does_not_spoil_the_file_being_exported() {
+    let r = slow(60);
+    r.export("a.m4b");
+    r.until(|v| matches!(v.export, Some(Exporting::Working(Step::Sentences(2.., ..)))));
+    r.narrator.send(Command::Voice(Voice {
+        codes: "khác".into(),
+        speaker: "2".into(),
+    }));
+    assert!(r.exported());
+    let said = r.fake.take();
+    let said = said.iter().filter(|l| l.starts_with("speak")).count();
+    assert_eq!(said, 6);
+}
+
+#[test]
+fn stopping_and_exporting_again_follows_the_new_job() {
+    let r = slow(60);
+    r.export("a.m4b");
+    r.until(|v| matches!(v.export, Some(Exporting::Working(Step::Sentences(1.., ..)))));
+    r.narrator.send(Command::StopExport);
+    r.export("b.m4b");
+    assert!(r.exported());
+    let has = |name| r._dir.path().join(name).exists();
+    assert!(has("b.m4b") && !has("a.m4b"));
+}
+
+#[test]
+fn an_export_waits_while_the_ai_answers() {
+    let r = slow(1);
+    r.narrator.send(Command::Yield(true));
+    r.export("a.m4b");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(matches!(
+        r.narrator.view().export,
+        Some(Exporting::Working(_))
+    ));
+    r.narrator.send(Command::Yield(false));
+    assert!(r.exported());
+}
+
+#[test]
+fn the_same_place_can_be_tried_again_after_a_fault() {
+    let fake = Fake {
+        breaks: Some("Câu"),
+        ..Fake::default()
+    };
+    let r = rig(book(), fake, 40.0);
+    for _ in 0..2 {
+        r.narrator.send(Command::Listen { page: 0, char: 0 });
+        r.until(|_| r.fake.log.lock().unwrap().len() > 2);
+        let v = r.until(|v| matches!(v.phase, Phase::Fault(_)));
+        assert!(!v.hungry && !v.dead);
+        r.fake.take();
+    }
+}
+
+#[test]
+fn a_book_that_cannot_be_opened_says_so() {
+    let tape = Box::new(Tape::default());
+    let n = Narrator::start(|_| anyhow::bail!("còn 5 trang"), tape, 1.0).unwrap();
+    n.send(Command::Listen { page: 0, char: 0 });
+    let began = Instant::now();
+    while !n.view().dead {
+        assert!(began.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(n.view().phase, Phase::Fault("còn 5 trang".into()));
+}
+
+/// Trang có đoạn cuối lại nằm đầu dòng chữ trong file.
+fn shuffled() -> Vec<PageText> {
+    let mut p = PageText::default();
+    for (line, row) in [
+        ("Đoạn cuối trang một.", 20),
+        ("Đoạn đầu trang một.", 0),
+        ("Đoạn giữa trang một.", 6),
+    ] {
+        for (i, c) in line.chars().chain(['\n']).enumerate() {
+            let (x, y) = (6000 + i as u16 * 600, 4000 + row * 1500);
+            p.text.push(c);
+            p.geom.push([x, y, x + 600, y + 900]);
+        }
+    }
+    let mut book = vec![p];
+    book.extend(pages(&[&["Câu ở trang hai."]]));
+    book
+}
+
+#[test]
+fn text_stored_out_of_order_is_read_in_order_and_nothing_is_lost() {
+    let said = |char| {
+        let r = rig(shuffled(), Fake::default(), 40.0);
+        r.narrator.send(Command::Listen { page: 0, char });
+        r.until(|v| v.phase == Phase::Finished);
+        let mut said = r.fake.take();
+        said.retain(|l| l.starts_with("speak"));
+        said.iter()
+            .map(|l| l.split(' ').nth(2).unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(said(0), ["đầu", "giữa", "cuối", "ở"]);
+    // Bấm vào đoạn cuối
+    assert_eq!(said(8), ["cuối", "ở"]);
+}

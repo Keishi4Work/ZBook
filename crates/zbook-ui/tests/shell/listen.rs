@@ -45,7 +45,13 @@ impl Talk for Tape {
 
 impl Tape {
     pub fn set(&self, change: impl FnOnce(&mut View)) {
-        change(&mut self.view.lock().unwrap());
+        let mut view = self.view.lock().unwrap();
+        change(&mut view);
+        view.wanted = matches!(
+            view.phase,
+            Phase::Playing | Phase::Preparing { .. } | Phase::Opening(..)
+        );
+        drop(view);
         self.say.send(()).unwrap();
     }
 
@@ -326,6 +332,27 @@ fn the_player_sends_what_the_buttons_say(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_book_that_cannot_be_opened_says_why_and_is_opened_again(cx: &mut TestAppContext) {
+    let r = start(cx);
+    let app = r.app();
+    sweep(app, 3, 7, cx);
+    app.press("ctrl-shift-l", cx);
+    let tape = r.voice.tape();
+    let from = tape.took();
+    tape.set(|v| {
+        v.phase = Phase::Fault(s::LISTEN_NO_FILE.into());
+        v.dead = true;
+    });
+    app.settle(cx);
+    assert!(r.says(&s::listen_broken(s::LISTEN_NO_FILE), cx));
+    press_button(app, "listen-play", cx);
+    // Sách cũ bỏ đi, sách mới nghe từ đúng chỗ đó
+    assert_eq!(tape.took(), "");
+    assert_eq!(r.voice.tapes.borrow().len(), 2);
+    assert_eq!(r.voice.tape().took(), from);
+}
+
+#[gpui::test]
 fn listening_starts_at_the_selection_or_at_the_clicked_sentence(cx: &mut TestAppContext) {
     let r = start(cx);
     let app = r.app();
@@ -494,6 +521,12 @@ fn a_book_is_exported_from_its_dialog(cx: &mut TestAppContext) {
         "{sent:?}"
     );
     assert!(r.voice.held());
+    // Nhờ xuất lần nữa thì được báo, không đè lên việc đang chạy
+    app.act(ExportBook(BOOK), cx);
+    let (text, button) = app.toast(cx).unwrap();
+    assert_eq!(text, s::EXPORTING_ALREADY);
+    assert_eq!(button.as_deref(), Some(s::STOP_EXPORT));
+    assert!(r.voice.held() && !has(app, "export-many", cx));
     app.act(StopExport(BOOK), cx);
     assert!(!r.voice.held());
 }

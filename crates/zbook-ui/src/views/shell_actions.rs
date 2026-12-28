@@ -14,6 +14,7 @@ use super::settings::{Section, SettingsView};
 use super::shell::{PopupKind, Shell, Undo};
 use super::toast::Toast;
 use crate::actions::*;
+use crate::listen::Exporting;
 use crate::model::drag::{Drop, Dropped, Source};
 use crate::model::library::{Cleared, Group};
 use crate::model::listen::Exported;
@@ -611,6 +612,11 @@ impl Shell {
         let id = action.0;
         if !self.models.listen.read(cx).ready() {
             return self.models.open_settings(Section::Voice, window, cx);
+        }
+        let running = self.models.listen.read(cx).export_of(id);
+        if matches!(running, Some(Exporting::Working(_))) {
+            let toast = Toast::new(s::EXPORTING_ALREADY);
+            return self.say(toast.action(s::STOP_EXPORT, StopExport(id)), cx);
         }
         let Some(pdf) = self.models.library.read(cx).pdf(id) else {
             return;
