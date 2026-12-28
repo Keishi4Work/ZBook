@@ -17,7 +17,7 @@ use crate::model::drag::{Drop, Dropped, Source};
 use crate::model::library::{Cleared, Group};
 use crate::service::{AddReport, BookClear, ItemId, Mark, NoteItem, PageMark};
 use crate::strings as s;
-use crate::theme::tokens::space;
+use crate::theme::tokens::{size, space};
 use crate::theme::{IconName, metrics};
 use crate::ui::menu::{MenuEntry, MenuItem};
 use gpui::{
@@ -613,7 +613,10 @@ impl Shell {
         // Không để bảng tràn khỏi mép phải
         let most = f32::from(window.viewport_size().width) - metrics::JOBS_W - space::S8;
         let left = action.left.unwrap_or(space::S8).min(most).max(space::S8);
-        self.show(view, PopupKind::Jobs, Spot::Foot { left }, window, cx);
+        // Mở từ sidebar thì chừa dòng việc nền, để bấm lại vào nó là đóng bảng
+        let over = action.left.is_none() && self.sidebar.read(cx).shows_jobs(cx);
+        let up = if over { size::STATUSBAR } else { 0.0 };
+        self.show(view, PopupKind::Jobs, Spot::Foot { left, up }, window, cx);
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.jobs_open = action.left.is_none();
             cx.notify();

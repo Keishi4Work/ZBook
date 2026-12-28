@@ -214,6 +214,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Luồng tải model | Luồng riêng `model-load`, không phải `net` như `07` mục 4.2: ghi và kiểm vài GB ở `net` thì câu trả lời đang ra bị khựng |
 | Nút đang giữ bàn phím vừa biến mất | Hộp hoặc thẻ chứa nó giữ bàn phím tiếp, để `Esc` vẫn đóng được |
 | Mục đang mở trong Cài đặt | Chỉ nhớ tới khi thoát app |
+| Chân sidebar (28/12) | "Cài đặt" bên trái, nút trạng thái AI, OCR, Nghe bên phải, bấm là mở đúng mục. Việc nền có hàng riêng ở trên nên hàng này không nhảy. "Nghe" ghi "bản này chưa có" tới khi phần sách nói nối vào (`ui/system.md`) |
 | AI đọc đoạn bôi đen | Hỏi: nới ra trọn câu và thêm câu quanh đó. Kiểm tra ý hiểu: đúng phần đã bôi đen |
 | Câu bị ngắt dòng trên trang | Nối lại thành một câu trước khi đưa cho AI, số ký tự không đổi nên vị trí trên trang vẫn đúng |
 | Mã đoạn model tự nhắc (`s1`, `h1`, `k1`) trong lời nhận xét | Đổi thành "câu gốc", "câu của bạn", "ý chính" |

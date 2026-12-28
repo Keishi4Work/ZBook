@@ -1,4 +1,4 @@
-//! Cài đặt: Giao diện, Nhận dạng chữ và AI học tập. Mục Dữ liệu tới cùng tính năng của nó.
+//! Cài đặt: Giao diện, AI học tập, Nhận dạng chữ và Giọng đọc. Mục Dữ liệu tới cùng tính năng của nó.
 
 mod ai;
 mod look;
@@ -25,14 +25,16 @@ pub enum Section {
     Look,
     Ai,
     Ocr,
+    Voice,
 }
 
 impl Section {
-    fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Self::Look => s::LOOK,
             Self::Ocr => s::OCR,
             Self::Ai => s::AI,
+            Self::Voice => s::VOICE,
         }
     }
 
@@ -41,6 +43,7 @@ impl Section {
             Self::Look => IconName::Palette,
             Self::Ocr => IconName::ScanText,
             Self::Ai => IconName::Lightbulb,
+            Self::Voice => IconName::Headphones,
         }
     }
 }
@@ -91,9 +94,9 @@ impl SettingsView {
 
     fn sections(&self, cx: &App) -> &'static [Section] {
         if self.models.ai.read(cx).service().is_some() {
-            &[Section::Look, Section::Ai, Section::Ocr]
+            &[Section::Look, Section::Ai, Section::Ocr, Section::Voice]
         } else {
-            &[Section::Look, Section::Ocr]
+            &[Section::Look, Section::Ocr, Section::Voice]
         }
     }
 
@@ -201,6 +204,8 @@ impl Render for SettingsView {
             Section::Look => self.look(cx),
             Section::Ocr => self.ocr(cx),
             Section::Ai => self.ai(cx),
+            // Phần sách nói thay dòng này bằng mục cài đặt của nó
+            Section::Voice => vec![hint(s::VOICE_SOON, cx).into_any_element()],
         };
         let body: Stateful<Div> = div()
             .id(("settings-body", section as usize))
