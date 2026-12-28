@@ -9,6 +9,7 @@ mod clear;
 mod closed;
 mod download;
 mod drag;
+mod fatal;
 mod files;
 mod format;
 mod harness;

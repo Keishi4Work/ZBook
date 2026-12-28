@@ -2,16 +2,27 @@
 
 use crate::strings as s;
 use crate::theme::tokens::{space, text};
-use crate::theme::{StyledExt, metrics, theme};
+use crate::theme::{StyledExt, ThemeMode, apply, metrics, theme};
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, Window,
     WindowControlArea, div, px,
 };
 
 pub struct Fatal {
-    pub why: SharedString,
+    why: SharedString,
     /// Đường dẫn file log.
-    pub log: SharedString,
+    log: SharedString,
+}
+
+impl Fatal {
+    /// Chưa đọc được cài đặt nào, nên theme theo hệ điều hành.
+    pub fn new(why: &str, log: &str, window: &Window, cx: &mut Context<Self>) -> Self {
+        apply(ThemeMode::default(), window.appearance(), cx);
+        Self {
+            why: why.to_owned().into(),
+            log: log.to_owned().into(),
+        }
+    }
 }
 
 impl Render for Fatal {
