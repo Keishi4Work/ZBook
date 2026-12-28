@@ -11,7 +11,7 @@ use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
 use zbook_core::workspace::{TabKind, Workspace};
-use zbook_core::{DocId, NoteId, PageIx, ProjectId};
+use zbook_core::{DocId, FolderId, NoteId, PageIx, ProjectId};
 
 use crate::model::progress::{ProgressData, count, cut, join, overlap};
 use crate::model::reading::ReadPlace;
@@ -47,6 +47,89 @@ impl ItemId {
     pub fn is_pdf(self) -> bool {
         matches!(self, Self::Pdf(_))
     }
+}
+
+/// Một dòng của cây trong sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Entry {
+    Folder(FolderId),
+    Item(ItemId),
+}
+
+impl From<ItemId> for Entry {
+    fn from(item: ItemId) -> Self {
+        Self::Item(item)
+    }
+}
+
+impl Entry {
+    pub fn item(self) -> Option<ItemId> {
+        match self {
+            Self::Item(item) => Some(item),
+            Self::Folder(_) => None,
+        }
+    }
+
+    pub fn folder(self) -> Option<FolderId> {
+        match self {
+            Self::Folder(id) => Some(id),
+            Self::Item(_) => None,
+        }
+    }
+
+    /// Cùng là thư mục, cùng là PDF hoặc cùng là ghi chú: chỉ những thứ cùng loại mới xếp xen nhau.
+    pub fn same_kind(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Folder(_), Self::Folder(_)) => true,
+            (Self::Item(a), Self::Item(b)) => a.is_pdf() == b.is_pdf(),
+            _ => false,
+        }
+    }
+}
+
+/// Thư mục người dùng xếp trong project. PDF và ghi chú dùng chung một cây.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FolderItem {
+    pub id: FolderId,
+    pub parent: Option<FolderId>,
+    pub name: SharedString,
+    /// Thư mục thật trên đĩa, nơi ghi chú bên trong nằm. PDF không nằm ở đây.
+    pub path: PathBuf,
+    pub sort_key: String,
+}
+
+/// Đưa một dòng tới chỗ mới.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Move {
+    pub entry: Entry,
+    /// `None`: ngoài mọi thư mục.
+    pub to: Option<FolderId>,
+    /// Thứ tự trong các dòng cùng loại.
+    pub key: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewFolder {
+    pub parent: Option<FolderId>,
+    /// Đã có tên này thì thêm số.
+    pub name: String,
+    /// `None`: cuối danh sách.
+    pub key: Option<String>,
+    /// Dời luôn các dòng này vào thư mục mới; `to` của chúng bị bỏ qua.
+    pub entries: Vec<Move>,
+}
+
+/// Cây sau một thao tác sắp xếp.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Arrangement {
+    /// Như [`PdfItem::rev`].
+    pub rev: u64,
+    pub folders: Vec<FolderItem>,
+    pub notes: Vec<NoteItem>,
+    /// Chỗ và khóa thứ tự của từng PDF.
+    pub pdfs: Vec<(DocId, Option<FolderId>, String)>,
+    /// Dòng không dời được, mỗi dòng một câu nói lý do. Các dòng khác vẫn đã dời.
+    pub missed: Vec<SharedString>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +235,8 @@ pub struct PdfItem {
     pub title: SharedString,
     pub path: PathBuf,
     pub sort_key: String,
+    /// `None`: ngoài mọi thư mục.
+    pub folder: Option<FolderId>,
     pub page_count: Option<u32>,
     /// Các khoảng trang đã đọc, đếm từ 0, tăng dần, không chồng nhau.
     pub read: Vec<Range<u32>>,
@@ -260,6 +345,8 @@ pub struct NoteItem {
     pub title: SharedString,
     pub path: PathBuf,
     pub sort_key: String,
+    /// `None`: nằm ngay trong thư mục project.
+    pub folder: Option<FolderId>,
     pub modified_ms: i64,
 }
 
@@ -279,6 +366,8 @@ pub struct ProjectData {
     /// Theo thứ tự `sort_key`.
     pub pdfs: Vec<PdfItem>,
     pub notes: Vec<NoteItem>,
+    /// Theo thứ tự `sort_key`, không theo cấp.
+    pub folders: Vec<FolderItem>,
     /// Số đoạn đã diễn đạt.
     pub expressed: u32,
     pub layout: SavedLayout,
@@ -294,6 +383,10 @@ pub struct SavedLayout {
     pub split: f32,
     /// Nhóm PDF, Ghi chú đang gập.
     pub folded: [bool; 2],
+    /// Phần Thư mục đang gập.
+    pub tree_folded: bool,
+    /// Các thư mục đang mở ra.
+    pub open_folders: Vec<FolderId>,
     /// File dùng gần nhất trước.
     pub recent: Vec<ItemId>,
 }
@@ -304,6 +397,8 @@ impl Default for SavedLayout {
             workspace: Workspace::default(),
             split: 0.5,
             folded: [false; 2],
+            tree_folded: false,
+            open_folders: Vec::new(),
             recent: Vec::new(),
         }
     }
@@ -474,10 +569,11 @@ pub enum AppEvent {
         project: ProjectId,
         item: NoteItem,
     },
-    /// Danh sách ghi chú sau khi có file được thêm, đổi tên hoặc xóa ngoài app.
+    /// Danh sách ghi chú và thư mục sau khi có file được thêm, dời, đổi tên hoặc xóa ngoài app.
     Notes {
         project: ProjectId,
         items: Vec<NoteItem>,
+        folders: Vec<FolderItem>,
         /// Như [`PdfItem::rev`].
         rev: u64,
     },
@@ -647,6 +743,7 @@ pub trait LibraryService: 'static {
         &self,
         project: ProjectId,
         paths: Vec<PathBuf>,
+        folder: Option<FolderId>,
         cx: &App,
     ) -> Task<Result<AddReport>>;
     /// Gỡ mềm; [`Self::restore_pdf`] trả lại đúng `sort_key` cũ.
@@ -709,8 +806,14 @@ pub trait LibraryService: 'static {
         cx: &App,
     ) -> Task<Result<BookCleared>>;
 
-    fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>>;
-    /// Mở hoặc tạo ghi chú gắn với PDF.
+    fn create_note(
+        &self,
+        project: ProjectId,
+        title: String,
+        folder: Option<FolderId>,
+        cx: &App,
+    ) -> Task<Result<NoteItem>>;
+    /// Mở hoặc tạo ghi chú gắn với PDF, trong cùng thư mục với PDF.
     fn companion_note(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<NoteItem>>;
     /// Trích một đoạn PDF. Các trang của đoạn thành đã đọc (05 mục 4.6).
     fn excerpt(
@@ -746,13 +849,31 @@ pub trait LibraryService: 'static {
         name: String,
         cx: &App,
     ) -> Task<Result<()>>;
-    fn set_sort_key(
+
+    /// Tạo thư mục, trên đĩa cũng có. Kèm `entries` thì gom chúng vào đó.
+    fn create_folder(
         &self,
         project: ProjectId,
-        item: ItemId,
-        key: String,
+        new: NewFolder,
         cx: &App,
-    ) -> Task<Result<()>>;
+    ) -> Task<Result<(FolderId, Arrangement)>>;
+    /// Đổi tên thư mục, cả trên đĩa. Ghi chú đang mở bên trong đi theo.
+    fn rename_folder(
+        &self,
+        project: ProjectId,
+        id: FolderId,
+        name: String,
+        cx: &App,
+    ) -> Task<Result<Arrangement>>;
+    /// Dời theo thứ tự đã cho. Ghi chú và thư mục dời cả trên đĩa, file PDF ở yên chỗ cũ. `drop`: xong thì gỡ thư mục
+    /// này; thứ gì còn bên trong được đưa lên thư mục chứa nó, không có gì bị xóa.
+    fn move_entries(
+        &self,
+        project: ProjectId,
+        moves: Vec<Move>,
+        drop: Option<FolderId>,
+        cx: &App,
+    ) -> Task<Result<Arrangement>>;
 
     /// Chương và các đoạn đã đánh dấu, cho tab Tiến độ.
     fn progress(&self, _: ProjectId, _: &App) -> Task<Result<ProgressData>> {

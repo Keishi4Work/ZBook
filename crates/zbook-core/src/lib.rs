@@ -15,4 +15,4 @@ pub mod verdict;
 pub mod verify;
 pub mod workspace;
 
-pub use ids::{DocHash, DocId, NoteId, PageIx, ProjectId};
+pub use ids::{DocHash, DocId, FolderId, NoteId, PageIx, ProjectId};

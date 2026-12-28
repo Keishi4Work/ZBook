@@ -24,7 +24,7 @@ use zbook_core::anchor::{LinkTarget, TextPos, scan_note};
 use zbook_core::gate::{AskAnyway, ReadScope};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
-use zbook_core::{DocId, NoteId, PageIx};
+use zbook_core::{DocId, FolderId, NoteId, PageIx};
 use zbook_ingest::WorkerCommand;
 use zbook_platform::dirs::Dirs;
 use zbook_store::doc::DocState;
@@ -587,7 +587,7 @@ async fn adding_reports_duplicates_and_skipped_files(cx: &mut TestAppContext) {
     std::fs::copy(fixture("tron.pdf"), &copy).unwrap();
     std::fs::write(home.path("pdf/ghi.txt"), "").unwrap();
     let paths = vec![copy, home.path("pdf/ghi.txt"), home.pdf("nfd.pdf")];
-    let report = ask!(cx, app, add_pdfs(project, paths)).unwrap();
+    let report = ask!(cx, app, add_pdfs(project, paths, None)).unwrap();
     assert_eq!(report.duplicates, [made.pdfs[0].id]);
     assert_eq!(report.skipped, [home.path("pdf/ghi.txt")]);
     let added: Vec<_> = report.added.iter().map(|p| p.title.as_ref()).collect();
@@ -604,7 +604,7 @@ async fn adding_reports_duplicates_and_skipped_files(cx: &mut TestAppContext) {
     assert_eq!(now.pdfs[0].id, id);
 
     let missing = home.path("pdf/không có.pdf");
-    let report = ask!(cx, app, add_pdfs(project, vec![missing])).unwrap();
+    let report = ask!(cx, app, add_pdfs(project, vec![missing], None)).unwrap();
     assert_eq!(report, AddReport::default());
     let why = app.until("báo file không đọc được", |e| match e {
         AppEvent::Failed(why) => Some(why),
@@ -738,10 +738,10 @@ async fn notes_follow_the_files_in_the_folder(cx: &mut TestAppContext) {
     assert_eq!(titles(&made), ["có sẵn"]);
     assert_eq!(app.notes_with("noi dung tu truoc"), 1);
 
-    let note = ask!(cx, app, create_note(project, "Kỳ vọng".into())).unwrap();
+    let note = ask!(cx, app, create_note(project, "Kỳ vọng".into(), None)).unwrap();
     assert_eq!(note.path, file("Kỳ vọng.md"));
     assert_eq!(std::fs::read(&note.path).unwrap(), b"");
-    let second = ask!(cx, app, create_note(project, "Kỳ vọng".into())).unwrap();
+    let second = ask!(cx, app, create_note(project, "Kỳ vọng".into(), None)).unwrap();
     assert_eq!(second.title.as_ref(), "Kỳ vọng (2)");
 
     // Sửa, đổi tên và thêm bằng app khác
@@ -800,7 +800,7 @@ async fn a_lost_folder_does_not_delete_the_notes(cx: &mut TestAppContext) {
     let new = home.project("Ổ rời", Vec::new());
     let made = ask!(cx, app, create_project(new.clone())).unwrap();
     let project = made.summary.id;
-    let note = ask!(cx, app, create_note(project, "Một".into())).unwrap();
+    let note = ask!(cx, app, create_note(project, "Một".into(), None)).unwrap();
     let away = home.path("tạm");
     std::fs::rename(&new.folder, &away).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
@@ -819,7 +819,7 @@ async fn an_unmounted_folder_does_not_delete_the_notes(cx: &mut TestAppContext) 
     let new = home.project("Ổ gắn", Vec::new());
     let made = ask!(cx, app, create_project(new.clone())).unwrap();
     let project = made.summary.id;
-    let note = ask!(cx, app, create_note(project, "Một".into())).unwrap();
+    let note = ask!(cx, app, create_note(project, "Một".into(), None)).unwrap();
     std::fs::write(&note.path, "vẫn còn").unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(titles(&now), ["Một"]);
@@ -870,7 +870,7 @@ async fn names_that_differ_only_in_case_stay_with_their_note(cx: &mut TestAppCon
         .unwrap()
         .summary
         .id;
-    let note = ask!(cx, app, create_note(project, "bài".into())).unwrap();
+    let note = ask!(cx, app, create_note(project, "bài".into(), None)).unwrap();
     std::fs::write(&note.path, "của bài").unwrap();
 
     // File khác tên hoa thường xuất hiện cạnh note đang có và đứng trước nó theo tên
@@ -910,7 +910,7 @@ async fn a_pdf_whose_name_is_not_text_is_skipped(cx: &mut TestAppContext) {
     )
     .unwrap();
     assert_eq!(made.pdfs.len(), 1);
-    let again = ask!(cx, app, add_pdfs(made.summary.id, vec![odd.clone()])).unwrap();
+    let again = ask!(cx, app, add_pdfs(made.summary.id, vec![odd.clone()], None)).unwrap();
     assert_eq!(again.skipped, [odd]);
     app.backend.close();
 }
@@ -1235,7 +1235,7 @@ async fn stuck_passages_and_own_words_survive_a_restart(cx: &mut TestAppContext)
     let none = "không có câu này ở đâu cả".to_owned();
     assert!(ask!(cx, app, mark_stuck(pdf, start, none)).is_err());
 
-    let note = ask!(cx, app, create_note(project, "Của tôi".into())).unwrap();
+    let note = ask!(cx, app, create_note(project, "Của tôi".into(), None)).unwrap();
     let words = |said: &str, parent| Attempt {
         doc: pdf,
         span,
@@ -1889,7 +1889,7 @@ async fn one_note(
 ) -> (ProjectData, NoteItem, StoreNotes) {
     let made = ask!(cx, app, create_project(home.project("Ghi", vec![]))).unwrap();
     let project = made.summary.id;
-    let note = ask!(cx, app, create_note(project, "Kỳ vọng".into())).unwrap();
+    let note = ask!(cx, app, create_note(project, "Kỳ vọng".into(), None)).unwrap();
     std::fs::write(&note.path, text).unwrap();
     (made, note, StoreNotes::new(app.backend.clone()))
 }
@@ -1972,7 +1972,7 @@ async fn a_note_whose_file_is_gone_stays_until_its_text_is_safe(cx: &mut TestApp
     let (made, note, notes) = one_note(&app, &home, "gốc", cx).await;
     // Còn một file khác, để thư mục không giống ổ đĩa đã tháo
     let project = made.summary.id;
-    ask!(cx, app, create_note(project, "Khác".into())).unwrap();
+    ask!(cx, app, create_note(project, "Khác".into(), None)).unwrap();
     let listed = |items: &[NoteItem], id: NoteId| items.iter().any(|n| n.id == id);
     let rescanned = |what: &str| {
         app.until(what, |e| match e {
@@ -2102,7 +2102,7 @@ async fn the_data_of_one_book_can_be_cleared(cx: &mut TestAppContext) {
     let foreign = block.replace(&hex(link.doc_prefix), &hex(beside.link));
     assert_ne!(foreign, block);
     let note = async |title: &str, text: String, cx: &mut TestAppContext| {
-        let note = ask!(cx, app, create_note(project, title.into())).unwrap();
+        let note = ask!(cx, app, create_note(project, title.into(), None)).unwrap();
         std::fs::write(&note.path, text).unwrap();
         note
     };
@@ -2209,5 +2209,264 @@ async fn clearing_sees_what_was_just_typed(cx: &mut TestAppContext) {
     let texts: Vec<_> = bin.map(|e| read(&e.unwrap().path())).collect();
     assert!(texts.iter().any(|t| t == "chữ vừa gõ thêm"), "{texts:?}");
     drop(open);
+    app.backend.close();
+}
+
+fn into(entry: impl Into<Entry>, to: Option<FolderId>, key: &str) -> Move {
+    Move {
+        entry: entry.into(),
+        to,
+        key: key.into(),
+    }
+}
+
+fn named(name: &str, parent: Option<FolderId>, entries: Vec<Move>) -> NewFolder {
+    NewFolder {
+        parent,
+        name: name.into(),
+        key: None,
+        entries,
+    }
+}
+
+/// Đường dẫn các thư mục và ghi chú, tính từ thư mục project.
+fn on_disk(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.file_name() == ".zbook" {
+                continue;
+            }
+            let rel = e.path().strip_prefix(root).unwrap().to_path_buf();
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+            if e.path().is_dir() {
+                dirs.push(e.path());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[gpui::test]
+async fn folders_move_notes_on_disk_and_leave_pdfs_alone(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let pdf = home.pdf("chu-viet.pdf");
+    let new = home.project("Toán", vec![pdf.clone()]);
+    let root = new.folder.clone();
+    let made = ask!(cx, app, create_project(new)).unwrap();
+    let project = made.summary.id;
+    let doc = ItemId::Pdf(made.pdfs[0].id);
+    let note = ask!(cx, app, create_note(project, "Bài".into(), None)).unwrap();
+    let notes = StoreNotes::new(app.backend.clone());
+    let mut open = cx.update(|cx| notes.open(note.id, cx)).await.ok().unwrap();
+    open.buffer.edit("chữ một".into());
+
+    // Gom vào thư mục mới khi ghi chú đang mở và chữ chưa kịp lưu
+    let item = ItemId::Note(note.id);
+    let entries = vec![into(doc, None, "a"), into(item, None, "b")];
+    let (chapter, now) = ask!(
+        cx,
+        app,
+        create_folder(project, named("Chương 1", None, entries))
+    )
+    .unwrap();
+    assert!(now.missed.is_empty(), "{:?}", now.missed);
+    assert_eq!(now.folders[0].path, root.join("Chương 1"));
+    assert_eq!(now.notes[0].folder, Some(chapter));
+    assert_eq!(now.pdfs, [(made.pdfs[0].id, Some(chapter), "a".to_owned())]);
+    assert!(pdf.is_file(), "PDF không bị dời");
+    assert_eq!(read(&root.join("Chương 1/Bài.md")), "chữ một");
+    open.buffer.edit("chữ hai".into());
+    wait_for("chữ vào file mới", || open.buffer.in_file());
+    assert_eq!(on_disk(&root), ["Chương 1", "Chương 1/Bài.md"]);
+    assert_eq!(read(&root.join("Chương 1/Bài.md")), "chữ hai");
+
+    // Thư mục con, rồi đổi tên thư mục cha
+    let sub = named("Bài: tập?", Some(chapter), vec![]);
+    let (sub, now) = ask!(cx, app, create_folder(project, sub)).unwrap();
+    let made_sub = now.folders.iter().find(|f| f.id == sub).unwrap();
+    assert_eq!(
+        (made_sub.name.as_ref(), made_sub.parent),
+        ("Bài tập", Some(chapter))
+    );
+    ask!(
+        cx,
+        app,
+        move_entries(project, vec![into(item, Some(sub), "b")], None)
+    )
+    .unwrap();
+    ask!(cx, app, rename_folder(project, chapter, "Phần 1".into())).unwrap();
+    open.buffer.edit("chữ ba".into());
+    wait_for("chữ vào file sau khi đổi tên thư mục", || {
+        open.buffer.in_file()
+    });
+    let all = ["Phần 1", "Phần 1/Bài tập", "Phần 1/Bài tập/Bài.md"];
+    assert_eq!(on_disk(&root), all);
+    assert_eq!(read(&root.join("Phần 1/Bài tập/Bài.md")), "chữ ba");
+    drop(open);
+
+    // Tên trùng thì báo, không gộp; vào chính nó thì không được
+    let (other, _) = ask!(cx, app, create_folder(project, named("Khác", None, vec![]))).unwrap();
+    let taken = ask!(cx, app, rename_folder(project, other, "phần 1".into()));
+    assert!(taken.unwrap_err().to_string().contains("phần 1"));
+    let entry = Entry::Folder(chapter);
+    let now = ask!(
+        cx,
+        app,
+        move_entries(project, vec![into(entry, Some(sub), "a")], None)
+    );
+    assert_eq!(now.unwrap().missed.len(), 1);
+    assert_eq!(on_disk(&root).len(), 4);
+
+    // Gỡ thư mục cha: thư mục con lên một cấp, PDF ra ngoài, file lạ ở nguyên
+    std::fs::write(root.join("Phần 1/hình.png"), "ảnh").unwrap();
+    let now = ask!(cx, app, move_entries(project, vec![], Some(chapter))).unwrap();
+    assert!(now.missed.is_empty(), "{:?}", now.missed);
+    assert_eq!(now.pdfs[0].1, None);
+    assert_eq!(now.notes[0].folder, Some(sub));
+    let left = [
+        "Bài tập",
+        "Bài tập/Bài.md",
+        "Khác",
+        "Phần 1",
+        "Phần 1/hình.png",
+    ];
+    assert_eq!(on_disk(&root), left);
+    let now = ask!(cx, app, move_entries(project, vec![], Some(other))).unwrap();
+    assert_eq!(now.folders.len(), 1);
+    assert!(!root.join("Khác").exists());
+
+    // Mở lại app: đúng cây đó
+    let last = [into(doc, Some(sub), "q")].to_vec();
+    ask!(cx, app, move_entries(project, last, None)).unwrap();
+    app.backend.close();
+    drop(app);
+    let app = home.open(cx);
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!((now.folders.len(), now.folders[0].id), (1, sub));
+    assert_eq!(
+        (now.pdfs[0].folder, now.notes[0].folder),
+        (Some(sub), Some(sub))
+    );
+    assert_eq!(
+        (now.notes[0].id, now.notes[0].title.as_ref()),
+        (note.id, "Bài")
+    );
+    app.backend.close();
+}
+
+#[gpui::test]
+async fn folders_changed_outside_the_app_are_followed(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let new = home.project("Ngoài", vec![home.pdf("chu-viet.pdf")]);
+    let root = new.folder.clone();
+    let put = |rel: &str, text: &str| {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    put("A/một.md", "chữ một");
+    put("A/B/hai.md", "chữ hai");
+    put(".ẩn/ba.md", "không thấy");
+    put("Khác/.zbook/project.json", "{}");
+    put("Khác/bốn.md", "của project khác");
+    put("gốc.md", "chữ gốc");
+    let app = home.open(cx);
+    let made = ask!(cx, app, create_project(new)).unwrap();
+    let project = made.summary.id;
+    assert_eq!(titles(&made).len(), 3, "{:?}", titles(&made));
+    let find = |folders: &[FolderItem], name: &str| {
+        let found = folders.iter().find(|f| f.name.as_ref() == name);
+        found.map(|f| (f.id, f.parent))
+    };
+    let (a, _) = find(&made.folders, "A").unwrap();
+    let (b, above) = find(&made.folders, "B").unwrap();
+    assert_eq!((above, made.folders.len()), (Some(a), 2));
+    let doc = ItemId::Pdf(made.pdfs[0].id);
+    ask!(
+        cx,
+        app,
+        move_entries(project, vec![into(doc, Some(b), "a")], None)
+    )
+    .unwrap();
+    let one = made
+        .notes
+        .iter()
+        .find(|n| n.title.as_ref() == "một")
+        .unwrap();
+    let notes = StoreNotes::new(app.backend.clone());
+    let mut open = cx.update(|cx| notes.open(one.id, cx)).await.ok().unwrap();
+
+    // Đổi tên thư mục bằng trình quản lý file, khi ghi chú bên trong đang mở
+    while app.events.try_recv().is_ok() {}
+    std::fs::rename(root.join("A"), root.join("Mới")).unwrap();
+    let (items, folders) = app.until("theo thư mục đổi tên", |e| match e {
+        AppEvent::Notes { items, folders, .. } if find(&folders, "Mới").is_some() => {
+            Some((items, folders))
+        }
+        _ => None,
+    });
+    assert_eq!(find(&folders, "Mới"), Some((a, None)));
+    assert_eq!(
+        find(&folders, "B"),
+        Some((b, Some(a))),
+        "PDF bên trong đi theo"
+    );
+    assert_eq!((items.len(), folders.len()), (3, 2));
+    assert!(items.iter().any(|n| n.id == one.id && n.folder == Some(a)));
+    open.buffer.edit("gõ tiếp".into());
+    wait_for("chữ vào chỗ mới", || open.buffer.in_file());
+    assert_eq!(read(&root.join("Mới/một.md")), "gõ tiếp");
+    assert!(!root.join("A").exists(), "không dựng lại thư mục cũ");
+    drop(open);
+
+    // Xóa cả thư mục: ghi chú mất theo, thư mục còn PDF thì ở lại
+    std::fs::remove_dir_all(root.join("Mới")).unwrap();
+    let folders = app.until("thư mục bị xóa", |e| match e {
+        AppEvent::Notes { items, folders, .. } if items.len() == 1 => Some(folders),
+        _ => None,
+    });
+    assert_eq!(folders.len(), 2);
+    ask!(
+        cx,
+        app,
+        move_entries(project, vec![into(doc, None, "a")], None)
+    )
+    .unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert!(now.folders.is_empty(), "{:?}", now.folders);
+    app.backend.close();
+}
+
+#[gpui::test]
+async fn files_and_companions_land_in_the_folder(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let new = home.project("Vào", vec![]);
+    let root = new.folder.clone();
+    let project = ask!(cx, app, create_project(new)).unwrap().summary.id;
+    let (folder, _) = ask!(cx, app, create_folder(project, named("Sách", None, vec![]))).unwrap();
+    let paths = vec![home.pdf("chu-viet.pdf")];
+    let report = ask!(cx, app, add_pdfs(project, paths, Some(folder))).unwrap();
+    assert_eq!(report.added[0].folder, Some(folder));
+    let doc = report.added[0].id;
+    let kept = ask!(cx, app, companion_note(project, doc)).unwrap();
+    assert_eq!(kept.folder, Some(folder));
+    assert!(kept.path.starts_with(root.join("Sách")) && kept.path.is_file());
+    let note = ask!(cx, app, create_note(project, "Riêng".into(), Some(folder))).unwrap();
+    assert_eq!(note.path, root.join("Sách/Riêng.md"));
+    // Gỡ PDF, gỡ thư mục, rồi hoàn tác việc gỡ PDF: nó ra ngoài chứ không mất
+    ask!(cx, app, remove_pdf(project, doc)).unwrap();
+    ask!(cx, app, move_entries(project, vec![], Some(folder))).unwrap();
+    ask!(cx, app, restore_pdf(project, doc)).unwrap();
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    assert_eq!((now.pdfs.len(), now.pdfs[0].folder), (1, None));
+    // Thư mục không còn thì file vẫn vào project
+    let paths = vec![home.pdf("scan.pdf")];
+    let report = ask!(cx, app, add_pdfs(project, paths, Some(folder))).unwrap();
+    assert_eq!(report.added[0].folder, None);
     app.backend.close();
 }

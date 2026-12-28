@@ -11,7 +11,7 @@ use zbook_core::workspace::TabKind;
 use zbook_core::{DocId, NoteId};
 use zbook_ui::fake::MemoryLibrary;
 use zbook_ui::model::library::Group;
-use zbook_ui::service::ItemId;
+use zbook_ui::service::{Entry, ItemId};
 use zbook_ui::views::shell::{Options, Shell};
 
 pub const TEXTBOOK: ItemId = ItemId::Pdf(DocId(1));
@@ -206,12 +206,38 @@ impl Zbook {
 
     // Chuột
 
-    pub fn row(&self, item: ItemId, cx: &mut TestAppContext) -> Point<Pixels> {
+    pub fn row(&self, entry: impl Into<Entry>, cx: &mut TestAppContext) -> Point<Pixels> {
+        let entry = entry.into();
         self.on(cx, |window, cx| {
+            let rows = self.shell.read(cx).sidebar.read(cx).rows();
+            let place = ["tree", "pdf", "note"].into_iter().zip(&rows);
+            let mut found = place
+                .filter_map(|(id, rows)| Some((id, rows.iter().position(|r| r.entry == entry)?)));
+            let id = found.next().expect("hàng có trong sidebar");
+            window.find(id).bounds().center()
+        })
+    }
+
+    /// Cây thư mục như đang thấy, mỗi cấp thụt vào hai dấu cách.
+    pub fn tree(&self, cx: &mut TestAppContext) -> Vec<String> {
+        self.on(cx, |_, cx| {
+            let shell = self.shell.read(cx);
+            let library = shell.models.library.read(cx);
+            let rows = shell.sidebar.read(cx).rows();
+            let line = |row: &zbook_ui::model::tree::Row| {
+                let title = library.entry_title(row.entry).unwrap_or_default();
+                format!("{}{title}", "  ".repeat(row.depth))
+            };
+            rows[0].iter().map(line).collect()
+        })
+    }
+
+    /// Thư mục có tên này.
+    pub fn folder(&self, name: &str, cx: &mut TestAppContext) -> Entry {
+        self.on(cx, |_, cx| {
             let library = self.shell.read(cx).models.library.read(cx);
-            let index = library.index_of(item).expect("hàng có trong sidebar");
-            let id = if item.is_pdf() { "pdf" } else { "note" };
-            window.find((id, index)).bounds().center()
+            let found = library.folders().iter().find(|f| f.name.as_ref() == name);
+            Entry::Folder(found.expect("có thư mục này").id)
         })
     }
 

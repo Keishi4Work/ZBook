@@ -18,6 +18,10 @@ row_id!(
 );
 row_id!(ProjectId);
 row_id!(NoteId);
+row_id!(
+    /// Thư mục người dùng xếp trong một project.
+    FolderId
+);
 
 /// Số trang đếm từ 0. Giao diện và link `zbook://` đếm từ 1: đổi bằng [`PageIx::display`] và
 /// [`PageIx::from_display`], không cộng trừ tay.

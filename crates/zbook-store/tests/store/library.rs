@@ -381,6 +381,7 @@ fn project_json_edge_cases() {
         id: "x".into(),
         name: "n".into(),
         docs: vec![],
+        folders: vec![],
     };
     assert!(project_file::write(&dir.path().join("da xoa"), &f, &[]).is_err());
     assert!(!dir.path().join("da xoa").exists());
@@ -403,6 +404,7 @@ fn project_json_edge_cases() {
                 title: "x".into(),
                 path: (*p).into(),
                 size: 1,
+                folder: None,
             })
             .collect(),
         ..f
@@ -430,6 +432,7 @@ fn a_moved_folder_brings_back_what_an_old_db_does_not_know() {
         title: "mới".into(),
         path: "/sach/moi.pdf".into(),
         size: 1,
+        folder: None,
     });
     let to = Path::new("/noi khac/p");
     let (q, how) = project_file::open_folder(&db.user, to, Some(&file), |_| false, NOW).unwrap();
@@ -446,12 +449,14 @@ fn a_dropped_path_is_kept_in_a_copy() {
         title: "a".into(),
         path: path.into(),
         size: 1,
+        folder: None,
     };
     let file = |path| project_file::ProjectFile {
         format: 1,
         id: "x".into(),
         name: "n".into(),
         docs: vec![doc(path)],
+        folders: vec![],
     };
     let count = || {
         std::fs::read_dir(dir.path().join(".zbook"))
@@ -477,6 +482,7 @@ fn an_unreadable_project_json_is_not_overwritten() {
         id: "x".into(),
         name: "n".into(),
         docs: vec![],
+        folders: vec![],
     };
     assert!(project_file::write(dir.path(), &f, &[]).is_err());
     assert!(at.join("bên trong").is_dir());

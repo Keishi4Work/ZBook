@@ -150,7 +150,7 @@ fn rows_reorder_inside_their_group(cx: &mut TestAppContext) {
             "Giáo trình Xác suất"
         ]
     );
-    assert!(app.service.calls().iter().any(|c| c == "set_sort_key"));
+    assert!(app.service.calls().iter().any(|c| c == "move_entries"));
     // Cùng việc đó bằng bàn phím
     app.press("ctrl-shift-b ctrl-shift-b", cx);
     app.act(FocusSidebar, cx);

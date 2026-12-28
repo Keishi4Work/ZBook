@@ -5,6 +5,7 @@ pub use open_notes::StoreNotes;
 mod clear;
 mod covers;
 mod files;
+mod folders;
 mod import;
 mod items;
 mod notes;
@@ -30,7 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
-use zbook_core::{DocId, NoteId, PageIx, ProjectId};
+use zbook_core::{DocId, FolderId, NoteId, PageIx, ProjectId};
 use zbook_ingest::{FileStamp, Ingest, IngestConfig, WorkerCommand};
 use zbook_platform::dirs::Dirs;
 use zbook_store::notes::fs::Trash;
@@ -347,7 +348,7 @@ impl Backend {
             .await?;
         // Project đã có rồi: file nào không vào được thì báo riêng, không coi như chưa tạo được project
         if !new.pdfs.is_empty()
-            && let Err(e) = self.clone().add_pdfs(id, new.pdfs).await
+            && let Err(e) = self.clone().add_pdfs(id, new.pdfs, None).await
         {
             self.log.line(&format!("nhập PDF: {e:#}"));
             self.send(AppEvent::Failed(strings::failed(&format!("{e:#}")).into()));
@@ -438,14 +439,7 @@ impl Backend {
                 self.index_note(id, hash.0, text.to_string())?;
                 self.tell_note(id)
             }
-            NoteEvent::Renamed { note, rel_path } => {
-                let id = NoteId(note.0);
-                let (rel, title) = notes::rel_and_title(&rel_path);
-                self.store
-                    .user(move |c| note::rename(c, id, &rel, &title))
-                    .recv()?;
-                self.tell_note(id)
-            }
+            NoteEvent::Renamed { note, rel_path } => self.note_renamed(NoteId(note.0), &rel_path),
             NoteEvent::Folder { project_dir } => self.folder_changed(&project_dir),
             NoteEvent::OnDisk {
                 error: Some(why), ..
@@ -612,9 +606,10 @@ impl LibraryService for StoreLibrary {
         &self,
         project: ProjectId,
         paths: Vec<PathBuf>,
+        folder: Option<FolderId>,
         cx: &App,
     ) -> Task<Result<AddReport>> {
-        self.go(cx, |b| b.add_pdfs(project, paths))
+        self.go(cx, move |b| b.add_pdfs(project, paths, folder))
     }
 
     fn remove_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>> {
@@ -724,11 +719,16 @@ impl LibraryService for StoreLibrary {
         })
     }
 
-    fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>> {
-        self.go(
-            cx,
-            move |b| async move { b.create_note(project, title).await },
-        )
+    fn create_note(
+        &self,
+        project: ProjectId,
+        title: String,
+        folder: Option<FolderId>,
+        cx: &App,
+    ) -> Task<Result<NoteItem>> {
+        self.go(cx, move |b| async move {
+            b.create_note(project, title, folder).await
+        })
     }
 
     fn companion_note(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<NoteItem>> {
@@ -810,17 +810,39 @@ impl LibraryService for StoreLibrary {
         }
     }
 
-    fn set_sort_key(
+    fn create_folder(
         &self,
         project: ProjectId,
-        item: ItemId,
-        key: String,
+        new: NewFolder,
         cx: &App,
-    ) -> Task<Result<()>> {
-        self.write(cx, move |c| match item {
-            ItemId::Pdf(id) => doc::set_sort_key(c, project, id, &key),
-            ItemId::Note(id) => note::set_sort_key(c, id, &key),
-        })
+    ) -> Task<Result<(FolderId, Arrangement)>> {
+        self.go(cx, move |b| async move { b.create_folder(project, new) })
+    }
+
+    fn rename_folder(
+        &self,
+        project: ProjectId,
+        id: FolderId,
+        name: String,
+        cx: &App,
+    ) -> Task<Result<Arrangement>> {
+        self.go(
+            cx,
+            move |b| async move { b.rename_folder(project, id, &name) },
+        )
+    }
+
+    fn move_entries(
+        &self,
+        project: ProjectId,
+        moves: Vec<Move>,
+        drop: Option<FolderId>,
+        cx: &App,
+    ) -> Task<Result<Arrangement>> {
+        self.go(
+            cx,
+            move |b| async move { b.move_entries(project, moves, drop) },
+        )
     }
 
     fn progress(&self, project: ProjectId, cx: &App) -> Task<Result<ProgressData>> {

@@ -29,6 +29,11 @@ pub(crate) const NOTES: Ordered = Ordered {
     item: "id",
     list: "project_id = ?1 AND removed_at IS NULL",
 };
+pub(crate) const FOLDERS: Ordered = Ordered {
+    table: "folder",
+    item: "id",
+    list: "project_id = ?1",
+};
 
 impl Ordered {
     /// Khóa cho phần tử thêm vào cuối danh sách.

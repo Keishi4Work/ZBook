@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
-use zbook_core::{DocHash, DocId, ProjectId};
+use zbook_core::{DocHash, DocId, FolderId, ProjectId};
 use zbook_ingest::{DocJob, FileStamp, HashRun, KnownPage, Picked, View, hash_file, pick};
 use zbook_store::doc::{Added, Doc, DocPath, DocState, NewDoc};
-use zbook_store::{Connection, Error, doc, meta, now_ms, page};
+use zbook_store::{Connection, Error, doc, folder, meta, now_ms, page};
 use zbook_ui::service::{AddReport, AppEvent, ImportFile, ImportPreview, PdfItem};
 use zbook_ui::strings;
 
@@ -29,6 +29,15 @@ const WINDOW_FOR_ONE: Duration = Duration::from_secs(10);
 pub(super) struct Pending {
     project: i64,
     path: PathBuf,
+    /// Thư mục trong project mà file được thả vào.
+    #[serde(default)]
+    folder: Option<i64>,
+}
+
+impl Pending {
+    fn is(&self, project: ProjectId, path: &Path) -> bool {
+        self.project == project.0 && self.path == path
+    }
 }
 
 /// PDF trong những gì vừa thả, kể cả trong thư mục, và các file bỏ qua: file lẻ không phải PDF, và PDF có tên không
@@ -109,10 +118,31 @@ fn set_pending(c: &Connection, list: &[Pending]) -> zbook_store::Result<()> {
     meta::set(c, meta::PENDING_IMPORT, json.transpose()?.as_deref())
 }
 
-fn forget(c: &Connection, gone: &Pending) -> zbook_store::Result<()> {
+/// File đã xong. Trả về thư mục mà nó được thả vào.
+fn finish(
+    c: &Connection,
+    project: ProjectId,
+    path: &Path,
+) -> zbook_store::Result<Option<FolderId>> {
     let mut list = pending(c)?;
-    list.retain(|p| p != gone);
-    set_pending(c, &list)
+    let mine = list.iter().find(|p| p.is(project, path));
+    let folder = mine.and_then(|p| p.folder).map(FolderId);
+    list.retain(|p| !p.is(project, path));
+    set_pending(c, &list)?;
+    Ok(folder)
+}
+
+/// Thư mục có thể vừa bị gỡ trong lúc băm file: khi đó PDF ở ngoài.
+fn put(
+    c: &Connection,
+    project: ProjectId,
+    doc: DocId,
+    folder: FolderId,
+) -> zbook_store::Result<()> {
+    match folder::get(c, folder)? {
+        Some(f) if f.project == project => folder::put_doc(c, project, doc, Some(folder), None),
+        _ => Ok(()),
+    }
 }
 
 /// PDF còn việc phải làm hoặc còn trang lỗi để thử lại, theo thứ tự project rồi thứ tự người dùng xếp.
@@ -213,6 +243,7 @@ impl Backend {
         self: Arc<Self>,
         project: ProjectId,
         paths: Vec<PathBuf>,
+        folder: Option<FolderId>,
     ) -> Result<AddReport> {
         let (files, skipped) = collect(paths);
         let window = if files.len() == 1 {
@@ -225,6 +256,7 @@ impl Backend {
             .map(|p| Pending {
                 project: project.0,
                 path: p.path.clone(),
+                folder: folder.map(|f| f.0),
             })
             .collect();
         // Ghi lại trước khi băm: app tắt giữa chừng thì lần mở sau làm tiếp
@@ -232,9 +264,8 @@ impl Backend {
             .user(move |c| {
                 let mut list = pending(c)?;
                 for p in new {
-                    if !list.contains(&p) {
-                        list.push(p);
-                    }
+                    list.retain(|old| !old.is(project, &p.path));
+                    list.push(p);
                 }
                 set_pending(c, &list)
             })
@@ -311,11 +342,8 @@ impl Backend {
                     Err(e) => {
                         self.log.line(&format!("không đọc được file vừa thêm: {e}"));
                         failed.push(file.title.clone());
-                        let gone = Pending {
-                            project: project.0,
-                            path: file.path.clone(),
-                        };
-                        self.store.user(move |c| forget(c, &gone)).recv()?;
+                        let path = file.path.clone();
+                        (self.store.user(move |c| finish(c, project, &path))).recv()?;
                     }
                 }
             }
@@ -340,14 +368,14 @@ impl Backend {
         let (id, added) = self
             .store
             .user(move |c| {
-                forget(
-                    c,
-                    &Pending {
-                        project: project.0,
-                        path: new.path.clone(),
-                    },
-                )?;
-                doc::add(c, project, &new, now_ms())
+                let folder = finish(c, project, &new.path)?;
+                let (id, added) = doc::add(c, project, &new, now_ms())?;
+                if let Some(folder) = folder
+                    && added != Added::AlreadyInProject
+                {
+                    put(c, project, id, folder)?;
+                }
+                Ok((id, added))
             })
             .recv()?;
         if added == Added::AlreadyInProject {

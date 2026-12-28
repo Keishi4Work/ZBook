@@ -152,6 +152,16 @@ impl NoteFs for TestFs {
         self.whole("remove", p)?;
         RealFs.remove(p)
     }
+    fn create_dir(&self, p: &Path) -> io::Result<()> {
+        let _busy = self.busy();
+        self.whole("write", p)?;
+        RealFs.create_dir(p)
+    }
+    fn remove_dir(&self, p: &Path) -> io::Result<()> {
+        let _busy = self.busy();
+        self.whole("remove", p)?;
+        RealFs.remove_dir(p)
+    }
     fn sync_dir(&self, d: &Path) -> io::Result<()> {
         let _busy = self.busy();
         self.whole("sync", d)
