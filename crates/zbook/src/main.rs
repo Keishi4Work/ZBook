@@ -257,12 +257,12 @@ fn paths(request: Request) -> Vec<PathBuf> {
 /// Cửa sổ chỉ để báo lỗi. Thoát với mã lỗi.
 fn fatal(why: &str, log: &Log, quit: flume::Receiver<()>) -> ExitCode {
     eprintln!("zbook: {why}");
-    let view = Fatal {
-        why: why.to_owned().into(),
-        log: log.path.display().to_string().into(),
-    };
+    let (why, log) = (why.to_owned(), log.path.display().to_string());
     start(quit, move |cx| {
-        open_window(cx, move |_, cx| cx.new(|_| view)).detach();
+        open_window(cx, move |window, cx| {
+            cx.new(|cx| Fatal::new(&why, &log, window, cx))
+        })
+        .detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
     ExitCode::FAILURE
