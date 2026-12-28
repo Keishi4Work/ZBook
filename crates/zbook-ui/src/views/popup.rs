@@ -13,8 +13,8 @@ pub enum Place {
     At(Point<Pixels>),
     /// Dưới nút project.
     TitleLeft,
-    /// Trên thanh trạng thái, `left` tính từ mép trái cửa sổ.
-    Foot { left: f32 },
+    /// Trên thanh trạng thái, `left` tính từ mép trái cửa sổ, `up` là phần nhích thêm lên trên.
+    Foot { left: f32, up: f32 },
     /// Giữa, sát thanh tiêu đề.
     Top,
     /// Hộp thoại có nền tối, cách đỉnh một khoảng.

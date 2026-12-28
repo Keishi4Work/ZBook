@@ -10,6 +10,7 @@ pub mod fatal;
 pub mod find;
 pub mod home;
 pub mod jobs;
+pub mod lights;
 pub mod note;
 pub mod panes;
 pub mod pdf;

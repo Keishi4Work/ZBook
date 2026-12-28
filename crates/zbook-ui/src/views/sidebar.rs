@@ -1,4 +1,5 @@
-use super::jobs::foot;
+use super::jobs::{Foot, foot};
+use super::lights::lights;
 use super::search_panel::{PanelEvent, SearchPanel};
 use crate::actions::*;
 use crate::model::drag::Source;
@@ -69,6 +70,8 @@ pub struct Sidebar {
     pub menu_for: Option<ItemId>,
     /// Bảng Việc nền đang mở ngay trên chân sidebar.
     pub jobs_open: bool,
+    /// Hẹp quá thì nút Cài đặt chỉ còn icon, nhường chỗ cho các nút trạng thái.
+    pub narrow: bool,
     editing: Option<Editing>,
     slide: Option<Slide>,
     folds: [Option<Tween<f32>>; 2],
@@ -101,6 +104,7 @@ impl Sidebar {
         .detach();
         cx.observe(&models.drag, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.ai, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.setup, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             focus: cx.focus_handle(),
             cursor: None,
@@ -108,6 +112,7 @@ impl Sidebar {
             hovered: None,
             menu_for: None,
             jobs_open: false,
+            narrow: false,
             editing: None,
             slide: None,
             folds: [None, None],
@@ -852,83 +857,121 @@ impl Sidebar {
         }
     }
 
-    fn foot(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// Dòng việc nền có đang hiện trên hàng Cài đặt không.
+    pub fn shows_jobs(&self, cx: &App) -> bool {
+        self.search_panel().is_none() && self.jobs(cx).is_some()
+    }
+
+    fn jobs(&self, cx: &App) -> Option<Foot> {
+        let download = self.models.ai.read(cx).info().download();
+        foot(self.models.library.read(cx), download)
+    }
+
+    /// Dòng việc nền, chỉ có khi có việc. Đang tìm thì chỗ này là gợi ý phím.
+    fn above_foot(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        if let Some(panel) = self.search_panel() {
+            return Some(panel.read(cx).hints(window, cx).into_any_element());
+        }
         let t = theme(cx);
-        let jobs = {
-            let ai = self.models.ai.read(cx);
-            foot(self.models.library.read(cx), ai.info().download())
-        };
         let hover = t.bg_hover;
-        div()
+        let jobs = self.jobs(cx)?;
+        let ink = if jobs.alert {
+            t.warning
+        } else {
+            t.text_tertiary
+        };
+        let line = div()
+            .id("jobs")
+            .test_support()
+            .role(Role::Button)
+            .aria_label(s::jobs(&jobs.label))
+            .h_row()
+            .min_w_0()
+            .gap(px(space::S6))
+            .h(px(size::HIT_MIN))
+            .px(px(space::S6))
+            // Chữ thẳng hàng với tên file ở trên
+            .ml(px(-space::S6))
+            .rounded(px(radius::CONTROL))
+            .text_color(ink)
+            .map(|d| match self.jobs_open {
+                true => d.bg(t.bg_pressed).text_color(t.text_primary),
+                // Bảng nói đủ hơn, nên lúc mở thì thôi chú thích
+                false => d.hover(move |d| d.bg(hover)).tooltip(Tip::build(
+                    jobs.detail.clone().unwrap_or(jobs.label.clone()),
+                    None,
+                )),
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.models.dispatch(OpenJobs::default(), window, cx)
+            }))
+            .children((jobs.alert).then(|| icon(IconName::TriangleAlert, metrics::ICON_SM, ink)))
+            .children(jobs.part.map(|part| ring(part, metrics::ICON_SM, cx)))
+            .child(div().min_w_0().truncate().child(jobs.label.clone()));
+        Some(div().flex().min_w_0().child(line).into_any_element())
+    }
+
+    /// Nút Cài đặt bên trái, các nút trạng thái bên phải.
+    fn settings_row(&self, cx: &Context<Self>) -> Div {
+        let t = theme(cx);
+        let (hover, press, focus) = (t.bg_hover, t.bg_pressed, t.focus_ring());
+        let settings = div()
+            .id("side-settings")
+            .test_support()
+            .role(Role::Button)
+            .aria_label(s::SETTINGS)
+            .tab_index(0)
             .h_row()
             .flex_none()
             .gap(px(space::S6))
+            .h(px(size::HIT_MIN))
+            .px(px(space::S6))
+            // Icon thẳng hàng với các hàng ở trên
+            .ml(px(-space::S6))
+            .rounded(px(radius::ROW))
+            .text_color(t.text_secondary)
+            .hover(move |d| d.bg(hover))
+            .active(move |d| d.bg(press))
+            .focus_visible(move |d| d.shadow(focus))
+            .on_click(
+                cx.listener(|this, _, window, cx| this.models.dispatch(OpenSettings, window, cx)),
+            )
+            .child(icon(IconName::Settings, metrics::ICON_SM, t.text_secondary))
+            .map(|d| match self.narrow {
+                true => d.tooltip(Tip::build(s::SETTINGS, None)),
+                false => d.child(s::SETTINGS),
+            });
+        div()
+            .h_row()
+            .flex_none()
+            .justify_between()
             .h(px(size::STATUSBAR))
             .pl(px(space::S12))
             .pr(px(space::S4))
+            .child(settings)
+            .child(lights(&self.models, cx))
+    }
+
+    fn foot(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = theme(cx);
+        let above = self.above_foot(window, cx).map(|row| {
+            div()
+                .h_row()
+                .h(px(size::STATUSBAR))
+                .pl(px(space::S12))
+                .pr(px(space::S4))
+                .overflow_hidden()
+                .child(row)
+        });
+        div()
+            .v_stack()
+            .flex_none()
             .border_t_1()
             .border_color(t.border_subtle)
             .text(text::SMALL)
             .text_color(t.text_tertiary)
-            .child(match self.search_panel() {
-                Some(panel) => div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(panel.read(cx).hints(window, cx))
-                    .into_any_element(),
-                // Nút Cài đặt vẫn ở mép phải
-                None => div()
-                    .flex_1()
-                    .children(jobs.map(|jobs| {
-                        let ink = if jobs.alert {
-                            t.warning
-                        } else {
-                            t.text_tertiary
-                        };
-                        let line = div()
-                            .id("jobs")
-                            .test_support()
-                            .role(Role::Button)
-                            .aria_label(s::jobs(&jobs.label))
-                            .h_row()
-                            .min_w_0()
-                            .gap(px(space::S6))
-                            .h(px(size::HIT_MIN))
-                            .px(px(space::S6))
-                            // Chữ thẳng hàng với tên file ở trên
-                            .ml(px(-space::S6))
-                            .rounded(px(radius::CONTROL))
-                            .text_color(ink)
-                            .map(|d| match self.jobs_open {
-                                true => d.bg(t.bg_pressed).text_color(t.text_primary),
-                                // Bảng nói đủ hơn, nên lúc mở thì thôi chú thích
-                                false => d.hover(move |d| d.bg(hover)).tooltip(Tip::build(
-                                    jobs.detail.clone().unwrap_or(jobs.label.clone()),
-                                    None,
-                                )),
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.models.dispatch(OpenJobs::default(), window, cx)
-                            }))
-                            .children(
-                                (jobs.alert)
-                                    .then(|| icon(IconName::TriangleAlert, metrics::ICON_SM, ink)),
-                            )
-                            .children(jobs.part.map(|part| ring(part, metrics::ICON_SM, cx)))
-                            .child(div().min_w_0().truncate().child(jobs.label.clone()));
-                        div().flex().min_w_0().child(line)
-                    }))
-                    .min_w_0()
-                    .into_any_element(),
-            })
-            .child(
-                IconButton::new("settings", IconName::Settings, s::SETTINGS)
-                    .small()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.models.dispatch(OpenSettings, window, cx)
-                    })),
-            )
+            .children(above)
+            .child(self.settings_row(cx))
     }
 
     /// Chiều cao hai danh sách. Vừa thì cao tự nhiên; không vừa thì PDF cuộn riêng, ghi chú tối đa 40%.
@@ -979,6 +1022,11 @@ impl Render for Sidebar {
             + metrics::SIDE_SEARCH_H
             + if summary.is_some() {
                 metrics::SIDE_PROGRESS_H
+            } else {
+                0.0
+            }
+            + if self.shows_jobs(cx) {
+                size::STATUSBAR
             } else {
                 0.0
             }

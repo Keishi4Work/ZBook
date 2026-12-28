@@ -7,11 +7,26 @@ Cập nhật 24/12/2026. Tab `system` trên [canvas](https://claude.ai/artifact/
 | Nơi | Mở bằng | Dạng |
 |---|---|---|
 | Tiến độ | Nhấn dòng "Đã đọc 276/1.454 trang" đầu sidebar; menu "Đã đọc" ở thanh dưới PDF; bảng lệnh | Tab trong pane đang focus, mỗi project một tab **[TK]** |
-| Việc nền | Nhấn chữ trạng thái góc dưới sidebar, chữ này chỉ có khi có việc; bảng lệnh | Lớp nổi 360 px, neo trên thanh dưới, Esc hoặc nhấn ra ngoài để đóng |
-| Cài đặt | Bánh răng góc dưới sidebar; bảng lệnh | Hộp thoại 800×600 giữa cửa sổ, nền tối 36% đen; cao tối đa bằng cửa sổ trừ 48, nội dung cuộn |
+| Việc nền | Nhấn dòng việc nền ngay trên hàng Cài đặt ở chân sidebar, dòng này chỉ có khi có việc; bảng lệnh | Lớp nổi 360 px, neo trên dòng đó, Esc hoặc nhấn ra ngoài để đóng |
+| Cài đặt | Nút "Cài đặt" góc dưới trái sidebar; nút trạng thái cùng hàng mở thẳng mục của nó; bảng lệnh | Hộp thoại 800×600 giữa cửa sổ, nền tối 36% đen; cao tối đa bằng cửa sổ trừ 48, nội dung cuộn |
 
 Tiến độ là tab để đặt cạnh PDF được. Nó không phải file, không hiện trong hai nhóm của sidebar, và vẫn tính vào giới hạn 2 pane.
 Trang tổng quan của project chỉ xem nhanh và dẫn sang đây.
+
+### Chân sidebar (Keishi, 28/12)
+
+Một hàng luôn đứng yên: "Cài đặt" bên trái, các nút trạng thái **AI**, **OCR**, **Nghe** bên phải. Rê chuột thì nói rõ trạng thái, bấm thì mở đúng mục Cài đặt. Việc nền, hoặc gợi ý phím lúc đang tìm, có hàng riêng ở trên. Code: `views/lights.rs`.
+
+| Dấu | Nghĩa |
+|---|---|
+| ✓ | Dùng được. AI chưa nạp model hay chạy chậm vẫn là ✓, chú thích nói thêm |
+| ⊕ | Chưa cài hoặc còn thiếu, bấm để cài |
+| Vòng quay, vòng phần trăm | Đang khởi động hoặc kiểm tra, đang tải model |
+| ⓘ đỏ | Hỏng |
+| Vòng nét đứt mờ | Bản này chưa có |
+
+Mỗi trạng thái một hình, vì theme Đơn sắc không có màu. Tắt AI thì nút AI biến mất như mọi nút AI khác. Sidebar hẹp hơn 240 px thì "Cài đặt" chỉ còn icon.
+**Nghe** chờ phần sách nói: nối trạng thái thật vào `lights::voice`, thay nội dung `Section::Voice` trong `views/settings/mod.rs`.
 
 ## 2. Tiến độ (PRO)
 
@@ -37,7 +52,7 @@ Trang tổng quan của project chỉ xem nhanh và dẫn sang đây.
 
 ## 3. Việc nền (APP-04)
 
-Chữ ở góc sidebar là bản tóm tắt. Khi nhiều việc cùng lúc, hiện việc có mức cao nhất:
+Dòng việc nền ở chân sidebar là bản tóm tắt. Khi nhiều việc cùng lúc, hiện việc có mức cao nhất:
 lỗi cần xử lý (ổ đĩa đầy, trang lỗi) > đã tạm dừng > tạm nghỉ khi AI trả lời > đang nhận dạng chữ > dựng chỉ mục > tải model. Không có gì để báo thì không hiện chữ nào (Keishi, 25/12).
 
 | Trạng thái | Artboard | Hành vi |
@@ -57,7 +72,7 @@ lỗi cần xử lý (ổ đĩa đầy, trang lỗi) > đã tạm dừng > tạm
 
 ## 4. Cài đặt (APP-01, APP-05, APP-07)
 
-Bốn mục: **Giao diện** (`SetLook`), **AI học tập** (`SetAi`, `SetAiDark`, `SetAiNone`, `SetAiOff`), **Nhận dạng chữ** (Keishi, 25/12; chưa có hình), **Dữ liệu** (`SetData`, `SetDataSync`). Áp dụng ngay, không có nút Lưu. Mở lại đúng mục đã xem lần trước.
+Năm mục: **Giao diện** (`SetLook`), **AI học tập** (`SetAi`, `SetAiDark`, `SetAiNone`, `SetAiOff`), **Nhận dạng chữ** (Keishi, 25/12; chưa có hình), **Giọng đọc** (Keishi, 28/12; chờ phần sách nói), **Dữ liệu** (`SetData`, `SetDataSync`). Áp dụng ngay, không có nút Lưu. Mở lại đúng mục đã xem lần trước.
 
 - **Giao diện:** năm thẻ theme (Sáng, Tối, Đơn sắc sáng, Đơn sắc tối, Gỗ) và công tắc "Theo hệ thống" (hình trong tab vẽ bản cũ có ba thẻ, làm theo câu này). Cỡ chữ ghi chú 14 đến 20 px **[TK]**. Màu trang PDF ở đây chỉ là mặc định cho PDF mở lần đầu. Giảm chuyển động theo hệ điều hành, không có công tắc.
 - **Nhận dạng chữ:** Tesseract đã đủ, chưa cài, thiếu ngôn ngữ hay không chạy được; lệnh cài kèm "Copy" và "Kiểm tra lại"; công tắc "Tự nhận dạng ở nền" là một với "Tạm dừng" ở Việc nền.

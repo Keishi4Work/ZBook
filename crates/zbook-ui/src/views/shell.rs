@@ -406,6 +406,7 @@ impl Shell {
                 .settings
                 .sidebar_width
                 .clamp(size::SIDEBAR_MIN, size::SIDEBAR_MAX);
+            this.fit_sidebar(cx);
             this.models.prefs.update(cx, |prefs, cx| {
                 prefs.settings = startup.settings;
                 crate::theme::apply(prefs.settings.theme, prefs.appearance, cx);
@@ -832,10 +833,21 @@ impl Shell {
             )
     }
 
+    fn fit_sidebar(&self, cx: &mut Context<Self>) {
+        let narrow = self.side_width < metrics::SIDE_WORDS;
+        self.sidebar.update(cx, |sidebar, cx| {
+            if sidebar.narrow != narrow {
+                sidebar.narrow = narrow;
+                cx.notify();
+            }
+        });
+    }
+
     fn set_side_width(&mut self, width: f32, save: bool, cx: &mut Context<Self>) {
         self.side_width = width.clamp(size::SIDEBAR_MIN, size::SIDEBAR_MAX).round();
         let now = cx.background_executor().now();
         self.side = Tween::new(self.side_width, self.side_width, motion::LAYOUT, now);
+        self.fit_sidebar(cx);
         if save {
             let width = self.side_width;
             self.models.prefs.update(cx, |p, cx| {
@@ -905,10 +917,10 @@ impl Shell {
                 .top(px(size::TITLEBAR + space::S2))
                 .child(view)
                 .into_any_element(),
-            Place::Foot { left } => div()
+            Place::Foot { left, up } => div()
                 .absolute()
                 .left(px(left))
-                .bottom(px(size::STATUSBAR + space::S4))
+                .bottom(px(size::STATUSBAR + up + space::S4))
                 .child(view)
                 .into_any_element(),
             Place::Top => div()

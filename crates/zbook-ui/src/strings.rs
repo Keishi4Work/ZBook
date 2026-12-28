@@ -231,6 +231,36 @@ pub const OCR_AUTO_HINT: &str =
     "Khi tắt, trang quét vẫn đọc được, chỉ chưa tìm và chưa hỏi AI được.";
 pub const COPIED: &str = "Đã copy";
 pub const OCR_CHECK: &str = "Kiểm tra lại";
+pub const VOICE: &str = "Giọng đọc";
+pub const VOICE_SOON: &str = "Zbook sẽ đọc PDF thành tiếng như sách nói. Bản này chưa có phần đó.";
+
+// Nút trạng thái ở chân sidebar
+pub const LIGHT_AI: &str = "AI";
+pub const LIGHT_OCR: &str = "OCR";
+pub const LIGHT_VOICE: &str = "Nghe";
+pub const LIGHT_READY: &str = "sẵn sàng";
+pub const LIGHT_AI_IDLE: &str = "sẵn sàng, model được nạp khi bạn hỏi lần đầu";
+pub const LIGHT_AI_SLOW: &str = "chạy được nhưng chậm, bấm để xem lý do";
+pub const LIGHT_AI_STARTING: &str = "đang khởi động";
+pub const LIGHT_AI_CHECKING: &str = "đang kiểm tra file model";
+pub const LIGHT_AI_NONE: &str = "chưa có model, bấm để chọn";
+pub const LIGHT_AI_PARTLY: &str = "model chưa tải xong, bấm để tải tiếp";
+pub const LIGHT_AI_FAILED: &str = "không chạy được, bấm để thử lại";
+pub const LIGHT_AI_NO_RUNTIME: &str = "bản cài này không chạy được AI, bấm để xem cách sửa";
+pub const LIGHT_OCR_CHECKING: &str = "đang xem máy đã cài đủ chưa";
+pub const LIGHT_OCR_MISSING: &str = "chưa cài, bấm để xem cách cài";
+pub const LIGHT_OCR_PARTLY: &str = "thiếu dữ liệu ngôn ngữ, bấm để xem cách cài";
+pub const LIGHT_OCR_BROKEN: &str = "không chạy được, bấm để xem lý do";
+pub const LIGHT_VOICE_SOON: &str = "bản này chưa có";
+
+/// Nhãn và chú thích của một nút trạng thái.
+pub fn light(what: &str, state: &str) -> String {
+    format!("{what}: {state}")
+}
+
+pub fn light_loading(percent: u32) -> String {
+    format!("đang tải model, {percent}%")
+}
 pub const AI_WHAT: &str = "AI gợi ý và kiểm tra ý hiểu";
 pub const AI_WHY: &str = "Tải một model về máy, khoảng vài GB. AI chỉ gợi ý, không làm bài thay.";
 pub const AI_HAS_MODEL: &str = "Đã có model";

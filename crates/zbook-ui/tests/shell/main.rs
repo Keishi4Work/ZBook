@@ -14,6 +14,7 @@ mod format;
 mod harness;
 mod jobs;
 mod library;
+mod lights;
 mod math;
 mod math_edits;
 mod note;

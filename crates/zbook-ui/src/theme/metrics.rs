@@ -24,6 +24,8 @@ pub const TRAFFIC_LIGHTS: f32 = 72.0;
 // Sidebar
 pub const SIDE_SEARCH_H: f32 = 44.0;
 pub const SIDE_PROGRESS_H: f32 = 40.0;
+/// Từ bề rộng này chân sidebar đủ chỗ cho chữ "Cài đặt" cạnh các nút trạng thái.
+pub const SIDE_WORDS: f32 = 240.0;
 pub const GROUP_H: f32 = 28.0;
 pub const PROGRESS_W: f32 = 1080.0;
 /// Từ bề rộng này tab Tiến độ có hai cột.
