@@ -16,6 +16,7 @@ license = "UNLICENSED"
 # Trong repo
 zbook-core = { path = "crates/zbook-core" }
 zbook-ai = { path = "crates/zbook-ai" }
+zbook-audio = { path = "crates/zbook-audio" }
 zbook-platform = { path = "crates/zbook-platform" }
 zbook-store = { path = "crates/zbook-store" }
 zbook-pdf = { path = "crates/zbook-pdf" }

@@ -1,0 +1,24 @@
+[package]
+name = "zbook-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+zbook-core.workspace = true
+zbook-pdf.workspace = true
+zbook-platform.workspace = true
+anyhow.workspace = true
+# Bản 2.0 chưa ổn định nên khóa đúng số. `load-dynamic`: đóng kèm `libonnxruntime`, không tải gì lúc build.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

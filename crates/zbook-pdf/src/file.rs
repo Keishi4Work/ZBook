@@ -5,7 +5,7 @@ use crate::engine;
 use crate::error::{Error, Result};
 use crate::geometry::{Coverage, Frame};
 use crate::reader::BlockReader;
-use crate::text::{LINE_HYPHEN, PageExtract, RawChar, assemble};
+use crate::text::{LINE_HYPHEN, PageExtract, RawChar, StyleRun, assemble};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -184,6 +184,15 @@ impl PdfFile {
 
     /// Chữ, tọa độ và số liệu của một trang.
     pub fn extract(&self, page: PageIx) -> Result<PageExtract> {
+        Ok(self.read(page, false)?.0)
+    }
+
+    /// Như [`Self::extract`], kèm cỡ chữ và chữ đậm. Chậm hơn, nên chỉ dùng khi cần nhận tiêu đề.
+    pub fn extract_styled(&self, page: PageIx) -> Result<(PageExtract, Vec<StyleRun>)> {
+        self.read(page, true)
+    }
+
+    fn read(&self, page: PageIx, styled: bool) -> Result<(PageExtract, Vec<StyleRun>)> {
         let _held = engine::lock();
         let page = self.load(page)?;
         let frame = frame_of(&page)?;
@@ -196,6 +205,7 @@ impl PdfFile {
         let mut font_names: Vec<String> = Vec::new();
         let (mut words, mut invisible) = (0u32, 0u32);
         let mut in_word = false;
+        let mut style = (0.0, false);
         for c in chars.iter() {
             let generated = c.is_generated().unwrap_or(false);
             let Some(ch) = decode(c.unicode_value(), generated, &mut high) else {
@@ -206,7 +216,6 @@ impl PdfFile {
             } else {
                 char_rect(&c, &frame)
             };
-            raw.push(RawChar { ch, rect });
             // Font và kiểu vẽ hỏi một lần mỗi từ: gọi cho từng ký tự làm chậm gấp đôi mà không biết thêm gì.
             let starts_word = !in_word && !ch.is_whitespace() && !generated;
             in_word = !ch.is_whitespace() && ch != LINE_HYPHEN;
@@ -220,19 +229,24 @@ impl PdfFile {
                 }
                 let name = c.font_name();
                 let name = strip_subset(&name);
+                if styled {
+                    style = (c.scaled_font_size().value.abs(), is_bold(name));
+                }
                 if !name.is_empty() && !font_names.iter().any(|n| n == name) {
                     font_names.push(name.to_owned());
                 }
             }
+            raw.push(RawChar { ch, rect, style });
         }
-        let (text, geom) = assemble(raw);
-        Ok(PageExtract {
+        let (text, geom, styles) = assemble(raw);
+        let extract = PageExtract {
             text,
             geom,
             font_names,
             image_coverage: content.coverage,
             invisible_text: words > 0 && (invisible * 2 > words || content.image_over_text),
-        })
+        };
+        Ok((extract, styles))
     }
 
     /// Vẽ cả trang rộng `width` pixel. Vượt [`MAX_FULL_PIXELS`] thì báo [`Error::TooLarge`]: dùng [`Self::render_strip`].
@@ -316,6 +330,13 @@ fn size_of(page: &PdfPage<'_>) -> PageSize {
         width: page.width().value.max(1.0),
         height: page.height().value.max(1.0),
     }
+}
+
+fn is_bold(font: &str) -> bool {
+    let font = font.to_lowercase();
+    ["bold", "black", "heavy", "demi"]
+        .iter()
+        .any(|w| font.contains(w))
 }
 
 fn draw(

@@ -23,4 +23,4 @@ pub use marker::{DrawMark, take_mark};
 pub use render_thread::{
     DocLayout, OPEN_DOCS, Priority, RenderSpec, RenderThread, Rendered, Ticket,
 };
-pub use text::PageExtract;
+pub use text::{PageExtract, StyleRun};
