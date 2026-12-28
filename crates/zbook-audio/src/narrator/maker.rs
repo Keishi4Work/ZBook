@@ -328,7 +328,10 @@ impl Live {
         self.end = self.page >= count;
         let mut sizes: BTreeMap<u32, u32> = BTreeMap::new();
         for (page, chars) in got.sentences.iter().flat_map(chars_by_page) {
-            *sizes.entry(page).or_default() += chars;
+            // Trang trước `from` chỉ có đuôi của câu vắt sang, không phải cả trang
+            if page >= from {
+                *sizes.entry(page).or_default() += chars;
+            }
         }
         self.tell(News::Sizes(sizes.into_iter().collect()));
         let lines: Vec<Line> = got

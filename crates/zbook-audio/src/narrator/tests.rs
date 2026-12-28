@@ -304,3 +304,16 @@ fn the_word_follows_the_marks() {
     assert_eq!(at(&marks, 1600), Some(5..=5));
     assert_eq!(at(&[], 5), None);
 }
+
+#[test]
+fn the_tail_of_a_sentence_does_not_count_as_its_first_page() {
+    let book = pages(&[
+        &["Câu một rất ngắn.", "", "", "Câu hai vắt sang"],
+        &["trang sau mới hết.", "", "", "Câu ba là câu cuối."],
+    ]);
+    let r = rig(book, Fake::default(), 40.0);
+    r.narrator.send(Command::Listen { page: 1, char: 0 });
+    let v = r.until(|v| v.phase == Phase::Finished);
+    assert_eq!(r.heard.lock().unwrap().len(), 2);
+    assert_eq!(*v.heard, [1]);
+}

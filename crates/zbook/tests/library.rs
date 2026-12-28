@@ -8,18 +8,21 @@
 use gpui::TestAppContext;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use zbook::ai::{Site, StoreAi};
 use zbook::library::{Backend, StoreLibrary, StoreNotes};
+use zbook::listen::{self, StoreListen};
 use zbook::log::Log;
 use zbook::pdf::Pdfium;
 use zbook_ai::model::{ModelProfile, default_model};
 use zbook_ai::scripted::Scripted;
 use zbook_ai::tutor::{Opened, Tutor};
+use zbook_audio::kit::Part;
 use zbook_core::anchor::{LinkTarget, TextPos, scan_note};
 use zbook_core::gate::{AskAnyway, ReadScope};
 use zbook_core::query::Query;
@@ -32,6 +35,7 @@ use zbook_store::index::Match;
 use zbook_store::notes::trash_bin::DirTrash;
 use zbook_store::{Fts5, Scope, doc, meta, page, search};
 use zbook_ui::ai::{AiInfo, AiService, Loading, TurnLog};
+use zbook_ui::listen::{Kit, ListenService, Paint, VoiceInfo};
 use zbook_ui::model::reading::ReadPlace;
 use zbook_ui::model::search::{KindFilter, SearchRequest, SearchScope, SearchStep};
 use zbook_ui::service::*;
@@ -1468,22 +1472,37 @@ async fn a_typed_question_only_reads_what_was_read(cx: &mut TestAppContext) {
     app.backend.close();
 }
 
-/// Trang tải trên máy này. Lần nối đầu tiên gửi nửa file rồi im.
+fn digest(body: &[u8]) -> String {
+    let digest = Sha256::digest(body);
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn direct() -> reqwest::Result<reqwest::Client> {
+    zbook_ai::download::client()?;
+    reqwest::Client::builder().no_proxy().build()
+}
+
 fn site(files: &'static [(&str, Vec<u8>)]) -> Site {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let at = listener.local_addr().unwrap();
+    let at = serve(files);
     let models = files.iter().map(|(name, body)| ModelProfile {
         id: (*name).into(),
         name: name.to_uppercase(),
         file: format!("{name}.gguf"),
         url: format!("http://{at}/{name}"),
         size: body.len() as u64,
-        sha256: (Sha256::digest(body).iter())
-            .map(|b| format!("{b:02x}"))
-            .collect(),
+        sha256: digest(body),
         ..default_model().clone()
     });
-    let models: Vec<_> = models.collect();
+    Site {
+        models: Vec::leak(models.collect()),
+        client: direct,
+    }
+}
+
+/// Trang tải trên máy này. Lần nối đầu tiên gửi nửa file rồi im.
+fn serve(files: &'static [(&str, Vec<u8>)]) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         let mut held = Vec::new();
         for to in listener.incoming() {
@@ -1521,13 +1540,7 @@ fn site(files: &'static [(&str, Vec<u8>)]) -> Site {
             }
         }
     });
-    Site {
-        models: Vec::leak(models),
-        client: || {
-            zbook_ai::download::client()?;
-            reqwest::Client::builder().no_proxy().build()
-        },
-    }
+    at
 }
 
 fn until(ai: &StoreAi, what: &str, done: impl Fn(&AiInfo) -> bool) -> AiInfo {
@@ -2209,5 +2222,108 @@ async fn clearing_sees_what_was_just_typed(cx: &mut TestAppContext) {
     let texts: Vec<_> = bin.map(|e| read(&e.unwrap().path())).collect();
     assert!(texts.iter().any(|t| t == "chữ vừa gõ thêm"), "{texts:?}");
     drop(open);
+    app.backend.close();
+}
+
+static KIT_FILES: OnceLock<Vec<Part>> = OnceLock::new();
+
+/// Gói giọng có hai file, gói tô từ có một.
+fn kit_parts(kit: Kit) -> &'static [Part] {
+    let parts = KIT_FILES.get_or_init(|| {
+        let names = ["giong", "tu-dien", "can-chu"];
+        let files = names.map(|name| (name, name.repeat(20_000).into_bytes()));
+        let files = Vec::leak(files.into());
+        let at = serve(files);
+        let part = |(name, body): &(&'static str, Vec<u8>)| Part {
+            file: name,
+            url: String::leak(format!("http://{at}/{name}")),
+            size: body.len() as u64,
+            sha256: String::leak(digest(body)),
+        };
+        files.iter().map(part).collect()
+    });
+    match kit {
+        Kit::Voice => &parts[..2],
+        Kit::Words => &parts[2..],
+    }
+}
+
+fn hears(listen: &StoreListen, what: &str, done: impl Fn(&VoiceInfo) -> bool) {
+    let start = Instant::now();
+    while !done(&listen.info()) {
+        let info = listen.info();
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{what}: {info:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[gpui::test]
+async fn voices_are_loaded_paused_and_removed(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let dirs = home.dirs();
+    let pdf = Rc::new(Pdfium::start(
+        &app.backend.draw_marker(),
+        app.backend.store.clone(),
+        app.backend.blocked.clone(),
+        &Log::open(&dirs.data),
+        app.backend.clone(),
+    ));
+    let start = || {
+        let site = listen::Site {
+            parts: kit_parts,
+            client: direct,
+        };
+        let log = Arc::new(Log::open(&dirs.data));
+        StoreListen::start(app.backend.clone(), pdf.clone(), &dirs, log, site).unwrap()
+    };
+    let state = |i: &VoiceInfo| -> Vec<_> {
+        let one = |d: &zbook_ui::ai::Download| (d.id.clone(), d.got, d.state.clone());
+        i.downloads.iter().map(one).collect()
+    };
+    let file = |name: &str| home.path(&format!("data/models/voice/{name}"));
+    let half = kit_parts(Kit::Voice)[0].size / 2;
+
+    let listen = start();
+    listen.download(Kit::Voice);
+    listen.download(Kit::Words);
+    let part = file("giong.part");
+    hears(&listen, "nửa file", |_| {
+        std::fs::metadata(&part).is_ok_and(|m| m.len() == half)
+    });
+    listen.pause_download();
+    let paused = |id: &str, got| (id.to_owned(), got, Loading::Paused);
+    let both = vec![paused("voice", half), paused("words", 0)];
+    hears(&listen, "tạm dừng", |i| state(i) == both);
+    listen.set_rate(1.5);
+    listen.set_paint(Paint::Sentence);
+    listen.close();
+    drop(listen);
+
+    // Mở lại app: nhớ cài đặt, và chờ người dùng bấm chứ không tự tải
+    let listen = start();
+    let info = listen.info();
+    assert_eq!((info.rate, info.paint), (1.5, Paint::Sentence));
+    assert_eq!(state(&info), [paused("voice", half)]);
+    listen.download(Kit::Voice);
+    listen.download(Kit::Words);
+    hears(&listen, "tải xong", |i| i.downloads.is_empty());
+    for name in ["giong", "tu-dien", "can-chu"] {
+        let whole = name.repeat(20_000).into_bytes();
+        assert_eq!(std::fs::read(file(name)).unwrap(), whole);
+    }
+    cx.update(|cx| listen.remove(Kit::Words, cx)).await.unwrap();
+    assert!(!file("can-chu").exists() && file("giong").exists());
+
+    // Bỏ rồi tải lại ngay: lượt mới không vướng lượt cũ
+    listen.download(Kit::Words);
+    listen.drop_download(Kit::Words);
+    listen.download(Kit::Words);
+    hears(&listen, "tải lại", |i| i.downloads.is_empty());
+    assert!(file("can-chu").exists());
+    listen.close();
     app.backend.close();
 }

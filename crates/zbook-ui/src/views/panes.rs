@@ -62,6 +62,15 @@ impl PaneArea {
         .detach();
         cx.observe(&models.drag, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.reading, |_, _, cx| cx.notify()).detach();
+        // Trình nghe mở hay đóng thì chip "Quay lại" dời chỗ
+        let mut heard = None;
+        cx.observe(&models.listen, move |_, listen, cx| {
+            let now = listen.read(cx).current().map(|(doc, _)| doc);
+            if std::mem::replace(&mut heard, now) != now {
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             models,
             provider,
@@ -166,12 +175,16 @@ impl PaneArea {
     }
 
     /// Chip "Quay lại" sau một cú nhảy.
-    fn back_chip(&self, pane: usize, tab: TabId, cx: &Context<Self>) -> Option<AnyElement> {
+    fn back_chip(&self, pane: usize, tab: Tab, cx: &Context<Self>) -> Option<AnyElement> {
         let t = theme(cx);
-        let spot = self.models.reading.read(cx).chip(pane, tab, cx)?;
+        let spot = self.models.reading.read(cx).chip(pane, tab.id, cx)?;
         let title = self.models.library.read(cx).tab_title(spot.kind);
         let label = s::back_to(&title, spot.page.map(|p| p.display()));
         let ring = t.focus_ring();
+        // Trình nghe chiếm chỗ ngay trên thanh dưới
+        let player = matches!(tab.kind, TabKind::Pdf(doc)
+            if self.models.listen.read(cx).view(doc).is_some());
+        let lift = if player { metrics::PLAYER_H } else { 0.0 };
         Some(
             float(cx)
                 .id(("back", pane))
@@ -182,7 +195,7 @@ impl PaneArea {
                 .keep_focus()
                 .absolute()
                 .right(px(space::S24))
-                .bottom(px(metrics::CHIP_BOTTOM))
+                .bottom(px(metrics::CHIP_BOTTOM + lift))
                 .max_w(relative(metrics::CHIP_MAX))
                 .occlude()
                 .h_row()
@@ -255,7 +268,8 @@ impl PaneArea {
                 .justify_end()
                 .child(div().w_full().max_w(px(metrics::FIND_W)).child(bar.clone()))
         });
-        let chip = (index.zip(tab)).and_then(|(pane, tab)| self.back_chip(pane, tab, cx));
+        let shown = active.filter(|_| !blocked);
+        let chip = (index.zip(shown)).and_then(|(pane, tab)| self.back_chip(pane, tab, cx));
         let t = theme(cx);
         div()
             .id(("pane", index.unwrap_or(2)))

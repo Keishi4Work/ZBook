@@ -13,6 +13,8 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Chạy thử:** `cargo run -p zbook`; thêm `--sample` để xem dữ liệu mẫu. `ZBOOK_DATA_DIR=/tmp/thu` để không đụng dữ liệu thật. Cần PDFium (`cargo run -p xtask -- fetch-pdfium linux <thư mục>`, rồi `ZBOOK_PDFIUM=<thư mục>/libpdfium.so`) và Tesseract có `vie`, `eng`. Muốn có AI: `ZBOOK_LLAMA_SERVER=<đường dẫn llama-server b12939>`, rồi tải hoặc chọn file model trong Cài đặt.
 
+**Nghe sách (28/12, nhánh riêng, chưa merge):** đọc PDF thành tiếng trong app và xuất `.m4b`, xem `docs/11-nghe-sach.md`. Keishi đã chọn giọng, chưa duyệt giao diện.
+
 ## Mốc
 
 | Mốc | Trạng thái | Ghi chú |
@@ -63,6 +65,11 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 
 | Chỗ tài liệu chưa nói | Đã chọn |
 |---|---|
+| Nghe sách: đọc gì, bỏ gì | Danh sách ở `docs/11-nghe-sach.md` mục 2. Phần bị bỏ phủ mờ trên trang lúc đang nghe |
+| Trang chờ OCR lúc nghe | Nghe thì bỏ qua trang đó, xuất file thì từ chối và nói còn mấy trang |
+| Tốc độ, giọng, cách tô | Chung cho mọi sách |
+| Tiếng đã tạo của sách đã bỏ khỏi app | Giữ lại, tính vào "Tiếng đã tạo" trong Cài đặt, xóa bằng "Xóa hết" |
+| "Đã đọc" bằng tai | Nghe từ 80% số chữ được đọc của trang trở lên |
 | Xóa dữ liệu của một sách | Menu chuột phải ở sidebar, menu của file trong tab Tiến độ, và bảng lệnh khi đang xem PDF. Bốn phần chọn riêng (ghi chú, highlight và đoạn vướng, tiến độ, dữ liệu AI) hoặc tất cả; mở ra không chọn sẵn gì, bàn phím ở nút Hủy. Không bao giờ đụng file PDF, tên hiển thị, chữ đã nhận dạng |
 | Ghi chú nào là "của một sách" | Ghi chú kèm, và ghi chú mà mọi trích dẫn đều về sách đó (kể cả bản cũ của file), chỉ trong project đang mở; bỏ chọn được từng cái. Còn nhắc sách khác hoặc còn chữ chưa vào file thì giữ, và kể tên. Xem lại lần nữa ngay trước khi xóa. Vào Thùng rác của máy |
 | Highlight, tiến độ, dữ liệu AI đã xóa | Mất ở mọi project có sách đó (hộp hỏi kể tên project), không có "Hoàn tác". Bản sao lưu tự động hằng ngày của kho vẫn còn giữ chúng cho tới khi bị bản mới thế chỗ (tối đa 7 bản) |

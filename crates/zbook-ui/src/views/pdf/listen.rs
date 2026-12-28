@@ -110,9 +110,11 @@ impl PdfView {
             };
             text.boxes.iter().enumerate().find(seen).map(|(i, _)| i)
         });
+        // Chưa có chữ để xét thì chỉ đoán: quá nửa trang đã khuất là đang xem trang sau
+        let gone = text.is_some() || top.y_frac > 0.5;
         match (text, below) {
             // Trang trên chỉ còn lề dưới
-            (Some(_), None) if top.page.0 + 1 < self.page_count() => TextPos {
+            (_, None) if gone && top.page.0 + 1 < self.page_count() => TextPos {
                 page: PageIx(top.page.0 + 1),
                 ch: 0,
             },

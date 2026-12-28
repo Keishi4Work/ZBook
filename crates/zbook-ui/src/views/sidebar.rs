@@ -1,5 +1,5 @@
 use super::jobs::{Foot, foot};
-use super::lights::lights;
+use super::lights::{lights, watch_voice};
 use super::search_panel::{PanelEvent, SearchPanel};
 use crate::actions::*;
 use crate::model::drag::Source;
@@ -105,6 +105,7 @@ impl Sidebar {
         cx.observe(&models.drag, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.ai, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.setup, |_, _, cx| cx.notify()).detach();
+        watch_voice(&models, cx);
         let mut this = Self {
             focus: cx.focus_handle(),
             cursor: None,

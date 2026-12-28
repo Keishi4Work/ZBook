@@ -10,7 +10,7 @@ use crate::theme::tokens::{radius, size, space};
 use crate::theme::{IconName, StyledExt, metrics, theme};
 use crate::ui::{Tip, icon, ring, spinner};
 use gpui::{
-    AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, accesskit::Role, div, px,
 };
 use gpui_kit::TestSupportExt;
@@ -115,15 +115,32 @@ pub fn voice(info: &VoiceInfo, exporting: Option<f32>) -> Light {
     Light::new(Section::Voice, sign, state)
 }
 
+fn voice_now(models: &Models, cx: &App) -> Option<Light> {
+    let listen = models.listen.read(cx);
+    let part = listen.exports().first().map(|(_, part)| *part);
+    (listen.has_service()).then(|| voice(listen.info(), part))
+}
+
+/// Vẽ lại nơi chứa các nút khi nút "Nghe" đổi. Lúc đang phát, trình nghe báo tin theo từng từ nên không vẽ theo mọi tin.
+pub fn watch_voice<V: 'static>(models: &Models, cx: &mut Context<V>) {
+    let state = |models: &Models, cx: &App| voice_now(models, cx).map(|light| light.state);
+    let (models, mut last) = (models.clone(), state(models, cx));
+    cx.observe(&models.listen.clone(), move |_, _, cx| {
+        let now = state(&models, cx);
+        if now != last {
+            last = now;
+            cx.notify();
+        }
+    })
+    .detach();
+}
+
 /// Mọi nút, từ trái sang phải.
 pub fn lights(models: &Models, cx: &App) -> Div {
     let info = models.ai.read(cx);
     let ai = info.service().and_then(|_| ai(info.info()));
     let ocr = ocr(&models.setup.read(cx).ocr.state);
-    let listen = models.listen.read(cx);
-    let part = listen.exports().first().map(|(_, part)| *part);
-    let voice = (listen.has_service()).then(|| voice(listen.info(), part));
-    let all = ai.into_iter().chain([ocr]).chain(voice);
+    let all = (ai.into_iter()).chain([ocr]).chain(voice_now(models, cx));
     div()
         .h_row()
         .flex_none()

@@ -121,6 +121,7 @@ Trên macOS thay Ctrl bằng Cmd, trừ `Ctrl+Tab`. Cột cuối: phím chỉ c�
 | `Ctrl+Shift+E` | Trích đoạn chọn vào ghi chú | PDF |
 | `Ctrl+0` | Vừa bề rộng | PDF |
 | `Ctrl+Shift+O` | Mở hoặc đóng mục lục của PDF đang xem | Mọi nơi |
+| `Ctrl+Shift+L` | Nghe sách, rồi tạm dừng hoặc đọc tiếp | PDF |
 | `Ctrl+G` | Tới trang số… | Mọi nơi |
 | `Ctrl+Enter` | Kiểm tra ý hiểu của đoạn này | Ghi chú |
 | `Ctrl+Enter` | Mở ở pane kia | Mở nhanh, kết quả tìm |

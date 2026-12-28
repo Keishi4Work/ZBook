@@ -23,10 +23,9 @@ Một hàng luôn đứng yên: "Cài đặt" bên trái, các nút trạng thá
 | ⊕ | Chưa cài hoặc còn thiếu, bấm để cài |
 | Vòng quay, vòng phần trăm | Đang khởi động hoặc kiểm tra, đang tải model |
 | ⓘ đỏ | Hỏng |
-| Vòng nét đứt mờ | Bản này chưa có |
 
 Mỗi trạng thái một hình, vì theme Đơn sắc không có màu. Tắt AI thì nút AI biến mất như mọi nút AI khác. Sidebar hẹp hơn 240 px thì "Cài đặt" chỉ còn icon.
-**Nghe** chờ phần sách nói: nối trạng thái thật vào `lights::voice`, thay nội dung `Section::Voice` trong `views/settings/mod.rs`.
+**Nghe** chỉ hiện khi bản cài có thư viện giọng đọc (`docs/11-nghe-sach.md`). Lúc xuất sách nói thì nút này hiện phần trăm.
 
 ## 2. Tiến độ (PRO)
 
