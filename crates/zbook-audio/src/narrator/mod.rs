@@ -1,0 +1,744 @@
+//! Nghe một cuốn sách: nối luồng làm giọng với loa, quyết định lúc nào thì phát, và cho giao diện biết đang đọc tới đâu.
+//!
+//! Hai luồng: `audio-make` làm việc nặng, `audio-narrate` không bao giờ chờ nó nên bấm dừng hay nhảy câu có ngay.
+
+mod maker;
+pub mod pace;
+
+pub use maker::{Line, News, STOPPED};
+
+use crate::export::{Job, Report, Step};
+use crate::player::{Place, Player, State};
+use crate::script::{Chapter, Sentence, Span};
+use crate::shelf::Shelf;
+use crate::studio::{Studio, gap};
+use crate::voice::{Mark, Speech, Voice};
+use anyhow::Result;
+use maker::{Desk, Maker};
+use pace::{AHEAD, HUNGRY, PATIENCE, Speed, cushion, wait};
+use std::collections::HashMap;
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+const TICK: Duration = Duration::from_millis(25);
+/// Đưa trước cho loa chừng này giây: đủ để một nhịp chậm không làm khựng, đủ ngắn để không giữ nhiều tiếng trong RAM.
+const FEED: f64 = 6.0;
+/// Dò xa nhất chừng này giây để tìm chỗ hết mục.
+const SCOUT: f64 = 1200.0;
+
+/// Loa, hay thứ đóng vai loa trong test.
+pub trait Output: Send {
+    fn push(&mut self, index: usize, speech: Arc<Speech>, gap: usize);
+    fn finish(&mut self);
+    fn clear(&mut self);
+    fn set_rate(&mut self, rate: f64);
+    fn play(&mut self, on: bool);
+    fn state(&mut self) -> State;
+    fn take_fault(&mut self) -> Option<String>;
+}
+
+impl Output for Player {
+    fn push(&mut self, index: usize, speech: Arc<Speech>, gap: usize) {
+        Self::push(self, index, speech, gap);
+    }
+    fn finish(&mut self) {
+        Self::finish(self);
+    }
+    fn clear(&mut self) {
+        Self::clear(self);
+    }
+    fn set_rate(&mut self, rate: f64) {
+        Self::set_rate(self, rate);
+    }
+    fn play(&mut self, on: bool) {
+        Self::play(self, on);
+    }
+    fn state(&mut self) -> State {
+        Self::state(self)
+    }
+    fn take_fault(&mut self) -> Option<String> {
+        Self::take_fault(self)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Command {
+    /// Nghe từ câu chứa ký tự này của trang này.
+    Listen {
+        page: u32,
+        char: u32,
+    },
+    Play,
+    Pause,
+    /// Phát ngay dù chưa đủ phần dự trữ.
+    PlayAnyway,
+    /// Nhảy tới hoặc lui chừng này câu.
+    Skip(i32),
+    Rate(f64),
+    Voice(Voice),
+    Export(Arc<Job>),
+    StopExport,
+    /// AI đang trả lời: chỉ tạo tiếng cho chỗ sắp phát.
+    Yield(bool),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Phase {
+    /// Đang xem qua cả cuốn sách, chỉ lần đầu mới lâu: số trang đã xem trên tổng số.
+    Opening(u32, u32),
+    #[default]
+    Idle,
+    /// Chưa đủ tiếng để phát. `seconds`: còn chờ khoảng bao lâu, `None` khi chưa ước được.
+    Preparing {
+        seconds: Option<f64>,
+    },
+    /// Đã đủ tiếng sau một lần chờ lâu, nên đợi người dùng bấm phát.
+    Ready,
+    Playing,
+    Paused,
+    Finished,
+    Fault(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Exporting {
+    Working(Step),
+    Done(Report),
+    Failed(String),
+}
+
+/// Mọi thứ giao diện cần vẽ.
+#[derive(Clone, Debug, Default)]
+pub struct View {
+    pub phase: Phase,
+    pub sentence: Option<Arc<Sentence>>,
+    /// Các từ đang đọc trong `sentence`. `None`: chỉ biết tới câu.
+    pub words: Option<RangeInclusive<usize>>,
+    pub chapters: Arc<Vec<Chapter>>,
+    /// Mục đang nghe, tính bằng giây ở 1×: đã nghe, đã có sẵn, và cả mục.
+    pub section: (f64, f64, f64),
+    pub section_title: Option<String>,
+    pub rate: f64,
+    /// Số giây tiếng máy này làm được trong một giây.
+    pub speed: Option<f64>,
+    /// Phần sẵn có sắp hết: OCR và việc AI không ai chờ phải nhường.
+    pub hungry: bool,
+    pub export: Option<Exporting>,
+    pub skipped: HashMap<u32, Arc<Vec<Span>>>,
+}
+
+impl View {
+    /// Mọi chỗ trên trang của từ đang đọc.
+    pub fn word_spans(&self) -> impl Iterator<Item = &Span> {
+        let words = self.sentence.as_ref().zip(self.words.clone());
+        let words = words.and_then(|(s, range)| s.words.get(range));
+        words.into_iter().flatten().flat_map(|w| &w.spans)
+    }
+}
+
+/// Tay cầm của giao diện. Bỏ đi là dừng cả hai luồng.
+pub struct Narrator {
+    commands: flume::Sender<Command>,
+    view: Arc<Mutex<View>>,
+    desk: Arc<Desk>,
+    /// Có tin mỗi khi [`View`] đổi. Nhiều lần đổi có thể gộp thành một tin.
+    pub changed: flume::Receiver<()>,
+}
+
+impl Narrator {
+    /// `open` chạy trên luồng nền, vì lần đầu phải xem qua cả cuốn sách. Nó được đưa một hàm để báo tiến độ.
+    /// `shelf`: tệp mà `open` cũng dùng; luồng phát đọc tiếng qua một kết nối riêng.
+    pub fn start(
+        open: impl FnOnce(&mut dyn FnMut(u32, u32)) -> Result<Studio> + Send + 'static,
+        shelf: PathBuf,
+        output: Box<dyn Output>,
+        rate: f64,
+    ) -> Result<Self> {
+        let desk = Arc::new(Desk::default());
+        let (news_tx, news) = flume::unbounded();
+        let (commands, inbox) = flume::unbounded();
+        let (ping, changed) = flume::bounded(1);
+        let view = Arc::new(Mutex::new(View {
+            phase: Phase::Opening(0, 0),
+            rate,
+            ..View::default()
+        }));
+        let making = desk.clone();
+        std::thread::Builder::new()
+            .name("audio-make".into())
+            .spawn(move || {
+                let studio = open(&mut |done, total| {
+                    let _ = news_tx.send(News::Opening(done, total));
+                });
+                match studio {
+                    Ok(studio) => Maker::new(studio, making, news_tx).run(),
+                    Err(e) => {
+                        let _ = news_tx.send(News::Fault(format!("{e:#}")));
+                    }
+                }
+            })?;
+        let mut control = Control::new(desk.clone(), output, shelf, rate);
+        let shown = view.clone();
+        std::thread::Builder::new()
+            .name("audio-narrate".into())
+            .spawn(move || {
+                loop {
+                    let gone = control.wait(&inbox, &news);
+                    if gone {
+                        return;
+                    }
+                    if control.turn() {
+                        *shown.lock().unwrap_or_else(PoisonError::into_inner) =
+                            control.view.clone();
+                        let _ = ping.try_send(());
+                    }
+                }
+            })?;
+        Ok(Self {
+            commands,
+            view,
+            desk,
+            changed,
+        })
+    }
+
+    pub fn send(&self, command: Command) {
+        let _ = self.commands.send(command);
+    }
+
+    pub fn view(&self) -> View {
+        self.view
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl Drop for Narrator {
+    fn drop(&mut self) {
+        self.desk.set(|g| g.close = true);
+    }
+}
+
+struct Control {
+    desk: Arc<Desk>,
+    output: Box<dyn Output>,
+    shelf_path: PathBuf,
+    shelf: Option<Shelf>,
+    view: View,
+    opened: bool,
+    /// Mỗi lần nhảy ra ngoài dãy đang có thì số này tăng.
+    reel: u64,
+    lines: Vec<Line>,
+    end: bool,
+    current: usize,
+    /// Câu kế tiếp chưa đưa cho loa.
+    fed: usize,
+    finished: bool,
+    speed: Speed,
+    /// Người dùng muốn nghe, dù có thể đang phải chờ.
+    wanted: bool,
+    /// Đang chờ đủ tiếng, từ lúc nào. Bắt đầu nghe hay hết tiếng giữa chừng đều vào đây.
+    waiting: Option<Instant>,
+    anyway: bool,
+    yielding: bool,
+    marks: Option<(usize, Vec<Mark>)>,
+    /// Bản giao diện đang có.
+    shown: Option<Seen>,
+    /// Điều đã nhờ luồng làm giọng: câu đang nghe, số giây cần sẵn, số giây cần biết trước.
+    asked: (usize, f64, f64),
+}
+
+impl Control {
+    fn new(desk: Arc<Desk>, output: Box<dyn Output>, shelf_path: PathBuf, rate: f64) -> Self {
+        Self {
+            desk,
+            output,
+            shelf_path,
+            shelf: None,
+            view: View {
+                phase: Phase::Opening(0, 0),
+                rate,
+                ..View::default()
+            },
+            opened: false,
+            reel: 0,
+            lines: Vec::new(),
+            end: false,
+            current: 0,
+            fed: 0,
+            finished: false,
+            speed: Speed::default(),
+            wanted: false,
+            waiting: None,
+            anyway: false,
+            yielding: false,
+            marks: None,
+            shown: None,
+            asked: (0, 0.0, 0.0),
+        }
+    }
+
+    /// Chờ tin tới hết một nhịp. `true`: giao diện đã bỏ tay cầm.
+    fn wait(&mut self, inbox: &flume::Receiver<Command>, news: &flume::Receiver<News>) -> bool {
+        enum Got {
+            Command(Result<Command, flume::RecvError>),
+            News(Result<News, flume::RecvError>),
+        }
+        // Đứng yên thì không cần nhịp
+        let limit = if self.wanted {
+            TICK
+        } else {
+            Duration::from_secs(1)
+        };
+        let mut select = flume::Selector::new().recv(inbox, Got::Command);
+        if !news.is_disconnected() || !news.is_empty() {
+            select = select.recv(news, Got::News);
+        }
+        match select.wait_timeout(limit) {
+            Ok(Got::Command(Err(_))) => return true,
+            Ok(Got::Command(Ok(c))) => self.obey(c),
+            Ok(Got::News(Ok(n))) => self.hear(n),
+            Ok(Got::News(Err(_))) | Err(_) => {}
+        }
+        while let Ok(c) = inbox.try_recv() {
+            self.obey(c);
+        }
+        while let Ok(n) = news.try_recv() {
+            self.hear(n);
+        }
+        false
+    }
+
+    fn obey(&mut self, command: Command) {
+        match command {
+            Command::Listen { page, char } => {
+                let at = (page, char);
+                let inside = self
+                    .lines
+                    .first()
+                    .is_some_and(|l| l.sentence.start() <= at)
+                    .then(|| {
+                        self.lines
+                            .iter()
+                            .rposition(|l| l.sentence.start() <= at)
+                            // Câu cuối dãy chưa chắc chứa chỗ này
+                            .filter(|&i| i + 1 < self.lines.len() || self.end)
+                    })
+                    .flatten();
+                match inside {
+                    Some(i) => self.jump(i),
+                    None => self.restart(at),
+                }
+                self.want(true);
+            }
+            Command::Play => {
+                if matches!(self.view.phase, Phase::Finished) {
+                    self.jump(0);
+                }
+                if matches!(self.view.phase, Phase::Fault(_)) {
+                    // Thử lại từ đầu câu đang dở
+                    let at = self.lines.get(self.current).map(|l| l.sentence.start());
+                    self.restart(at.unwrap_or_default());
+                }
+                // Đã báo "Nghe được rồi" thì bấm là phát
+                self.anyway |= matches!(self.view.phase, Phase::Ready);
+                self.want(true);
+            }
+            Command::PlayAnyway => {
+                self.want(true);
+                self.anyway = true;
+            }
+            Command::Pause => self.want(false),
+            Command::Skip(by) => {
+                if !self.lines.is_empty() {
+                    let to = self.current as i64 + i64::from(by);
+                    self.jump(to.clamp(0, self.lines.len() as i64 - 1) as usize);
+                }
+            }
+            Command::Rate(rate) => {
+                self.view.rate = rate;
+                self.output.set_rate(rate);
+            }
+            Command::Voice(voice) => {
+                self.desk.set(|g| g.voice = Some(voice));
+                if let Some(line) = self.lines.get(self.current) {
+                    self.restart(line.sentence.start());
+                }
+            }
+            Command::Export(job) => {
+                self.view.export = Some(Exporting::Working(Step::Pages(0, job.pages.len() as u32)));
+                self.desk.set(|g| g.export = Some(job));
+            }
+            Command::StopExport => {
+                self.view.export = None;
+                self.desk.set(|g| g.export = None);
+            }
+            Command::Yield(on) => self.yielding = on,
+        }
+    }
+
+    fn want(&mut self, on: bool) {
+        self.wanted = on;
+        self.anyway &= on;
+        if on {
+            self.waiting.get_or_insert_with(Instant::now);
+            // Lỗi lúc mở sách thì luồng làm giọng đã dừng, chỉ mở lại được từ đầu
+            if self.opened && matches!(self.view.phase, Phase::Fault(_)) {
+                self.view.phase = Phase::Preparing { seconds: None };
+            }
+        } else {
+            self.waiting = None;
+        }
+    }
+
+    /// Nghe từ câu khác trong dãy đã có.
+    fn jump(&mut self, to: usize) {
+        self.output.clear();
+        (self.current, self.fed, self.finished) = (to, to, false);
+        self.view.sentence = self.lines.get(to).map(|l| l.sentence.clone());
+        self.view.words = None;
+        if self.wanted {
+            self.waiting = Some(Instant::now());
+        }
+    }
+
+    fn restart(&mut self, start: (u32, u32)) {
+        self.lines.clear();
+        self.end = false;
+        self.reel += 1;
+        self.jump(0);
+        let reel = self.reel;
+        // Lỗi trước đó đã đặt mục tiêu về 0 ở phía bên kia
+        self.asked = (0, 0.0, 0.0);
+        self.desk.set(|g| {
+            (g.reel, g.start, g.current) = (reel, start, 0);
+        });
+    }
+
+    fn hear(&mut self, news: News) {
+        match news {
+            News::Opening(done, total) => self.view.phase = Phase::Opening(done, total),
+            News::Opened { chapters, .. } => {
+                self.opened = true;
+                self.view.chapters = chapters;
+                self.view.phase = Phase::Idle;
+            }
+            News::Lines { reel, lines, end } if reel == self.reel => {
+                self.lines.extend(lines);
+                self.end = end;
+            }
+            News::Made {
+                reel,
+                index,
+                frames,
+                speed,
+            } => {
+                self.speed = speed;
+                if reel == self.reel {
+                    self.lines[index].frames = Some(frames);
+                }
+            }
+            News::Broken { reel, index } if reel == self.reel => {
+                self.lines[index].frames = Some(0);
+            }
+            News::Lines { .. } | News::Broken { .. } => {}
+            News::Skipped(page, spans) => {
+                self.view.skipped.insert(page, spans);
+            }
+            News::Export(step) => {
+                // Tin tới sau khi đã bấm dừng thì bỏ
+                if self.view.export.is_some() {
+                    self.view.export = Some(Exporting::Working(step));
+                }
+            }
+            News::Exported(result) => {
+                self.view.export = match result {
+                    Ok(report) => Some(Exporting::Done(report)),
+                    Err(why) if why == STOPPED => None,
+                    Err(why) => Some(Exporting::Failed(why)),
+                };
+            }
+            News::Fault(why) => self.fail(why),
+        }
+    }
+
+    fn fail(&mut self, why: String) {
+        self.want(false);
+        self.output.play(false);
+        self.view.phase = Phase::Fault(why);
+    }
+
+    /// Số giây có sẵn liền nhau từ câu đang nghe, và phần còn lại của mục.
+    fn supply(&self) -> (f64, f64) {
+        let rest = self.lines.get(self.current..).unwrap_or_default();
+        let ready = rest
+            .iter()
+            .take_while(|l| l.frames.is_some())
+            .map(Line::seconds)
+            .sum();
+        let end = self.section().end.max(self.current);
+        let left = self.lines[self.current..end]
+            .iter()
+            .map(Line::seconds)
+            .sum();
+        (ready, left)
+    }
+
+    /// Mục đang nghe: từ tiêu đề gần nhất phía trên tới ngay trước tiêu đề kế tiếp.
+    fn section(&self) -> std::ops::Range<usize> {
+        let head = |l: &Line| l.sentence.head > 0;
+        let at = self.current.min(self.lines.len());
+        let before = self.lines[..(at + 1).min(self.lines.len())]
+            .iter()
+            .rposition(head)
+            .unwrap_or(0);
+        // Vài tiêu đề đứng liền nhau thì thuộc cùng một mục
+        let body = (at + 1..self.lines.len())
+            .find(|&i| !head(&self.lines[i]))
+            .unwrap_or(self.lines.len());
+        let end = (body..self.lines.len())
+            .find(|&i| head(&self.lines[i]))
+            .unwrap_or(self.lines.len());
+        before..end
+    }
+
+    /// Một nhịp. `true`: có gì đó để vẽ lại.
+    fn turn(&mut self) -> bool {
+        if self.opened && !matches!(self.view.phase, Phase::Fault(_)) {
+            self.drive();
+        }
+        let now = Seen::of(&self.view);
+        let changed = self.shown.as_ref() != Some(&now);
+        self.shown = Some(now);
+        changed
+    }
+
+    fn drive(&mut self) {
+        if let Some(why) = self.output.take_fault() {
+            return self.fail(why);
+        }
+        let state = self.output.state();
+        if let Some(Place { index, ms }) = state.place
+            && self.fed > index
+            && index >= self.current
+        {
+            self.current = index;
+            self.follow(index, ms);
+        }
+        let (ready, rest) = self.supply();
+        let rate = self.view.rate;
+        let speed = self.speed.or_guess();
+        let need = cushion(speed, rate, rest);
+        // Máy chậm thì mức chờ tính theo cả mục, nên phải biết mục dài tới đâu đã
+        let open_end = self.section().end == self.lines.len() && !self.end;
+        let scouting = open_end && speed / rate < 1.5 && rest < SCOUT;
+        // Dãy câu hiện có hết sẵn sàng và không còn trang nào nữa
+        let all = self.end
+            && self.lines[self.current..]
+                .iter()
+                .all(|l| l.frames.is_some());
+
+        if state.starved && self.waiting.is_none() && !all {
+            self.waiting = Some(Instant::now());
+        }
+        if let Some(since) = self.waiting {
+            let first = self
+                .lines
+                .get(self.current)
+                .is_some_and(|l| l.frames.is_some());
+            let enough = all || first && (self.anyway || ready >= need && !scouting);
+            let late = since.elapsed().as_secs_f64() > PATIENCE;
+            if enough && late && !self.anyway {
+                self.want(false);
+                self.view.phase = Phase::Ready;
+            } else if enough {
+                self.waiting = None;
+                self.anyway = false;
+            }
+        }
+        let playing = self.wanted && self.waiting.is_none();
+        if playing {
+            self.feed(state.left);
+        }
+        self.output.play(playing);
+
+        let done = state.done && self.finished && all;
+        if done && playing {
+            self.want(false);
+            self.output.play(false);
+            self.view.phase = Phase::Finished;
+            self.view.words = None;
+        } else if self.waiting.is_some() {
+            let known = !self.lines.is_empty() && self.speed.known().is_some() && !scouting;
+            let seconds = known.then(|| wait(speed, ready, need));
+            self.view.phase = Phase::Preparing { seconds };
+        } else if playing {
+            self.view.phase = Phase::Playing;
+        } else if self.wanted
+            || !matches!(
+                self.view.phase,
+                Phase::Ready | Phase::Finished | Phase::Idle
+            )
+        {
+            self.view.phase = Phase::Paused;
+        }
+        if self.view.sentence.is_none()
+            && let Some(line) = self.lines.get(self.current)
+        {
+            self.view.sentence = Some(line.sentence.clone());
+        }
+
+        self.view.speed = self.speed.known();
+        self.view.hungry = self.wanted && !all && ready < HUNGRY * rate;
+        self.describe();
+        let ahead = if self.reel == 0 {
+            0.0
+        } else if self.yielding && self.wanted {
+            need.max(HUNGRY * rate)
+        } else if self.yielding {
+            0.0
+        } else {
+            AHEAD.max((need * 0.12).ceil() * 10.0)
+        };
+        let known = if scouting && self.wanted { SCOUT } else { 0.0 };
+        let now = (self.current, ahead, known);
+        // Mỗi lần đặt là một lần đánh thức luồng làm giọng
+        if now != self.asked {
+            self.asked = now;
+            self.desk.set(|g| (g.current, g.ahead, g.known) = now);
+        }
+    }
+
+    fn feed(&mut self, left: f64) {
+        let mut left = left;
+        while left < FEED {
+            let Some(line) = self.lines.get(self.fed) else {
+                if self.end && !self.finished {
+                    self.finished = true;
+                    self.output.finish();
+                }
+                return;
+            };
+            let Some(frames) = line.frames else {
+                return;
+            };
+            left += line.seconds();
+            let key = line.key;
+            let quiet = gap(line.sentence.pause);
+            let speech = if frames == 0 {
+                Arc::default()
+            } else {
+                match self.speech(&key) {
+                    Ok(Some(speech)) => speech,
+                    // Kho bị xóa ngay lúc đang nghe
+                    Ok(None) => return self.fail("tiếng đã tạo không còn trên đĩa".into()),
+                    Err(e) => return self.fail(format!("{e:#}")),
+                }
+            };
+            self.output.push(self.fed, speech, quiet);
+            self.fed += 1;
+        }
+    }
+
+    fn speech(&mut self, key: &crate::shelf::Key) -> Result<Option<Arc<Speech>>> {
+        let shelf = match &self.shelf {
+            Some(shelf) => shelf,
+            None => self.shelf.insert(Shelf::open(&self.shelf_path)?),
+        };
+        Ok(shelf.speech(key)?.map(Arc::new))
+    }
+
+    /// Tìm từ đang đọc ở mili giây này của câu.
+    fn follow(&mut self, index: usize, ms: u32) {
+        let line = &self.lines[index];
+        let same = self
+            .view
+            .sentence
+            .as_ref()
+            .is_some_and(|s| Arc::ptr_eq(s, &line.sentence));
+        if !same {
+            self.view.sentence = Some(line.sentence.clone());
+        }
+        if self.marks.as_ref().is_none_or(|(i, _)| *i != index) || !same {
+            let key = line.key;
+            let marks = match self.speech(&key) {
+                Ok(Some(speech)) => speech.marks.clone().unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            self.marks = Some((index, marks));
+        }
+        let marks = self.marks.as_ref().map_or(&[][..], |(_, m)| m.as_slice());
+        self.view.words = at(marks, ms);
+    }
+
+    fn describe(&mut self) {
+        let section = self.section();
+        let sum = |r: &[Line]| r.iter().map(Line::seconds).sum::<f64>();
+        let lines = &self.lines[section.clone()];
+        let done = self.current.saturating_sub(section.start).min(lines.len());
+        let past = sum(&lines[..done]);
+        let ready = lines[done..]
+            .iter()
+            .take_while(|l| l.frames.is_some())
+            .map(Line::seconds)
+            .sum::<f64>();
+        self.view.section = (past, past + ready, sum(lines));
+        self.view.section_title = lines
+            .first()
+            .filter(|l| l.sentence.head > 0)
+            .map(|l| l.sentence.text());
+    }
+}
+
+/// Mốc chứa mili giây này. Giữa hai từ thì vẫn là từ trước, tới khi quãng nghỉ dài quá.
+fn at(marks: &[Mark], ms: u32) -> Option<RangeInclusive<usize>> {
+    const LINGER_MS: u32 = 250;
+    let i = marks.partition_point(|m| m.start_ms <= ms).checked_sub(1)?;
+    let m = marks[i];
+    (ms < m.end_ms + LINGER_MS).then(|| usize::from(m.first)..=usize::from(m.last))
+}
+
+/// Phần của [`View`] mà đổi thì phải vẽ lại.
+#[derive(PartialEq)]
+struct Seen {
+    phase: Phase,
+    /// Địa chỉ của câu, chỉ để so khác nhau.
+    sentence: Option<usize>,
+    words: Option<RangeInclusive<usize>>,
+    section: [i64; 3],
+    rate: f64,
+    hungry: bool,
+    export: Option<Exporting>,
+    skipped: usize,
+    chapters: usize,
+}
+
+impl Seen {
+    fn of(v: &View) -> Self {
+        let phase = match &v.phase {
+            // Đổi theo giây là đủ
+            Phase::Preparing { seconds } => Phase::Preparing {
+                seconds: seconds.map(f64::ceil),
+            },
+            other => other.clone(),
+        };
+        let (a, b, c) = v.section;
+        Self {
+            phase,
+            sentence: v.sentence.as_ref().map(|s| Arc::as_ptr(s).addr()),
+            words: v.words.clone(),
+            section: [a, b, c].map(|s| s as i64),
+            rate: v.rate,
+            hungry: v.hungry,
+            export: v.export.clone(),
+            skipped: v.skipped.len(),
+            chapters: v.chapters.len(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

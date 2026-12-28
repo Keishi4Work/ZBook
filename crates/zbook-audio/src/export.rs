@@ -55,19 +55,19 @@ pub struct Report {
     pub broken: Vec<(u32, String)>,
 }
 
-/// `step` trả lỗi thì dừng; tiếng đã tạo vẫn còn trong kho, lần sau làm tiếp.
+/// Giữa hai bước, `step` được mượn `studio` để làm việc gấp hơn. Nó trả lỗi thì dừng; tiếng đã tạo vẫn còn trong kho, lần sau làm tiếp.
 pub fn export(
     studio: &mut Studio,
     job: &Job,
-    mut step: impl FnMut(Step) -> Result<()>,
+    mut step: impl FnMut(&mut Studio, Step) -> Result<()>,
 ) -> Result<Report> {
     let total = job.pages.len() as u32;
     let first = job.pages.start;
-    let sentences = studio.sentences(job.pages.clone(), |page| {
-        step(Step::Pages(
-            (page + 1).saturating_sub(first).min(total),
-            total,
-        ))
+    let sentences = studio.sentences(job.pages.clone(), |studio, page| {
+        step(
+            studio,
+            Step::Pages((page + 1).saturating_sub(first).min(total), total),
+        )
     })?;
     ensure!(
         !sentences.is_empty(),
@@ -77,7 +77,7 @@ pub fn export(
     let mut lengths = Vec::with_capacity(sentences.len());
     let mut broken = Vec::new();
     let (mut run, mut frames) = (0, 0);
-    step(Step::Sentences(0, sentences.len(), 0.0))?;
+    step(studio, Step::Sentences(0, sentences.len(), 0.0))?;
     for (i, s) in sentences.iter().enumerate() {
         let len = match studio.ready(&studio.key(s))? {
             Some(len) => {
@@ -102,10 +102,13 @@ pub fn export(
         };
         lengths.push(len);
         frames += len + gap(s.pause);
-        step(Step::Sentences(i + 1, sentences.len(), seconds(frames)))?;
+        step(
+            studio,
+            Step::Sentences(i + 1, sentences.len(), seconds(frames)),
+        )?;
     }
     ensure!(lengths.iter().any(|&n| n > 0), "không có tiếng nào để ghi");
-    step(Step::Writing)?;
+    step(studio, Step::Writing)?;
 
     let starts = starts(&sentences, studio.chapters(), &lengths);
     let quiet = silence(gap(Pause::Chapter))?;
@@ -372,7 +375,7 @@ mod tests {
         let mut s = studio(dir.path(), &book(), &fake);
         let path = dir.path().join("a.m4b");
         let mut steps = Vec::new();
-        let report = export(&mut s, &job(Target::Book(path.clone())), |s| {
+        let report = export(&mut s, &job(Target::Book(path.clone())), |_, s| {
             steps.push(s);
             Ok(())
         })
@@ -386,7 +389,7 @@ mod tests {
         assert!(!dir.path().join("a.m4b.part").exists());
         let first = std::fs::read(&path).unwrap();
         fake.take();
-        export(&mut s, &job(Target::Book(path.clone())), |_| Ok(())).unwrap();
+        export(&mut s, &job(Target::Book(path.clone())), |_, _| Ok(())).unwrap();
         assert!(fake.take().is_empty());
         assert_eq!(std::fs::read(&path).unwrap(), first);
     }
@@ -397,7 +400,7 @@ mod tests {
         let fake = Fake::default();
         let mut s = studio(dir.path(), &book(), &fake);
         let target = Target::Tracks(dir.path().join("ra"));
-        let stopped = export(&mut s, &job(target.clone()), |s| match s {
+        let stopped = export(&mut s, &job(target.clone()), |_, s| match s {
             Step::Sentences(2, ..) => bail!("dừng"),
             _ => Ok(()),
         });
@@ -408,7 +411,7 @@ mod tests {
             .filter(|l| l.starts_with("speak"))
             .count();
         assert_eq!(before, 2);
-        export(&mut s, &job(target), |_| Ok(())).unwrap();
+        export(&mut s, &job(target), |_, _| Ok(())).unwrap();
         let after = fake.take();
         assert!(
             after
@@ -426,7 +429,7 @@ mod tests {
         };
         let mut s = studio(dir.path(), &book(), &fake);
         let target = job(Target::Book(dir.path().join("a.m4b")));
-        let report = export(&mut s, &target, |_| Ok(())).unwrap();
+        let report = export(&mut s, &target, |_, _| Ok(())).unwrap();
         let pages: Vec<u32> = report.broken.iter().map(|b| b.0).collect();
         assert_eq!(pages, [0, 2]);
 
@@ -436,7 +439,7 @@ mod tests {
             ..Fake::default()
         };
         let mut s = studio(dir.path(), &book(), &fake);
-        assert!(export(&mut s, &target, |_| Ok(())).is_err());
+        assert!(export(&mut s, &target, |_, _| Ok(())).is_err());
         assert_eq!(
             fake.take()
                 .iter()

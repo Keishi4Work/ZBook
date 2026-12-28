@@ -18,7 +18,7 @@ use zbook_pdf::PdfFile;
 fn dump(studio: &mut Studio, job: &Job, dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut list = String::new();
-    let all = studio.sentences(job.pages.clone(), |_| Ok(()))?;
+    let all = studio.sentences(job.pages.clone(), |_, _| Ok(()))?;
     for (n, sentence) in all.iter().enumerate() {
         let speech = studio.speech(sentence)?;
         let mut adts = Vec::new();
@@ -103,7 +103,7 @@ fn main() -> Result<std::process::ExitCode> {
         },
     };
     let mut last = Instant::now();
-    let report = export(&mut studio, &job, |step| {
+    let report = export(&mut studio, &job, |_, step| {
         if last.elapsed().as_secs() >= 10 || matches!(step, Step::Writing) {
             last = Instant::now();
             eprintln!("{:.0} s: {step:?}", began.elapsed().as_secs_f32());

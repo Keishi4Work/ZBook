@@ -3,6 +3,7 @@
 pub mod export;
 pub mod layout;
 pub mod mp4;
+pub mod narrator;
 pub mod player;
 pub mod script;
 pub mod shelf;

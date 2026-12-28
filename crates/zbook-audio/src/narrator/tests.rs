@@ -1,0 +1,305 @@
+use super::*;
+use crate::export::Target;
+use crate::script::Choice;
+use crate::studio::PageText;
+use crate::studio::tests::{Fake, pages, studio};
+use crate::voice::aac::{FRAME, RATE};
+use crate::worker::Mouth;
+use std::collections::VecDeque;
+
+/// Loa giả: mỗi mili giây thật là `fast` mili giây tiếng.
+#[derive(Default)]
+struct Tape {
+    queue: VecDeque<(usize, f64)>,
+    at: f64,
+    last: Option<Instant>,
+    playing: bool,
+    ended: bool,
+    fast: f64,
+    place: Option<Place>,
+    heard: Arc<Mutex<Vec<usize>>>,
+}
+
+impl Output for Tape {
+    fn push(&mut self, index: usize, speech: Arc<Speech>, gap: usize) {
+        let ms = ((speech.frames.len() + gap) * FRAME) as f64 * 1000.0 / f64::from(RATE);
+        self.queue.push_back((index, ms));
+        self.ended = false;
+    }
+    fn finish(&mut self) {
+        self.ended = true;
+    }
+    fn clear(&mut self) {
+        self.queue.clear();
+        (self.at, self.place, self.ended) = (0.0, None, false);
+    }
+    fn set_rate(&mut self, _: f64) {}
+    fn play(&mut self, on: bool) {
+        self.playing = on;
+    }
+    fn state(&mut self) -> State {
+        let now = Instant::now();
+        let gone = self
+            .last
+            .replace(now)
+            .map_or(0.0, |l| (now - l).as_secs_f64());
+        if self.playing {
+            self.at += gone * 1000.0 * self.fast;
+        }
+        while let Some(&(index, ms)) = self.queue.front() {
+            let mut heard = self.heard.lock().unwrap();
+            if self.playing && heard.last() != Some(&index) {
+                heard.push(index);
+            }
+            if self.at < ms {
+                self.place = Some(Place {
+                    index,
+                    ms: self.at as u32,
+                });
+                break;
+            }
+            self.at -= ms;
+            self.queue.pop_front();
+        }
+        let empty = self.queue.is_empty();
+        if empty {
+            self.at = 0.0;
+        }
+        State {
+            place: self.place,
+            left: self.queue.iter().map(|q| q.1 / 1000.0).sum(),
+            playing: self.playing,
+            starved: self.playing && empty && !self.ended,
+            done: empty && self.ended,
+        }
+    }
+    fn take_fault(&mut self) -> Option<String> {
+        None
+    }
+}
+
+struct Rig {
+    _dir: tempfile::TempDir,
+    narrator: Narrator,
+    heard: Arc<Mutex<Vec<usize>>>,
+    fake: Fake,
+}
+
+fn rig(book: Vec<PageText>, fake: Fake, fast: f64) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let tape = Tape {
+        fast,
+        heard: heard.clone(),
+        ..Tape::default()
+    };
+    let (root, eyes) = (dir.path().to_owned(), fake.clone());
+    let narrator = Narrator::start(
+        move |_| Ok(studio(&root, &book, &eyes)),
+        dir.path().join("a.db"),
+        Box::new(tape),
+        1.0,
+    )
+    .unwrap();
+    Rig {
+        _dir: dir,
+        narrator,
+        heard,
+        fake,
+    }
+}
+
+impl Rig {
+    #[track_caller]
+    fn until(&self, what: impl Fn(&View) -> bool) -> View {
+        let began = Instant::now();
+        loop {
+            let v = self.narrator.view();
+            if what(&v) {
+                return v;
+            }
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "kẹt ở {:?}",
+                v.phase
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+fn book() -> Vec<PageText> {
+    pages(&[
+        &["Câu một rất ngắn.", "", "", "Câu hai cũng ngắn."],
+        &["Câu ba ở trang hai.", "", "", "Câu bốn ở trang hai."],
+        &["Câu năm ở trang ba.", "", "", "Câu sáu là câu cuối."],
+    ])
+}
+
+fn text(v: &View) -> String {
+    v.sentence.as_ref().map(|s| s.text()).unwrap_or_default()
+}
+
+#[test]
+fn a_book_is_heard_in_order_to_its_end() {
+    let r = rig(book(), Fake::default(), 40.0);
+    r.until(|v| v.phase == Phase::Idle);
+    r.narrator.send(Command::Listen { page: 0, char: 0 });
+    r.until(|v| v.phase == Phase::Finished);
+    assert_eq!(*r.heard.lock().unwrap(), [0, 1, 2, 3, 4, 5]);
+    // Bấm phát lần nữa thì nghe lại, không tạo lại
+    r.fake.take();
+    r.narrator.send(Command::Play);
+    r.until(|v| v.phase == Phase::Playing);
+    r.until(|v| v.phase == Phase::Finished);
+    assert!(r.fake.take().is_empty());
+}
+
+#[test]
+fn listening_starts_at_the_sentence_that_was_clicked_and_jumps_at_once() {
+    let r = rig(book(), Fake::default(), 0.01);
+    // Ký tự 25 của trang 1 nằm giữa câu bốn
+    r.narrator.send(Command::Listen { page: 1, char: 25 });
+    let v = r.until(|v| v.phase == Phase::Playing);
+    assert_eq!(text(&v), "Câu bốn ở trang hai.");
+    r.narrator.send(Command::Skip(1));
+    r.until(|v| text(v) == "Câu năm ở trang ba." && v.phase == Phase::Playing);
+    r.narrator.send(Command::Pause);
+    r.until(|v| v.phase == Phase::Paused);
+    // Lùi ra trước chỗ đã có: dãy mới
+    r.narrator.send(Command::Listen { page: 0, char: 3 });
+    r.until(|v| text(v) == "Câu một rất ngắn." && v.phase == Phase::Playing);
+    assert_eq!(r.narrator.view().skipped.len(), 3);
+}
+
+/// Miệng chậm: mỗi câu mất chừng này.
+struct Slow(Fake, Duration);
+
+impl Mouth for Slow {
+    fn speak(
+        &mut self,
+        words: &[&str],
+        voice: &Voice,
+    ) -> Result<(crate::voice::aac::Frames, Option<Vec<Mark>>)> {
+        std::thread::sleep(self.1);
+        self.0.speak(words, voice)
+    }
+    fn align(&mut self, _: &[&str], _: &crate::voice::aac::Frames) -> Result<Vec<Mark>> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_slow_machine_says_how_long_and_can_be_overruled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.db");
+    let shelf = path.clone();
+    let narrator = Narrator::start(
+        move |progress| {
+            progress(1, 3);
+            // Câu dài khoảng nửa giây tiếng, làm mất 0,7 giây
+            Studio::open(
+                &book(),
+                &[],
+                Choice::default(),
+                Shelf::open(&shelf)?,
+                Box::new(Fake::default()),
+                Box::new(Slow(Fake::default(), Duration::from_millis(700))),
+                Voice {
+                    codes: "1".into(),
+                    speaker: "2".into(),
+                },
+                false,
+                |_, _| {},
+            )
+        },
+        path,
+        Box::new(Tape {
+            fast: 0.01,
+            ..Tape::default()
+        }),
+        1.0,
+    )
+    .unwrap();
+    narrator.send(Command::Listen { page: 0, char: 0 });
+    let r = Rig {
+        _dir: dir,
+        narrator,
+        heard: Arc::default(),
+        fake: Fake::default(),
+    };
+    let v = r.until(|v| matches!(v.phase, Phase::Preparing { seconds: Some(s) } if s > 0.5));
+    assert!(v.speed.unwrap() < 1.0, "{:?}", v.speed);
+    assert!(v.hungry);
+    r.narrator.send(Command::PlayAnyway);
+    r.until(|v| v.phase == Phase::Playing);
+}
+
+#[test]
+fn exporting_and_listening_share_the_machine() {
+    let r = rig(book(), Fake::default(), 20.0);
+    let path = r._dir.path().join("ra.m4b");
+    r.narrator.send(Command::Export(Arc::new(Job {
+        pages: 0..3,
+        title: "Sách".into(),
+        author: None,
+        cover: None,
+        target: Target::Book(path.clone()),
+    })));
+    r.narrator.send(Command::Listen { page: 0, char: 0 });
+    let v = r.until(|v| matches!(v.export, Some(Exporting::Done(_))));
+    let Some(Exporting::Done(report)) = v.export else {
+        unreachable!()
+    };
+    assert!(path.exists() && report.broken.is_empty());
+    r.until(|v| v.phase == Phase::Finished);
+    let made = r.fake.take();
+    let spoken = made.iter().filter(|l| l.starts_with("speak")).count();
+    assert_eq!(spoken, 6, "không câu nào bị làm hai lần: {made:?}");
+}
+
+#[test]
+fn a_broken_sentence_is_passed_over_and_a_dead_voice_is_reported() {
+    let one = Fake {
+        breaks: Some("ba"),
+        ..Fake::default()
+    };
+    let r = rig(book(), one, 40.0);
+    r.narrator.send(Command::Listen { page: 0, char: 0 });
+    r.until(|v| v.phase == Phase::Finished);
+    assert!(r.heard.lock().unwrap().ends_with(&[4, 5]));
+
+    let all = Fake {
+        breaks: Some("Câu"),
+        ..Fake::default()
+    };
+    let r = rig(book(), all, 40.0);
+    r.narrator.send(Command::Listen { page: 0, char: 0 });
+    r.until(|v| matches!(&v.phase, Phase::Fault(why) if why.contains("giọng đọc")));
+    // Bấm phát là thử lại, không nằm im
+    r.fake.take();
+    r.narrator.send(Command::Play);
+    r.until(|_| !r.fake.log.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_word_follows_the_marks() {
+    let mark = |first, last, start_ms, end_ms| Mark {
+        first,
+        last,
+        start_ms,
+        end_ms,
+    };
+    let marks = [
+        mark(0, 0, 40, 200),
+        mark(1, 3, 200, 900),
+        mark(5, 5, 1500, 1700),
+    ];
+    assert_eq!(at(&marks, 0), None);
+    assert_eq!(at(&marks, 40), Some(0..=0));
+    assert_eq!(at(&marks, 500), Some(1..=3));
+    assert_eq!(at(&marks, 1100), Some(1..=3));
+    assert_eq!(at(&marks, 1200), None);
+    assert_eq!(at(&marks, 1600), Some(5..=5));
+    assert_eq!(at(&[], 5), None);
+}

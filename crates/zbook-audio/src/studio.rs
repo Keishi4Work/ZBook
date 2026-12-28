@@ -130,13 +130,13 @@ impl Studio {
     pub fn sentences(
         &mut self,
         pages: Range<u32>,
-        mut progress: impl FnMut(u32) -> Result<()>,
+        mut progress: impl FnMut(&mut Self, u32) -> Result<()>,
     ) -> Result<Vec<Sentence>> {
         let first = pages.start.saturating_sub(1);
         let mut last = pages.end.min(self.page_count());
         for page in first..last {
             self.ensure_layout(page)?;
-            progress(page)?;
+            progress(self, page)?;
         }
         loop {
             let got = self.script.read(pages.start);
@@ -322,7 +322,7 @@ pub(crate) mod tests {
         ]);
         let fake = Fake::default();
         let mut s = studio(dir.path(), &book, &fake);
-        let all = s.sentences(0..2, |_| Ok(())).unwrap();
+        let all = s.sentences(0..2, |_, _| Ok(())).unwrap();
         assert_eq!(
             texts(&all),
             [
@@ -351,7 +351,7 @@ pub(crate) mod tests {
             ..Fake::default()
         };
         let mut s = studio(dir.path(), &book, &fake);
-        assert_eq!(s.sentences(0..2, |_| Ok(())).unwrap(), all);
+        assert_eq!(s.sentences(0..2, |_, _| Ok(())).unwrap(), all);
         assert_eq!(s.ready(&s.key(&all[0])).unwrap(), None);
         assert_eq!(s.speech(&all[0]).unwrap().frames, made.frames);
         assert_eq!(s.speech(&all[0]).unwrap().marks, Some(Vec::new()));
@@ -373,7 +373,7 @@ pub(crate) mod tests {
             &["ở trang sau.", "", "", "Câu của trang ba."],
         ]);
         let mut s = studio(dir.path(), &book, &Fake::default());
-        let all = s.sentences(1..2, |_| Ok(())).unwrap();
+        let all = s.sentences(1..2, |_, _| Ok(())).unwrap();
         assert_eq!(texts(&all), ["Câu này kết thúc ở trang sau."]);
     }
 }
