@@ -84,7 +84,7 @@ impl ExportDialog {
         let view = self.models.listen.read(cx).any_view(self.doc)?;
         match &view.phase {
             Phase::Opening(..) => None,
-            Phase::Fault(why) if view.chapters.is_empty() => Some(Err(why.clone())),
+            Phase::Fault(why) if view.dead => Some(Err(why.clone())),
             _ => Some(Ok(view.chapters.to_vec())),
         }
     }

@@ -126,13 +126,15 @@ impl Speaker {
         Ok(Speech { frames, marks })
     }
 
-    /// Mốc từng từ cho tiếng đã tạo từ trước, lúc chưa có model căn chữ.
-    pub fn align(&mut self, words: &[&str], frames: &Frames) -> Result<Vec<Mark>> {
+    /// Mốc từng từ cho tiếng đã tạo từ trước, lúc chưa có model căn chữ. `None` khi giờ vẫn chưa có.
+    pub fn align(&mut self, words: &[&str], frames: &Frames) -> Result<Option<Vec<Mark>>> {
         let (prepared, normalized) = self.reading(words);
         let said = spoken(&normalized);
-        let aligner = self.aligner.as_mut().context("chưa có model căn chữ")?;
+        let Some(aligner) = self.aligner.as_mut() else {
+            return Ok(None);
+        };
         if said.is_empty() || frames.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
         let mut decoder = Decoder::new()?;
         let mut samples = Vec::with_capacity(frames.len() * FRAME);
@@ -153,6 +155,7 @@ impl Speaker {
             },
             0,
         )
+        .map(Some)
     }
 
     /// Chữ đưa cho sea-g2p theo từng từ in, và chữ nó trả về.

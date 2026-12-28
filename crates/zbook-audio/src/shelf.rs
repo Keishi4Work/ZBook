@@ -81,6 +81,12 @@ impl Shelf {
                  COMMIT;"
             ))?;
         }
+        // Đi hết hai bảng mà không đọc tiếng, để tệp hỏng giữa chừng lộ ra ngay lúc còn thay được
+        conn.query_row(
+            "SELECT (SELECT count(layout) FROM page), (SELECT sum(frames) FROM speech)",
+            [],
+            |_| Ok(()),
+        )?;
         Ok(Self { conn })
     }
 
@@ -277,6 +283,13 @@ mod tests {
         std::fs::write(&path, b"khong phai sqlite, ma dai hon mot chut cho chac").unwrap();
         let s = Shelf::open(&path).unwrap();
         s.put_speech(&[1; 32], &speech()).unwrap();
+        drop(s);
+        // Hỏng từ trang thứ hai, phần đầu tệp vẫn đúng
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[4096..].fill(0xA5);
+        std::fs::write(&path, bytes).unwrap();
+        let s = Shelf::open(&path).unwrap();
+        assert_eq!(s.has(&[1; 32]).unwrap(), None);
         drop(s);
         Shelf::remove(&path).unwrap();
         Shelf::remove(&path).unwrap();

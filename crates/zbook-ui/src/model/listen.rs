@@ -185,12 +185,13 @@ impl Listen {
 
     /// Mở sách, hoặc lấy lại sách đang mở. Lần trước mở không được thì thử lại.
     fn open(&mut self, doc: DocId, cx: &mut Context<Self>) -> Option<usize> {
-        let mut dialog = false;
+        let (mut hidden, mut dialog, mut from) = (true, false, (PageIx(0), 0));
         if let Some(at) = self.books.iter().position(|b| b.doc == doc) {
             if !self.books[at].view.dead {
                 return Some(at);
             }
-            dialog = self.books.remove(at).dialog;
+            let old = self.books.remove(at);
+            (hidden, dialog, from) = (old.hidden, old.dialog, old.from);
         }
         let talk = self.service.as_ref()?.open(doc);
         let changes = talk.changes();
@@ -210,9 +211,9 @@ impl Listen {
             view: Rc::new(talk.view()),
             talk,
             told: 0,
-            hidden: true,
+            hidden,
             dialog,
-            from: (PageIx(0), 0),
+            from,
             _watch: watch,
         });
         Some(self.books.len() - 1)

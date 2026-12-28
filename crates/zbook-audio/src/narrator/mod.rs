@@ -280,6 +280,8 @@ struct Control {
     opened: bool,
     /// Mỗi lần nhảy ra ngoài dãy đang có thì số này tăng.
     reel: u64,
+    /// Chỗ bắt đầu dãy đang có, và có phải là đúng chỗ đó không (xem [`maker::Goal`]).
+    start: ((u32, u32), bool),
     lines: Vec<Line>,
     end: bool,
     current: usize,
@@ -319,6 +321,7 @@ impl Control {
             },
             opened: false,
             reel: 0,
+            start: ((0, 0), false),
             lines: Vec::new(),
             end: false,
             current: 0,
@@ -375,9 +378,11 @@ impl Control {
         match command {
             Command::Listen { page, char } => {
                 let at = (page, char);
-                match self.lines.iter().position(|l| holds(&l.sentence, at)) {
+                // Ký tự 0 là đầu trang, không phải câu chứa ký tự đó
+                let inside = self.lines.iter().position(|l| holds(&l.sentence, at));
+                match inside.filter(|_| char > 0) {
                     Some(i) => self.jump(i),
-                    None => self.restart(at),
+                    None => self.restart(at, char > 0),
                 }
                 self.want(true);
             }
@@ -386,9 +391,7 @@ impl Control {
                     self.jump(0);
                 }
                 if matches!(self.view.phase, Phase::Fault(_)) {
-                    // Thử lại từ đầu câu đang dở
-                    let at = self.lines.get(self.current).map(|l| l.sentence.start());
-                    self.restart(at.unwrap_or_default());
+                    self.again();
                 }
                 // Đã báo "Nghe được rồi" thì bấm là phát
                 self.anyway |= matches!(self.view.phase, Phase::Ready);
@@ -411,8 +414,9 @@ impl Control {
             }
             Command::Voice(voice) => {
                 self.desk.set(|g| g.voice = Some(voice));
-                if let Some(line) = self.lines.get(self.current) {
-                    self.restart(line.sentence.start());
+                // Chưa có câu nào cũng phải làm lại: dãy câu đang trên đường tới mang khóa của giọng cũ
+                if self.reel > 0 {
+                    self.again();
                 }
             }
             Command::Export(job) => {
@@ -459,7 +463,15 @@ impl Control {
         }
     }
 
-    fn restart(&mut self, start: (u32, u32)) {
+    /// Làm lại từ đầu câu đang dở, chưa có câu nào thì từ chỗ đã bấm.
+    fn again(&mut self) {
+        let line = self.lines.get(self.current);
+        let (at, exact) = line.map_or(self.start, |l| (l.sentence.start(), true));
+        self.restart(at, exact);
+    }
+
+    fn restart(&mut self, start: (u32, u32), exact: bool) {
+        self.start = (start, exact);
         self.lines.clear();
         self.end = false;
         self.reel += 1;
@@ -467,7 +479,7 @@ impl Control {
         let reel = self.reel;
         self.asked = (0, 0.0, 0.0);
         self.desk.set(|g| {
-            (g.reel, g.start, g.current) = (reel, start, 0);
+            (g.reel, g.start, g.exact, g.current) = (reel, start, exact, 0);
         });
     }
 
@@ -639,6 +651,9 @@ impl Control {
         let playing = self.wanted && self.waiting.is_none();
         if playing {
             self.feed(state.left);
+            if matches!(self.view.phase, Phase::Fault(_)) {
+                return;
+            }
         }
         self.output.play(playing);
 

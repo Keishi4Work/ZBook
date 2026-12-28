@@ -50,6 +50,8 @@ pub struct Goal {
     pub reel: u64,
     /// Trang và ký tự.
     pub start: (u32, u32),
+    /// Bắt đầu ở đúng câu chứa `start`. `false`: từ đầu trang, dù chữ nào nằm trước trong file.
+    pub exact: bool,
     /// Câu đang nghe trong dãy.
     pub current: usize,
     /// Số giây tiếng cần có sẵn từ `current`. 0: không cần gì.
@@ -259,7 +261,7 @@ impl Live {
             .get(goal.current)
             .is_some_and(|l| l.frames.is_some());
         if some && known < goal.known && !self.end {
-            self.extend(studio, goal.start)?;
+            self.extend(studio, goal)?;
             return Ok(true);
         }
         let mut ready = 0.0;
@@ -276,7 +278,7 @@ impl Live {
         if self.end {
             return Ok(false);
         }
-        self.extend(studio, goal.start)?;
+        self.extend(studio, goal)?;
         Ok(true)
     }
 
@@ -322,7 +324,8 @@ impl Live {
     }
 
     /// Nhìn thêm một trang và nối các câu đã chắc chắn vào dãy.
-    fn extend(&mut self, studio: &mut Studio, start: (u32, u32)) -> Result<()> {
+    fn extend(&mut self, studio: &mut Studio, goal: &Goal) -> Result<()> {
+        let start = goal.start;
         let count = studio.page_count();
         let first = self.lines.is_empty();
         if self.page < count {
@@ -348,7 +351,10 @@ impl Live {
         let next = match self.lines.last() {
             Some(last) => after(&got.sentences, last.sentence.start()),
             // Câu cuối trang chỉ lộ ra khi đã nhìn trang sau, nên chưa thấy thì khoan lấy câu gần nhất
-            None => opening(&got.sentences, start, self.end || self.page > start.0 + 1),
+            None => {
+                let settle = self.end || self.page > start.0 + 1;
+                opening(&got.sentences, start, goal.exact, settle)
+            }
         };
         let lines: Vec<Line> = got
             .sentences
@@ -405,12 +411,12 @@ fn after(sentences: &[Sentence], last: (u32, u32)) -> usize {
     .unwrap_or(sentences.len())
 }
 
-/// Câu đầu tiên khi bấm nghe từ chỗ này. Ký tự 0 nghĩa là từ đầu trang, dù chữ nào nằm trước trong file.
+/// Câu đầu tiên khi bấm nghe từ chỗ này. `exact` như ở [`Goal`].
 /// `settle`: không thấy đúng chỗ thì lấy câu gần nhất.
-fn opening(sentences: &[Sentence], start: (u32, u32), settle: bool) -> usize {
+fn opening(sentences: &[Sentence], start: (u32, u32), exact: bool, settle: bool) -> usize {
     let (page, char) = start;
     let past = || sentences.iter().position(|s| ends(s) > start);
-    if char == 0 {
+    if !exact {
         return past().unwrap_or(sentences.len());
     }
     // Bấm vào chỗ không được đọc thì lấy câu gần nhất phía sau trên trang đó

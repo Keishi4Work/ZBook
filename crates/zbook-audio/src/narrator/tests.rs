@@ -1,10 +1,12 @@
 use super::*;
 use crate::export::Target;
+use crate::script::Layout;
 use crate::studio::PageText;
 use crate::studio::tests::{Fake, pages, reader, studio};
-use crate::voice::aac::{FRAME, RATE};
-use crate::worker::Mouth;
+use crate::voice::aac::{FRAME, Frames, RATE};
+use crate::worker::{Eyes, Look, Mouth};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Loa giả: mỗi mili giây thật là `fast` mili giây tiếng.
 #[derive(Default)]
@@ -177,16 +179,12 @@ fn listening_starts_at_the_sentence_that_was_clicked_and_jumps_at_once() {
 struct Slow(Fake, Duration);
 
 impl Mouth for Slow {
-    fn speak(
-        &mut self,
-        words: &[&str],
-        voice: &Voice,
-    ) -> Result<(crate::voice::aac::Frames, Option<Vec<Mark>>)> {
+    fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<(Frames, Option<Vec<Mark>>)> {
         std::thread::sleep(self.1);
         self.0.speak(words, voice)
     }
-    fn align(&mut self, _: &[&str], _: &crate::voice::aac::Frames) -> Result<Vec<Mark>> {
-        Ok(Vec::new())
+    fn align(&mut self, _: &[&str], _: &Frames) -> Result<Option<Vec<Mark>>> {
+        Ok(Some(Vec::new()))
     }
 }
 
@@ -461,4 +459,151 @@ fn text_stored_out_of_order_is_read_in_order_and_nothing_is_lost() {
     assert_eq!(said(0), ["đầu", "giữa", "cuối", "ở"]);
     // Bấm vào đoạn cuối
     assert_eq!(said(8), ["cuối", "ở"]);
+}
+
+/// Máy hỏng rồi lành lại theo ý test.
+#[derive(Clone, Default)]
+struct Moody {
+    fake: Fake,
+    dark: Arc<AtomicBool>,
+    mute: Arc<AtomicBool>,
+    /// Mỗi trang nhìn mất chừng này.
+    lag: Duration,
+}
+
+impl Eyes for Moody {
+    fn look(&mut self, pages: std::ops::Range<u32>) -> Result<Vec<Look>> {
+        self.fake.look(pages)
+    }
+
+    fn layout(&mut self, page: u32) -> Result<Layout> {
+        std::thread::sleep(self.lag);
+        anyhow::ensure!(!self.dark.load(Ordering::SeqCst), "không thấy gì");
+        self.fake.layout(page)
+    }
+}
+
+impl Mouth for Moody {
+    fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<(Frames, Option<Vec<Mark>>)> {
+        anyhow::ensure!(!self.mute.load(Ordering::SeqCst), "mất tiếng");
+        self.fake.speak(words, voice)
+    }
+
+    fn align(&mut self, words: &[&str], frames: &Frames) -> Result<Option<Vec<Mark>>> {
+        self.fake.align(words, frames)
+    }
+}
+
+fn moody(book: Vec<PageText>, moody: &Moody) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.db");
+    let hand = moody.clone();
+    let open = move |_: &mut dyn FnMut(u32, u32)| {
+        let mouth = reader(hand.clone(), false);
+        Studio::open(
+            &book,
+            &[],
+            Shelf::open(&path)?,
+            Box::new(hand),
+            mouth,
+            |_, _| {},
+        )
+    };
+    let tape = Tape {
+        fast: 5.0,
+        ..Tape::default()
+    };
+    Rig {
+        narrator: Narrator::start(open, Box::new(tape), 1.0).unwrap(),
+        _dir: dir,
+        heard: Arc::default(),
+        fake: moody.fake.clone(),
+    }
+}
+
+fn seasons() -> Vec<PageText> {
+    pages(&[
+        &["Hoa nở đầu mùa."],
+        &["Chim hót trên cây cao."],
+        &["Sông chảy ra biển lớn."],
+        &["Mây trôi về núi."],
+        &["Trăng lên rất muộn."],
+        &["Gió thổi qua đồng."],
+        &["Lá rụng ngoài sân nhà."],
+    ])
+}
+
+fn other_voice() -> Command {
+    Command::Voice(Voice {
+        codes: "khác".into(),
+        speaker: "khác".into(),
+    })
+}
+
+#[test]
+fn trying_again_goes_on_from_the_same_place() {
+    // Hỏng lúc tạo tiếng rồi đổi giọng, và hỏng khi còn chưa có câu nào
+    for blind in [false, true] {
+        let m = Moody::default();
+        let broken = if blind { &m.dark } else { &m.mute };
+        broken.store(true, Ordering::SeqCst);
+        let r = moody(seasons(), &m);
+        r.narrator.send(Command::Listen { page: 4, char: 0 });
+        r.until(|v| matches!(v.phase, Phase::Fault(_)));
+        broken.store(false, Ordering::SeqCst);
+        if !blind {
+            r.narrator.send(other_voice());
+        }
+        r.narrator.send(Command::Play);
+        let v = r.until(|v| v.phase == Phase::Playing);
+        assert_eq!(text(&v), "Trăng lên rất muộn.");
+    }
+}
+
+#[test]
+fn a_new_voice_before_the_first_sentence_is_heard() {
+    let m = Moody {
+        lag: Duration::from_millis(200),
+        ..Moody::default()
+    };
+    let r = moody(seasons(), &m);
+    r.narrator.send(Command::Listen { page: 0, char: 0 });
+    r.until(|_| !m.fake.log.lock().unwrap().is_empty());
+    std::thread::sleep(Duration::from_millis(100));
+    r.narrator.send(other_voice());
+    let v = r.until(|v| v.phase == Phase::Finished || matches!(v.phase, Phase::Fault(_)));
+    assert_eq!(v.phase, Phase::Finished);
+}
+
+#[test]
+fn sound_that_disappears_is_a_fault_not_a_pause() {
+    let m = Moody::default();
+    let r = moody(seasons(), &m);
+    r.narrator.send(Command::Listen { page: 0, char: 0 });
+    r.until(|v| v.phase == Phase::Playing);
+    let db = rusqlite::Connection::open(r._dir.path().join("a.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    // Nhảy lui về câu vừa bị xóa
+    r.narrator.send(Command::Pause);
+    r.until(|v| v.phase == Phase::Paused);
+    db.execute("DELETE FROM speech", []).unwrap();
+    r.narrator.send(Command::Skip(-9));
+    r.narrator.send(Command::Play);
+    r.until(|v| matches!(v.phase, Phase::Fault(_)));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(matches!(r.narrator.view().phase, Phase::Fault(_)));
+    r.narrator.send(Command::Play);
+    r.until(|v| v.phase == Phase::Finished);
+}
+
+#[test]
+fn a_new_voice_stays_at_the_sentence_even_when_it_is_first_in_the_file() {
+    let r = moody(shuffled(), &Moody::default());
+    r.narrator.send(Command::Listen { page: 0, char: 8 });
+    r.until(|v| v.phase == Phase::Playing);
+    r.fake.take();
+    r.narrator.send(other_voice());
+    r.until(|v| v.phase == Phase::Finished);
+    let said = r.fake.take();
+    assert!(said.iter().all(|l| !l.contains("đầu")), "{said:?}");
 }

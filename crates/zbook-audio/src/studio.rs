@@ -208,15 +208,18 @@ impl Studio {
         if let Some(mut speech) = self.shelf.speech(&key)? {
             if speech.marks.is_none() && self.reader.aligns {
                 // Căn không được thì vẫn còn tiếng: câu này chỉ tô cả câu
-                let marks = match self.reader.mouth.align(&words, &speech.frames) {
-                    Err(e) if refused(&e) => {
+                speech.marks = match self.reader.mouth.align(&words, &speech.frames) {
+                    Ok(marks) => marks,
+                    Err(e) => {
                         eprintln!("nghe sách: không căn được chữ: {e:#}");
-                        Vec::new()
+                        refused(&e).then(Vec::new)
                     }
-                    got => got?,
                 };
-                self.shelf.put_marks(&key, &marks)?;
-                speech.marks = Some(marks);
+                match &speech.marks {
+                    Some(marks) => self.shelf.put_marks(&key, marks)?,
+                    // Lỗi của bộ căn chữ chứ không của câu: thôi căn, và không ghi gì để lần mở sau căn lại
+                    None => self.reader.aligns = false,
+                }
             }
             return Ok(Arc::new(speech));
         }
@@ -338,9 +341,9 @@ pub(crate) mod tests {
             Ok((silence(words.len() * 5)?, self.marks.then(Vec::new)))
         }
 
-        fn align(&mut self, words: &[&str], _: &Frames) -> Result<Vec<Mark>> {
+        fn align(&mut self, words: &[&str], _: &Frames) -> Result<Option<Vec<Mark>>> {
             self.note(format!("align {}", words.join(" ")));
-            Ok(Vec::new())
+            Ok(Some(Vec::new()))
         }
     }
 
@@ -465,6 +468,8 @@ pub(crate) mod tests {
         kills: Vec<u32>,
         /// Những trang không nhìn được bố cục.
         dark: Range<u32>,
+        /// Căn chữ thì tiến trình con sập, không phải chỉ từ chối.
+        dies: bool,
     }
 
     impl Eyes for Clumsy {
@@ -486,16 +491,27 @@ pub(crate) mod tests {
             self.fake.speak(words, v)
         }
 
-        fn align(&mut self, _: &[&str], _: &Frames) -> Result<Vec<Mark>> {
-            Err(Fault::Refused("căn ra 3 từ, cần 4".into()).into())
+        fn align(&mut self, _: &[&str], _: &Frames) -> Result<Option<Vec<Mark>>> {
+            let fault = if self.dies {
+                Fault::Gone
+            } else {
+                Fault::Refused
+            };
+            Err(fault("căn ra 3 từ, cần 4".into()).into())
         }
     }
 
-    fn clumsy(dir: &std::path::Path, kills: &[u32], dark: Range<u32>, aligns: bool) -> Studio {
+    fn clumsy(
+        dir: &std::path::Path,
+        kills: &[u32],
+        dark: Range<u32>,
+        dies: Option<bool>,
+    ) -> Studio {
         let hand = || Clumsy {
             fake: Fake::default(),
             kills: kills.to_vec(),
             dark: dark.clone(),
+            dies: dies == Some(true),
         };
         Studio::open(
             &pages(&[
@@ -509,7 +525,7 @@ pub(crate) mod tests {
             &[],
             Shelf::open(&dir.join("a.db")).unwrap(),
             Box::new(hand()),
-            reader(hand(), aligns),
+            reader(hand(), dies.is_some()),
             |_, _| {},
         )
         .unwrap()
@@ -518,11 +534,17 @@ pub(crate) mod tests {
     #[test]
     fn old_sound_that_cannot_be_aligned_is_still_heard() {
         let dir = tempfile::tempdir().unwrap();
-        let mut s = clumsy(dir.path(), &[], 0..0, false);
+        let mut s = clumsy(dir.path(), &[], 0..0, None);
         let all = s.sentences(0..1, |_, _| Ok(())).unwrap();
         s.speech(&all[0]).unwrap();
         drop(s);
-        let mut s = clumsy(dir.path(), &[], 0..0, true);
+        // Bộ căn chữ sập thì lần mở sau còn thử lại, từ chối thì thôi hẳn câu đó
+        let mut s = clumsy(dir.path(), &[], 0..0, Some(true));
+        assert_eq!(s.speech(&all[0]).unwrap().marks, None);
+        assert!(s.ready(&s.key(&all[0])).unwrap().is_some());
+        drop(s);
+        let mut s = clumsy(dir.path(), &[], 0..0, Some(false));
+        assert!(s.ready(&s.key(&all[0])).unwrap().is_none());
         assert_eq!(s.speech(&all[0]).unwrap().marks, Some(Vec::new()));
         assert!(s.ready(&s.key(&all[0])).unwrap().is_some());
     }
@@ -530,15 +552,15 @@ pub(crate) mod tests {
     #[test]
     fn a_page_that_cannot_be_seen_is_read_without_its_layout() {
         let dir = tempfile::tempdir().unwrap();
-        let mut s = clumsy(dir.path(), &[1, 4], 2..4, false);
+        let mut s = clumsy(dir.path(), &[1, 4], 2..4, None);
         assert_eq!(s.sentences(0..6, |_, _| Ok(())).unwrap().len(), 6);
         drop(s);
         // Lần mở sau thử nhìn lại
-        let s = clumsy(dir.path(), &[], 0..0, false);
+        let s = clumsy(dir.path(), &[], 0..0, None);
         assert!(s.has_layout(1) && !s.has_layout(2));
         // Không nhìn được trang nào thì là lỗi, không phải sách không có bố cục
         let dir = tempfile::tempdir().unwrap();
-        let mut s = clumsy(dir.path(), &[], 0..6, false);
+        let mut s = clumsy(dir.path(), &[], 0..6, None);
         assert!(s.sentences(0..6, |_, _| Ok(())).is_err());
     }
 }

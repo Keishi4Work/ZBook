@@ -221,7 +221,7 @@ impl Hands {
             Ask::Align { words } => {
                 let words: Vec<&str> = words.iter().map(String::as_str).collect();
                 let marks = self.speaker()?.align(&words, &Frames::from_bytes(blob)?)?;
-                plain(Told::Speech { marks: Some(marks) })
+                plain(Told::Speech { marks })
             }
         }
     }
@@ -352,7 +352,8 @@ pub trait Eyes: Send {
 pub trait Mouth: Send {
     /// Mốc từ là `None` khi không có model căn chữ.
     fn speak(&mut self, words: &[&str], voice: &Voice) -> Outcome<(Frames, Option<Vec<Mark>>)>;
-    fn align(&mut self, words: &[&str], frames: &Frames) -> Outcome<Vec<Mark>>;
+    /// `None` khi không có model căn chữ.
+    fn align(&mut self, words: &[&str], frames: &Frames) -> Outcome<Option<Vec<Mark>>>;
 }
 
 /// Model bố cục và thư viện chạy nó.
@@ -491,12 +492,12 @@ impl Mouth for RemoteMouth {
         }
     }
 
-    fn align(&mut self, words: &[&str], frames: &Frames) -> Outcome<Vec<Mark>> {
+    fn align(&mut self, words: &[&str], frames: &Frames) -> Outcome<Option<Vec<Mark>>> {
         let ask = Ask::Align {
             words: owned(words),
         };
         match self.kept.insist(&ask, &frames.to_bytes())?.0 {
-            Told::Speech { marks: Some(marks) } => Ok(marks),
+            Told::Speech { marks } => Ok(marks),
             other => bail!(odd(other)),
         }
     }
