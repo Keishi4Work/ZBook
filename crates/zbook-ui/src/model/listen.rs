@@ -25,6 +25,8 @@ struct Book {
     told: usize,
     /// Đóng trình nghe nhưng việc xuất còn chạy.
     hidden: bool,
+    /// Hộp xuất của sách này đang mở.
+    dialog: bool,
     _watch: Task<()>,
 }
 
@@ -203,6 +205,7 @@ impl Listen {
             talk,
             told: 0,
             hidden: true,
+            dialog: false,
             _watch: watch,
         });
         Some(self.books.len() - 1)
@@ -228,7 +231,7 @@ impl Listen {
             Some(Exporting::Failed(why)) if was => Some(Err(why.clone())),
             _ => None,
         };
-        if book.hidden && !book.exporting() {
+        if book.hidden && !book.dialog && !book.exporting() {
             self.books.remove(at);
         }
         if let Some(result) = result {
@@ -465,12 +468,17 @@ impl Listen {
 
     /// Mở sách để hộp xuất có danh sách chương.
     pub fn prepare_export(&mut self, doc: DocId, cx: &mut Context<Self>) {
-        self.open(doc, cx);
+        if let Some(at) = self.open(doc, cx) {
+            self.books[at].dialog = true;
+        }
         cx.notify();
     }
 
     /// Hộp xuất vừa đóng: sách chỉ mở vì nó thì cất đi.
     pub fn end_export_dialog(&mut self, doc: DocId, cx: &mut Context<Self>) {
+        for book in self.books.iter_mut().filter(|b| b.doc == doc) {
+            book.dialog = false;
+        }
         self.books
             .retain(|b| b.doc != doc || !b.hidden || b.exporting());
         cx.notify();

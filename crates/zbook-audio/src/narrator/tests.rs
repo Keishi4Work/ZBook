@@ -195,7 +195,6 @@ impl Mouth for Slow {
 fn a_slow_machine_says_how_long_and_can_be_overruled() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.db");
-    let shelf = path.clone();
     let narrator = Narrator::start(
         move |progress| {
             progress(1, 3);
@@ -204,7 +203,7 @@ fn a_slow_machine_says_how_long_and_can_be_overruled() {
                 &book(),
                 &[],
                 Choice::default(),
-                Shelf::open(&shelf)?,
+                Shelf::open(&path)?,
                 Box::new(Fake::default()),
                 Box::new(Slow(Fake::default(), Duration::from_millis(700))),
                 Voice {
@@ -215,7 +214,6 @@ fn a_slow_machine_says_how_long_and_can_be_overruled() {
                 |_, _| {},
             )
         },
-        path,
         Box::new(Tape {
             fast: 0.01,
             ..Tape::default()

@@ -1162,7 +1162,9 @@ impl LibraryService for MemoryLibrary {
         self.write("record_reading", |s| {
             let mut out = Vec::new();
             for event in events {
-                if let ReadEvent::PageBecameRead { doc, page } = event {
+                if let ReadEvent::PageBecameRead { doc, page }
+                | ReadEvent::PageHeard { doc, page } = event
+                {
                     let item = s.doc(doc)?;
                     item.mark(&(page.0..page.0 + 1), PageMark::Read);
                     out.push(item.clone());

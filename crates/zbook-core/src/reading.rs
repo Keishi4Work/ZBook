@@ -245,7 +245,9 @@ mod tests {
             for e in events {
                 match e {
                     ReadEvent::Dwell { add_ms, .. } => self.dwell += add_ms,
-                    ReadEvent::PageBecameRead { page, .. } => self.read.push(*page),
+                    ReadEvent::PageBecameRead { page, .. } | ReadEvent::PageHeard { page, .. } => {
+                        self.read.push(*page)
+                    }
                 }
             }
         }

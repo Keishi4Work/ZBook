@@ -212,6 +212,8 @@ fn start_of(sentences: &[Sentence], c: &Chapter) -> usize {
     here()
         .find(|(_, s)| s.head > 0 && same(s))
         .or_else(|| here().find(|(_, s)| s.head == 1))
+        // Tên chương cùng cỡ chữ với thân bài thì không được coi là tiêu đề
+        .or_else(|| here().find(|(_, s)| s.words.len() > 1 && same(s)))
         .map_or(from, |(i, _)| from + i)
 }
 
@@ -417,12 +419,12 @@ mod tests {
     #[test]
     fn one_chapter_is_cut_at_its_title_even_in_the_middle_of_a_page() {
         let book = pages(&[
-            &["Chương 1. Mở", "", "", "Nội dung một."],
+            &["CHƯƠNG 1. MỞ ĐẦU", "", "", "Nội dung một."],
             &[
                 "Đuôi chương một.",
                 "",
                 "",
-                "Chương 2. Kết",
+                "CHƯƠNG 2. KẾT THÚC",
                 "",
                 "",
                 "Nội dung hai.",
@@ -443,9 +445,12 @@ mod tests {
             fake.take().join("\n")
         };
         let first = said(0, 0..2);
-        assert!(first.contains("Đuôi chương một") && !first.contains("Kết"));
+        assert!(first.contains("Đuôi chương một") && !first.to_lowercase().contains("kết"));
         let second = said(1, 1..2);
-        assert!(second.contains("Kết") && second.contains("hai"), "{second}");
+        assert!(
+            second.to_lowercase().contains("kết") && second.contains("hai"),
+            "{second}"
+        );
     }
 
     #[test]

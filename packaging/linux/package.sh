@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Đóng gói binary đã build thành .rpm và AppImage.
 #
-#   package.sh zbook  target/release/zbook     ->  .rpm và AppImage, kèm PDFium và llama.cpp
+#   package.sh zbook  target/release/zbook     ->  .rpm và AppImage, kèm PDFium, llama.cpp và phần giọng đọc
 #   package.sh spikes target/release/spikes    ->  chỉ AppImage
 #
 # Biến:      VERSION (0.1.0), RELEASE (1), OUT (dist/).
-# Cần:       rpmbuild, patchelf, rsvg-convert, curl, file.
+# Cần:       rpmbuild, patchelf, rsvg-convert, curl, file; gói zbook cần thêm git, cmake, g++.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -71,6 +71,15 @@ if [[ $app == zbook ]]; then
     cp -a "$work"/llama/{LICENSE,llama-server,libllama-server-impl.so} \
         "$work"/llama/lib{ggml,llama,llama-common,mtmd}.so.* "$work"/llama/libggml-*.so* \
         "$root/lib/zbook/runtime/llama/"
+
+    # Đọc thành tiếng: thư viện chạy giọng, và ONNX Runtime cho model bố cục trang. Model do người dùng bấm tải.
+    "$here/audiocpp.sh" "$root/lib/zbook/runtime/audiocpp"
+    onnx=$(fetch onnxruntime-1.32.0.tgz https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz \
+        bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503)
+    mkdir -p "$work/onnx" "$root/lib/zbook/runtime/onnxruntime"
+    tar xzf "$onnx" -C "$work/onnx" --strip-components=1
+    cp -L "$work/onnx/lib/libonnxruntime.so" "$work"/onnx/{LICENSE,ThirdPartyNotices.txt} \
+        "$root/lib/zbook/runtime/onnxruntime/"
 fi
 
 if [[ $app == zbook ]]; then

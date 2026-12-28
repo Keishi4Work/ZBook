@@ -146,11 +146,22 @@ impl View {
 /// Tay cầm của giao diện. Bỏ đi là dừng cả hai luồng.
 pub struct Narrator {
     commands: flume::Sender<Command>,
-    view: Arc<Mutex<View>>,
+    view: Arc<Mutex<Shown>>,
     desk: Arc<Desk>,
     /// Có tin mỗi khi [`View`] đổi. Nhiều lần đổi có thể gộp thành một tin.
     pub changed: flume::Receiver<()>,
     ping: flume::Sender<()>,
+}
+
+/// Bản giao diện đọc được, và số lần đã nhờ xuất kể cả lần luồng phát chưa kịp nhận.
+struct Shown {
+    view: View,
+    exports: u32,
+}
+
+/// Một việc xuất vừa nhờ xong.
+fn begun(job: &Job) -> Exporting {
+    Exporting::Working(Step::Pages(0, job.pages.len() as u32))
 }
 
 impl Narrator {
@@ -164,10 +175,13 @@ impl Narrator {
         let (news_tx, news) = flume::unbounded();
         let (commands, inbox) = flume::unbounded();
         let (ping, changed) = flume::bounded(1);
-        let view = Arc::new(Mutex::new(View {
-            phase: Phase::Opening(0, 0),
-            rate,
-            ..View::default()
+        let view = Arc::new(Mutex::new(Shown {
+            view: View {
+                phase: Phase::Opening(0, 0),
+                rate,
+                ..View::default()
+            },
+            exports: 0,
         }));
         let making = desk.clone();
         std::thread::Builder::new()
@@ -194,8 +208,12 @@ impl Narrator {
                         return;
                     }
                     if control.turn() {
-                        *shown.lock().unwrap_or_else(PoisonError::into_inner) =
-                            control.view.clone();
+                        let mut shown = shown.lock().unwrap_or_else(PoisonError::into_inner);
+                        let old = std::mem::replace(&mut shown.view, control.view.clone());
+                        if control.exports < shown.exports {
+                            shown.view.export = old.export;
+                        }
+                        drop(shown);
                         let _ = tell.try_send(());
                     }
                 }
@@ -209,7 +227,13 @@ impl Narrator {
         })
     }
 
+    /// Nhờ xuất thì [`Narrator::view`] ghi "đang xuất" ngay, để người gọi không nhầm với chưa xuất hay lần trước.
     pub fn send(&self, command: Command) {
+        if let Command::Export(job) = &command {
+            let mut shown = self.view.lock().unwrap_or_else(PoisonError::into_inner);
+            shown.view.export = Some(begun(job));
+            shown.exports += 1;
+        }
         let _ = self.commands.send(command);
     }
 
@@ -228,6 +252,7 @@ impl Narrator {
         self.view
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .view
             .clone()
     }
 }
@@ -239,6 +264,8 @@ impl Drop for Narrator {
 }
 
 struct Control {
+    /// Số lần nhờ xuất đã nhận.
+    exports: u32,
     desk: Arc<Desk>,
     output: Box<dyn Output>,
     shelf_path: PathBuf,
@@ -297,6 +324,7 @@ impl Control {
             anyway: false,
             yielding: false,
             marks: None,
+            exports: 0,
             sizes: HashMap::new(),
             heard: HashMap::new(),
             counted: HashSet::new(),
@@ -393,7 +421,8 @@ impl Control {
                 }
             }
             Command::Export(job) => {
-                self.view.export = Some(Exporting::Working(Step::Pages(0, job.pages.len() as u32)));
+                self.view.export = Some(begun(&job));
+                self.exports += 1;
                 self.desk.set(|g| g.export = Some(job));
             }
             Command::StopExport => {
@@ -604,7 +633,10 @@ impl Control {
 
         let done = state.done && self.finished && all;
         if done && playing {
-            self.count(self.current);
+            // Câu ngắn ở cuối có thể phát trọn giữa hai nhịp
+            for past in self.current..self.lines.len() {
+                self.count(past);
+            }
             self.want(false);
             self.output.play(false);
             self.view.phase = Phase::Finished;
