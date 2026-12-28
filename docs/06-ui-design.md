@@ -126,6 +126,10 @@ Trên macOS thay Ctrl bằng Cmd, trừ `Ctrl+Tab`. Cột cuối: phím chỉ c�
 | `Ctrl+Enter` | Mở ở pane kia | Mở nhanh, kết quả tìm |
 | `Ctrl+B`, `I`, `E`, `K`, `M` | Đậm, nghiêng, code, liên kết, công thức | Ghi chú |
 | `F2`, `Del`, `Alt+↑`, `Alt+↓`, `Alt+Enter` | Đổi tên, gỡ hoặc xóa, đổi chỗ, mở bên cạnh | Sidebar |
+| `Ctrl+Shift+M` | Chuyển file hoặc thư mục đang chọn tới thư mục khác | Mọi nơi |
+| `←`, `→` | Đóng, mở thư mục; từ file thì về thư mục chứa nó | Sidebar |
+| `Ctrl+Z` | Hoàn tác lần sắp xếp, gỡ gần nhất | Sidebar |
+| `Ctrl` hoặc `Shift` + bấm | Chọn nhiều hàng | Sidebar |
 | `Enter`, `Shift+Enter` | Chỗ khớp sau, trước | Thanh tìm trong file |
 | `Esc` | Đóng lớp trên cùng, hủy kéo | Mọi nơi |
 

@@ -360,7 +360,7 @@ impl Geometry {
         let out = Some(Drop::Place(Spot::Into(None)));
         let Some((section, head)) = self.section_at(at) else {
             let foot = self.sidebar?.bottom() - px(size::STATUSBAR);
-            let last = self.lists.iter().filter_map(|l| l.view.or(l.head)).last()?;
+            let last = self.lists.iter().rev().find_map(|l| l.view.or(l.head))?;
             return out.filter(|_| at.y > last.bottom() && at.y < foot);
         };
         if head {
@@ -428,11 +428,14 @@ impl Geometry {
 
     /// Vạch chèn cạnh một hàng: đầu trái và bề rộng. Thụt vào theo cấp của hàng.
     pub fn insert_line(&self, row: Entry, after: bool) -> Option<(Point<Pixels>, Pixels)> {
-        let list = self.lists.iter().find(|l| l.position(row).is_some())?;
+        let at = self.lists.iter().position(|l| l.position(row).is_some())?;
+        let (list, row_in_tree) = (&self.lists[at], at == 0);
         let (view, index) = (list.view?, list.position(row)?);
         // Giữa khe 1 px của hai hàng
         let y = list.row_top(index + usize::from(after)) - px(0.5);
-        let indent = px(list.rows[index].depth as f32 * metrics::TREE_INDENT);
+        // Trong cây, vạch bắt đầu ngay cột icon để thấy rõ file sẽ nằm ở cấp nào
+        let twist = if row_in_tree { metrics::ICON_SM } else { 0.0 };
+        let indent = px(list.rows[index].depth as f32 * metrics::TREE_INDENT + twist);
         (y >= view.top() - px(2.) && y <= view.bottom() + px(2.))
             .then_some((point(view.left() + indent, y), view.size.width - indent))
     }
@@ -766,8 +769,11 @@ mod tests {
         assert_eq!(g.folder_block(FOLDER), Some(b(6., 64., 244., 57.)));
         // Vạch chèn thụt theo cấp
         let (line, width) = g.insert_line(tree_row(1).entry, false).unwrap();
-        assert_eq!(line, point(px(6. + metrics::TREE_INDENT), px(92.5)));
-        assert_eq!(width, px(244. - metrics::TREE_INDENT));
+        assert_eq!(
+            line,
+            point(px(6. + metrics::TREE_INDENT + metrics::ICON_SM), px(92.5))
+        );
+        assert_eq!(width, px(244. - metrics::TREE_INDENT - metrics::ICON_SM));
     }
 
     #[test]

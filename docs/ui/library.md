@@ -48,12 +48,23 @@ LIB-05 (kéo mở 2 pane) và LIB-09 (tab xem trước) nằm ở tab Khung ứn
 
 ## Sidebar
 
+- Ba mục, từ trên xuống: **Thư mục** (cây, xem mục dưới), **PDF**, **Ghi chú**. Đã có thư mục thì hai mục sau đổi tên thành "PDF chưa xếp", "Ghi chú chưa xếp".
 - Thứ tự do người dùng xếp, mỗi nhóm riêng. File mới vào cuối nhóm.
 - Kéo trong nhóm: vạch chèn 2 px nằm giữa hai hàng, các hàng trượt về chỗ mới trong 160 ms sau khi thả. Kéo ra khỏi sidebar thì vạch biến mất và chuyển sang vùng nhận của pane. Cùng một cử chỉ, đích quyết định kết quả. Esc hủy.
 - Bàn phím **[Đề xuất]**: Alt+↑ và Alt+↓ đổi chỗ, F2 đổi tên, Del gỡ hoặc xóa, Alt+Enter mở bên cạnh.
 - **[Đề xuất]** Khi hai nhóm không vừa chiều cao: nhóm PDF cuộn riêng, nhóm Ghi chú nằm dưới, cao tối đa 40% rồi cũng cuộn. Hai tiêu đề nhóm luôn thấy được. Danh sách trên 100 hàng cần vẽ ảo.
 - "Đổi tên hiển thị" của PDF chỉ đổi trong Zbook, không đổi tên file gốc. Đổi tên ghi chú thì đổi tên file `.md`. App không tự sửa nội dung ghi chú khác, nên bản đầu không cập nhật liên kết giữa các ghi chú; việc đó đi cùng `[[note]]` ở P1.
 - Ghi chú mới bằng nút `+` (tạo bằng `Ctrl+N` thì vào thẳng tiêu đề, xem `note.md`): hàng xuất hiện ở trạng thái sửa tên. Enter chốt tên và đưa con trỏ vào note; Esc giữ tên mặc định.
+
+## Thư mục
+
+- Một cây chung cho PDF và ghi chú, tối đa 8 cấp. Trong một thư mục, thứ tự luôn là thư mục con, PDF, ghi chú; mỗi loại do người dùng xếp.
+- **Tạo:** nút thư mục ở đầu mục, "Thư mục con mới" trong menu, "Gom vào thư mục mới" khi đang chọn vài hàng, hoặc thả file lên tiêu đề "Thư mục". Hàng mới ở trạng thái sửa tên.
+- **Kéo:** thả vào thư mục thì cả khối của nó sáng lên kèm chữ "Chuyển vào …"; thả giữa hai hàng cùng loại thì có vạch chèn, thụt đúng cấp. Với hàng thư mục, một phần tư trên và dưới là "cạnh", phần giữa là "vào trong". Dừng 600 ms trên thư mục đang đóng thì nó mở. Gần mép danh sách thì tự cuộn. Kéo cả nhóm đang chọn được.
+- **Không kéo:** "Chuyển tới…" (`Ctrl+Shift+M`) mở ô gõ tên thư mục, tên chưa có thì tạo luôn.
+- Mọi lần dời đều có "Hoàn tác" trong thông báo và `Ctrl+Z` ở sidebar, lùi được 20 bước, về đúng chỗ và đúng thứ tự cũ.
+- **Gỡ thư mục** (Del): làm ngay, không hỏi. Thứ bên trong lên một cấp, thư mục rỗng trên đĩa bị xóa, file lạ thì giữ nguyên.
+- Thêm PDF hoặc ghi chú bằng cách thả vào một thư mục, hoặc từ menu của nó, thì vào thẳng thư mục đó. `Ctrl+N` tạo ghi chú trong thư mục của file đang mở.
 
 ## Gỡ và xóa
 
@@ -73,6 +84,7 @@ LIB-05 (kéo mở 2 pane) và LIB-09 (tab xem trước) nằm ở tab Khung ứn
 ## Mở nhanh (Ctrl P)
 
 - Ô trống: xếp theo lần dùng gần nhất, file đang mở xuống dưới. File vừa rời đi được chọn sẵn, nên Ctrl P rồi Enter là nhảy qua lại giữa hai file.
+- File nằm trong thư mục thì tên thư mục hiện nhạt bên cạnh.
 - Khớp không phân biệt hoa thường và dấu, gồm đ. Thứ tự: khớp từ đầu tên, khớp giữa tên, khớp chữ đầu của các từ ("bt" ra "Bài tập", "Bài giảng tuần"). Bằng nhau thì theo gần nhất. Dùng dạng NFC trước khi bỏ dấu để tô đúng chữ khớp.
 - Hàng cuối luôn là "Tìm … trong nội dung": mở Ctrl Shift F với từ đang gõ. Không có file khớp thì hàng này được chọn sẵn, kèm "Tạo ghi chú …".
 - Enter mở ở pane đang focus. Ctrl Enter mở ở pane kia. Esc đóng và trả focus về đúng chỗ cũ.

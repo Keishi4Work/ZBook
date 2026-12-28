@@ -8,6 +8,7 @@ use zbook_ui::actions::*;
 use zbook_ui::model::library::Group;
 use zbook_ui::service::{Entry, ItemId};
 use zbook_ui::views::move_to::MoveToView;
+use zbook_ui::views::quick_open::QuickOpen;
 
 fn button(app: &Zbook, id: &'static str, cx: &mut TestAppContext) {
     let at = app.on(cx, |window, _| window.find(id).bounds().center());
@@ -314,4 +315,19 @@ fn work_happens_where_the_open_file_is(cx: &mut TestAppContext) {
     assert_eq!(app.tree(cx).len(), tree.len());
     let saved = app.service.project(zbook_core::ProjectId(1)).unwrap();
     assert_eq!(saved.folders.len(), 1);
+}
+
+#[gpui::test]
+fn quick_open_names_the_folder(cx: &mut TestAppContext) {
+    let app = sorted(cx);
+    let outer = app.folder("Đọc", cx);
+    make(&app, "Tuần 5", Some(outer), &[SLIDES], cx);
+    app.press("ctrl-p", cx);
+    app.typed("bai giang", cx);
+    let folders = app.on(cx, |_, cx| {
+        let view = app.shell.read(cx).popup_view::<QuickOpen>().unwrap();
+        view.read(cx).folders()
+    });
+    assert_eq!(folders[0].as_ref(), "Đọc / Tuần 5");
+    assert_eq!(folders.last().unwrap().as_ref(), "", "hàng tìm nội dung");
 }

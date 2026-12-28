@@ -88,7 +88,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 |---|---|---|---|
 | LIB-01 | Tạo, đổi tên, xóa khỏi danh sách, mở project gần đây | MVP | K |
 | LIB-02 | Thêm PDF bằng kéo thả hoặc hộp chọn, nhiều file một lần | MVP | K |
-| LIB-03 | Sidebar chỉ có 2 nhóm: **PDF** và **Ghi chú**, gập mở được | MVP | K |
+| LIB-03 | Sidebar chỉ có 2 loại file: **PDF** và **Ghi chú**. Mục "Thư mục" ở trên chứa cả hai loại (LIB-10); file chưa xếp nằm trong 2 nhóm bên dưới. Mục nào cũng gập mở được | MVP | K, K 28/12 |
 | LIB-04 | Mở nhanh theo tên (`Ctrl+P`), khớp gần đúng, gồm PDF và note | MVP | K (chuyển nhanh); phím là GĐ |
 | LIB-05 | Kéo file từ sidebar vào mép trái hoặc phải để mở 2 pane; có `Alt+click` tương đương | MVP | K, NC2 |
 | LIB-06 | Khôi phục tab, pane, vị trí đọc khi mở lại | MVP | GĐ |
@@ -99,13 +99,14 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 | LIB-12 | Trang chủ: mọi project dạng kệ sách, tiến độ, lần mở cuối, lọc theo thời gian, tìm theo tên. App luôn mở vào đây, chưa mở project nào nên không có sidebar | MVP | K 25/12 |
 | LIB-13 | Lần đầu chạy: tạo project đầu tiên, lệnh cài Tesseract bấm là copy, chọn model AI, chọn giao diện. Còn việc chưa làm thì nhắc lại ở trang chủ, ẩn được | MVP | K 25/12 |
 | LIB-14 | Nút Home cạnh nút chuyển project; menu chuyển project chỉ liệt kê 3 project mở gần nhất | MVP | K 25/12 |
-| LIB-10 | Một cấp thư mục con trong nhóm | P1 | NC2 |
+| LIB-10 | Thư mục nhiều cấp trong project, một cây chung cho PDF và ghi chú; tạo, đổi tên, dời, gỡ, chọn nhiều, hoàn tác | MVP | K 28/12 (thư mục phân cấp); cây chung là GĐ, Keishi chưa xác nhận |
 | LIB-11 | Chế độ tập trung: ẩn sidebar, tab, thanh trạng thái | P1 | NC2 |
 
 **Hành vi**
 - Thêm file trùng nội dung trong cùng project: không thêm lần hai, chọn sáng file đã có và báo "Đã có trong project".
 - Gỡ PDF khỏi project: file gốc còn nguyên, có "Hoàn tác". Xóa note: đưa vào thùng rác hệ điều hành.
 - Xóa project: chỉ gỡ khỏi Zbook, không xóa thư mục note hay PDF.
+- Thư mục là thư mục thật trên đĩa đối với ghi chú (file `.md` dời theo). PDF không bao giờ bị dời, chỗ của nó chỉ có trong Zbook. Gỡ thư mục không xóa file nào: thứ bên trong lên một cấp.
 - Đang có 2 pane mà mở thêm file: thành tab trong pane đang chọn, không bao giờ sinh pane thứ ba.
 - Click luôn mở ở pane đang focus. App không tự chia pane. [NC2]
 - Cùng một PDF mở được ở cả 2 pane, mỗi bên một vị trí. Cùng một note thì chuyển tới chỗ đang mở. [NC2]
@@ -445,7 +446,7 @@ N13, N14, N21, N22 dùng mẫu nhỏ, nên chỉ để so model và bắt lỗi 
 | **MVP, lát 1: đọc và tìm** | LIB, PDF, SEA, PRO phần MVP |
 | **MVP, lát 2: note** | NOTE phần MVP |
 | **MVP, lát 3: AI** | AI-01 đến AI-05, AI-09. Hai trọng tâm là **Hỏi** và **Kiểm tra ý hiểu**; Giải nghĩa làm trước vì đơn giản nhất và dựng được phần trích nguồn |
-| **P1** | Tìm theo ý nghĩa, chịu lỗi OCR, bảng và `[[link]]`, cắt lề, cắt ảnh vào note, chế độ tập trung, thư mục con, lịch sử AI, lời mời viết lại ý, so sánh hai đoạn, nhìn lại mục cũ |
+| **P1** | Tìm theo ý nghĩa, chịu lỗi OCR, bảng và `[[link]]`, cắt lề, cắt ảnh vào note, chế độ tập trung, lịch sử AI, lời mời viết lại ý, so sánh hai đoạn, nhìn lại mục cũ |
 | **Sau** | Quiz recall [K], ôn giãn cách, dạy lại cho AI, thống kê thời gian |
 
 Mỗi lát dùng được độc lập, nên nếu AI chậm tiến độ thì Zbook vẫn giải quyết M1, M2 và M4.
