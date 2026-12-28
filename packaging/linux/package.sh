@@ -74,6 +74,8 @@ if [[ $app == zbook ]]; then
 
     # Đọc thành tiếng: thư viện chạy giọng, và ONNX Runtime cho model bố cục trang. Model do người dùng bấm tải.
     "$here/audiocpp.sh" "$root/lib/zbook/runtime/audiocpp"
+    # Bộ nén AAC nằm thẳng trong binary nên giấy phép phải đi kèm.
+    install -Dm644 "$here/../licenses/fdk-aac.txt" "$root/lib/zbook/licenses/fdk-aac.txt"
     onnx=$(fetch onnxruntime-1.32.0.tgz https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz \
         bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503)
     mkdir -p "$work/onnx" "$root/lib/zbook/runtime/onnxruntime"

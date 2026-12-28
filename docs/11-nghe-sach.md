@@ -73,11 +73,28 @@ Trỏ thẳng tới file khác: `ZBOOK_AUDIOCPP`, `ZBOOK_ONNXRUNTIME`, `ZBOOK_VO
 - Hai thư viện chạy trong tiến trình con (`zbook --audio-worker`), không bao giờ trong app: sập thì mở lại và làm tiếp câu đó.
 - `GOMP_SPINCOUNT=10000` cho tiến trình con. Để mặc định thì khi máy bận tốc độ tụt nhiều lần.
 - Vị trí chữ trong `Span` tính bằng ký tự của chữ trang, cùng đơn vị với `TextPos.ch`.
-- Bộ căn chữ báo sớm đều khoảng 45 ms và hỏng ở quãng nghỉ dài, nên căn từng câu và bù trong code.
+- Bộ căn chữ hỏng ở quãng nghỉ dài, nên căn từng câu. Nó báo hơi sớm: từ đầu câu sớm trung vị 10 ms, tối đa 40 ms (đo trên 1.016 câu của VieNeu). Mắt không nhận ra nên không bù.
+- Thứ tự đọc có thể khác thứ tự chữ trong file. Nối dãy câu theo vị trí trong dãy, đừng so số ký tự.
+- Việc xuất ghim giọng từ lúc bắt đầu. Khóa của tiếng tính theo giọng, nên đổi giọng giữa chừng mà không ghim thì cuối cùng không tìm lại được tiếng đã tạo.
+- Bộ nén AAC (Fraunhofer FDK) nằm trong binary: gói cài phải kèm `packaging/licenses/fdk-aac.txt`.
 - Bản int8 ONNX của VieNeu cần VNNI, Ryzen 4600H không có: dùng GGUF q8.
 - Một số PDF Việt lưu "ư" thành "ƣ". Đổi lại ở `script/page.rs`, không đổi chữ trong kho.
 - Sách còn trang chờ OCR thì nghe được phần đã có chữ, nhưng không cho xuất: file sẽ thiếu trang mà không ai biết.
 
-## 7. Chưa làm
+## 7. Đã kiểm và chưa kiểm
+
+| Việc | Tình trạng |
+|---|---|
+| Lọc và tách câu bằng Rust so với bản nghiên cứu | Đạt trên máy build: khớp 159 đến 160 trên 160 câu |
+| Chương 1 của một giáo trình 46 trang, 1.016 câu, 95 phút tiếng | Đạt trên máy build: không câu nào hỏng, file `.m4b` giải nén không lỗi |
+| Đọc đúng chữ | Nhận dạng ngược 170 câu của chương đó bằng máy: lệch 3,0% số từ, gần hết là số mục ("1.1.3" thành "một chấm một chấm ba"). Chưa có người nghe hết |
+| Tốc độ | 2,65 lần thời gian thực trên 4 nhân Xeon lúc rảnh, gồm căn chữ. Chờ đo trên Ryzen 4600H, nhất là khi AI đang chạy |
+| Nghe, tô từ, hết sách, xuất, đọc thử, cài đặt trong app thật | Đạt trên máy build (Xvfb, loa giả). Chờ Keishi thử trên Fedora |
+| Tai nghe Bluetooth, rút loa lúc đang nghe, sách tiếng Anh dài, trang quét thật | Chưa kiểm |
+| Windows | Chưa dựng thư viện, phần nghe tự ẩn |
+
+## 8. Chưa làm
 
 Hẹn giờ tắt, phím media và MPRIS, dòng "đang nghe" ở sidebar, bù trễ tai nghe Bluetooth, tốc độ riêng cho từng sách, "Nghe từ đây" ở menu chuột phải, "Đọc phần này" cho phần bị bỏ qua, kéo trên thanh thời gian, chọn chỗ lưu model, Windows (chưa dựng `audiocpp.dll`).
+
+Đã biết và để lại: trang OCR không ra chữ nào thì bị bỏ khỏi file xuất mà chỉ thấy ở danh sách trang lỗi của OCR; tải gói tô từ lúc đang mở trình nghe thì phải đóng mở lại mới có tác dụng; thoát app ngay lúc đang xóa gói giọng có thể chờ vài giây.

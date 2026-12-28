@@ -783,7 +783,12 @@ impl Control {
             .take_while(|l| l.frames.is_some())
             .map(Line::seconds)
             .sum::<f64>();
-        self.view.section = (past, past + ready, sum(lines));
+        let total = sum(lines);
+        self.view.section = if matches!(self.view.phase, Phase::Finished) {
+            (total, total, total)
+        } else {
+            (past, past + ready, total)
+        };
         self.view.section_title = lines
             .first()
             .filter(|l| l.sentence.head > 0)
