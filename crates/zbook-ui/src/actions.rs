@@ -1,6 +1,7 @@
 //! Mọi thao tác là một action có tên: phím tắt, menu, bảng lệnh và test cùng gọi (07 mục 10.1).
 //! Bảng phím theo `docs/06-ui-design.md` mục 5.
 
+use crate::listen::Paint;
 use crate::model::search::{QuotePlace, SearchScope};
 use crate::service::{ItemId, Mark};
 use gpui::{Action, App, KeyBinding, SharedString, actions};
@@ -73,6 +74,12 @@ actions!(
         /// Hộp xóa dữ liệu của PDF đang xem.
         ClearShownBook,
         AskTyped,
+        /// Nghe từ chỗ đang đọc, đang nghe thì tạm dừng.
+        ListenBook,
+        /// Cài đặt, mục Giọng đọc.
+        OpenVoiceSettings,
+        /// Mở hộp xuất sách nói của PDF đang hiện.
+        ExportShownBook,
         UndoLast,
         /// Thoát app, sau khi mọi chữ đã nằm trên đĩa.
         Quit,
@@ -246,6 +253,13 @@ item_actions! {
     UseNewFile(DocId);
     /// Làm lại các trang chưa nhận dạng được của một PDF.
     RetryPages(DocId);
+    /// Tốc độ nghe, tính bằng phần trăm.
+    ListenRate(u32);
+    ListenPaint(Paint);
+    /// Hộp xuất sách nói.
+    ExportBook(DocId);
+    StopExport(DocId);
+    RevealFile(PathBuf);
     /// Tạm dừng (`true`) hoặc chạy tiếp việc nhận dạng chữ của mọi file.
     PauseOcr(bool);
     OpenProject(ProjectId);
@@ -302,6 +316,7 @@ pub mod keys {
     pub const QUOTE: &str = "ctrl-shift-e";
     pub const ASK: &str = "ctrl-j";
     pub const OUTLINE: &str = "ctrl-shift-o";
+    pub const LISTEN: &str = "ctrl-shift-l";
     pub const GO_TO_PAGE: &str = "ctrl-g";
     pub const BOLD: &str = "ctrl-b";
     pub const ITALIC: &str = "ctrl-i";
@@ -352,6 +367,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(keys::BACK, GoBack, shell),
         KeyBinding::new(keys::ASK, AskTyped, shell),
         KeyBinding::new(keys::OUTLINE, ToggleOutline, shell),
+        KeyBinding::new(keys::LISTEN, ListenBook, shell),
         KeyBinding::new(keys::GO_TO_PAGE, GoToPage, shell),
         KeyBinding::new(keys::SPLIT, ToggleSplit, shell),
         KeyBinding::new(keys::LEFT_PANE, FocusLeftPane, shell),

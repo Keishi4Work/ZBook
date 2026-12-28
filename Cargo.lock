@@ -9679,6 +9679,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "zbook-ai",
+ "zbook-audio",
  "zbook-core",
  "zbook-ingest",
  "zbook-pdf",
@@ -9845,6 +9846,7 @@ dependencies = [
  "uuid",
  "windows 0.101.0",
  "zbook-ai",
+ "zbook-audio",
  "zbook-core",
  "zorite-editor",
 ]

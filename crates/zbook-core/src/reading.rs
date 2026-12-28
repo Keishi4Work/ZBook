@@ -45,6 +45,8 @@ pub enum ReadEvent {
     },
     /// Phát đúng một lần cho mỗi trang.
     PageBecameRead { doc: DocId, page: PageIx },
+    /// Đã nghe gần hết trang này trong app.
+    PageHeard { doc: DocId, page: PageIx },
 }
 
 /// Cộng thời gian xem theo từng trang. Một khoảng giữa hai nhịp chỉ tính cho trang nhìn thấy ở **cả hai**

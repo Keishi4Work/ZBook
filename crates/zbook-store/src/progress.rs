@@ -17,6 +17,8 @@ text_enum!(
         Mark = "mark",
         /// Đã diễn đạt.
         Learned = "learned",
+        /// Đã nghe đọc trong app.
+        Audio = "audio",
     }
 );
 

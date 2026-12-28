@@ -19,6 +19,7 @@ serde_json.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
 zbook-ai.workspace = true
+zbook-audio.workspace = true
 zbook-core.workspace = true
 zbook-ingest.workspace = true
 zbook-pdf.workspace = true

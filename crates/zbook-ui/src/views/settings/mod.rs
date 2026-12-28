@@ -3,6 +3,7 @@
 mod ai;
 mod look;
 mod ocr;
+mod voice;
 
 use crate::actions::{Cancel, LIST, ListDown, ListUp};
 use crate::model::Models;
@@ -72,6 +73,20 @@ impl SettingsView {
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.ai, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.setup, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.listen, |_, _, cx| cx.notify()).detach();
+        // Đóng Cài đặt thì thôi đọc thử
+        cx.on_release(|this, cx| {
+            let listen = this.models.listen.clone();
+            listen.update(cx, |l, cx| {
+                if l.info().sample.is_some() {
+                    l.sample(None, cx);
+                }
+            });
+        })
+        .detach();
+        if models.listen.read(cx).has_service() {
+            models.listen.update(cx, |l, cx| l.count_space(cx));
+        }
         cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
         Self {
             models,
@@ -93,10 +108,13 @@ impl SettingsView {
     }
 
     fn sections(&self, cx: &App) -> &'static [Section] {
-        if self.models.ai.read(cx).service().is_some() {
-            &[Section::Look, Section::Ai, Section::Ocr, Section::Voice]
-        } else {
-            &[Section::Look, Section::Ocr, Section::Voice]
+        use Section::{Ai, Look, Ocr, Voice};
+        let ai = self.models.ai.read(cx).service().is_some();
+        match (ai, self.models.listen.read(cx).has_service()) {
+            (true, true) => &[Look, Ai, Ocr, Voice],
+            (true, false) => &[Look, Ai, Ocr],
+            (false, true) => &[Look, Ocr, Voice],
+            (false, false) => &[Look, Ocr],
         }
     }
 
@@ -204,8 +222,7 @@ impl Render for SettingsView {
             Section::Look => self.look(cx),
             Section::Ocr => self.ocr(cx),
             Section::Ai => self.ai(cx),
-            // Phần sách nói thay dòng này bằng mục cài đặt của nó
-            Section::Voice => vec![hint(s::VOICE_SOON, cx).into_any_element()],
+            Section::Voice => self.voice(cx),
         };
         let body: Stateful<Div> = div()
             .id(("settings-body", section as usize))

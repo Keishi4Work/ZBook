@@ -3,19 +3,21 @@
 use super::clear_book::ClearDialog;
 use super::commands::State;
 use super::dialogs::{Ask, AskDialog, Confirmed, NameDialog, RangeDialog};
+use super::export::ExportDialog;
 use super::jobs::JobsView;
 use super::pdf::PdfView;
 use super::placeholder::QuoteAt;
 use super::popup::Place as Spot;
 use super::project_menu::ProjectMenu;
 use super::quick_open::QuickOpen as QuickOpenView;
-use super::settings::SettingsView;
+use super::settings::{Section, SettingsView};
 use super::shell::{PopupKind, Shell, Undo};
 use super::toast::Toast;
 use crate::actions::*;
 use crate::model::drag::{Drop, Dropped, Source};
 use crate::model::library::{Cleared, Group};
-use crate::service::{AddReport, BookClear, ItemId, Mark, NoteItem, PageMark};
+use crate::model::listen::Exported;
+use crate::service::{AddReport, BookClear, BookData, ItemId, Mark, NoteItem, PageMark};
 use crate::strings as s;
 use crate::theme::tokens::{size, space};
 use crate::theme::{IconName, metrics};
@@ -76,6 +78,9 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         RetryPages => retry_pages,
         RetryJobs => retry_jobs,
         AskTyped => ask_typed,
+        ListenBook => listen_book,
+        OpenVoiceSettings => open_voice_settings,
+        ExportShownBook => export_shown,
         ToggleOutline => toggle_outline,
         GoToPage => go_to_page,
         UndoLast => undo_last,
@@ -104,6 +109,11 @@ pub(super) fn listeners(root: Stateful<Div>, cx: &mut Context<Shell>) -> Statefu
         MarkPages => mark_pages,
         ClearBook => ask_clear,
         ClearShownBook => ask_clear_shown,
+        ListenRate => listen_rate,
+        ListenPaint => listen_paint,
+        ExportBook => export_book,
+        StopExport => stop_export,
+        RevealFile => reveal_file,
         MarkRange => mark_range,
         MarkStuck => mark_stuck,
         SetStuck => set_stuck,
@@ -196,6 +206,8 @@ impl Shell {
             row: self.cursor(cx).is_some(),
             pdf: self.pdf_shown(cx).is_some(),
             ai: self.models.ai.read(cx).shown(),
+            listen: self.models.listen.read(cx).shown(),
+            voice: self.models.listen.read(cx).ready(),
         };
         let models = self.models.clone();
         let view = cx.new(|cx| QuickOpenView::new(models, query, state, window, cx));
@@ -563,6 +575,83 @@ impl Shell {
             return;
         }
         self.in_pdf(s::ASK_NEEDS_PDF, window, cx, PdfView::ask_typed);
+    }
+
+    fn listen_book(&mut self, _: &ListenBook, window: &mut Window, cx: &mut Context<Self>) {
+        self.in_pdf(s::LISTEN_NEEDS_PDF, window, cx, PdfView::listen);
+    }
+
+    fn listen_rate(&mut self, action: &ListenRate, _: &mut Window, cx: &mut Context<Self>) {
+        let rate = f64::from(action.0) / 100.0;
+        (self.models.listen).update(cx, |l, cx| l.set_rate(rate, cx));
+    }
+
+    fn listen_paint(&mut self, action: &ListenPaint, _: &mut Window, cx: &mut Context<Self>) {
+        (self.models.listen).update(cx, |l, cx| l.set_paint(action.0, cx));
+    }
+
+    fn open_voice_settings(
+        &mut self,
+        _: &OpenVoiceSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.models.open_settings(Section::Voice, window, cx);
+    }
+
+    fn export_shown(&mut self, _: &ExportShownBook, window: &mut Window, cx: &mut Context<Self>) {
+        let doc = self.pdf_shown(cx).map(|(_, pdf)| pdf.read(cx).doc());
+        match doc {
+            Some(doc) => self.export_book(&ExportBook(doc), window, cx),
+            None => self.say(Toast::new(s::LISTEN_NEEDS_PDF), cx),
+        }
+    }
+
+    fn export_book(&mut self, action: &ExportBook, window: &mut Window, cx: &mut Context<Self>) {
+        let id = action.0;
+        if !self.models.listen.read(cx).ready() {
+            return self.models.open_settings(Section::Voice, window, cx);
+        }
+        let Some(pdf) = self.models.library.read(cx).pdf(id) else {
+            return;
+        };
+        let (title, pages) = (pdf.title.clone(), pdf.page_count.unwrap_or(0));
+        let shown = self.pdf_shown(cx).map(|(_, pdf)| pdf.read(cx));
+        let at = shown.filter(|p| p.doc() == id).map_or(0, |p| p.page().0);
+        let models = self.models.clone();
+        let view = cx.new(|cx| ExportDialog::new(models, id, title, pages, at, cx));
+        self.show(
+            view,
+            PopupKind::Dialog,
+            Spot::Modal { top: None },
+            window,
+            cx,
+        );
+    }
+
+    fn stop_export(&mut self, action: &StopExport, _: &mut Window, cx: &mut Context<Self>) {
+        (self.models.listen).update(cx, |l, cx| l.stop_export(action.0, cx));
+    }
+
+    fn reveal_file(&mut self, action: &RevealFile, _: &mut Window, cx: &mut Context<Self>) {
+        cx.reveal_path(&action.0);
+    }
+
+    /// Một lượt xuất sách nói vừa kết thúc.
+    pub(super) fn exported(&mut self, event: &Exported, cx: &mut Context<Self>) {
+        let title = self.models.library.read(cx).title(ItemId::Pdf(event.doc));
+        let title = title.unwrap_or_default();
+        let toast = match &event.result {
+            Ok(report) => {
+                let toast = Toast::new(s::exported(&title, report.broken.len()));
+                match report.files.first() {
+                    Some(file) => toast.action(s::EXPORT_SHOW, RevealFile(file.clone())),
+                    None => toast,
+                }
+            }
+            Err(why) => Toast::error(s::export_failed(why)),
+        };
+        self.say(toast, cx);
     }
 
     fn toggle_outline(&mut self, _: &ToggleOutline, window: &mut Window, cx: &mut Context<Self>) {
@@ -1344,8 +1433,9 @@ impl Shell {
             this.show_pdfs(project, items, cx);
             // Lượt ghi đang chờ thử lại không được đánh dấu "đã đọc" trở lại
             this.unsaved_reading.retain(|event| {
-                let (ReadEvent::Dwell { doc, page, .. } | ReadEvent::PageBecameRead { doc, page }) =
-                    event;
+                let (ReadEvent::Dwell { doc, page, .. }
+                | ReadEvent::PageBecameRead { doc, page }
+                | ReadEvent::PageHeard { doc, page }) = event;
                 let undone = |m: &Mark| {
                     m.mark == PageMark::Unread && m.doc == *doc && m.pages.contains(&page.0)
                 };
@@ -1390,7 +1480,13 @@ impl Shell {
         let Some(project) = self.project(cx) else {
             return;
         };
-        let task = self.models.service.book_data(project, id, cx);
+        let read = self.models.service.book_data(project, id, cx);
+        let speech = self.models.listen.read(cx).space_of(id, cx);
+        let task = cx.spawn(async move |_, _| {
+            let data = read.await?;
+            let speech = speech.await;
+            Ok(BookData { speech, ..data })
+        });
         self.run(task, window, cx, move |this, data, window, cx| {
             if this.project(cx) != Some(project) {
                 return;
@@ -1434,8 +1530,9 @@ impl Shell {
                 .update(cx, |reading, cx| reading.forget_file(id, cx));
             unsaved = (self.unsaved_reading)
                 .extract_if(.., |event| {
-                    let (ReadEvent::Dwell { doc, .. } | ReadEvent::PageBecameRead { doc, .. }) =
-                        event;
+                    let (ReadEvent::Dwell { doc, .. }
+                    | ReadEvent::PageBecameRead { doc, .. }
+                    | ReadEvent::PageHeard { doc, .. }) = event;
                     *doc == id
                 })
                 .collect();
@@ -1445,7 +1542,14 @@ impl Shell {
             marks: what.marks,
             ai: what.ai,
         };
-        let (progress, more) = (what.progress, what.marks || what.progress || what.ai);
+        let (progress, more) = (
+            what.progress,
+            what.marks || what.progress || what.ai || what.speech,
+        );
+        if what.speech {
+            let clear = (self.models.listen).update(cx, |l, cx| l.clear(Some(id), cx));
+            self.run(clear, window, cx, |_, (), _, _| {});
+        }
         let task = self.models.service.clear_book(project, id, what, cx);
         self.run_or(
             task,

@@ -30,6 +30,8 @@ pub enum Target {
 pub struct Job {
     /// Trang cần xuất, đếm từ 0.
     pub pages: Range<u32>,
+    /// Chỉ xuất chương này: thứ tự trong [`Studio::chapters`]. `pages` phải gồm cả trang đầu của chương sau.
+    pub chapter: Option<usize>,
     pub title: String,
     pub author: Option<String>,
     /// PNG.
@@ -63,12 +65,21 @@ pub fn export(
 ) -> Result<Report> {
     let total = job.pages.len() as u32;
     let first = job.pages.start;
-    let sentences = studio.sentences(job.pages.clone(), |studio, page| {
+    let mut sentences = studio.sentences(job.pages.clone(), |studio, page| {
         step(
             studio,
             Step::Pages((page + 1).saturating_sub(first).min(total), total),
         )
     })?;
+    // Chương có thể bắt đầu giữa trang, nên cắt theo câu chứ không theo trang
+    let only = job.chapter.and_then(|i| studio.chapters().get(i));
+    let only = only.map(|c| c.title.clone());
+    if let Some(i) = job.chapter.filter(|_| only.is_some()) {
+        if let Some(next) = studio.chapters().get(i + 1) {
+            sentences.truncate(start_of(&sentences, next));
+        }
+        sentences.drain(..start_of(&sentences, &studio.chapters()[i]));
+    }
     ensure!(
         !sentences.is_empty(),
         "không có chữ nào để đọc trong các trang này"
@@ -110,7 +121,10 @@ pub fn export(
     ensure!(lengths.iter().any(|&n| n > 0), "không có tiếng nào để ghi");
     step(studio, Step::Writing)?;
 
-    let starts = starts(&sentences, studio.chapters(), &lengths);
+    let starts = match only {
+        Some(title) => vec![(0, title)],
+        None => starts(&sentences, studio.chapters(), &lengths),
+    };
     let quiet = silence(gap(Pause::Chapter))?;
     let delay = encode(&[0.0; FRAME])?.1;
     let mut out = Out {
@@ -181,6 +195,26 @@ fn plain(text: &str) -> String {
     letters.flat_map(char::to_lowercase).collect()
 }
 
+/// Câu đầu của một chương: câu mang đúng tên chương trên trang của nó, không thấy thì câu đầu trang.
+fn start_of(sentences: &[Sentence], c: &Chapter) -> usize {
+    let from = sentences.partition_point(|s| s.start().0 < c.page);
+    let title = plain(&c.title);
+    let here = || {
+        sentences[from..]
+            .iter()
+            .take_while(|s| s.start().0 == c.page)
+            .enumerate()
+    };
+    let same = |s: &Sentence| {
+        let text = plain(&s.text());
+        !text.is_empty() && (text.starts_with(&title) || title.starts_with(&text))
+    };
+    here()
+        .find(|(_, s)| s.head > 0 && same(s))
+        .or_else(|| here().find(|(_, s)| s.head == 1))
+        .map_or(from, |(i, _)| from + i)
+}
+
 /// Câu đầu của từng chương và tên chương. Luôn có ít nhất một, và cái đầu tiên ở câu 0.
 fn starts(sentences: &[Sentence], chapters: &[Chapter], lengths: &[usize]) -> Vec<(usize, String)> {
     let (Some(first), Some(last)) = (sentences.first(), sentences.last()) else {
@@ -191,22 +225,7 @@ fn starts(sentences: &[Sentence], chapters: &[Chapter], lengths: &[usize]) -> Ve
     // Dãy trang bắt đầu giữa một chương thì phần đầu mang tên chương đó
     let running = chapters.iter().rfind(|c| c.page < first);
     for c in chapters.iter().filter(|c| (first..=last).contains(&c.page)) {
-        let from = sentences.partition_point(|s| s.start().0 < c.page);
-        let title = plain(&c.title);
-        let here = || {
-            sentences[from..]
-                .iter()
-                .take_while(|s| s.start().0 == c.page)
-                .enumerate()
-        };
-        let same = |s: &Sentence| {
-            let text = plain(&s.text());
-            !text.is_empty() && (text.starts_with(&title) || title.starts_with(&text))
-        };
-        let at = here()
-            .find(|(_, s)| s.head > 0 && same(s))
-            .or_else(|| here().find(|(_, s)| s.head == 1))
-            .map_or(from, |(i, _)| from + i);
+        let at = start_of(sentences, c);
         match out.last() {
             // Hai mục lục cùng trỏ một chỗ: giữ tên đầu
             Some((prev, _)) if *prev >= at => {}
@@ -353,6 +372,7 @@ mod tests {
     fn job(target: Target) -> Job {
         Job {
             pages: 0..3,
+            chapter: None,
             title: "Sách thử".into(),
             author: None,
             cover: None,
@@ -392,6 +412,40 @@ mod tests {
         export(&mut s, &job(Target::Book(path.clone())), |_, _| Ok(())).unwrap();
         assert!(fake.take().is_empty());
         assert_eq!(std::fs::read(&path).unwrap(), first);
+    }
+
+    #[test]
+    fn one_chapter_is_cut_at_its_title_even_in_the_middle_of_a_page() {
+        let book = pages(&[
+            &["Chương 1. Mở", "", "", "Nội dung một."],
+            &[
+                "Đuôi chương một.",
+                "",
+                "",
+                "Chương 2. Kết",
+                "",
+                "",
+                "Nội dung hai.",
+            ],
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let mut s = studio(dir.path(), &book, &fake);
+        assert_eq!(s.chapters().len(), 2);
+        let mut said = |chapter, pages| {
+            let one = Job {
+                pages,
+                chapter: Some(chapter),
+                ..job(Target::Book(dir.path().join("a.m4b")))
+            };
+            let report = export(&mut s, &one, |_, _| Ok(())).unwrap();
+            assert_eq!(report.chapters, 1);
+            fake.take().join("\n")
+        };
+        let first = said(0, 0..2);
+        assert!(first.contains("Đuôi chương một") && !first.contains("Kết"));
+        let second = said(1, 1..2);
+        assert!(second.contains("Kết") && second.contains("hai"), "{second}");
     }
 
     #[test]

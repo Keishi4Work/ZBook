@@ -259,6 +259,30 @@ pub const SELECTION_BAR_AI_W: f32 = 474.0;
 /// Pane hẹp hơn thì thanh đoạn chọn chỉ còn icon.
 pub const SELECTION_BAR_MIN_PANE: f32 = 500.0;
 
+// Nghe sách
+pub const READER_ROW: f32 = 36.0;
+/// Sáu hàng rưỡi, để thấy là còn cuộn được.
+pub const READERS_H: f32 = 236.0;
+pub const RADIO_DOT: f32 = 8.0;
+pub const PLAYER_H: f32 = 52.0;
+pub const PLAYER_LINE: f32 = 16.0;
+pub const PLAY: f32 = 32.0;
+/// Độ đậm của nền câu và nền từ đang đọc.
+pub const VOICE_SENTENCE: f32 = 0.15;
+pub const VOICE_WORD: f32 = 0.34;
+/// Gạch dưới từ đang đọc.
+pub const VOICE_LINE: f32 = 2.0;
+/// Lớp phủ trên phần không đọc.
+pub const VOICE_VEIL: f32 = 0.55;
+/// Phần đã tạo sẵn trên thanh thời gian.
+pub const VOICE_BUFFER: f32 = 0.45;
+/// Chỗ đang đọc ở trong khoảng này của chiều cao pane thì không cần cuộn.
+pub const VOICE_BAND: (f32, f32) = (0.04, 0.72);
+/// Cuộn tới thì đặt nó ở đây.
+pub const VOICE_AT: f32 = 0.28;
+/// Phải chờ lâu hơn chừng này giây thì có nút "Nghe ngay".
+pub const VOICE_WAIT: f64 = 15.0;
+
 // Kéo thả
 pub const GHOST_DX: f32 = 10.0;
 pub const GHOST_DY: f32 = 8.0;

@@ -11,6 +11,7 @@ mod geometry;
 mod go_to;
 mod hand;
 mod highlights;
+mod listen;
 mod marks;
 mod outline;
 mod quotes;
@@ -33,7 +34,7 @@ pub use source::{
 
 use super::placeholder::{ContentProvider, Placeholders, TabContent};
 use crate::actions::{
-    AskTyped, GoToPage, PDF, PdfCopy, PdfEnd, PdfFit, PdfLineDown, PdfLineUp, PdfQuote,
+    AskTyped, GoToPage, ListenBook, PDF, PdfCopy, PdfEnd, PdfFit, PdfLineDown, PdfLineUp, PdfQuote,
     PdfScreenDown, PdfScreenUp, PdfStart, PdfZoomIn, PdfZoomOut, ToggleOutline,
 };
 use crate::model::Models;
@@ -271,6 +272,7 @@ pub struct PdfView {
     saving: Option<Selection>,
     copying: Option<Task<()>>,
     cards: Cards,
+    voice: listen::Voice,
     color: Rc<Cell<u8>>,
     views: Rc<RefCell<Views>>,
     /// Đang hiện câu "Trang này đang được nhận dạng chữ".
@@ -308,6 +310,8 @@ struct PageFrame {
     /// Nằm dưới ảnh trang.
     marks: Vec<(Bounds<Pixels>, Hsla)>,
     strips: Vec<Piece>,
+    /// Phần không được đọc thành tiếng, phủ lên trên ảnh.
+    veils: Vec<Bounds<Pixels>>,
 }
 
 /// Một dải ảnh, chỉ hiện phần nằm trong `clip`.
@@ -395,6 +399,7 @@ impl PdfView {
         .detach();
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.ai, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.listen, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.search, |this, _, cx| this.follow_search(cx))
             .detach();
         cx.subscribe(&models.search, |this, _, event, cx| {
@@ -467,6 +472,7 @@ impl PdfView {
             saving: None,
             copying: None,
             cards: Cards::default(),
+            voice: listen::Voice::default(),
             color: shared.color.clone(),
             views: shared.views.clone(),
             notice: None,
@@ -702,6 +708,7 @@ impl PdfView {
     }
 
     fn jump_to(&mut self, jump: Jump, cx: &mut Context<Self>) {
+        self.stop_following();
         self.jump = Some(jump);
         self.seeking = None;
         self.glide = 0.0;
@@ -728,6 +735,7 @@ impl PdfView {
     /// Cuộn trôi: con lăn và phím. Tắt chuyển động thì tới ngay.
     fn glide_by(&mut self, dy: f64, cx: &mut Context<Self>) {
         self.stay(cx);
+        self.stop_following();
         if cx.reduce_motion() {
             return self.scroll_by(dy, cx);
         }
@@ -741,6 +749,7 @@ impl PdfView {
 
     fn scroll_by(&mut self, dy: f64, cx: &mut Context<Self>) {
         self.stay(cx);
+        self.stop_following();
         self.move_by(dy);
         cx.notify();
     }
@@ -874,6 +883,7 @@ impl PdfView {
             let top = self.pages.offset(self.center) - self.height() / 2.0;
             self.landed = Some(self.pages.anchor(top));
         }
+        self.follow_voice(window, cx);
         self.advance_glide(window, cx);
         self.follow_pointer(window, cx);
         if let Some(landed) = self.landed {
@@ -940,6 +950,7 @@ impl PdfView {
                 bounds: whole,
                 marks: self.marks(page, whole, paper, cx),
                 strips,
+                veils: self.veils(page, whole, cx),
             });
         }
         // Một màn hình kế tiếp theo hướng cuộn.
@@ -1259,9 +1270,12 @@ fn paper_bg(paper: PaperTheme) -> Hsla {
 
 impl Render for PdfView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.hold_voice(cx);
         let (docked, floating) = self.outline_panel(window, cx);
+        let player = self.player(cx);
         let hint = self.page_hint(cx);
         let overlay = self.bars(cx);
+        let back = self.listen_return(cx).filter(|_| overlay.is_none());
         let undrawn = self.undrawn(cx);
         let quotes = self.quote_spots(cx);
         // Đang có thanh nổi thì `Tab` phải vào thanh, không dừng ở các dấu trên lề
@@ -1272,7 +1286,8 @@ impl Render for PdfView {
         let quotes = self.quote_layer(quotes, stops, cx);
         let t = theme(cx);
         let (sunken, edge, read) = (t.bg_sunken, t.border_subtle, t.read);
-        let bg = paper_bg(self.models.prefs.read(cx).paper(t.dark));
+        let paper = self.models.prefs.read(cx).paper(t.dark);
+        let (bg, veil) = (paper_bg(paper), Self::veil_color(paper));
         let ranges = self.item(cx).map(PdfItem::read_shown).unwrap_or_default();
         let (tick, tick_now) = (t.match_current, t.match_current_line);
         let near = metrics::MATCH_TICK_NEAR / (self.height() as f32).max(1.0);
@@ -1313,6 +1328,9 @@ impl Render for PdfView {
                         eprintln!("zbook: không đưa được ảnh trang lên màn hình: {error}");
                     }
                 }
+                for part in page.veils {
+                    window.paint_quad(fill(part, veil));
+                }
             }
             if frame.held {
                 window.set_window_cursor_style(CursorStyle::ClosedHand);
@@ -1339,11 +1357,9 @@ impl Render for PdfView {
             .key_context(PDF)
             .track_focus(&self.focus)
             .size_full()
-            .relative()
-            .flex()
+            .v_stack()
             .overflow_hidden()
             .bg(sunken)
-            .children(wood(Wood::Desk, cx))
             .on_action(cx.listener(|v, _: &PdfZoomIn, _, cx| v.step_zoom(true, cx)))
             .on_action(cx.listener(|v, _: &PdfZoomOut, _, cx| v.step_zoom(false, cx)))
             .on_action(cx.listener(|v, _: &PdfFit, _, cx| v.set_zoom(None, cx)))
@@ -1370,73 +1386,87 @@ impl Render for PdfView {
             .on_action(cx.listener(|v, _: &PdfCopy, window, cx| v.copy(window, cx)))
             .on_action(cx.listener(|v, _: &PdfQuote, window, cx| v.quote_selection(window, cx)))
             .on_action(cx.listener(|v, _: &AskTyped, window, cx| v.ask_typed(window, cx)))
+            .on_action(cx.listener(|v, _: &ListenBook, window, cx| v.listen(window, cx)))
             .on_action(cx.listener(|v, _: &GoToPage, window, cx| v.ask_page(window, cx)))
             .on_action(cx.listener(|v, _: &ToggleOutline, window, cx| v.toggle_outline(window, cx)))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::cancel))
-            .children(docked)
             .child(
                 div()
-                    .id("pdf-pages")
-                    .test_support()
                     .relative()
                     .flex_1()
-                    .min_w_0()
-                    .h_full()
+                    .min_h_0()
+                    .flex()
                     .overflow_hidden()
-                    .on_scroll(cx.listener(Self::on_scroll))
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
-                    // Thả tay trước khi khung hình kế tiếp kịp gắn bộ nghe trên cả cửa sổ.
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|v, e: &MouseUpEvent, _, cx| v.release(e.position, cx)),
-                    )
-                    .map(|d| {
-                        if self.hand {
-                            d.cursor_grab()
-                        } else {
-                            d.cursor_text()
-                        }
-                    })
-                    .map(|d| match &self.load {
-                        Load::Loading => d,
-                        Load::Failed(error) => d.child(self.message(error, window, cx)),
-                        Load::Ready => d
-                            .child(
-                                canvas(
-                                    move |bounds, window, cx| {
-                                        view.update(cx, |v, cx| v.prepare(bounds, window, cx))
-                                    },
-                                    paint,
-                                )
-                                .size_full(),
+                    .children(wood(Wood::Desk, cx))
+                    .children(docked)
+                    .child(
+                        div()
+                            .id("pdf-pages")
+                            .test_support()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .on_scroll(cx.listener(Self::on_scroll))
+                            .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+                            // Thả tay trước khi khung hình kế tiếp kịp gắn bộ nghe trên cả cửa sổ.
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|v, e: &MouseUpEvent, _, cx| v.release(e.position, cx)),
                             )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .right_0()
-                                    .w(px(metrics::READ_MAP_W))
-                                    .children(ranges.into_iter().map(move |r| {
+                            .map(|d| {
+                                if self.hand {
+                                    d.cursor_grab()
+                                } else {
+                                    d.cursor_text()
+                                }
+                            })
+                            .map(|d| match &self.load {
+                                Load::Loading => d,
+                                Load::Failed(error) => d.child(self.message(error, window, cx)),
+                                Load::Ready => d
+                                    .child(
+                                        canvas(
+                                            move |bounds, window, cx| {
+                                                view.update(cx, |v, cx| {
+                                                    v.prepare(bounds, window, cx)
+                                                })
+                                            },
+                                            paint,
+                                        )
+                                        .size_full(),
+                                    )
+                                    .child(
                                         div()
                                             .absolute()
-                                            .left_0()
+                                            .top_0()
+                                            .bottom_0()
                                             .right_0()
-                                            .top(relative(r.start as f32 / total))
-                                            .h(relative((r.end - r.start) as f32 / total))
-                                            .bg(read)
-                                    })),
-                            )
-                            .children(ticks)
-                            .children(undrawn)
-                            .children(quotes)
-                            .children(stuck)
-                            .children(cards)
-                            .children(overlay),
-                    }),
+                                            .w(px(metrics::READ_MAP_W))
+                                            .children(ranges.into_iter().map(move |r| {
+                                                div()
+                                                    .absolute()
+                                                    .left_0()
+                                                    .right_0()
+                                                    .top(relative(r.start as f32 / total))
+                                                    .h(relative((r.end - r.start) as f32 / total))
+                                                    .bg(read)
+                                            })),
+                                    )
+                                    .children(ticks)
+                                    .children(undrawn)
+                                    .children(quotes)
+                                    .children(stuck)
+                                    .children(cards)
+                                    .children(back)
+                                    .children(overlay),
+                            }),
+                    )
+                    .children(floating)
+                    .children(hint),
             )
-            .children(floating)
-            .children(hint)
+            .children(player)
     }
 }

@@ -26,6 +26,10 @@ pub struct State {
     pub pdf: bool,
     /// AI đang bật.
     pub ai: bool,
+    /// Bản cài có phần nghe sách.
+    pub listen: bool,
+    /// Đã tải giọng.
+    pub voice: bool,
 }
 
 pub fn commands(state: State) -> Vec<Command> {
@@ -147,6 +151,20 @@ pub fn commands(state: State) -> Vec<Command> {
         s::CMD_ASK,
         Some(keys::ASK),
         Box::new(AskTyped),
+    );
+    add(
+        state.pdf && state.listen,
+        I::Headphones,
+        s::CMD_LISTEN,
+        Some(keys::LISTEN),
+        Box::new(ListenBook),
+    );
+    add(
+        state.pdf && state.voice,
+        I::Download,
+        s::EXPORT_BOOK,
+        None,
+        Box::new(ExportShownBook),
     );
     add(
         reading,

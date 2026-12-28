@@ -563,6 +563,8 @@ pub struct BookData {
     pub notes: Vec<(NoteId, SharedString)>,
     /// Ghi chú có nhắc tới PDF này nhưng không xóa theo: còn nhắc sách khác, hoặc còn chữ chưa nằm trong file.
     pub kept_notes: Vec<SharedString>,
+    /// Số byte tiếng đọc đã tạo. Kho không biết số này, khung tự điền.
+    pub speech: u64,
     /// Project khác cũng đang có PDF này. Mọi thứ trừ ghi chú là chung cho các project.
     pub elsewhere: Vec<SharedString>,
 }
@@ -577,6 +579,8 @@ pub struct BookClear {
     pub progress: bool,
     /// Lượt hỏi AI và lời tự diễn đạt.
     pub ai: bool,
+    /// Tiếng đọc đã tạo. Không nằm trong kho nên khung tự xóa.
+    pub speech: bool,
 }
 
 impl BookClear {

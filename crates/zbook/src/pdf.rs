@@ -144,6 +144,11 @@ impl Pdfium {
         Ok(Some(drawn.recv().await?.bitmap))
     }
 
+    /// Mật khẩu đã mở được file này trong phiên này.
+    pub fn password(&self, doc: DocId) -> Option<String> {
+        lock(&self.passwords).get(&doc).cloned()
+    }
+
     /// Dừng luồng vẽ. Gọi trước khi đóng kho.
     pub fn close(&self) {
         *self.thread.borrow_mut() = Err("đã đóng".into());

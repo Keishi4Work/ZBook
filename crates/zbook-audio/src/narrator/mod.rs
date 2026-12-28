@@ -14,12 +14,12 @@ use crate::shelf::Shelf;
 use crate::studio::{Studio, gap};
 use crate::voice::{Mark, Speech, Voice};
 use anyhow::Result;
-use maker::{Desk, Maker};
+use maker::{Desk, Maker, chars_by_page};
 use pace::{AHEAD, HUNGRY, PATIENCE, Speed, cushion, wait};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_millis(25);
@@ -27,6 +27,9 @@ const TICK: Duration = Duration::from_millis(25);
 const FEED: f64 = 6.0;
 /// Dò xa nhất chừng này giây để tìm chỗ hết mục.
 const SCOUT: f64 = 1200.0;
+
+/// Nghe chừng này phần chữ của một trang thì coi như đã nghe trang đó.
+const HEARD: f64 = 0.8;
 
 /// Loa, hay thứ đóng vai loa trong test.
 pub trait Output: Send {
@@ -127,6 +130,8 @@ pub struct View {
     pub hungry: bool,
     pub export: Option<Exporting>,
     pub skipped: HashMap<u32, Arc<Vec<Span>>>,
+    /// Những trang đã nghe gần hết, theo thứ tự nghe.
+    pub heard: Arc<Vec<u32>>,
 }
 
 impl View {
@@ -145,14 +150,13 @@ pub struct Narrator {
     desk: Arc<Desk>,
     /// Có tin mỗi khi [`View`] đổi. Nhiều lần đổi có thể gộp thành một tin.
     pub changed: flume::Receiver<()>,
+    ping: flume::Sender<()>,
 }
 
 impl Narrator {
     /// `open` chạy trên luồng nền, vì lần đầu phải xem qua cả cuốn sách. Nó được đưa một hàm để báo tiến độ.
-    /// `shelf`: tệp mà `open` cũng dùng; luồng phát đọc tiếng qua một kết nối riêng.
     pub fn start(
         open: impl FnOnce(&mut dyn FnMut(u32, u32)) -> Result<Studio> + Send + 'static,
-        shelf: PathBuf,
         output: Box<dyn Output>,
         rate: f64,
     ) -> Result<Self> {
@@ -179,8 +183,8 @@ impl Narrator {
                     }
                 }
             })?;
-        let mut control = Control::new(desk.clone(), output, shelf, rate);
-        let shown = view.clone();
+        let mut control = Control::new(desk.clone(), output, rate);
+        let (shown, tell) = (view.clone(), ping.clone());
         std::thread::Builder::new()
             .name("audio-narrate".into())
             .spawn(move || {
@@ -192,7 +196,7 @@ impl Narrator {
                     if control.turn() {
                         *shown.lock().unwrap_or_else(PoisonError::into_inner) =
                             control.view.clone();
-                        let _ = ping.try_send(());
+                        let _ = tell.try_send(());
                     }
                 }
             })?;
@@ -201,11 +205,23 @@ impl Narrator {
             view,
             desk,
             changed,
+            ping,
         })
     }
 
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
+    }
+
+    /// Để nơi giữ [`Narrator`] tự báo rằng nó có gì mới cho giao diện.
+    pub fn ping(&self) -> flume::Sender<()> {
+        self.ping.clone()
+    }
+
+    /// Còn nâng lên được nghĩa là các luồng chưa buông tệp của cuốn sách ra.
+    pub fn trace(&self) -> Weak<dyn Send + Sync> {
+        let desk: Arc<dyn Send + Sync> = self.desk.clone();
+        Arc::downgrade(&desk)
     }
 
     pub fn view(&self) -> View {
@@ -245,6 +261,11 @@ struct Control {
     anyway: bool,
     yielding: bool,
     marks: Option<(usize, Vec<Mark>)>,
+    /// Số ký tự sẽ được đọc của từng trang, và số ký tự đã nghe.
+    sizes: HashMap<u32, u32>,
+    heard: HashMap<u32, u32>,
+    /// Chỗ bắt đầu của những câu đã kể, để nghe lại một câu không thành nghe hai câu.
+    counted: HashSet<(u32, u32)>,
     /// Bản giao diện đang có.
     shown: Option<Seen>,
     /// Điều đã nhờ luồng làm giọng: câu đang nghe, số giây cần sẵn, số giây cần biết trước.
@@ -252,11 +273,11 @@ struct Control {
 }
 
 impl Control {
-    fn new(desk: Arc<Desk>, output: Box<dyn Output>, shelf_path: PathBuf, rate: f64) -> Self {
+    fn new(desk: Arc<Desk>, output: Box<dyn Output>, rate: f64) -> Self {
         Self {
             desk,
             output,
-            shelf_path,
+            shelf_path: PathBuf::new(),
             shelf: None,
             view: View {
                 phase: Phase::Opening(0, 0),
@@ -276,6 +297,9 @@ impl Control {
             anyway: false,
             yielding: false,
             marks: None,
+            sizes: HashMap::new(),
+            heard: HashMap::new(),
+            counted: HashSet::new(),
             shown: None,
             asked: (0, 0.0, 0.0),
         }
@@ -421,7 +445,10 @@ impl Control {
     fn hear(&mut self, news: News) {
         match news {
             News::Opening(done, total) => self.view.phase = Phase::Opening(done, total),
-            News::Opened { chapters, .. } => {
+            News::Opened {
+                chapters, shelf, ..
+            } => {
+                self.shelf_path = shelf;
                 self.opened = true;
                 self.view.chapters = chapters;
                 self.view.phase = Phase::Idle;
@@ -445,6 +472,13 @@ impl Control {
                 self.lines[index].frames = Some(0);
             }
             News::Lines { .. } | News::Broken { .. } => {}
+            News::Sizes(sizes) => {
+                for (page, size) in sizes {
+                    // Câu vắt sang trang sau chỉ được kể đủ khi đã nhìn tới trang đó
+                    let known = self.sizes.entry(page).or_default();
+                    *known = size.max(*known);
+                }
+            }
             News::Skipped(page, spans) => {
                 self.view.skipped.insert(page, spans);
             }
@@ -525,6 +559,9 @@ impl Control {
             && self.fed > index
             && index >= self.current
         {
+            for past in self.current..index {
+                self.count(past);
+            }
             self.current = index;
             self.follow(index, ms);
         }
@@ -567,6 +604,7 @@ impl Control {
 
         let done = state.done && self.finished && all;
         if done && playing {
+            self.count(self.current);
             self.want(false);
             self.output.play(false);
             self.view.phase = Phase::Finished;
@@ -651,6 +689,23 @@ impl Control {
         Ok(shelf.speech(key)?.map(Arc::new))
     }
 
+    /// Câu này vừa phát xong.
+    fn count(&mut self, index: usize) {
+        let sentence = &self.lines[index].sentence;
+        if !self.counted.insert(sentence.start()) {
+            return;
+        }
+        for (page, chars) in chars_by_page(sentence) {
+            let heard = self.heard.entry(page).or_default();
+            *heard += chars;
+            let size = self.sizes.get(&page).copied().unwrap_or(u32::MAX);
+            let whole = f64::from(*heard) >= HEARD * f64::from(size);
+            if whole && !self.view.heard.contains(&page) {
+                Arc::make_mut(&mut self.view.heard).push(page);
+            }
+        }
+    }
+
     /// Tìm từ đang đọc ở mili giây này của câu.
     fn follow(&mut self, index: usize, ms: u32) {
         let line = &self.lines[index];
@@ -713,6 +768,7 @@ struct Seen {
     hungry: bool,
     export: Option<Exporting>,
     skipped: usize,
+    heard: usize,
     chapters: usize,
 }
 
@@ -735,6 +791,7 @@ impl Seen {
             hungry: v.hungry,
             export: v.export.clone(),
             skipped: v.skipped.len(),
+            heard: v.heard.len(),
             chapters: v.chapters.len(),
         }
     }

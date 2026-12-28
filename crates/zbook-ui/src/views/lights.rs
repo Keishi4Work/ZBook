@@ -2,6 +2,7 @@
 
 use super::settings::Section;
 use crate::ai::{AiInfo, AiState};
+use crate::listen::{Kit, VoiceInfo, VoiceState};
 use crate::model::Models;
 use crate::service::OcrState;
 use crate::strings as s;
@@ -26,8 +27,6 @@ pub enum Sign {
     Missing,
     /// Hỏng.
     Broken,
-    /// Bản này chưa có.
-    Soon,
 }
 
 #[derive(Debug, PartialEq)]
@@ -99,9 +98,21 @@ pub fn ocr(state: &OcrState) -> Light {
     Light::new(Section::Ocr, sign, state)
 }
 
-/// Phần sách nói nối trạng thái thật vào đây.
-pub fn voice() -> Light {
-    Light::new(Section::Voice, Sign::Soon, s::LIGHT_VOICE_SOON)
+/// `exporting`: phần đã xong của việc xuất đang chạy.
+pub fn voice(info: &VoiceInfo, exporting: Option<f32>) -> Light {
+    let (sign, state) = match info.state {
+        VoiceState::NoRuntime => (Sign::Broken, s::LIGHT_VOICE_NO_RUNTIME.into()),
+        VoiceState::NoVoice => match info.download(Kit::Voice) {
+            Some(d) if d.is_running() => (Sign::Part(d.part()), s::light_loading(d.percent())),
+            Some(_) => (Sign::Missing, s::LIGHT_VOICE_PARTLY.into()),
+            None => (Sign::Missing, s::LIGHT_VOICE_NONE.into()),
+        },
+        VoiceState::Ready => match exporting {
+            Some(part) => (Sign::Part(part), s::exporting(part).to_lowercase()),
+            None => (Sign::Ready, s::LIGHT_READY.into()),
+        },
+    };
+    Light::new(Section::Voice, sign, state)
 }
 
 /// Mọi nút, từ trái sang phải.
@@ -109,7 +120,10 @@ pub fn lights(models: &Models, cx: &App) -> Div {
     let info = models.ai.read(cx);
     let ai = info.service().and_then(|_| ai(info.info()));
     let ocr = ocr(&models.setup.read(cx).ocr.state);
-    let all = ai.into_iter().chain([ocr, voice()]);
+    let listen = models.listen.read(cx);
+    let part = listen.exports().first().map(|(_, part)| *part);
+    let voice = (listen.has_service()).then(|| voice(listen.info(), part));
+    let all = ai.into_iter().chain([ocr]).chain(voice);
     div()
         .h_row()
         .flex_none()
@@ -133,11 +147,6 @@ fn show(light: Light, models: &Models, cx: &App) -> AnyElement {
         // Dấu cộng: bấm để thêm. Vòng nét đứt dễ tưởng là đang chạy
         Sign::Missing => icon(IconName::CirclePlus, small, t.warning).into_any_element(),
         Sign::Broken => icon(IconName::CircleAlert, small, t.danger).into_any_element(),
-        Sign::Soon => icon(IconName::CircleDashed, small, t.text_tertiary).into_any_element(),
-    };
-    let ink = match light.sign {
-        Sign::Soon => t.text_tertiary,
-        _ => t.text_secondary,
     };
     let what: SharedString = s::light(light.section.title(), &light.state).into();
     let (section, models) = (light.section, models.clone());
@@ -153,7 +162,7 @@ fn show(light: Light, models: &Models, cx: &App) -> AnyElement {
         .h(px(size::HIT_MIN))
         .px(px(space::S6))
         .rounded(px(radius::ROW))
-        .text_color(ink)
+        .text_color(t.text_secondary)
         .hover(move |d| d.bg(hover))
         .active(move |d| d.bg(press))
         .focus_visible(move |d| d.shadow(focus))

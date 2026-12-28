@@ -8,6 +8,8 @@ use crate::studio::{Studio, gap};
 use crate::voice::Voice;
 use crate::voice::aac::{FRAME, RATE};
 use anyhow::{Result, bail};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -91,6 +93,8 @@ pub enum News {
     Opened {
         chapters: Arc<Vec<Chapter>>,
         pages: u32,
+        /// Tệp giữ tiếng của sách. Luồng phát đọc nó qua một kết nối riêng.
+        shelf: PathBuf,
     },
     /// Các câu nối vào cuối dãy `reel`. `end`: hết sách.
     Lines {
@@ -98,6 +102,8 @@ pub enum News {
         lines: Vec<Line>,
         end: bool,
     },
+    /// Mỗi trang có chừng nào ký tự được đọc, để biết lúc nào thì coi là đã nghe hết trang.
+    Sizes(Vec<(u32, u32)>),
     /// Những chỗ của trang sẽ không được đọc.
     Skipped(u32, Arc<Vec<Span>>),
     Made {
@@ -153,7 +159,12 @@ impl Maker {
     pub fn run(mut self) {
         let chapters = Arc::new(self.studio.chapters().to_vec());
         let pages = self.studio.page_count();
-        self.live.tell(News::Opened { chapters, pages });
+        let shelf = self.studio.shelf().path();
+        self.live.tell(News::Opened {
+            chapters,
+            pages,
+            shelf,
+        });
         loop {
             let goal = self.live.desk.goal();
             if goal.close {
@@ -315,6 +326,11 @@ impl Live {
         let after = self.lines.last().map(|l| l.sentence.start());
         let got = studio.read(from);
         self.end = self.page >= count;
+        let mut sizes: BTreeMap<u32, u32> = BTreeMap::new();
+        for (page, chars) in got.sentences.iter().flat_map(chars_by_page) {
+            *sizes.entry(page).or_default() += chars;
+        }
+        self.tell(News::Sizes(sizes.into_iter().collect()));
         let lines: Vec<Line> = got
             .sentences
             .into_iter()
@@ -350,6 +366,12 @@ impl Live {
 
 /// Lỗi khi người dùng tự dừng việc xuất.
 pub const STOPPED: &str = "đã dừng";
+
+/// Số ký tự của câu nằm trên từng trang. Một trang có thể xuất hiện nhiều lần.
+pub fn chars_by_page(s: &Sentence) -> impl Iterator<Item = (u32, u32)> {
+    let spans = s.words.iter().flat_map(|w| &w.spans);
+    spans.map(|s| (s.page, s.chars.len() as u32))
+}
 
 fn ends(s: &Sentence) -> (u32, u32) {
     let last = s.words.iter().rev().find_map(|w| w.spans.last());

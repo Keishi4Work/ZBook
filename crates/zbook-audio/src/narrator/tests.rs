@@ -96,7 +96,6 @@ fn rig(book: Vec<PageText>, fake: Fake, fast: f64) -> Rig {
     let (root, eyes) = (dir.path().to_owned(), fake.clone());
     let narrator = Narrator::start(
         move |_| Ok(studio(&root, &book, &eyes)),
-        dir.path().join("a.db"),
         Box::new(tape),
         1.0,
     )
@@ -145,8 +144,9 @@ fn a_book_is_heard_in_order_to_its_end() {
     let r = rig(book(), Fake::default(), 40.0);
     r.until(|v| v.phase == Phase::Idle);
     r.narrator.send(Command::Listen { page: 0, char: 0 });
-    r.until(|v| v.phase == Phase::Finished);
+    let v = r.until(|v| v.phase == Phase::Finished);
     assert_eq!(*r.heard.lock().unwrap(), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(*v.heard, [0, 1, 2]);
     // Bấm phát lần nữa thì nghe lại, không tạo lại
     r.fake.take();
     r.narrator.send(Command::Play);
@@ -170,6 +170,8 @@ fn listening_starts_at_the_sentence_that_was_clicked_and_jumps_at_once() {
     r.narrator.send(Command::Listen { page: 0, char: 3 });
     r.until(|v| text(v) == "Câu một rất ngắn." && v.phase == Phase::Playing);
     assert_eq!(r.narrator.view().skipped.len(), 3);
+    // Mới nghe vài câu dở thì chưa trang nào là đã nghe
+    assert!(r.narrator.view().heard.is_empty());
 }
 
 /// Miệng chậm: mỗi câu mất chừng này.
@@ -241,6 +243,7 @@ fn exporting_and_listening_share_the_machine() {
     let path = r._dir.path().join("ra.m4b");
     r.narrator.send(Command::Export(Arc::new(Job {
         pages: 0..3,
+        chapter: None,
         title: "Sách".into(),
         author: None,
         cover: None,

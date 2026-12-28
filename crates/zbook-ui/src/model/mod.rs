@@ -4,6 +4,7 @@ pub mod ai;
 pub mod drag;
 pub mod layout;
 pub mod library;
+pub mod listen;
 pub mod menus;
 pub mod prefs;
 pub mod progress;
@@ -15,6 +16,7 @@ pub use ai::Ai;
 pub use drag::Drag;
 pub use layout::Layout;
 pub use library::Library;
+pub use listen::Listen;
 pub use menus::Menus;
 pub use prefs::Prefs;
 pub use reading::Reading;
@@ -43,6 +45,7 @@ pub struct Models {
     pub reading: Entity<Reading>,
     pub menus: Entity<Menus>,
     pub ai: Entity<Ai>,
+    pub listen: Entity<Listen>,
     pub setup: Entity<Setup>,
     pub geometry: drag::SharedGeometry,
     pub service: Rc<dyn LibraryService>,

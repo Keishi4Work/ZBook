@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use zbook::ai::{Site, StoreAi};
 use zbook::library::{Backend, StoreLibrary, StoreNotes};
+use zbook::listen::StoreListen;
 use zbook::log::Log;
 use zbook::pdf::Pdfium;
 use zbook_ingest::WorkerCommand;
@@ -22,6 +23,7 @@ use zbook_platform::single::{self, Claim, Instance, Request};
 use zbook_store::notes::trash_bin::OsTrash;
 use zbook_ui::ai::AiService;
 use zbook_ui::fake::MemoryLibrary;
+use zbook_ui::listen::ListenService;
 use zbook_ui::service::LibraryService;
 use zbook_ui::views::fatal::Fatal;
 use zbook_ui::views::note::NoteContent;
@@ -38,6 +40,10 @@ fn main() -> ExitCode {
     // Tiến trình con trích chữ và OCR (07 mục 5.1): rẽ trước khi đụng tới giao diện
     if args.peek().is_some_and(|a| a == "--worker") {
         return zbook_ingest::run_worker();
+    }
+    // Hai tiến trình con của phần nghe sách (`docs/11-nghe-sach.md`)
+    if args.peek().is_some_and(|a| a == "--audio-worker") {
+        return zbook_audio::worker::run_worker();
     }
     // Trước mọi luồng khác
     let (ask, quit) = flume::bounded(1);
@@ -57,7 +63,7 @@ fn main() -> ExitCode {
         return run(
             Rc::new(library),
             Rc::new(Placeholders),
-            None,
+            (None, None),
             Request::default(),
             None,
             quit,
@@ -110,9 +116,21 @@ fn main() -> ExitCode {
             None
         }
     };
+    let voices = zbook::listen::Site::default();
+    let listen = StoreListen::start(backend.clone(), pdf.clone(), &dirs, log.clone(), voices);
+    let listen = match listen {
+        Ok(listen) => Some(Rc::new(listen)),
+        Err(e) => {
+            log.line(&format!("không chạy được phần nghe sách: {e:#}"));
+            None
+        }
+    };
     // Khóa giữ tới khi kho đóng xong
     let instance = Rc::new(instance);
-    let shown = ai.clone().map(|ai| ai as Rc<dyn AiService>);
+    let shown = (
+        ai.clone().map(|ai| ai as Rc<dyn AiService>),
+        listen.clone().map(|l| l as Rc<dyn ListenService>),
+    );
     let code = run(
         service,
         content,
@@ -121,6 +139,9 @@ fn main() -> ExitCode {
         Some(instance.clone()),
         quit,
     );
+    if let Some(listen) = listen {
+        listen.close();
+    }
     if let Some(ai) = ai {
         ai.close();
     }
@@ -141,7 +162,7 @@ fn open(
 fn run(
     service: Rc<dyn LibraryService>,
     content: Rc<dyn ContentProvider>,
-    ai: Option<Rc<dyn AiService>>,
+    (ai, listen): (Option<Rc<dyn AiService>>, Option<Rc<dyn ListenService>>),
     first: Request,
     instance: Option<Rc<Instance>>,
     quit: flume::Receiver<()>,
@@ -169,6 +190,7 @@ fn run(
                 window_controls,
                 content,
                 ai,
+                listen,
             };
             cx.new(|cx| {
                 let mut shell = Shell::new(service, options, window, cx);

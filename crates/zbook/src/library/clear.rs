@@ -43,6 +43,7 @@ impl Backend {
             progress: kept.progress,
             attempts: kept.attempts,
             turns: kept.turns,
+            speech: 0,
             notes: (about.only.into_iter())
                 .map(|n| (n.id, n.title.into()))
                 .collect(),

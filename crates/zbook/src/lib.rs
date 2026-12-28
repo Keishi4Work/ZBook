@@ -2,5 +2,6 @@
 
 pub mod ai;
 pub mod library;
+pub mod listen;
 pub mod log;
 pub mod pdf;

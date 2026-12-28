@@ -2,7 +2,7 @@
 
 mod around;
 mod config;
-mod downloads;
+pub(crate) mod downloads;
 mod section;
 mod source;
 

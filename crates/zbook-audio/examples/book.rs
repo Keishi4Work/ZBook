@@ -93,6 +93,7 @@ fn main() -> Result<std::process::ExitCode> {
     let stem = Path::new(pdf).file_stem().unwrap_or_default();
     let job = Job {
         pages: a.parse::<u32>()? - 1..b.parse()?,
+        chapter: None,
         title: stem.to_string_lossy().into_owned(),
         author: None,
         cover: None,

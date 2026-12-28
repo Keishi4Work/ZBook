@@ -71,6 +71,10 @@ impl Shelf {
         Ok(Self { conn })
     }
 
+    pub fn path(&self) -> PathBuf {
+        self.conn.path().map(PathBuf::from).unwrap_or_default()
+    }
+
     /// Xóa hẳn mọi thứ của cuốn sách này. Chưa có tệp thì thôi.
     pub fn remove(path: &Path) -> Result<()> {
         for tail in ["", "-wal", "-shm"] {

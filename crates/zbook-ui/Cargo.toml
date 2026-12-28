@@ -27,6 +27,7 @@ ttf-parser.workspace = true
 unicode-normalization.workspace = true
 uuid.workspace = true
 zbook-ai.workspace = true
+zbook-audio.workspace = true
 zbook-core.workspace = true
 zorite-editor.workspace = true
 

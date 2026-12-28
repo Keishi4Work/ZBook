@@ -232,7 +232,179 @@ pub const OCR_AUTO_HINT: &str =
 pub const COPIED: &str = "Đã copy";
 pub const OCR_CHECK: &str = "Kiểm tra lại";
 pub const VOICE: &str = "Giọng đọc";
-pub const VOICE_SOON: &str = "Zbook sẽ đọc PDF thành tiếng như sách nói. Bản này chưa có phần đó.";
+pub const VOICE_ABOUT: &str = "Đọc PDF thành tiếng như sách nói, ngay trên máy này. Bỏ qua số trang, đầu trang và chú thích hình.";
+pub const VOICE_NO_RUNTIME: &str =
+    "Bản cài này thiếu phần tạo giọng đọc. Cài lại Zbook từ gói đầy đủ để nghe sách.";
+pub const VOICE_KIT: &str = "Giọng đọc tiếng Việt và tiếng Anh";
+pub const VOICE_KIT_HINT: &str = "VieNeu v3 Turbo và phần nhận ra nội dung chính của trang.";
+pub const WORDS_KIT: &str = "Tô sáng theo từng từ";
+pub const WORDS_KIT_HINT: &str = "Chưa tải thì Zbook tô cả câu đang đọc.";
+pub const KIT_READY: &str = "Đã tải";
+pub const REMOVE_KIT: &str = "Xóa khỏi máy";
+pub const READERS: &str = "Người đọc";
+pub const READERS_HINT: &str =
+    "Mỗi giọng đọc được cả hai thứ tiếng. Đổi giọng thì phần sau được tạo lại.";
+pub const SAMPLE: &str = "Nghe thử";
+pub const STOP_SAMPLE: &str = "Dừng nghe thử";
+pub const EXPORTS: &str = "Đang xuất";
+pub const PAINT: &str = "Tô chỗ đang đọc";
+pub const PAINT_WORDS: &str = "Câu và từ";
+pub const PAINT_SENTENCE: &str = "Chỉ câu";
+pub const PAINT_OFF: &str = "Không tô";
+pub const MADE_AUDIO: &str = "Tiếng đã tạo";
+pub const MADE_AUDIO_HINT: &str =
+    "Giữ lại để lần sau nghe hoặc xuất ngay. File đã xuất không bị xóa.";
+pub const CLEAR_AUDIO: &str = "Xóa hết";
+pub const COUNTING: &str = "đang đếm";
+
+// Nghe sách
+pub const LISTEN: &str = "Nghe";
+pub const CMD_LISTEN: &str = "Nghe sách từ chỗ đang đọc";
+pub const LISTEN_BACK: &str = "Câu trước";
+pub const LISTEN_NEXT: &str = "Câu sau";
+pub const LISTEN_PLAY: &str = "Phát";
+pub const LISTEN_PAUSE: &str = "Tạm dừng";
+pub const LISTEN_RATE: &str = "Tốc độ đọc";
+pub const LISTEN_CLOSE: &str = "Đóng trình nghe";
+pub const LISTEN_ANYWAY: &str = "Nghe ngay";
+pub const LISTEN_HERE: &str = "Về chỗ đang đọc";
+pub const LISTEN_READY: &str = "Nghe được rồi";
+pub const LISTEN_DONE: &str = "Đã nghe hết";
+pub const LISTEN_BROKEN: &str = "Không đọc được. Bấm phát để thử lại.";
+pub const LISTEN_LOOKING: &str = "Đang xem qua cuốn sách";
+pub const LISTEN_PREPARING: &str = "Đang chuẩn bị giọng đọc";
+pub const LISTEN_REFILL: &str = "Đang tạo tiếp";
+pub const LISTEN_NEEDS_PDF: &str = "Mở một PDF rồi bấm Nghe.";
+pub const LISTEN_NO_TEXT: &str = "sách này không có chữ nào để đọc";
+pub const LISTEN_NO_FILE: &str = "không thấy file PDF ở chỗ cũ";
+pub const LISTEN_SETTINGS: &str = "Cài đặt giọng đọc";
+pub const EXPORT_BOOK: &str = "Xuất sách nói";
+pub const STOP_EXPORT: &str = "Dừng xuất";
+pub const EXPORT_ONE: &str = "Một file có chương (.m4b)";
+pub const EXPORT_ONE_HINT: &str = "Mở bằng app sách nói trên điện thoại. Nhảy được chương.";
+pub const EXPORT_MANY: &str = "Mỗi chương một file (.m4a)";
+pub const EXPORT_MANY_HINT: &str = "Mở được bằng gần như mọi app nghe nhạc.";
+pub const EXPORT_PART: &str = "Phần xuất";
+pub const EXPORT_WHOLE: &str = "Cả sách";
+pub const EXPORT_CHAPTER: &str = "Chương này";
+pub const EXPORT_WHERE: &str = "Chọn nơi lưu";
+pub const EXPORT_LOOKING: &str = "Đang tìm các chương trong sách.";
+pub const EXPORT_STAY: &str = "Bạn vẫn đọc và ghi chú được trong lúc đó. Tắt app giữa chừng thì lần sau làm tiếp từ câu đang dở.";
+pub const EXPORT_SHOW: &str = "Mở thư mục";
+
+/// `1:05`, `1:02:09`.
+pub fn length(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    match s / 3600 {
+        0 => format!("{}:{:02}", s / 60, s % 60),
+        h => format!("{h}:{:02}:{:02}", s / 60 % 60, s % 60),
+    }
+}
+
+pub fn listen_ocr(pages: u32) -> String {
+    format!("còn {pages} trang đang chờ nhận dạng chữ, xong rồi mới nghe được")
+}
+
+pub fn export_ocr(pages: u32) -> String {
+    format!("còn {pages} trang chờ nhận dạng chữ. Đợi xong, đóng trình nghe rồi xuất lại")
+}
+
+pub fn sample_failed(why: &str) -> String {
+    format!("Không đọc thử được: {why}")
+}
+
+/// `1×`, `1,25×`.
+pub fn rate(rate: f64) -> String {
+    format!("{rate}×").replace('.', ",")
+}
+
+/// "Còn khoảng 6 phút".
+pub fn listen_wait(seconds: f64) -> String {
+    let what = match seconds.ceil() as u64 {
+        s @ 0..60 => format!("{} giây", s.div_ceil(5).max(1) * 5),
+        s => format!("{} phút", s.div_ceil(60)),
+    };
+    format!("nghe được sau khoảng {what}")
+}
+
+pub fn listen_page(page: u32) -> String {
+    format!("tr. {page}")
+}
+
+pub fn exporting(part: f32) -> String {
+    format!("Đang xuất sách nói {}%", (part * 100.0) as u32)
+}
+
+pub fn export_title(title: &str) -> String {
+    format!("Xuất sách nói “{title}”")
+}
+
+/// Ước từ số trang: một trang chữ đọc khoảng hai phút, nén 64 kbps.
+pub fn export_guess(pages: u32, chapters: usize, speed: Option<f64>) -> String {
+    let seconds = f64::from(pages) * 120.0;
+    let mb = seconds * 8_100.0 / 1e6;
+    let mut out = match chapters {
+        0 => format!("{pages} trang, chưa tìm ra chương nên chia mỗi phần khoảng 30 phút."),
+        n => format!("{pages} trang, {n} chương."),
+    };
+    out += &format!(
+        " Nghe khoảng {}, dung lượng tối đa khoảng {} MB.",
+        long_time(seconds),
+        (mb / 5.0).ceil() * 5.0
+    );
+    if let Some(speed) = speed.filter(|s| *s > 0.05) {
+        out += &format!(" Máy này cần khoảng {}.", long_time(seconds / speed));
+    }
+    out
+}
+
+fn long_time(seconds: f64) -> String {
+    match (seconds / 60.0).ceil() as u64 {
+        m @ 0..90 => format!("{m} phút"),
+        m => format!(
+            "{} giờ",
+            format!("{:.1}", m as f64 / 60.0).replace('.', ",")
+        ),
+    }
+}
+
+pub fn exported(title: &str, broken: usize) -> String {
+    match broken {
+        0 => format!("Đã xuất sách nói “{title}”"),
+        n => format!("Đã xuất sách nói “{title}”, bỏ qua {n} câu không đọc được"),
+    }
+}
+
+pub fn export_failed(why: &str) -> String {
+    format!("Chưa xuất được sách nói: {why}")
+}
+
+pub fn get_kit(bytes: u64) -> String {
+    format!("Tải {} MB", bytes / 1_000_000)
+}
+
+pub fn kit_freed(bytes: u64) -> String {
+    format!(
+        "Giải phóng {}. Muốn dùng lại thì phải tải lại.",
+        space(bytes)
+    )
+}
+
+/// `820 MB`, `1,4 GB`.
+pub fn space(bytes: u64) -> String {
+    match bytes {
+        0 => "chưa có gì".to_owned(),
+        b if b < 1_000_000_000 => format!("{} MB", b.div_ceil(1_000_000)),
+        b => format!("{} GB", gb(b)),
+    }
+}
+
+/// "Nữ, miền Bắc, tin tức".
+pub fn reader(female: bool, region: &str, style: &str) -> String {
+    let who = if female { "Nữ" } else { "Nam" };
+    let style = style.strip_prefix("Phong cách ").unwrap_or(style);
+    format!("{who}, miền {region}, {}", style.to_lowercase())
+}
 
 // Nút trạng thái ở chân sidebar
 pub const LIGHT_AI: &str = "AI";
@@ -251,7 +423,9 @@ pub const LIGHT_OCR_CHECKING: &str = "đang xem máy đã cài đủ chưa";
 pub const LIGHT_OCR_MISSING: &str = "chưa cài, bấm để xem cách cài";
 pub const LIGHT_OCR_PARTLY: &str = "thiếu dữ liệu ngôn ngữ, bấm để xem cách cài";
 pub const LIGHT_OCR_BROKEN: &str = "không chạy được, bấm để xem lý do";
-pub const LIGHT_VOICE_SOON: &str = "bản này chưa có";
+pub const LIGHT_VOICE_NONE: &str = "chưa tải giọng, bấm để tải";
+pub const LIGHT_VOICE_PARTLY: &str = "giọng chưa tải xong, bấm để tải tiếp";
+pub const LIGHT_VOICE_NO_RUNTIME: &str = "bản cài này không đọc thành tiếng được";
 
 /// Nhãn và chú thích của một nút trạng thái.
 pub fn light(what: &str, state: &str) -> String {
@@ -307,6 +481,7 @@ pub const CLEAR_NOTES_HINT: &str =
 pub const CLEAR_MARKS: &str = "Highlight và đoạn còn vướng";
 pub const CLEAR_PROGRESS: &str = "Tiến độ đọc";
 pub const CLEAR_AI: &str = "Dữ liệu AI";
+pub const CLEAR_SPEECH: &str = "Tiếng đọc đã tạo";
 pub const CLEAR_FOREVER: &str = "Highlight, tiến độ và dữ liệu AI đã xóa thì không lấy lại được.";
 pub const CLEAR_CHOSEN: &str = "Xóa phần đã chọn";
 
@@ -1116,6 +1291,10 @@ pub fn clear_progress(read: u32) -> String {
     format!("{what}. Sách trở về như chưa mở.")
 }
 
+pub fn clear_speech(bytes: u64) -> String {
+    format!("{}, muốn nghe lại thì phải tạo lại", space(bytes))
+}
+
 pub fn clear_ai(turns: u32, attempts: u32) -> String {
     let mut parts = Vec::new();
     if turns > 0 {
@@ -1487,7 +1666,12 @@ pub fn loading_model(download: &Download) -> String {
 
 /// `1,1/2,6 GB, 9 MB/giây, còn khoảng 3 phút`
 pub fn download(download: &Download) -> String {
-    let at = format!("{}/{} GB", gb(download.got), gb(download.total));
+    let at = if download.total < 1_000_000_000 {
+        let mb = |bytes: u64| bytes / 1_000_000;
+        format!("{}/{} MB", mb(download.got), mb(download.total))
+    } else {
+        format!("{}/{} GB", gb(download.got), gb(download.total))
+    };
     match &download.state {
         Loading::Running { rate } => match rate.filter(|rate| *rate > 0) {
             Some(rate) => {

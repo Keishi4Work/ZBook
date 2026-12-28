@@ -410,8 +410,12 @@ pub fn record_reading(c: &Connection, events: &[ReadEvent], now: i64) -> Result<
             ReadEvent::Dwell { doc, page, add_ms } => {
                 progress::add_dwell(c, doc, page, add_ms, now)?;
             }
-            ReadEvent::PageBecameRead { doc, page } => {
-                progress::mark_read(c, doc, [page], ReadSource::Auto, now)?;
+            ReadEvent::PageBecameRead { doc, page } | ReadEvent::PageHeard { doc, page } => {
+                let source = match event {
+                    ReadEvent::PageHeard { .. } => ReadSource::Audio,
+                    _ => ReadSource::Auto,
+                };
+                progress::mark_read(c, doc, [page], source, now)?;
                 if !changed.contains(&doc) {
                     changed.push(doc);
                 }

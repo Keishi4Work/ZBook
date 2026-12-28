@@ -3,7 +3,7 @@
 pub use open_notes::StoreNotes;
 
 mod clear;
-mod covers;
+pub(crate) mod covers;
 mod files;
 mod import;
 mod items;
@@ -64,6 +64,8 @@ pub struct Backend {
     /// Ghi chú đang mở trong giao diện.
     open_notes: open_notes::OpenNotes,
     turns: AtomicU64,
+    /// Ai đang bắt OCR nhường máy: AI, nghe sách.
+    busy: Mutex<(bool, bool)>,
     /// Một lượt tìm hoặc thay file của PDF mỗi lúc.
     files: Mutex<()>,
     checking: Mutex<import::Checking>,
@@ -142,6 +144,7 @@ impl Backend {
             current: Mutex::default(),
             open_notes,
             turns: AtomicU64::new(0),
+            busy: Mutex::default(),
             files: Mutex::default(),
             checking: Mutex::default(),
             hashed: Mutex::default(),
@@ -202,6 +205,10 @@ impl Backend {
         Ok(())
     }
 
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
     /// File ghi trang đang vẽ, cho [`Pdfium::start`](crate::pdf::Pdfium::start).
     pub fn draw_marker(&self) -> PathBuf {
         self.dirs.data.join("pdf-render.mark")
@@ -209,7 +216,23 @@ impl Backend {
 
     /// AI đang nạp hoặc đang trả lời: chưa OCR trang mới.
     pub fn set_ai_busy(&self, busy: bool) {
-        self.with_ingest(|i| i.set_ai_busy(busy));
+        self.set_busy(|now| now.0 = busy);
+    }
+
+    /// Tiếng đọc sắp hết phần sẵn có: chưa OCR trang mới.
+    pub fn set_voice_busy(&self, busy: bool) {
+        self.set_busy(|now| now.1 = busy);
+    }
+
+    fn set_busy(&self, change: impl FnOnce(&mut (bool, bool))) {
+        // Giữ khóa tới khi gửi xong, để hai bên báo cùng lúc không tới sai thứ tự
+        let mut now = lock(&self.busy);
+        let was = now.0 || now.1;
+        change(&mut now);
+        let busy = now.0 || now.1;
+        if busy != was {
+            self.with_ingest(|i| i.set_ai_busy(busy));
+        }
     }
 
     fn with_ingest(&self, f: impl FnOnce(&Ingest)) {

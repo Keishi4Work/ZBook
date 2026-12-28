@@ -163,6 +163,7 @@ impl Render for Status {
                 .child(icon(IconName::MessagesSquare, size::ICON, ink))
                 .when(!compact, |d| d.child(s::ASK))
         });
+        let listen = body.listen_button(&self.body, compact, cx);
         let outline = {
             let view = self.body.clone();
             IconButton::new("outline", IconName::List, s::OUTLINE)
@@ -192,6 +193,7 @@ impl Render for Status {
                         .child(outline)
                         .children(read)
                         .children(ask)
+                        .children(listen)
                         .children(ocr),
                 )
                 .child(

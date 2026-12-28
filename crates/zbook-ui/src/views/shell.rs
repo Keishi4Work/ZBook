@@ -14,13 +14,15 @@ use super::toast::{Toast, ToastView};
 use super::welcome::empty_project;
 use crate::actions::{Quit, SHELL};
 use crate::ai::AiService;
+use crate::listen::ListenService;
 use crate::model::drag::{Dropped, SharedGeometry};
 use crate::model::layout::Layout;
 use crate::model::library::Library;
+use crate::model::listen::Exported;
 use crate::model::menus::{Menus, OpenMenu};
 use crate::model::prefs::{Prefs, SaveFailed};
 use crate::model::reading::ReadPlace;
-use crate::model::{Ai, Drag, Models, Reading, Search, Setup};
+use crate::model::{Ai, Drag, Listen, Models, Reading, Search, Setup};
 use crate::service::{
     AppEvent, JobState, LibraryService, PdfItem, ProjectData, SavedLayout, Settings,
 };
@@ -77,6 +79,8 @@ pub struct Options {
     pub content: Rc<dyn ContentProvider>,
     /// `None`: không có phần AI.
     pub ai: Option<Rc<dyn AiService>>,
+    /// `None`: không có phần nghe sách.
+    pub listen: Option<Rc<dyn ListenService>>,
 }
 
 impl Default for Options {
@@ -85,6 +89,7 @@ impl Default for Options {
             window_controls: true,
             content: Rc::new(Placeholders),
             ai: None,
+            listen: None,
         }
     }
 }
@@ -156,6 +161,8 @@ impl Shell {
             let service = service.clone();
             cx.new(|cx| Reading::new(layout, library, search, service, cx))
         };
+        let ai = cx.new(|cx| Ai::new(options.ai, cx));
+        let listen = cx.new(|cx| Listen::new(options.listen, &ai, &layout, cx));
         let models = Models {
             library,
             layout,
@@ -164,7 +171,8 @@ impl Shell {
             search,
             reading,
             menus: cx.new(|_| Menus),
-            ai: cx.new(|cx| Ai::new(options.ai, cx)),
+            ai,
+            listen,
             setup: cx.new(|_| Setup::new(service.clone())),
             geometry: SharedGeometry::default(),
             service,
@@ -181,6 +189,9 @@ impl Shell {
             cx.observe(&models.prefs, |_, _, cx| cx.notify()),
             cx.subscribe(&models.prefs, |this, _, failed: &SaveFailed, cx| {
                 this.say(Toast::error(s::failed(&failed.0)), cx)
+            }),
+            cx.subscribe(&models.listen, |this, _, event: &Exported, cx| {
+                this.exported(event, cx)
             }),
             cx.subscribe_in(
                 &models.drag,
@@ -242,6 +253,10 @@ impl Shell {
                 let save = this.save_layout_now(cx);
                 let mut events = std::mem::take(&mut this.unsaved_reading);
                 events.extend(this.models.reading.update(cx, |r, _| r.flush()));
+                events.extend(this.models.listen.update(cx, |l, _| {
+                    l.stop();
+                    l.take_heard()
+                }));
                 let read = this.record(events, cx);
                 let places = this.save_places(true, cx);
                 async move {
@@ -308,6 +323,7 @@ impl Shell {
                     let on = window.is_window_active();
                     let mut events = std::mem::take(&mut this.unsaved_reading);
                     events.extend(this.models.reading.update(cx, |r, cx| r.tick(on, cx)));
+                    events.extend(this.models.listen.update(cx, |l, _| l.take_heard()));
                     this.save_places(false, cx).into_iter().for_each(|saving| {
                         this.watch_place(saving, cx);
                     });
