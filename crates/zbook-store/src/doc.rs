@@ -1,7 +1,7 @@
 //! PDF: danh tính theo hash, các đường dẫn đã thấy, và chỗ của nó trong từng project.
 
 use crate::error::{Error, Result};
-use crate::order::DOCS;
+use crate::order::{self, DOCS};
 use crate::page::text_enum;
 use crate::util::{all, atomic, clean_path, exec, first, path_key};
 use rusqlite::{Connection, OptionalExtension, Row};
@@ -132,7 +132,7 @@ pub fn add(
                 Added::Restored
             }
             None => {
-                let key = DOCS.key_at_end(conn, project.0)?;
+                let key = order::end_of_tree(conn, project)?;
                 exec(
                     conn,
                     "INSERT INTO project_doc(project_id, doc_id, sort_key) VALUES(?1, ?2, ?3)",

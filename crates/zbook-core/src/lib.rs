@@ -7,6 +7,7 @@ pub mod anchor;
 pub mod gate;
 pub mod guide;
 pub mod ids;
+pub mod links;
 pub mod query;
 pub mod reading;
 pub mod text;

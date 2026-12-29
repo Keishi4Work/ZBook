@@ -132,17 +132,23 @@ fn finish(
     Ok(folder)
 }
 
-/// Thư mục có thể vừa bị gỡ trong lúc băm file: khi đó PDF ở ngoài.
+/// Thư mục có thể vừa bị gỡ trong lúc băm file, hoặc người dùng không chọn thư mục nào: khi đó PDF vào nơi nhận PDF
+/// mới.
 fn put(
     c: &Connection,
     project: ProjectId,
     doc: DocId,
-    folder: FolderId,
+    folder: Option<FolderId>,
 ) -> zbook_store::Result<()> {
-    match folder::get(c, folder)? {
-        Some(f) if f.project == project => folder::put_doc(c, project, doc, Some(folder), None),
-        _ => Ok(()),
-    }
+    let chosen = match folder {
+        Some(id) => folder::get(c, id)?.filter(|f| f.project == project),
+        None => None,
+    };
+    let to = match chosen {
+        Some(f) => Some(f.id),
+        None => folder::homes(c, project)?.pdf,
+    };
+    folder::put_doc(c, project, doc, to, None)
 }
 
 /// PDF còn việc phải làm hoặc còn trang lỗi để thử lại, theo thứ tự project rồi thứ tự người dùng xếp.
@@ -370,9 +376,13 @@ impl Backend {
             .user(move |c| {
                 let folder = finish(c, project, &new.path)?;
                 let (id, added) = doc::add(c, project, &new, now_ms())?;
-                if let Some(folder) = folder
-                    && added != Added::AlreadyInProject
-                {
+                // PDF từng gỡ mà không chỉ chỗ mới thì về đúng chỗ cũ
+                let placed = match added {
+                    Added::AlreadyInProject => true,
+                    Added::Restored => folder.is_none(),
+                    Added::New | Added::Known => false,
+                };
+                if !placed {
                     put(c, project, id, folder)?;
                 }
                 Ok((id, added))

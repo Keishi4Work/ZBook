@@ -1151,7 +1151,7 @@ impl Shell {
     }
 
     fn pick_pdfs(&mut self, _: &AddPdfs, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick_into(None, window, cx);
+        self.pick_into(self.place_for(Group::Pdf, cx), window, cx);
     }
 
     fn pick_pdfs_to(&mut self, action: &AddPdfsTo, window: &mut Window, cx: &mut Context<Self>) {
@@ -1185,7 +1185,7 @@ impl Shell {
         }
     }
 
-    /// Thêm PDF vào project, trong thư mục `folder`. `open` là chỗ mở file đầu tiên khi thả vào pane.
+    /// Thêm PDF vào project, trong thư mục `folder`; `None` là nơi nhận PDF mới. `open` là chỗ mở file đầu tiên khi thả vào pane.
     fn add_files(
         &mut self,
         paths: Vec<PathBuf>,
@@ -1207,17 +1207,29 @@ impl Shell {
                 .first()
                 .map(|p| p.id)
                 .or(report.duplicates.first().copied());
-            if let Some(folder) = folder.filter(|_| !report.added.is_empty()) {
-                let open = |layout: &mut crate::model::Layout, cx: &mut Context<_>| {
-                    layout.open_folder(folder, true, cx)
-                };
-                this.models.layout.update(cx, open);
-            }
+            let new = report.added.first().map(|p| p.id);
             this.report_added(report, cx);
+            if let Some(new) = new {
+                this.reveal_new(ItemId::Pdf(new), cx);
+            }
             if let (Some(target), Some(id)) = (open, first) {
                 this.open_at(ItemId::Pdf(id), target, true, window, cx);
             }
         });
+    }
+
+    /// File vừa thêm phải thấy được trong cây. Không kéo con trỏ đi theo: người dùng đang chọn thư mục nào thì file kế
+    /// tiếp vẫn vào đó.
+    fn reveal_new(&mut self, item: ItemId, cx: &mut Context<Self>) {
+        let library = self.models.library.read(cx);
+        let above = library.chain(library.parent_of(item.into()));
+        self.models.layout.update(cx, |layout, cx| {
+            for folder in above {
+                layout.open_folder(folder, true, cx);
+            }
+        });
+        self.sidebar
+            .update(cx, |side, cx| side.uncover(item.into(), cx));
     }
 
     fn report_added(&mut self, report: AddReport, cx: &mut Context<Self>) {
@@ -1845,10 +1857,10 @@ impl Shell {
         item
     }
 
-    /// Thư mục của file đang mở: việc tạo bằng phím tắt diễn ra ở đó.
-    fn active_folder(&self, cx: &App) -> Option<FolderId> {
-        let item = self.models.layout.read(cx).active_item()?;
-        self.models.library.read(cx).parent_of(item.into())
+    /// Nơi file mới sẽ vào, theo dòng đang chọn trong sidebar.
+    fn place_for(&self, group: Group, cx: &App) -> Option<FolderId> {
+        let at = self.sidebar.read(cx).cursor;
+        self.models.library.read(cx).place_for(group, at)
     }
 
     fn make_note(
@@ -1871,12 +1883,13 @@ impl Shell {
                 return;
             }
             let item = this.add_note(note, cx);
+            this.reveal_new(item, cx);
             then(this, item, window, cx);
         });
     }
 
     fn new_note(&mut self, _: &NewNote, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = self.active_folder(cx);
+        let folder = self.place_for(Group::Note, cx);
         self.make_note(s::NEW_NOTE, folder, window, cx, |this, item, window, cx| {
             this.open_at(item, Target::Focused, true, window, cx)
         });
@@ -1887,7 +1900,7 @@ impl Shell {
     }
 
     fn new_note_inline(&mut self, _: &NewNoteInline, window: &mut Window, cx: &mut Context<Self>) {
-        self.name_note(None, window, cx);
+        self.name_note(self.place_for(Group::Note, cx), window, cx);
     }
 
     /// Tạo ghi chú rồi đặt tên tại chỗ.
@@ -1904,7 +1917,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let folder = self.active_folder(cx);
+        let folder = self.place_for(Group::Note, cx);
         self.make_note(&action.0, folder, window, cx, |this, item, window, cx| {
             this.open_at(item, Target::Focused, true, window, cx)
         });
@@ -1926,6 +1939,7 @@ impl Shell {
                 return;
             }
             let item = this.add_note(note, cx);
+            this.reveal_new(item, cx);
             // PDF phải ở cạnh ghi chú của nó, không thì "ghi chú kèm" không có gì để kèm
             if this
                 .models
@@ -2173,7 +2187,10 @@ impl Shell {
 
     fn move_row(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.cursor(cx) else { return };
-        let rows = self.models.library.read(cx).siblings(entry);
+        // Hàng bị lọc đi thì bước qua, để mỗi lần bấm đều thấy hàng đổi chỗ
+        let shown = self.sidebar.read(cx).rows();
+        let mut rows = self.models.library.read(cx).siblings(entry);
+        rows.retain(|e| shown.iter().any(|r| r.entry == *e));
         let at = rows.iter().position(|e| *e == entry);
         let beside = at.and_then(|at| rows.get(at.checked_add_signed(by)?));
         if let Some(row) = beside.copied() {
@@ -2342,7 +2359,22 @@ impl Shell {
 
     fn make_folder(&mut self, action: &MakeFolder, window: &mut Window, cx: &mut Context<Self>) {
         let library = self.models.library.read(cx);
-        let entries = library.places(library.outermost(&action.entries));
+        let inside = library.outermost(&action.entries);
+        // Gom các dòng cùng một chỗ thì thư mục mới đứng ngay chỗ đó
+        let home = |e: &Entry| library.parent_of(*e);
+        let around = inside.first().map(|e| library.siblings(*e));
+        let first = (around.into_iter().flatten())
+            .find(|e| inside.contains(e))
+            .filter(|first| inside.iter().all(|e| home(e) == home(first)))
+            .filter(|_| action.name.is_none() && action.parent.is_none());
+        // Tạo thư mục trống: trong thư mục đang chọn, hoặc cạnh file đang chọn
+        let empty = inside.is_empty() && action.name.is_none();
+        let near = (self.sidebar.read(cx).cursor)
+            .filter(|_| empty)
+            .and_then(|e| e.folder().or(home(&e)));
+        let parent = (action.parent).or(first.as_ref().and_then(home)).or(near);
+        let key = first.and_then(|first| library.key_before(first));
+        let entries = library.places(inside);
         let back = entries.clone();
         let count = entries.len();
         let title = (entries.first())
@@ -2350,9 +2382,10 @@ impl Shell {
             .unwrap_or_default();
         let named = action.name.is_some();
         let new = NewFolder {
-            parent: action.parent,
+            id: None,
+            parent,
             name: action.name.clone().unwrap_or(s::NEW_FOLDER.to_owned()),
-            key: None,
+            key,
             entries,
         };
         self.show_sidebar(window, cx);
@@ -2429,12 +2462,14 @@ impl Shell {
         let Some(folder) = library.folder(id).cloned() else {
             return;
         };
-        let inside = library.places(library.children(Some(id)));
-        let up = |m: &Move| Move {
-            to: folder.parent,
-            ..m.clone()
+        let inside = library.children(Some(id));
+        // Mọi thứ bên trong đứng vào đúng chỗ của thư mục
+        let spot = Spot::Beside {
+            row: Entry::Folder(id),
+            after: true,
         };
-        let moves = inside.iter().map(up).collect();
+        let moves = library.plan(&inside, spot);
+        let inside = library.places(inside);
         let next = library.siblings(Entry::Folder(id));
         let at = next.iter().position(|e| *e == Entry::Folder(id));
         let next = at.and_then(|at| next.get(at + 1).or_else(|| next.get(at.checked_sub(1)?)));
@@ -2442,6 +2477,7 @@ impl Shell {
         let open = self.models.layout.read(cx).open_folders.contains(&id);
         let text = s::dissolved(&folder.name);
         let new = NewFolder {
+            id: Some(id),
             parent: folder.parent,
             name: folder.name.to_string(),
             key: Some(folder.sort_key),

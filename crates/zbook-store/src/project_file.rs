@@ -3,9 +3,8 @@
 
 use crate::doc::{self, NewDoc};
 use crate::error::{Error, Result};
-use crate::order::DOCS;
 use crate::util::{all, atomic, clean_path, exec, first, path_key, write_atomic};
-use crate::{folder, note, project};
+use crate::{folder, note, order, project};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -24,6 +23,18 @@ pub struct ProjectFile {
     /// Đường dẫn các thư mục trong project, theo thứ tự người dùng xếp. Bản app cũ không biết trường này và bỏ qua nó.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<String>,
+    /// Thư mục nhận PDF mới và ghi chú mới, trong số [`Self::folders`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_folder: Option<String>,
+    /// Đã xếp thành một cây, xem [`folder::is_one_tree`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub one_tree: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,7 +73,11 @@ pub fn build(conn: &Connection, id: ProjectId) -> Result<ProjectFile> {
             size: d.doc.size,
         })
         .collect();
+    let homes = folder::homes(conn, id)?;
     Ok(ProjectFile {
+        pdf_folder: path_of(homes.pdf),
+        note_folder: path_of(homes.note),
+        one_tree: folder::is_one_tree(conn, id)?,
         format: FORMAT,
         id: p.uuid,
         name: p.name,
@@ -202,6 +217,15 @@ pub fn open_folder(
         for d in &file.docs {
             import_doc(conn, id, d, now)?;
         }
+        if file.one_tree {
+            let find = |path: &str| folder::find(conn, id, path);
+            let at = |path: &Option<String>| path.as_deref().map(find).transpose();
+            let homes = folder::Homes {
+                pdf: at(&file.pdf_folder)?.flatten().map(|f| f.id),
+                note: at(&file.note_folder)?.flatten().map(|f| f.id),
+            };
+            folder::set_homes(conn, id, homes)?;
+        }
         Ok((id, FolderOpened::Imported))
     })
 }
@@ -322,7 +346,7 @@ fn knows_path(conn: &Connection, d: &DocRef) -> Result<bool> {
 }
 
 fn link(conn: &Connection, project: ProjectId, doc: i64) -> Result<()> {
-    let key = DOCS.key_at_end(conn, project.0)?;
+    let key = order::end_of_tree(conn, project)?;
     exec(
         conn,
         "INSERT INTO project_doc(project_id, doc_id, sort_key) VALUES(?1, ?2, ?3)
@@ -341,7 +365,8 @@ pub(crate) fn track_changes(conn: &Connection) -> Result<()> {
         "CREATE TEMP TABLE project_dirty(id INTEGER PRIMARY KEY);
          CREATE TEMP TRIGGER project_ins AFTER INSERT ON main.project BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.id); END;
-         CREATE TEMP TRIGGER project_upd AFTER UPDATE OF name, folder, removed_at ON main.project BEGIN
+         CREATE TEMP TRIGGER project_upd AFTER UPDATE OF name, folder, removed_at, pdf_folder_id, note_folder_id, one_tree
+             ON main.project BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.id); END;
          CREATE TEMP TRIGGER project_doc_ins AFTER INSERT ON main.project_doc BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.project_id); END;

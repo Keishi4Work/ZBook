@@ -2,9 +2,8 @@
 
 use crate::model::Models;
 use crate::model::drag::{Drop, Source};
-use crate::model::library::Group;
-use crate::model::tree::{Section, Spot};
-use crate::service::Entry;
+use crate::model::tree::Spot;
+use crate::service::{Entry, Group};
 use crate::strings as s;
 use crate::theme::tokens::{motion, radius, size, space, text};
 use crate::theme::tween::Tween;
@@ -28,7 +27,7 @@ pub struct DragLayer {
     zone: Option<Tween<Bounds<Pixels>>>,
     /// Thư mục đang gập ở dưới con trỏ, sắp tự mở ra.
     opening: Option<(FolderId, Task<()>)>,
-    /// Lần cuộn gần nhất, khi con trỏ đang ở sát mép của ghi chú hoặc của danh sách trong sidebar.
+    /// Lần cuộn gần nhất, khi con trỏ đang ở sát mép của ghi chú hoặc của cây trong sidebar.
     rolled: Option<Instant>,
     /// Đã hẹn cuộn tiếp ở khung hình sau.
     waiting: bool,
@@ -121,6 +120,11 @@ impl DragLayer {
         let drop = geometry.drop_at(at, &active.source, self.alone(&active.source, cx));
         // Chỗ thả không đổi gì, hoặc thư mục không vào được chính nó: coi như không có đích
         let library = self.models.library.read(cx);
+        let drop = drop.map(|drop| match drop {
+            // Không trỏ vào thư mục nào: file sẽ vào nơi nhận PDF mới
+            Drop::Add(None) => Drop::Add(library.home(Group::Pdf)),
+            other => other,
+        });
         let drop = drop.filter(|drop| match (drop, &active.source) {
             (Drop::Place(spot), Source::Rows(rows)) => !library.plan(rows, *spot).is_empty(),
             _ => true,
@@ -140,7 +144,7 @@ impl DragLayer {
         }
     }
 
-    /// Con trỏ sát mép trên hoặc dưới của ghi chú, hoặc của một danh sách trong sidebar: cuộn ở từng khung hình, tới khi rời ra, hết chỗ hoặc thả.
+    /// Con trỏ sát mép trên hoặc dưới của ghi chú, hoặc của cây trong sidebar: cuộn ở từng khung hình, tới khi rời ra, hết chỗ hoặc thả.
     fn roll(&mut self, window: &Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let last = self.rolled.take();
@@ -154,13 +158,13 @@ impl DragLayer {
                 }
                 by(speed).map(|by| (area.roll(by), area.view))
             } else {
-                let Some((list, speed)) = geometry.list_pull(self.at) else {
+                let Some(speed) = geometry.list_pull(self.at) else {
                     return;
                 };
                 let Some(view) = geometry.side_view else {
                     return;
                 };
-                by(speed).map(|by| (geometry.roll_list(list, by), view))
+                by(speed).map(|by| (geometry.roll_list(by), view))
             }
         };
         match rolled {
@@ -325,21 +329,11 @@ impl DragLayer {
             Drop::Place(Spot::Beside { row, after }) => {
                 Some(line(geometry.insert_line(row, after)?, t.bg_chrome))
             }
-            Drop::Place(Spot::Into(Some(folder))) | Drop::Add(Some(folder)) => {
-                Some(frame(geometry.folder_block(folder)?))
-            }
-            Drop::Place(Spot::Into(None)) => {
-                let active = self.models.drag.read(cx).active.as_ref()?;
-                let section = match &active.source {
-                    Source::Rows(rows) => match rows.first()? {
-                        Entry::Folder(_) => Section::Tree,
-                        Entry::Item(item) => Section::Loose(Group::of(*item)),
-                    },
-                    _ => return None,
-                };
-                Some(frame(geometry.section_block(section)?))
-            }
-            Drop::Group => Some(frame(geometry.section_block(Section::Tree)?)),
+            // Hàng của thư mục có thể đang khuất vì cuộn hoặc vì lọc
+            Drop::Place(Spot::Into(folder)) | Drop::Add(folder) => Some(frame(
+                (geometry.folder_block(folder)).or_else(|| geometry.folder_block(None))?,
+            )),
+            Drop::Group => Some(frame(geometry.list.head?)),
             // Khe không có chỗ cho chấm rỗng như ở sidebar
             Drop::Quote { at, .. } => Some(line(geometry.quote_line(at)?, t.accent)),
             Drop::Strip { pane, index } => {
@@ -354,11 +348,6 @@ impl DragLayer {
                         .bg(t.accent)
                         .into_any_element(),
                 )
-            }
-            // Nơi file sẽ hiện ra
-            Drop::Add(None) => {
-                let pdfs = Section::Loose(Group::Pdf);
-                Some(frame(geometry.section_block(pdfs)?))
             }
             _ => None,
         }
@@ -501,7 +490,7 @@ impl Render for DragLayer {
                 Some(Source::Tab { .. })
             )
         {
-            // Ghi chú hoặc danh sách có thể vừa cuộn hay vừa đổi dưới con trỏ đứng yên
+            // Ghi chú hoặc cây file có thể vừa cuộn hay vừa đổi dưới con trỏ đứng yên
             self.retarget(cx);
         }
         let view = cx.entity();

@@ -27,11 +27,12 @@ pub const PDF: &str = "PDF";
 pub const NOTES: &str = "Ghi chú";
 pub const ADD_PDF: &str = "Thêm PDF";
 pub const NEW_NOTE: &str = "Ghi chú mới";
-pub const FOLDERS: &str = "Thư mục";
+/// Hai thư mục có sẵn của project mới, tạo trên đĩa với đúng tên này.
+pub const PDF_FOLDER: &str = "PDF";
+pub const NOTES_FOLDER: &str = "Ghi chú";
+pub const ONLY_NOTES: &str = "Chỉ hiện ghi chú";
+pub const ONLY_PDFS: &str = "Chỉ hiện PDF";
 pub const NEW_FOLDER: &str = "Thư mục mới";
-/// Tiêu đề hai nhóm khi project đã có thư mục.
-pub const LOOSE_PDFS: &str = "PDF chưa xếp";
-pub const LOOSE_NOTES: &str = "Ghi chú chưa xếp";
 pub const NOT_STARTED: &str = "Chưa bắt đầu";
 pub const QUEUED: &str = "Đang chờ";
 pub const CHECKING: &str = "Đang kiểm tra";
@@ -169,12 +170,12 @@ pub const MOVE_TO: &str = "Chuyển tới…";
 pub const GROUP_NEW: &str = "Gom vào thư mục mới";
 pub const OPEN_IN_FILES: &str = "Mở trong trình quản lý file";
 pub const DISSOLVE: &str = "Gỡ thư mục, giữ file";
-pub const OUTSIDE: &str = "Ngoài thư mục";
+pub const OUTSIDE: &str = "Ngoài cùng";
 pub const MOVE_PLACEHOLDER: &str = "Tìm thư mục, hoặc gõ tên để tạo mới";
 pub const MOVE_NOWHERE: &str = "Chưa có thư mục nào khác. Gõ tên để tạo thư mục mới.";
 pub const HINT_MOVE: &str = "Chuyển";
 pub const PICKED_REMOVE: &str = "Mỗi lần chỉ gỡ hoặc xóa được một file.";
-pub const OUT_OF_FOLDERS: &str = "Đưa ra ngoài thư mục";
+pub const OUT_OF_FOLDERS: &str = "Đưa ra ngoài cùng";
 pub const INTO_NEW_FOLDER: &str = "Tạo thư mục mới từ các mục này";
 
 // Kéo thả
@@ -1281,8 +1282,24 @@ pub fn moved(count: usize, first: &str, folder: Option<&str>) -> String {
     };
     match folder {
         Some(folder) => format!("Đã chuyển {what} vào “{folder}”"),
-        None => format!("Đã đưa {what} ra ngoài thư mục"),
+        None => format!("Đã đưa {what} ra ngoài cùng"),
     }
+}
+
+/// Project của bản cũ vừa được xếp thành một cây. `stayed`: số ghi chú còn ở ngoài.
+pub fn tidied(pdfs: usize, notes: usize, stayed: usize) -> Option<String> {
+    let mut done = Vec::new();
+    if pdfs > 0 {
+        done.push(format!("{pdfs} PDF vào “{PDF_FOLDER}”"));
+    }
+    if notes > 0 {
+        done.push(format!("{notes} ghi chú vào “{NOTES_FOLDER}”"));
+    }
+    let left = match stayed {
+        0 => String::new(),
+        n => format!(" {n} ghi chú ở nguyên chỗ cũ để không hỏng liên kết hoặc chữ chưa lưu."),
+    };
+    (!done.is_empty()).then(|| format!("Đã xếp {}.{left}", done.join(" và ")))
 }
 
 pub fn dissolved(name: &str) -> String {

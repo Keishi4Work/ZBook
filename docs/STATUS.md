@@ -4,7 +4,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Đang ở (25/12/2026, 11:30 UTC, sau PR 26):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối, bôi đen bằng chuột thì có thanh định dạng, liên kết về PDF hiện thành chip. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; "Tóm tắt …" thì đưa dàn ý và mời viết ý chính trước; model tải ngay trong app (tiếp được sau khi mất mạng) hoặc chọn file có sẵn, và được nạp sẵn khi mở app. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Lời giải nghĩa của AI chép được sang ghi chú, thành khối "Từ AI" nhìn khác lời của mình. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-12 (dựng từ `6a0b4b3`) đã gửi Keishi.
 
-**Đợt 28/12, chưa merge, chưa chạy CI (nhánh `claude/project-thread-jx98ge`):** thư mục nhiều cấp trong project (LIB-10), dời file bằng kéo thả, `Ctrl+Shift+M` và chọn nhiều, có hoàn tác. Kho lên phiên bản 3.
+**Đợt 28/12, chưa merge, chưa chạy CI (nhánh `claude/project-thread-jx98ge`):** thư mục nhiều cấp trong project (LIB-10), dời file bằng kéo thả, `Ctrl+Shift+M` và chọn nhiều, có hoàn tác. Nhánh đã gộp cả nút cài đặt ở chân sidebar và nghe sách. 29/12 Keishi thử bản gộp và chọn đổi thư mục sang **một cây như VSCode**: bỏ mục "Thư mục" và "chưa xếp", project mới có sẵn hai thư mục thường "PDF" và "Ghi chú", lọc Tất cả / Ghi chú / PDF, tự xếp thứ tự, project cũ được xếp vào hai thư mục đó ở lần mở đầu. Kho lên phiên bản 4.
 
 **Làm tiếp theo thứ tự này:**
 
@@ -44,7 +44,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N10 | đạt trên máy build | Test trên kho thật: trích, ghi vào ghi chú, từ liên kết về đúng đoạn, kể cả khi chữ của trang đã nhận dạng lại (`zbook/tests/library.rs`, `zbook-core/tests/anchor.rs`); test khung: đoạn nằm trong vùng nhìn; đã xem trong app thật | Cloud |
 | N7 | đạt | Giết tiến trình thật 8 lần giữa lúc ghi trang; giết worker giữa chừng | Cloud |
 | N8 | đạt | `proptest` trên `Workspace`, cộng test khung bằng action | Cloud |
-| LIB-10 (thư mục) | đạt trên máy build, chờ thử trên máy Keishi | Test trên kho thật: dời note đang gõ, đổi tên và gỡ thư mục, app khác đổi tên hay xóa thư mục, mở lại app. Dữ liệu tạo bằng code của 0.1.0-12 mở lên đủ PDF và ghi chú. Đã kéo thả, gom, hoàn tác trong app thật trên X11; chưa thử trên Wayland và Windows | Cloud |
+| LIB-10 (thư mục) | đạt trên máy build, chờ thử trên máy Keishi | Test trên kho thật: dời note đang gõ, đổi tên và gỡ thư mục, app khác đổi tên hay xóa thư mục, mở lại app; chuyển project cũ sang một cây (liên kết, chữ chưa lưu, dừng giữa chừng, ổ chưa gắn, project đã xếp). Dữ liệu tạo bằng code của 0.1.0-12 và của bản thử 28/12 mở lên trong app thật, đủ PDF và ghi chú, xếp đúng. Đã kéo thả, gom, hoàn tác trong app thật trên X11; chưa thử trên Wayland và Windows | Cloud |
 | D14 (dời note và thư mục) | đạt trên máy build | 7 test `d14_*` ở `notes/durability.rs`, gồm chết ở từng bước | Cloud |
 | D1 đến D13 | đạt trên máy build | 20 test ở `notes/durability.rs`; thêm test cho từng lỗi do hai lượt soát độc lập và CI Windows tìm ra; bài ngẫu nhiên `notes/sim.rs` 9.000 chuỗi không mất chữ (Windows trên CI: 400 chuỗi, từ nay 120) | Cloud, Ubuntu, hệ file thật, không `fsync` trong bài ngẫu nhiên |
 | N9 (≤ 2 giây) | đạt trên máy build, chờ đo trên Fedora | Giết tiến trình 50 lần khi đang gõ, nhịp thật: chữ cuối bị mất gõ trước lúc chết nhiều nhất 1,50 giây | Cloud, Ubuntu |
@@ -74,7 +74,13 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Tốc độ, giọng, cách tô | Chung cho mọi sách |
 | Tiếng đã tạo của sách đã bỏ khỏi app | Giữ lại, tính vào "Tiếng đã tạo" trong Cài đặt, xóa bằng "Xóa hết" |
 | "Đã đọc" bằng tai | Nghe từ 80% số chữ được đọc của trang trở lên |
-| Một cây hay hai cây thư mục | Một cây chung cho PDF và ghi chú, **Keishi chưa xác nhận**. Đổi sang hai cây về sau không mất dữ liệu |
+| Nơi nhận file mới | Thư mục đang chọn; đang chọn một file thì là thư mục chứa nó, trừ khi file đó nằm trong thư mục có sẵn của loại kia. Không chọn gì thì PDF vào "PDF", ghi chú vào "Ghi chú", dù hai thư mục đã đổi tên hay dời; đã gỡ thì ra ngoài cùng. Bấm chỗ trống dưới cây để bỏ chọn |
+| Ghi chú kèm một PDF | Nằm cạnh PDF, trừ khi PDF còn trong thư mục "PDF": khi đó vào "Ghi chú" |
+| Project cũ khi mở lần đầu | Chỉ file ở ngoài cùng vào "PDF" và "Ghi chú"; thư mục đã tự xếp giữ nguyên. Đã có thư mục riêng thì chỉ thêm thư mục nào có file để nhận. Báo một câu, làm một lần |
+| Ghi chú cũ có liên kết tới file khác | Dời cả nhóm nối với nhau; liên kết tới file không dời (như ảnh cạnh nó) thì ghi chú ở lại ngoài cùng. Ghi chú còn chữ chưa vào file cũng ở lại |
+| Mở một thư mục đã có file `.md` (như kho Obsidian) làm project mới | Không thêm hai thư mục có sẵn, không dời gì |
+| Lọc Ghi chú hoặc PDF | Ẩn loại kia và các thư mục chỉ có loại kia; thư mục trống vẫn hiện. Nhớ theo project |
+| Thứ tự trong cây | Thư mục, PDF, ghi chú đứng xen nhau tùy ý. File mới vào cuối thư mục. `project.json` chỉ giữ thứ tự thư mục và PDF, không giữ thứ tự ghi chú |
 | Thư mục con đã có sẵn trong thư mục project | File `.md` trong đó giờ hiện ra trong app (trước đây bị bỏ qua) |
 | Ảnh trong ghi chú được dời | Liên kết ảnh tương đối không tự sửa theo; liên kết `zbook://` không bị ảnh hưởng |
 | Gỡ thư mục | Không xóa file, không hỏi, có hoàn tác. Đang chọn nhiều hàng mà bấm Del thì chỉ nhắc, không xóa |
@@ -145,7 +151,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Đăng xuất, tắt máy, `kill` | Thoát như bấm nút đóng: ghi chú và bố cục kịp xuống đĩa. Tín hiệu tới sau 5 giây thì giết ngay |
 | Thêm nhiều PDF | Trả kết quả sau tối đa 400 ms (một file thì chờ tới 10 giây), file băm xong sau đó hiện dần. Thứ tự giữ như lúc thả |
 | Thả thư mục | Lấy mọi PDF bên trong, bỏ qua thư mục ẩn; file khác loại trong đó không nhắc tới. PDF có tên không phải UTF-8 thì tính vào số file bỏ qua |
-| Ghi chú trong project | Chỉ file `.md` nằm ngay trong thư mục project. Hai file chỉ khác hoa thường thì chỉ hiện một |
+| Ghi chú trong project | File `.md` trong thư mục project và các thư mục con. Hai file chỉ khác hoa thường thì chỉ hiện một |
 | Ghi chú đổi tên ngoài app | Nhận ra bằng nội dung giống hệt; vừa đổi tên vừa sửa thì thành note mới. Lấy lại từ Thùng rác mà nội dung y nguyên thì vẫn là note cũ |
 | Project có ghi chú mà thư mục trống trơn | Coi như ổ chưa gắn: giữ danh sách ghi chú, không ghi `project.json` vào đó |
 | File PDF đổi nội dung mà giữ tên | So khi mở project và mỗi lần quay lại cửa sổ. Hỏi ngay trong pane, không dùng hộp thoại: "Dùng bản mới" hay "Tìm bản cũ". Chưa chọn thì vẫn tìm được chữ của bản cũ, và không lấy chữ từ bản mới |

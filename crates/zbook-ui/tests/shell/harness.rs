@@ -210,25 +210,38 @@ impl Zbook {
         let entry = entry.into();
         self.on(cx, |window, cx| {
             let rows = self.shell.read(cx).sidebar.read(cx).rows();
-            let place = ["tree", "pdf", "note"].into_iter().zip(&rows);
-            let mut found = place
-                .filter_map(|(id, rows)| Some((id, rows.iter().position(|r| r.entry == entry)?)));
-            let id = found.next().expect("hàng có trong sidebar");
-            window.find(id).bounds().center()
+            let at = rows.iter().position(|r| r.entry == entry);
+            let at = at.expect("hàng có trong sidebar");
+            window.find(("tree", at)).bounds().center()
         })
     }
 
-    /// Cây thư mục như đang thấy, mỗi cấp thụt vào hai dấu cách.
+    /// Mọi thư mục và những gì đang thấy bên trong, mỗi cấp thụt vào hai dấu cách. File ở ngoài cùng thì bỏ qua.
     pub fn tree(&self, cx: &mut TestAppContext) -> Vec<String> {
+        let loose = |line: &String| !line.starts_with("  ") && !line.ends_with('/');
+        let mut all = self.sidebar(cx);
+        all.retain(|line| !loose(line));
+        all.iter()
+            .map(|l| l.trim_end_matches('/').to_owned())
+            .collect()
+    }
+
+    /// Cả cây trong sidebar. Tên thư mục có `/` ở cuối.
+    pub fn sidebar(&self, cx: &mut TestAppContext) -> Vec<String> {
         self.on(cx, |_, cx| {
             let shell = self.shell.read(cx);
             let library = shell.models.library.read(cx);
             let rows = shell.sidebar.read(cx).rows();
             let line = |row: &zbook_ui::model::tree::Row| {
                 let title = library.entry_title(row.entry).unwrap_or_default();
-                format!("{}{title}", "  ".repeat(row.depth))
+                let end = if row.entry.folder().is_some() {
+                    "/"
+                } else {
+                    ""
+                };
+                format!("{}{title}{end}", "  ".repeat(row.depth))
             };
-            rows[0].iter().map(line).collect()
+            rows.iter().map(line).collect()
         })
     }
 

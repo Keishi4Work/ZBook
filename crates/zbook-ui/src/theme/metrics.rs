@@ -26,7 +26,8 @@ pub const SIDE_SEARCH_H: f32 = 44.0;
 pub const SIDE_PROGRESS_H: f32 = 40.0;
 /// Từ bề rộng này chân sidebar đủ chỗ cho chữ "Cài đặt" cạnh các nút trạng thái.
 pub const SIDE_WORDS: f32 = 240.0;
-pub const GROUP_H: f32 = 28.0;
+/// Hàng bộ lọc và các nút tạo file, ngay trên cây.
+pub const SIDE_BAR_H: f32 = 36.0;
 pub const PROGRESS_W: f32 = 1080.0;
 /// Từ bề rộng này tab Tiến độ có hai cột.
 pub const PROGRESS_WIDE: f32 = 900.0;
@@ -75,11 +76,8 @@ pub const SEARCH_FIRST_HITS: usize = 3;
 pub const SEARCH_ID_STEP: usize = 100_000;
 /// Nền chỗ khớp trong danh sách ở theme tối.
 pub const MATCH_DARK: f32 = 0.24;
-pub const GROUP_GAP: f32 = 11.0;
 /// Bước hàng: 28 cộng khe 1.
 pub const ROW_STEP: f32 = 29.0;
-/// Ghi chú cao tối đa bao nhiêu phần khi hai nhóm không vừa.
-pub const NOTES_MAX_FRAC: f32 = 0.4;
 /// Vạch chèn khi kéo xếp.
 pub const INSERT_LINE: f32 = 2.0;
 pub const INSERT_DOT: f32 = 7.0;

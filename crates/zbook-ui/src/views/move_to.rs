@@ -84,9 +84,8 @@ impl MoveToView {
         let value = self.input.read(cx).value();
         let query = value.trim();
         let library = self.models.library.read(cx);
-        let all: Vec<_> = library.folders().iter().map(|f| f.id).collect();
         // Chỗ đang nằm và chỗ không vào được thì không liệt kê
-        let folders: Vec<FolderId> = (library.tree(&all).iter())
+        let folders: Vec<FolderId> = (library.whole_tree(None).iter())
             .filter_map(|row| row.entry.folder())
             .filter(|id| {
                 let to = Some(*id);

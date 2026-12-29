@@ -4,9 +4,8 @@
 //! của nó là `project_doc.folder_id`. Module này chỉ sửa kho; dời file là việc của [`crate::notes`].
 
 use crate::error::{Error, Result};
-use crate::note;
-use crate::order::{DOCS, FOLDERS};
 use crate::util::{all, atomic, exec, first, note_key};
+use crate::{note, order};
 use rusqlite::{Connection, Row};
 use zbook_core::{DocId, FolderId, ProjectId};
 
@@ -119,13 +118,109 @@ pub fn ensure(conn: &Connection, project: ProjectId, rel_path: &str) -> Result<F
         if let Some(dir) = parent(rel_path) {
             ensure(conn, project, dir)?;
         }
-        let key = FOLDERS.key_at_end(conn, project.0)?;
+        let key = order::end_of_tree(conn, project)?;
         exec(
             conn,
             "INSERT INTO folder(project_id, rel_path, path_key, sort_key) VALUES(?1, ?2, ?3, ?4)",
             (project.0, rel_path, note_key(rel_path), key),
         )?;
         Ok(FolderId(conn.last_insert_rowid()))
+    })
+}
+
+/// Tạo lại thư mục vừa gỡ với đúng số cũ, để nơi nhận file mới và mọi chỗ nhớ nó còn đúng. Số đã có chủ thì như
+/// [`ensure`].
+pub fn bring_back(
+    conn: &Connection,
+    project: ProjectId,
+    rel_path: &str,
+    id: FolderId,
+) -> Result<FolderId> {
+    atomic(conn, || {
+        if get(conn, id)?.is_some() || find(conn, project, rel_path)?.is_some() {
+            return ensure(conn, project, rel_path);
+        }
+        let new = ensure(conn, project, rel_path)?;
+        exec(
+            conn,
+            "UPDATE folder SET id = ?2 WHERE id = ?1",
+            (new.0, id.0),
+        )?;
+        Ok(id)
+    })
+}
+
+/// Nơi nhận file mới khi người dùng không chọn thư mục nào. `None`: ngay trong thư mục project.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Homes {
+    pub pdf: Option<FolderId>,
+    pub note: Option<FolderId>,
+}
+
+pub fn homes(conn: &Connection, project: ProjectId) -> Result<Homes> {
+    let live = "(SELECT f.id FROM folder f WHERE f.project_id = p.id AND f.id = ";
+    let found = first(
+        conn,
+        &format!(
+            "SELECT {live} p.pdf_folder_id), {live} p.note_folder_id) FROM project p WHERE p.id = ?1"
+        ),
+        [project.0],
+        |r| {
+            Ok(Homes {
+                pdf: r.get::<_, Option<i64>>(0)?.map(FolderId),
+                note: r.get::<_, Option<i64>>(1)?.map(FolderId),
+            })
+        },
+    )?;
+    Ok(found.unwrap_or_default())
+}
+
+/// Đặt nơi nhận file mới. Từ đây project là một cây.
+pub fn set_homes(conn: &Connection, project: ProjectId, homes: Homes) -> Result<()> {
+    exec(
+        conn,
+        "UPDATE project SET pdf_folder_id = ?2, note_folder_id = ?3, one_tree = 1 WHERE id = ?1",
+        (project.0, homes.pdf.map(|f| f.0), homes.note.map(|f| f.0)),
+    )?;
+    Ok(())
+}
+
+/// `false`: project của bản app còn xếp PDF và note riêng, chưa mở lại lần nào.
+pub fn is_one_tree(conn: &Connection, project: ProjectId) -> Result<bool> {
+    let set = first(
+        conn,
+        "SELECT one_tree FROM project WHERE id = ?1",
+        [project.0],
+        |r| r.get(0),
+    )?;
+    Ok(set.unwrap_or(false))
+}
+
+/// Số PDF chưa nằm trong thư mục nào.
+pub fn loose_docs(conn: &Connection, project: ProjectId) -> Result<usize> {
+    let n = first(
+        conn,
+        "SELECT count(*) FROM project_doc
+         WHERE project_id = ?1 AND folder_id IS NULL AND removed_at IS NULL",
+        [project.0],
+        |r| r.get::<_, i64>(0),
+    )?;
+    Ok(n.unwrap_or(0) as usize)
+}
+
+/// Bước cuối khi đổi project của bản cũ thành một cây: PDF còn ở ngoài vào `homes.pdf`, và ba loại chung một thứ tự.
+/// Cả PDF đã gỡ cũng vào, để hoàn tác thì nó về cạnh các PDF khác.
+pub fn make_one_tree(conn: &Connection, project: ProjectId, homes: Homes) -> Result<()> {
+    atomic(conn, || {
+        if let Some(pdf) = homes.pdf {
+            exec(
+                conn,
+                "UPDATE project_doc SET folder_id = ?2 WHERE project_id = ?1 AND folder_id IS NULL",
+                (project.0, pdf.0),
+            )?;
+        }
+        order::join_tree(conn, project)?;
+        set_homes(conn, project, homes)
     })
 }
 
@@ -203,7 +298,7 @@ pub fn set_sort_key(conn: &Connection, id: FolderId, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Đặt PDF vào thư mục (`None`: ra ngoài). `key` là khóa thứ tự mới; không có thì về cuối.
+/// Đặt PDF vào thư mục (`None`: ngay trong project). `key` là khóa thứ tự mới; không có thì về cuối.
 pub fn put_doc(
     conn: &Connection,
     project: ProjectId,
@@ -219,7 +314,7 @@ pub fn put_doc(
         }
         let key = match key {
             Some(key) => key.to_owned(),
-            None => DOCS.key_at_end(conn, project.0)?,
+            None => order::end_of_tree(conn, project)?,
         };
         let n = exec(
             conn,

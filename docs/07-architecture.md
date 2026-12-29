@@ -226,8 +226,13 @@ CREATE TABLE folder(                    -- thư mục người dùng xếp trong
 ) STRICT;
 CREATE UNIQUE INDEX folder_by_path ON folder(project_id, path_key);
 -- Chỗ của PDF chỉ có trong Zbook: file PDF không dời đi đâu. Note thì nằm đúng trong thư mục thật, nên thư mục của nó
--- đọc từ note.rel_path. NULL: chưa xếp.
+-- đọc từ note.rel_path. NULL: ngay trong project, không ở thư mục nào.
 ALTER TABLE project_doc ADD COLUMN folder_id INTEGER REFERENCES folder(id) ON DELETE SET NULL;
+
+-- bản 4: một cây
+ALTER TABLE project ADD COLUMN pdf_folder_id INTEGER;   -- nơi nhận PDF mới. Không có khóa ngoại: thư mục bị gỡ rồi
+ALTER TABLE project ADD COLUMN note_folder_id INTEGER;  -- hoàn tác thì về đúng id cũ, và lại là nơi nhận
+ALTER TABLE project ADD COLUMN one_tree INTEGER NOT NULL DEFAULT 0;  -- project cũ đã được xếp vào hai thư mục có sẵn
 
 CREATE TABLE doc_view(                  -- vị trí đọc gần nhất, dùng cho "Đọc tiếp"
   doc_id INTEGER PRIMARY KEY REFERENCES doc(id),
@@ -689,11 +694,12 @@ Mỗi dòng là một test tự động. Điều kiện chung: sau khi mở lạ
 
 ### 8.6 Thư mục
 
-- **Ghi chú:** thư mục của note là thư mục thật, đọc từ `note.rel_path`. **PDF:** `project_doc.folder_id`, file không dời. Bảng `folder` giữ thứ tự, và giữ thư mục chỉ có PDF hoặc đang rỗng. Đổi sang hai cây riêng về sau chỉ là đổi cách hiện, không phải đổi dữ liệu của note.
+- **Ghi chú:** thư mục của note là thư mục thật, đọc từ `note.rel_path`. **PDF:** `project_doc.folder_id`, file không dời. Bảng `folder` giữ thứ tự, và giữ thư mục chỉ có PDF hoặc đang rỗng. Thư mục, PDF và ghi chú trong cùng một thư mục dùng chung một dãy `sort_key` nên đứng xen nhau được.
 - Dời note và đổi tên thư mục chạy trên `io-notes`, sau khi ghi nốt chữ chưa lưu; còn nháp hoặc đang xung đột thì không dời, và nói rõ note nào ở lại. Mọi bước là đổi tên không đè. Trên đĩa xong mới ghi DB; chết ở giữa thì lần quét sau tự khớp lại.
 - Trùng tên ở đích: note thêm số như khi tạo mới, thư mục được dời cũng vậy; đổi tên thư mục thành tên đã có thì báo lỗi.
 - Quét thư mục project đi vào thư mục con (tối đa 1.000), bỏ qua thư mục ẩn, liên kết và project khác nằm lồng bên trong. App khác đổi tên thư mục thì nhận ra nhờ hash của note bên trong, PDF trong đó đi theo.
-- `zbook-store/src/folder.rs`, `notes/moves.rs`; `zbook/src/library/folders.rs`; `zbook-ui/src/model/tree.rs`.
+- **Project cũ** (`one_tree = 0`): sau lượt quét lúc mở project, `tidy` dời ghi chú ở ngoài cùng vào "Ghi chú", đặt PDF ở ngoài vào "PDF", rồi đánh dấu trong cùng một giao dịch với PDF. Dừng giữa chừng thì lần sau làm tiếp. Ổ chưa gắn thì chưa làm. Ghi chú ở lại khi còn nháp, không đọc được, hoặc dời đi thì hỏng một liên kết tương đối (`core::links`: tìm nhóm lớn nhất dời được mà không cắt liên kết nào).
+- `zbook-core/src/links.rs`; `zbook-store/src/folder.rs`, `notes/moves.rs`; `zbook/src/library/folders.rs`; `zbook-ui/src/model/tree.rs`.
 
 ---
 

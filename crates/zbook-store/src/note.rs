@@ -4,7 +4,7 @@
 
 use crate::error::{Error, Result};
 use crate::index::{put_row, remove_row};
-use crate::order::NOTES;
+use crate::order::{self, NOTES};
 use crate::util::{all, atomic, exec, first, note_key};
 use rusqlite::{Connection, Row};
 use serde::{Deserialize, Serialize};
@@ -50,7 +50,7 @@ pub fn create(
     let key = valid_key(rel_path)?;
     atomic(conn, || {
         ensure_free(conn, project, &key, None)?;
-        let sort = NOTES.key_at_end(conn, project.0)?;
+        let sort = order::end_of_tree(conn, project)?;
         exec(
             conn,
             "INSERT INTO note(project_id, rel_path, path_key, title, sort_key) VALUES(?1, ?2, ?3, ?4, ?5)",

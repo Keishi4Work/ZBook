@@ -81,9 +81,16 @@ pub fn project(c: &Connection, id: ProjectId) -> Result<ProjectData> {
         .collect();
     let folders = tree.items(&folder, folders);
     // Bố cục của bản app khác mà không đọc được thì về mặc định, không cản việc mở project.
-    let layout = projects::layout(c, id)?
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default();
+    let homes = folder::homes(c, id)?;
+    let homes = [homes.pdf, homes.note];
+    let layout = match projects::layout(c, id)? {
+        Some(json) => serde_json::from_str(&json).unwrap_or_default(),
+        // Project mới: mở sẵn hai thư mục, để thấy ngay file vừa thêm
+        None => SavedLayout {
+            open_folders: homes.into_iter().flatten().collect(),
+            ..SavedLayout::default()
+        },
+    };
     Ok(ProjectData {
         rev,
         summary: summary(c, p)?,
@@ -93,6 +100,8 @@ pub fn project(c: &Connection, id: ProjectId) -> Result<ProjectData> {
         expressed: passage::expressed(c, id)?,
         layout,
         last_session: last_session(c, id)?,
+        homes,
+        notice: None,
     })
 }
 

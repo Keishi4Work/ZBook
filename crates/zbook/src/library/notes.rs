@@ -342,7 +342,7 @@ impl Backend {
         self.new_note(project, &title, folder)
     }
 
-    /// Bên gọi phải đang giữ `sync`.
+    /// `folder` là `None` thì vào nơi nhận ghi chú mới. Bên gọi phải đang giữ `sync`.
     fn new_note(
         &self,
         project: ProjectId,
@@ -350,6 +350,13 @@ impl Backend {
         folder: Option<FolderId>,
     ) -> Result<NoteItem> {
         let p = self.project_now(project)?;
+        let folder = match folder {
+            Some(id) => Some(id),
+            None => {
+                let homes = self.store.read(move |c| folder::homes(c, project));
+                homes.recv()?.note
+            }
+        };
         let dir = self.dir_of(project, folder)?.unwrap_or_default();
         std::fs::create_dir_all(&p.folder)
             .with_context(|| format!("không tạo được {}", p.folder.display()))?;
@@ -387,7 +394,23 @@ impl Backend {
         if let Some(n) = d.companion_note {
             return Ok(self.note_item(n)?.1);
         }
-        let item = self.new_note(project, &strings::companion_title(&d.doc.title), d.folder)?;
+        // PDF được xếp theo chủ đề thì ghi chú kèm nằm cùng chỗ; còn trong nơi chỉ chứa PDF thì về nơi của ghi chú
+        let beside = self
+            .store
+            .read(move |c| {
+                let Some(at) = d.folder else { return Ok(None) };
+                let home = match folder::homes(c, project)?.pdf {
+                    Some(home) => folder::get(c, home)?,
+                    None => None,
+                };
+                let at = folder::get(c, at)?;
+                let shelved = home.zip(at.as_ref()).is_some_and(|(home, at)| {
+                    at.id == home.id || folder::is_inside(&at.rel_path, &home.rel_path)
+                });
+                Ok(at.filter(|_| !shelved).map(|f| f.id))
+            })
+            .recv()?;
+        let item = self.new_note(project, &strings::companion_title(&d.doc.title), beside)?;
         let n = item.id;
         self.store
             .user(move |c| doc::set_companion(c, project, id, Some(n)))

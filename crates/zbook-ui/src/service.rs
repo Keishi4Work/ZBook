@@ -76,15 +76,6 @@ impl Entry {
             Self::Item(_) => None,
         }
     }
-
-    /// Cùng là thư mục, cùng là PDF hoặc cùng là ghi chú: chỉ những thứ cùng loại mới xếp xen nhau.
-    pub fn same_kind(self, other: Self) -> bool {
-        match (self, other) {
-            (Self::Folder(_), Self::Folder(_)) => true,
-            (Self::Item(a), Self::Item(b)) => a.is_pdf() == b.is_pdf(),
-            _ => false,
-        }
-    }
 }
 
 /// Thư mục người dùng xếp trong project. PDF và ghi chú dùng chung một cây.
@@ -98,18 +89,46 @@ pub struct FolderItem {
     pub sort_key: String,
 }
 
+/// Hai loại file của project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Group {
+    Pdf,
+    Note,
+}
+
+impl Group {
+    pub const ALL: [Self; 2] = [Self::Pdf, Self::Note];
+
+    pub fn of(item: ItemId) -> Self {
+        if item.is_pdf() { Self::Pdf } else { Self::Note }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn other(self) -> Self {
+        match self {
+            Self::Pdf => Self::Note,
+            Self::Note => Self::Pdf,
+        }
+    }
+}
+
 /// Đưa một dòng tới chỗ mới.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Move {
     pub entry: Entry,
     /// `None`: ngoài mọi thư mục.
     pub to: Option<FolderId>,
-    /// Thứ tự trong các dòng cùng loại.
+    /// Thứ tự trong cả cây, chung cho thư mục, PDF và ghi chú.
     pub key: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewFolder {
+    /// Dựng lại đúng thư mục vừa gỡ.
+    pub id: Option<FolderId>,
     pub parent: Option<FolderId>,
     /// Đã có tên này thì thêm số.
     pub name: String,
@@ -372,6 +391,11 @@ pub struct ProjectData {
     pub expressed: u32,
     pub layout: SavedLayout,
     pub last_session: Option<LastSession>,
+    /// Nơi nhận file mới khi không chọn thư mục nào: của PDF, rồi của ghi chú. `None`, hoặc thư mục không còn, là
+    /// ngay trong project.
+    pub homes: [Option<FolderId>; 2],
+    /// Câu cần nói một lần khi mở, như project cũ vừa được xếp lại.
+    pub notice: Option<SharedString>,
 }
 
 /// Bố cục lưu vào `project.layout_json` (LIB-06).
@@ -381,10 +405,8 @@ pub struct SavedLayout {
     pub workspace: Workspace,
     /// Phần bề rộng của pane trái.
     pub split: f32,
-    /// Nhóm PDF, Ghi chú đang gập.
-    pub folded: [bool; 2],
-    /// Phần Thư mục đang gập.
-    pub tree_folded: bool,
+    /// Chỉ hiện loại file này trong sidebar.
+    pub filter: Option<Group>,
     /// Các thư mục đang mở ra.
     pub open_folders: Vec<FolderId>,
     /// File dùng gần nhất trước.
@@ -396,8 +418,7 @@ impl Default for SavedLayout {
         Self {
             workspace: Workspace::default(),
             split: 0.5,
-            folded: [false; 2],
-            tree_folded: false,
+            filter: None,
             open_folders: Vec::new(),
             recent: Vec::new(),
         }

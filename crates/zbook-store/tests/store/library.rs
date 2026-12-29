@@ -382,6 +382,9 @@ fn project_json_edge_cases() {
         name: "n".into(),
         docs: vec![],
         folders: vec![],
+        pdf_folder: None,
+        note_folder: None,
+        one_tree: false,
     };
     assert!(project_file::write(&dir.path().join("da xoa"), &f, &[]).is_err());
     assert!(!dir.path().join("da xoa").exists());
@@ -457,6 +460,9 @@ fn a_dropped_path_is_kept_in_a_copy() {
         name: "n".into(),
         docs: vec![doc(path)],
         folders: vec![],
+        pdf_folder: None,
+        note_folder: None,
+        one_tree: false,
     };
     let count = || {
         std::fs::read_dir(dir.path().join(".zbook"))
@@ -483,6 +489,9 @@ fn an_unreadable_project_json_is_not_overwritten() {
         name: "n".into(),
         docs: vec![],
         folders: vec![],
+        pdf_folder: None,
+        note_folder: None,
+        one_tree: false,
     };
     assert!(project_file::write(dir.path(), &f, &[]).is_err());
     assert!(at.join("bên trong").is_dir());

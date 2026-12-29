@@ -1,27 +1,9 @@
+pub use crate::service::Group;
 use crate::service::*;
 use gpui::{EventEmitter, SharedString};
 use std::rc::Rc;
 use zbook_core::workspace::TabKind;
-use zbook_core::{DocId, NoteId, PageIx, ProjectId};
-
-/// Hai loại file trong sidebar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Group {
-    Pdf,
-    Note,
-}
-
-impl Group {
-    pub const ALL: [Self; 2] = [Self::Pdf, Self::Note];
-
-    pub fn of(item: ItemId) -> Self {
-        if item.is_pdf() { Self::Pdf } else { Self::Note }
-    }
-
-    pub fn index(self) -> usize {
-        self as usize
-    }
-}
+use zbook_core::{DocId, FolderId, NoteId, PageIx, ProjectId};
 
 /// Danh sách project, PDF và ghi chú đang có trong bộ nhớ.
 pub struct Library {
@@ -250,31 +232,30 @@ impl Library {
             .unwrap_or_default()
     }
 
-    /// Mọi file cùng loại theo thứ tự trong sidebar: trong các thư mục trước, rồi tới file chưa xếp.
+    /// Mọi file cùng loại theo thứ tự trong sidebar, kể cả trong thư mục đang gập.
     pub fn items(&self, group: Group) -> Vec<ItemId> {
-        let all: Vec<_> = self.folders().iter().map(|f| f.id).collect();
-        (self.tree(&all).into_iter())
+        (self.whole_tree(Some(group)).into_iter())
             .filter_map(|row| row.entry.item())
-            .filter(|item| Group::of(*item) == group)
-            .chain(self.loose(group))
             .collect()
     }
 
-    /// File chưa xếp vào thư mục nào.
-    pub fn loose(&self, group: Group) -> Vec<ItemId> {
-        let Some(p) = &self.current else {
-            return Vec::new();
+    /// Nơi nhận file mới loại này khi không chọn thư mục nào.
+    pub fn home(&self, group: Group) -> Option<FolderId> {
+        let home = self.current.as_ref()?.homes[group.index()]?;
+        self.folder(home).map(|f| f.id)
+    }
+
+    /// Nơi nhận file mới loại này khi đang chọn `at`: thư mục đang chọn, hoặc thư mục chứa file đang chọn. File đang
+    /// chọn nằm trong nơi dành cho loại kia thì không kéo file mới vào đó.
+    pub fn place_for(&self, group: Group, at: Option<Entry>) -> Option<FolderId> {
+        let near = match at {
+            Some(Entry::Folder(id)) => return Some(id),
+            Some(item) => self.parent_of(item),
+            None => None,
         };
-        match group {
-            Group::Pdf => (p.pdfs.iter())
-                .filter(|d| d.folder.is_none())
-                .map(|d| ItemId::Pdf(d.id))
-                .collect(),
-            Group::Note => (p.notes.iter())
-                .filter(|n| n.folder.is_none())
-                .map(|n| ItemId::Note(n.id))
-                .collect(),
-        }
+        let others = self.home(group.other());
+        let theirs = others.is_some_and(|home| self.chain(near).contains(&home));
+        near.filter(|_| !theirs).or(self.home(group))
     }
 
     /// Trang đã đọc và tổng số trang của project.
@@ -293,15 +274,11 @@ impl Library {
         pdfs.filter(|p| p.status == *status).count()
     }
 
+    /// Chưa có file nào. Thư mục trống không tính: project mới có sẵn hai cái.
     pub fn is_empty_project(&self) -> bool {
         self.current
             .as_ref()
-            .is_some_and(|p| p.pdfs.is_empty() && p.notes.is_empty() && p.folders.is_empty())
-    }
-
-    /// Vị trí trong danh sách file chưa xếp.
-    pub fn index_of(&self, item: ItemId) -> Option<usize> {
-        self.loose(Group::of(item)).iter().position(|i| *i == item)
+            .is_some_and(|p| p.pdfs.is_empty() && p.notes.is_empty())
     }
 
     pub fn set_title(&mut self, item: ItemId, name: &str) {

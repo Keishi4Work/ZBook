@@ -298,6 +298,7 @@ impl Backend {
     /// Phần chung của mở, tạo và nhận project: note trên đĩa, việc nền, rồi dữ liệu để hiện.
     async fn enter(self: Arc<Self>, id: ProjectId, turn: u64) -> Result<ProjectData> {
         let p = self.project(id).await?;
+        let mut tidied = None;
         if p.folder.is_dir() {
             // Theo dõi trước rồi mới quét, để không sót thay đổi nào ở giữa
             let watch = self.notes.watch(&p.folder);
@@ -320,6 +321,14 @@ impl Backend {
                     .recv_async()
                     .await,
             );
+            // Ổ chưa gắn thì chưa biết có những ghi chú nào
+            if !project_file::looks_unmounted(&p.folder) || self.rows.project(id)?.notes.is_empty()
+            {
+                match self.tidy(&p) {
+                    Ok(done) => tidied = done,
+                    Err(e) => self.log.line(&format!("xếp lại project: {e:#}")),
+                }
+            }
         } else {
             self.set_current(Current {
                 turn,
@@ -331,7 +340,13 @@ impl Backend {
         self.store
             .user(move |c| project::mark_opened(c, id, now))
             .await?;
-        let data = self.rows.project(id)?;
+        let mut data = self.rows.project(id)?;
+        if let Some((homes, said)) = tidied {
+            data.layout
+                .open_folders
+                .extend([homes.pdf, homes.note].into_iter().flatten());
+            data.notice = said.map(Into::into);
+        }
         let docs: Vec<DocId> = data.pdfs.iter().map(|d| d.id).collect();
         if let current = &mut *lock(&self.current)
             && current.project == Some(id)
@@ -365,10 +380,13 @@ impl Backend {
         std::fs::create_dir_all(&new.folder)
             .with_context(|| format!("không tạo được {}", new.folder.display()))?;
         let (name, folder) = (new.name, new.folder);
-        let (id, _) = self
+        let (id, revived) = self
             .store
             .user(move |c| project::create(c, &name, &folder))
             .await?;
+        if !revived {
+            self.furnish(&self.project(id).await?)?;
+        }
         // Project đã có rồi: file nào không vào được thì báo riêng, không coi như chưa tạo được project
         if !new.pdfs.is_empty()
             && let Err(e) = self.clone().add_pdfs(id, new.pdfs, None).await
@@ -382,12 +400,15 @@ impl Backend {
     async fn adopt_project(self: Arc<Self>, folder: PathBuf, turn: u64) -> Result<ProjectData> {
         let file = project_file::read(&folder)?;
         let now = now_ms();
-        let (id, _) = self
+        let (id, opened) = self
             .store
             .user(move |c| {
                 project_file::open_folder(c, &folder, file.as_ref(), |old| old.is_dir(), now)
             })
             .await?;
+        if opened == project_file::FolderOpened::New {
+            self.furnish(&self.project(id).await?)?;
+        }
         self.enter(id, turn).await
     }
 

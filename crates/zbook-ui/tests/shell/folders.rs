@@ -6,7 +6,7 @@ use gpui_kit::test::{ClickOptions, TestEventExt, TestWindowExt};
 use std::time::Duration;
 use zbook_ui::actions::*;
 use zbook_ui::model::library::Group;
-use zbook_ui::service::{Entry, ItemId};
+use zbook_ui::service::{Entry, ItemId, LibraryService};
 use zbook_ui::views::move_to::MoveToView;
 use zbook_ui::views::quick_open::QuickOpen;
 
@@ -67,11 +67,17 @@ fn a_new_folder_is_named_in_place(cx: &mut TestAppContext) {
     app.typed("Chương 1", cx);
     app.press("enter", cx);
     assert_eq!(app.tree(cx), ["Chương 1"]);
+    // Đang chọn thư mục nào thì thư mục mới vào đó; bấm chỗ trống là thôi chọn
+    button(&app, "add-folder", cx);
+    app.press("escape", cx);
+    assert_eq!(app.tree(cx), ["Chương 1", "  Thư mục mới"]);
+    app.act(UndoLast, cx);
+    button(&app, "side-blank", cx);
     // Tên trùng thì báo, tên cũ ở lại
     button(&app, "add-folder", cx);
     app.typed("Chương 1", cx);
     app.press("enter", cx);
-    assert_eq!(app.tree(cx), ["Chương 1", "Thư mục mới"]);
+    assert_eq!(app.tree(cx), ["Chương 1", "  Thư mục mới", "Thư mục mới"]);
     let (text, _) = app.toast(cx).expect("báo trùng tên");
     assert!(text.contains("Chương 1"), "{text}");
 }
@@ -90,7 +96,7 @@ fn rows_go_into_a_folder_and_come_back(cx: &mut TestAppContext) {
     assert_eq!(app.tree(cx).len(), 3);
     assert_eq!(app.rows(Group::Note, cx)[0], "Kỳ vọng có điều kiện");
 
-    // Kéo ra: thả ở danh sách chưa xếp, đúng chỗ của vạch
+    // Kéo ra ngoài cùng, đúng chỗ của vạch
     let from = app.row(SLIDES, cx);
     let to = app.row(ENGLISH, cx) + point(px(0.0), px(10.0));
     app.drag(from, to, cx);
@@ -98,9 +104,9 @@ fn rows_go_into_a_folder_and_come_back(cx: &mut TestAppContext) {
     assert_eq!(
         app.rows(Group::Pdf, cx)[..3],
         [
-            "Giáo trình Xác suất",
             "Probability notes",
-            "Bài giảng tuần 5"
+            "Bài giảng tuần 5",
+            "Bài tập có lời giải"
         ]
     );
 }
@@ -159,9 +165,9 @@ fn many_rows_move_together(cx: &mut TestAppContext) {
         app.tree(cx),
         [
             "Đọc",
-            "  Bài tập có lời giải",
             "  Giáo trình Xác suất",
             "  Probability notes",
+            "  Bài tập có lời giải",
             "  Kỳ vọng có điều kiện"
         ]
     );
@@ -213,7 +219,7 @@ fn the_picker_moves_or_creates_by_name(cx: &mut TestAppContext) {
     assert_eq!(titles(&app, cx), ["Đọc", "Đọc / Bài tập"]);
     app.typed("bai", cx);
     app.press("enter", cx);
-    assert_eq!(app.tree(cx)[..2], ["Đọc", "  Bài tập"]);
+    assert_eq!(app.tree(cx)[3..], ["  Bài tập"]);
     app.act(FocusSidebar, cx);
     app.press("ctrl-shift-m", cx);
     app.typed("Lưu trữ", cx);
@@ -330,4 +336,181 @@ fn quick_open_names_the_folder(cx: &mut TestAppContext) {
     });
     assert_eq!(folders[0].as_ref(), "Đọc / Tuần 5");
     assert_eq!(folders.last().unwrap().as_ref(), "", "hàng tìm nội dung");
+}
+
+/// Project vừa tạo: hai thư mục có sẵn, đang mở, PDF đã nằm trong "PDF".
+fn fresh(cx: &mut TestAppContext) -> Zbook {
+    let app = Zbook::home(cx);
+    let new = zbook_ui::service::NewProject {
+        name: "Mới".into(),
+        folder: "Documents/Zbook/Mới".into(),
+        pdfs: vec!["D:/Sách/Đại số.pdf".into()],
+    };
+    let made = app.on(cx, |_, cx| app.service.create_project(new, cx));
+    let data = cx.foreground_executor().block_test(made).unwrap();
+    app.act(OpenProject(data.summary.id), cx);
+    app.settle(cx);
+    app
+}
+
+#[gpui::test]
+fn a_new_project_is_one_tree_with_two_plain_folders(cx: &mut TestAppContext) {
+    let app = fresh(cx);
+    assert_eq!(app.sidebar(cx), ["PDF/", "  Đại số", "Ghi chú/"]);
+    // Không chọn gì: ghi chú vào "Ghi chú", PDF vào "PDF"
+    button(&app, "add-note", cx);
+    app.typed("Mở đầu", cx);
+    app.press("enter", cx);
+    let to = app.on(cx, |window, _| window.find("side-blank").bounds().center());
+    app.drop_files(&["D:/Sách/Giải tích.pdf"], to, cx);
+    let now = ["PDF/", "  Đại số", "  Giải tích", "Ghi chú/", "  Mở đầu"];
+    assert_eq!(app.sidebar(cx), now);
+    // Đang ở một PDF trong "PDF" thì ghi chú mới vẫn không vào đó
+    let pdf = app.on(cx, |_, cx| {
+        let library = app.shell.read(cx).models.library.read(cx);
+        library.items(Group::Pdf)[0]
+    });
+    let at = app.row(pdf, cx);
+    app.click(at, ClickOptions::new(), cx);
+    app.press("ctrl-n", cx);
+    assert_eq!(app.sidebar(cx).last().unwrap(), "  Ghi chú mới");
+    // Hai thư mục đó là thư mục thường: gỡ được, và file mới sau đó nằm ngoài cùng
+    let notes = app.folder("Ghi chú", cx);
+    app.act(DissolveFolder(notes.folder().unwrap()), cx);
+    let now = ["PDF/", "  Đại số", "  Giải tích", "Mở đầu", "Ghi chú mới"];
+    assert_eq!(app.sidebar(cx), now);
+    button(&app, "side-blank", cx);
+    button(&app, "add-note", cx);
+    app.press("escape", cx);
+    assert_eq!(app.sidebar(cx).len(), 6);
+    assert!(!app.sidebar(cx)[5].starts_with(' '));
+    // Hoàn tác trả lại đúng thư mục nhận ghi chú
+    app.act(UndoLast, cx);
+    button(&app, "side-blank", cx);
+    button(&app, "add-note", cx);
+    app.press("escape", cx);
+    assert!(app.tree(cx).len() >= 7, "{:?}", app.sidebar(cx));
+}
+
+#[gpui::test]
+fn a_chapter_keeps_getting_the_notes_made_in_it(cx: &mut TestAppContext) {
+    let app = fresh(cx);
+    make(&app, "Chương 1", Some(app.folder("Ghi chú", cx)), &[], cx);
+    let at = app.row(app.folder("Chương 1", cx), cx);
+    app.click(at, ClickOptions::new(), cx);
+    app.click(at, ClickOptions::new(), cx);
+    for name in ["Một", "Hai"] {
+        button(&app, "add-note", cx);
+        app.typed(name, cx);
+        app.press("enter", cx);
+    }
+    assert_eq!(
+        app.tree(cx)[2..],
+        ["Ghi chú", "  Chương 1", "    Một", "    Hai"]
+    );
+}
+
+#[gpui::test]
+fn the_filter_hides_one_kind_and_keeps_the_folders(cx: &mut TestAppContext) {
+    let app = sorted(cx);
+    make(&app, "Trống", None, &[], cx);
+    make(&app, "Bài học", None, &[EXPECTATION], cx);
+    let all = app.sidebar(cx);
+    let choose = |i: usize, cx: &mut TestAppContext| {
+        let at = app.on(cx, |window, _| {
+            window.find(("side-filter", i)).bounds().center()
+        });
+        app.click(at, ClickOptions::new(), cx);
+    };
+    choose(1, cx);
+    assert_eq!(app.tree(cx), ["Trống", "Bài học", "  Kỳ vọng có điều kiện"]);
+    assert_eq!(app.sidebar(cx).len(), 3 + 3);
+    choose(2, cx);
+    assert_eq!(app.tree(cx)[0], "Đọc");
+    assert!(!app.tree(cx).contains(&"Bài học".to_owned()));
+    // Tạo ghi chú khi đang chỉ xem PDF: bỏ lọc, không thì nó biến mất
+    button(&app, "side-blank", cx);
+    button(&app, "add-note", cx);
+    app.press("escape", cx);
+    assert_eq!(app.sidebar(cx).len(), all.len() + 1);
+    // Bộ lọc được nhớ cùng bố cục
+    choose(1, cx);
+    app.on(cx, |_, cx| {
+        let layout = app.shell.read(cx).models.layout.read(cx);
+        assert_eq!(layout.save().filter, Some(Group::Note));
+    });
+}
+
+#[gpui::test]
+fn any_two_kinds_can_stand_side_by_side(cx: &mut TestAppContext) {
+    let app = sorted(cx);
+    // Ghi chú lên trên cùng, thư mục xuống sau nó
+    let from = app.row(EXPECTATION, cx);
+    let to = app.row(ENGLISH, cx) + point(px(0.0), px(-10.0));
+    app.drag(from, to, cx);
+    let folder = app.folder("Đọc", cx);
+    let (from, to) = (app.row(folder, cx), app.row(EXPECTATION, cx));
+    app.drag(from, to + point(px(0.0), px(10.0)), cx);
+    assert_eq!(
+        app.sidebar(cx)[..5],
+        [
+            "Kỳ vọng có điều kiện",
+            "Đọc/",
+            "  Giáo trình Xác suất",
+            "  Bài giảng tuần 5",
+            "Probability notes",
+        ]
+    );
+    // Và ghi chú vào giữa hai PDF trong thư mục, bằng phím
+    let at = app.row(SLIDES, cx);
+    let from = app.row(EXPECTATION, cx);
+    app.drag(from, at + point(px(0.0), px(10.0)), cx);
+    app.act(FocusSidebar, cx);
+    app.on(cx, |_, cx| {
+        let side = app.shell.read(cx).sidebar.clone();
+        side.update(cx, |side, cx| side.select(EXPECTATION, cx));
+    });
+    app.press("alt-up", cx);
+    assert_eq!(
+        app.tree(cx),
+        [
+            "Đọc",
+            "  Giáo trình Xác suất",
+            "  Kỳ vọng có điều kiện",
+            "  Bài giảng tuần 5"
+        ]
+    );
+    // Gỡ thư mục thì mọi thứ đứng vào đúng chỗ của nó
+    app.act(DissolveFolder(folder.folder().unwrap()), cx);
+    assert_eq!(
+        app.sidebar(cx)[..4],
+        [
+            "Giáo trình Xác suất",
+            "Kỳ vọng có điều kiện",
+            "Bài giảng tuần 5",
+            "Probability notes",
+        ]
+    );
+}
+
+#[gpui::test]
+fn gathering_makes_the_folder_right_there(cx: &mut TestAppContext) {
+    let app = sorted(cx);
+    let gather = MakeFolder {
+        name: None,
+        parent: None,
+        entries: vec![SLIDES.into()],
+    };
+    app.act(gather, cx);
+    app.typed("Tuần 5", cx);
+    app.press("enter", cx);
+    assert_eq!(
+        app.tree(cx),
+        [
+            "Đọc",
+            "  Giáo trình Xác suất",
+            "  Tuần 5",
+            "    Bài giảng tuần 5"
+        ]
+    );
 }

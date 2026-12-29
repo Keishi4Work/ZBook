@@ -625,6 +625,7 @@ impl Shell {
             .as_ref()
             .map(|p| p.layout.clone())
             .unwrap_or_default();
+        let notice = project.as_ref().and_then(|p| p.notice.clone());
         self.models.library.update(cx, |library, cx| {
             library.show(project);
             cx.notify();
@@ -640,6 +641,9 @@ impl Shell {
         self.land_waiting(cx);
         self.land_page(cx);
         self.focus_main(window, cx);
+        if let Some(notice) = notice {
+            self.say(Toast::new(notice), cx);
+        }
     }
 
     /// Đưa bàn phím về phần chính: nút Đọc tiếp, nội dung đang mở, hoặc project mở gần nhất ở trang chủ.

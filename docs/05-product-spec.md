@@ -64,7 +64,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 
 ## 3. Luồng sử dụng chính
 
-**L1. Bắt đầu một chủ đề.** Tạo project "Xác suất", kéo 8 PDF vào cửa sổ. File hiện ngay trong nhóm PDF và đọc được liền. File scan hiện "Đang nhận dạng chữ 12/340", trang nào xong thì tìm được trang đó.
+**L1. Bắt đầu một chủ đề.** Tạo project "Xác suất", kéo 8 PDF vào cửa sổ. File hiện ngay trong thư mục "PDF" và đọc được liền. File scan hiện "Đang nhận dạng chữ 12/340", trang nào xong thì tìm được trang đó.
 
 **L2. Tra cứu xuyên tài liệu.** Nhấn `Ctrl+Shift+F`, gõ "kỳ vọng có điều kiện". Kết quả nhóm theo file, kèm trang và đoạn chứa từ. Chọn một kết quả thì PDF mở đúng trang, từ khóa được tô sáng. Kết quả khác có thể mở sang pane bên kia để so sánh.
 
@@ -88,7 +88,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 |---|---|---|---|
 | LIB-01 | Tạo, đổi tên, xóa khỏi danh sách, mở project gần đây | MVP | K |
 | LIB-02 | Thêm PDF bằng kéo thả hoặc hộp chọn, nhiều file một lần | MVP | K |
-| LIB-03 | Sidebar chỉ có 2 loại file: **PDF** và **Ghi chú**. Mục "Thư mục" ở trên chứa cả hai loại (LIB-10); file chưa xếp nằm trong 2 nhóm bên dưới. Mục nào cũng gập mở được | MVP | K, K 28/12 |
+| LIB-03 | Sidebar chỉ có 2 loại file: **PDF** và **Ghi chú**, nằm trong một cây như VSCode, không chia mục. Project mới có sẵn hai thư mục thường "PDF" và "Ghi chú"; đổi tên, dời, gỡ được. Lọc nhanh: Tất cả, Ghi chú, PDF | MVP | K, K 29/12 |
 | LIB-04 | Mở nhanh theo tên (`Ctrl+P`), khớp gần đúng, gồm PDF và note | MVP | K (chuyển nhanh); phím là GĐ |
 | LIB-05 | Kéo file từ sidebar vào mép trái hoặc phải để mở 2 pane; có `Alt+click` tương đương | MVP | K, NC2 |
 | LIB-06 | Khôi phục tab, pane, vị trí đọc khi mở lại | MVP | GĐ |
@@ -99,7 +99,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 | LIB-12 | Trang chủ: mọi project dạng kệ sách, tiến độ, lần mở cuối, lọc theo thời gian, tìm theo tên. App luôn mở vào đây, chưa mở project nào nên không có sidebar | MVP | K 25/12 |
 | LIB-13 | Lần đầu chạy: tạo project đầu tiên, lệnh cài Tesseract bấm là copy, chọn model AI, chọn giao diện. Còn việc chưa làm thì nhắc lại ở trang chủ, ẩn được | MVP | K 25/12 |
 | LIB-14 | Nút Home cạnh nút chuyển project; menu chuyển project chỉ liệt kê 3 project mở gần nhất | MVP | K 25/12 |
-| LIB-10 | Thư mục nhiều cấp trong project, một cây chung cho PDF và ghi chú; tạo, đổi tên, dời, gỡ, chọn nhiều, hoàn tác | MVP | K 28/12 (thư mục phân cấp); cây chung là GĐ, Keishi chưa xác nhận |
+| LIB-10 | Thư mục nhiều cấp trong project, một cây chung cho PDF và ghi chú; tạo, đổi tên, dời, gỡ, chọn nhiều, hoàn tác | MVP | K 28/12, K 29/12 (một cây, người dùng tự xếp) |
 | LIB-11 | Chế độ tập trung: ẩn sidebar, tab, thanh trạng thái | P1 | NC2 |
 
 **Hành vi**
@@ -117,7 +117,7 @@ Tên hiển thị trong app: nhóm **PDF** và **Ghi chú**; ba thao tác AI **H
 |---|---|
 | Chưa có project | Một câu mô tả, vùng thả PDF, nút "Tạo project" và "Mở thư mục có sẵn", rồi các bước cài thêm (LIB-13), bước nào cũng bỏ qua được. Thả PDF ở đây sẽ tạo project mới và hỏi tên. |
 | Thiếu Tesseract, hoặc thiếu tiếng Việt hay tiếng Anh | Lệnh cài đúng với máy và nút "Copy", ở trang chủ và trong Cài đặt > Nhận dạng chữ. Cài xong quay lại cửa sổ thì app tự nhận ra và nhận dạng tiếp, không phải mở lại. Đã đủ thì không nhắc nữa |
-| Project rỗng | Vùng thả ở nhóm PDF, nút "Note mới" ở nhóm Note |
+| Project rỗng | Hai thư mục có sẵn, câu mời thả PDF và nút tạo ghi chú ở dưới cây |
 | File gốc bị dời hoặc xóa | Icon cảnh báo, "Không tìm thấy file", nút "Tìm lại". Tiến độ, highlight, index vẫn giữ. Chọn đúng file cũ thì nối lại; khác nội dung thì hỏi trước khi thay. |
 | Ổ đĩa ngoài chưa cắm | Như trên, tự phục hồi khi file xuất hiện lại |
 
@@ -374,7 +374,7 @@ Người dùng chọn thao tác bằng nút; app không dùng model để đoán
 
 ## 5. Danh sách màn hình cho thiết kế UI
 
-1. **Khung chính**: sidebar 2 nhóm, 1 pane, 2 pane, trạng thái đang kéo thả.
+1. **Khung chính**: sidebar một cây, 1 pane, 2 pane, trạng thái đang kéo thả.
 2. **Project**: màn đầu tiên, project rỗng, project có tiến độ và "Đọc tiếp".
 3. **Đọc PDF**: trang, thanh bôi đen, mục lục, đang OCR, lỗi.
 4. **Tìm kiếm**: mở nhanh, tìm trong file, tìm xuyên file, không kết quả, index chưa xong.

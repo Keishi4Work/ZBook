@@ -1,33 +1,10 @@
 //! Cây thư mục trong sidebar: các dòng đang thấy, chỗ của từng dòng, và việc dời chúng.
 
-use super::library::{Group, Library};
+use super::library::Library;
 use crate::service::*;
 use gpui::SharedString;
 use zbook_core::FolderId;
 use zbook_core::workspace::sort_key_between;
-
-/// Ba phần của sidebar, từ trên xuống.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Section {
-    Tree,
-    /// File chưa xếp vào thư mục nào.
-    Loose(Group),
-}
-
-impl Section {
-    pub const ALL: [Self; 3] = [
-        Self::Tree,
-        Self::Loose(Group::Pdf),
-        Self::Loose(Group::Note),
-    ];
-
-    pub fn index(self) -> usize {
-        match self {
-            Self::Tree => 0,
-            Self::Loose(group) => 1 + group.index(),
-        }
-    }
-}
 
 /// Một dòng đang hiện trong sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,78 +71,83 @@ impl Library {
         names.join(" / ")
     }
 
-    /// Mọi thứ nằm trực tiếp trong thư mục: thư mục con, PDF, rồi ghi chú.
+    /// Mọi thứ trong project với chỗ và khóa thứ tự của nó.
+    fn entries(&self) -> impl Iterator<Item = (Entry, Option<FolderId>, &str)> {
+        let p = self.current.iter();
+        let folders = p.clone().flat_map(|p| &p.folders);
+        let pdfs = p.clone().flat_map(|p| &p.pdfs);
+        let notes = p.flat_map(|p| &p.notes);
+        (folders.map(|f| (Entry::Folder(f.id), f.parent, f.sort_key.as_str())))
+            .chain(pdfs.map(|d| (ItemId::Pdf(d.id).into(), d.folder, d.sort_key.as_str())))
+            .chain(notes.map(|n| (ItemId::Note(n.id).into(), n.folder, n.sort_key.as_str())))
+    }
+
+    /// Mọi thứ nằm trực tiếp trong thư mục, theo thứ tự người dùng xếp. Hai dòng trùng khóa thì thư mục, PDF rồi ghi chú.
     pub fn children(&self, folder: Option<FolderId>) -> Vec<Entry> {
-        let Some(p) = &self.current else {
-            return Vec::new();
-        };
-        let folders = p.folders.iter().filter(|f| f.parent == folder);
-        let pdfs = p.pdfs.iter().filter(|d| d.folder == folder);
-        let notes = p.notes.iter().filter(|n| n.folder == folder);
-        (folders.map(|f| Entry::Folder(f.id)))
-            .chain(pdfs.map(|d| ItemId::Pdf(d.id).into()))
-            .chain(notes.map(|n| ItemId::Note(n.id).into()))
-            .collect()
+        let mut here: Vec<_> = self.entries().filter(|(_, at, _)| *at == folder).collect();
+        here.sort_by_key(|(_, _, key)| *key);
+        here.into_iter().map(|(entry, ..)| entry).collect()
     }
 
-    /// Các dòng cùng loại, cùng thư mục với dòng này, tính cả nó.
+    /// Các dòng cùng thư mục với dòng này, tính cả nó.
     pub fn siblings(&self, entry: Entry) -> Vec<Entry> {
-        let mut rows = self.children(self.parent_of(entry));
-        rows.retain(|e| e.same_kind(entry));
-        rows
+        self.children(self.parent_of(entry))
     }
 
-    /// Số file bên trong, ở mọi cấp.
-    pub fn count_in(&self, folder: FolderId) -> usize {
-        let inside = |at: Option<FolderId>| self.chain(at).contains(&folder);
-        let Some(p) = &self.current else { return 0 };
-        p.pdfs.iter().filter(|d| inside(d.folder)).count()
-            + p.notes.iter().filter(|n| inside(n.folder)).count()
+    /// Số file bên trong, ở mọi cấp. `only`: chỉ đếm loại này.
+    pub fn count_in(&self, folder: FolderId, only: Option<Group>) -> usize {
+        let counts = |entry: Entry| {
+            (entry.item()).is_some_and(|item| only.is_none_or(|group| Group::of(item) == group))
+        };
+        self.entries()
+            .filter(|(entry, at, _)| counts(*entry) && self.chain(*at).contains(&folder))
+            .count()
     }
 
-    /// Các dòng của cây khi những thư mục này đang mở.
-    pub fn tree(&self, open: &[FolderId]) -> Vec<Row> {
-        fn walk(
-            library: &Library,
-            parent: Option<FolderId>,
-            depth: usize,
-            open: &[FolderId],
-            out: &mut Vec<Row>,
-        ) {
-            for entry in library.children(parent) {
-                let folder = entry.folder();
-                if folder.is_none() && parent.is_none() {
-                    continue;
-                }
-                let is_open = folder.is_some_and(|id| open.contains(&id));
-                out.push(Row {
-                    entry,
-                    depth,
-                    parent,
-                    open: is_open,
-                });
-                if is_open {
-                    walk(library, folder, depth + 1, open, out);
-                }
-            }
-        }
+    /// Các dòng của cây khi những thư mục này đang mở. Đang lọc thì bỏ file loại kia và những thư mục chỉ chứa chúng;
+    /// thư mục trống vẫn hiện, để còn xếp file vào.
+    pub fn tree(&self, open: &[FolderId], only: Option<Group>) -> Vec<Row> {
         let mut out = Vec::new();
-        walk(self, None, 0, open, &mut out);
+        self.walk(None, 0, &|id| open.contains(&id), only, &mut out);
         out
     }
 
-    /// Các dòng của một phần trong sidebar.
-    pub fn section(&self, section: Section, open: &[FolderId]) -> Vec<Row> {
-        match section {
-            Section::Tree => self.tree(open),
-            Section::Loose(group) => (self.loose(group).into_iter())
-                .map(|item| Row {
-                    entry: item.into(),
-                    depth: 0,
-                    parent: None,
-                    open: false,
-                })
-                .collect(),
+    /// Như khi mọi thư mục đều mở.
+    pub fn whole_tree(&self, only: Option<Group>) -> Vec<Row> {
+        let mut out = Vec::new();
+        self.walk(None, 0, &|_| true, only, &mut out);
+        out
+    }
+
+    fn walk(
+        &self,
+        parent: Option<FolderId>,
+        depth: usize,
+        is_open: &dyn Fn(FolderId) -> bool,
+        only: Option<Group>,
+        out: &mut Vec<Row>,
+    ) {
+        for entry in self.children(parent) {
+            let hidden = only.is_some_and(|group| match entry {
+                Entry::Item(item) => Group::of(item) != group,
+                Entry::Folder(id) => {
+                    self.count_in(id, None) > 0 && self.count_in(id, Some(group)) == 0
+                }
+            });
+            if hidden {
+                continue;
+            }
+            let folder = entry.folder();
+            let open = folder.is_some_and(is_open);
+            out.push(Row {
+                entry,
+                depth,
+                parent,
+                open,
+            });
+            if open {
+                self.walk(folder, depth + 1, is_open, only, out);
+            }
         }
     }
 
@@ -190,30 +172,6 @@ impl Library {
         })
     }
 
-    /// Khóa của mọi dòng cùng loại trong project, trừ các dòng đang dời, tăng dần.
-    fn keys_like(&self, entry: Entry, moving: &[Entry]) -> Vec<&str> {
-        let Some(p) = &self.current else {
-            return Vec::new();
-        };
-        let stays = |e: Entry| !moving.contains(&e);
-        let mut keys: Vec<&str> = match entry {
-            Entry::Folder(_) => (p.folders.iter())
-                .filter(|f| stays(Entry::Folder(f.id)))
-                .map(|f| f.sort_key.as_str())
-                .collect(),
-            Entry::Item(ItemId::Pdf(_)) => (p.pdfs.iter())
-                .filter(|d| stays(ItemId::Pdf(d.id).into()))
-                .map(|d| d.sort_key.as_str())
-                .collect(),
-            Entry::Item(ItemId::Note(_)) => (p.notes.iter())
-                .filter(|n| stays(ItemId::Note(n.id).into()))
-                .map(|n| n.sort_key.as_str())
-                .collect(),
-        };
-        keys.sort_unstable();
-        keys
-    }
-
     /// Có dời được thư mục này vào chỗ đó không: không vào chính nó hay thư mục con của nó.
     pub fn fits(&self, entry: Entry, to: Option<FolderId>) -> bool {
         entry
@@ -221,81 +179,91 @@ impl Library {
             .is_none_or(|id| !self.chain(to).contains(&id))
     }
 
-    /// Tính chỗ mới cho một nhóm dòng, giữ thứ tự giữa chúng. Dòng không cần dời hoặc không vào được đó thì bỏ ra.
+    /// Tính chỗ mới cho một nhóm dòng, giữ thứ tự đang thấy giữa chúng. Dòng không vào được đó thì bỏ ra; rỗng khi
+    /// không có gì đổi.
     pub fn plan(&self, entries: &[Entry], spot: Spot) -> Vec<Move> {
-        let entries = self.outermost(entries);
-        let to = match spot {
-            Spot::Into(to) => to,
-            Spot::Beside { row, .. } => self.parent_of(row),
+        let (to, beside) = match spot {
+            Spot::Into(to) => (to, None),
+            Spot::Beside { row, after } => (self.parent_of(row), Some((row, after))),
         };
-        let mut out: Vec<Move> = Vec::new();
+        let mut going = self.outermost(entries);
+        going.retain(|e| {
+            let stays = beside.is_none() && self.parent_of(*e) == to;
+            !stays && self.fits(*e, to) && self.entry_title(*e).is_some()
+        });
+        if going.len() > 1 {
+            let order: Vec<_> = (self.whole_tree(None).iter()).map(|r| r.entry).collect();
+            going.sort_by_key(|e| order.iter().position(|o| o == e));
+        }
+        if going.is_empty() {
+            return Vec::new();
+        }
+        let now = self.children(to);
+        let stays = |e: &Entry| !going.contains(e);
+        let rest: Vec<Entry> = now.iter().copied().filter(stays).collect();
+        let at = match beside
+            .and_then(|(row, after)| Some((now.iter().position(|e| *e == row)?, after)))
+        {
+            Some((row, after)) => (now[..row + usize::from(after)].iter())
+                .filter(|e| stays(e))
+                .count(),
+            None => rest.len(),
+        };
+        let mut new = rest.clone();
+        new.splice(at..at, going.iter().copied());
+        // Thả lại đúng chỗ cũ
+        if new == now {
+            return Vec::new();
+        }
+        let place = |entry: Entry, last: &mut Option<String>, next: Option<&str>| {
+            let key = sort_key_between(last.as_deref(), next);
+            *last = Some(key.clone());
+            Move { entry, to, key }
+        };
+        let key = |at: usize| rest.get(at).and_then(|e| self.key_of(*e));
+        let (before, after) = (at.checked_sub(1).and_then(key), key(at));
         // Khóa nằm sát dòng làm mốc trong cả project, không chỉ trong thư mục: hai dòng khác thư mục không bao giờ trùng
         // khóa, nên sau này gom chung vẫn còn thứ tự.
-        for entry in &entries {
-            if !self.fits(*entry, to) || self.entry_title(*entry).is_none() {
-                continue;
-            }
-            let same_place = self.parent_of(*entry) == to;
-            let last = out.iter().rev().find(|m| m.entry.same_kind(*entry));
-            let last = last.map(|m| m.key.clone());
-            let keys = self.keys_like(*entry, &entries);
-            let key = match spot {
-                Spot::Beside { row, after } if row.same_kind(*entry) && !entries.contains(&row) => {
-                    let Some(mark) = self.key_of(row) else {
-                        continue;
-                    };
-                    let next = keys.iter().copied().find(|k| *k > mark);
-                    let before = keys.iter().copied().rev().find(|k| *k < mark);
-                    match (after, last) {
-                        (true, None) => sort_key_between(Some(mark), next),
-                        (true, Some(last)) => sort_key_between(Some(&last), next),
-                        (false, None) => sort_key_between(before, Some(mark)),
-                        (false, Some(last)) => sort_key_between(Some(&last), Some(mark)),
-                    }
-                }
-                _ if same_place => continue,
-                _ => {
-                    let last = last.as_deref().max(keys.last().copied());
-                    sort_key_between(last, None)
-                }
-            };
-            out.push(Move {
-                entry: *entry,
-                to,
-                key,
-            });
+        let keys = || {
+            self.entries()
+                .filter(|(e, ..)| stays(e))
+                .map(|(.., key)| key)
+        };
+        let end = || keys().max().map(str::to_owned);
+        if before
+            .zip(after)
+            .is_some_and(|(before, after)| before >= after)
+        {
+            // Hai hàng trùng khóa thì không chen vào giữa được: chia lại khóa cho cả thư mục
+            let mut last = end();
+            let mut all: Vec<_> = (new.into_iter())
+                .map(|e| place(e, &mut last, None))
+                .collect();
+            all.sort_by_key(|m| stays(&m.entry));
+            return all;
         }
-        // Thả lại đúng chỗ cũ
-        let order = |moved: &[Move]| self.order_after(moved);
-        let unchanged = out.iter().all(|m| self.parent_of(m.entry) == m.to);
-        if unchanged && order(&out) == order(&[]) {
-            out.clear();
-        }
-        out
+        let (mut last, next) = match (before, after) {
+            (Some(before), Some(_)) => (
+                Some(before.to_owned()),
+                keys().filter(|k| *k > before).min(),
+            ),
+            (None, Some(after)) => (
+                keys().filter(|k| *k < after).max().map(str::to_owned),
+                Some(after),
+            ),
+            (_, None) => (end(), None),
+        };
+        going
+            .into_iter()
+            .map(|e| place(e, &mut last, next))
+            .collect()
     }
 
-    /// Thứ tự của mọi dòng khi đã áp các lần dời này.
-    fn order_after(&self, moves: &[Move]) -> Vec<Entry> {
-        let Some(p) = &self.current else {
-            return Vec::new();
-        };
-        let folders = p.folders.iter().map(|f| (Entry::Folder(f.id), &f.sort_key));
-        let pdfs = (p.pdfs.iter()).map(|d| (Entry::Item(ItemId::Pdf(d.id)), &d.sort_key));
-        let notes = (p.notes.iter()).map(|n| (Entry::Item(ItemId::Note(n.id)), &n.sort_key));
-        let key = |(entry, key)| {
-            let moved = moves.iter().find(|m| m.entry == entry);
-            (entry, moved.map_or(key, |m| &m.key).clone())
-        };
-        let sorted = |mut all: Vec<(Entry, String)>| {
-            all.sort_by(|a, b| a.1.cmp(&b.1));
-            all.into_iter().map(|(e, _)| e).collect::<Vec<_>>()
-        };
-        [
-            sorted(folders.map(key).collect()),
-            sorted(pdfs.map(key).collect()),
-            sorted(notes.map(key).collect()),
-        ]
-        .concat()
+    /// Khóa để một dòng mới đứng ngay trước `entry`.
+    pub fn key_before(&self, entry: Entry) -> Option<String> {
+        let next = self.key_of(entry)?;
+        let last = self.entries().map(|(.., k)| k).filter(|k| *k < next).max();
+        Some(sort_key_between(last, Some(next)))
     }
 
     /// Chỗ đang đứng của các dòng này, để Hoàn tác.
@@ -402,9 +370,9 @@ mod tests {
             sort_key: key.into(),
         };
         data.folders = vec![
-            folder(A, None, "A", "a0"),
-            folder(B, Some(A), "B", "a1"),
-            folder(C, None, "C", "a2"),
+            folder(A, None, "A", "Zz"),
+            folder(B, Some(A), "B", "a0V"),
+            folder(C, None, "C", "a2V"),
         ];
         data.pdfs[0].folder = Some(A);
         data.pdfs[1].folder = Some(A);
@@ -417,26 +385,52 @@ mod tests {
     #[test]
     fn the_tree_shows_what_is_open() {
         let l = library();
-        let rows = |open: &[FolderId]| -> Vec<(Entry, usize)> {
-            let rows = l.tree(open).into_iter();
+        let rows = |open: &[FolderId], only| -> Vec<(Entry, usize)> {
+            let rows = l.tree(open, only).into_iter();
             rows.map(|r| (r.entry, r.depth)).collect()
         };
-        assert_eq!(rows(&[]), [(Entry::Folder(A), 0), (Entry::Folder(C), 0)]);
+        let all = rows(&[], None);
+        assert_eq!(all.len(), 2 + 4 + 3, "file ở ngoài cũng nằm trong cây");
+        assert_eq!(all[0], (Entry::Folder(A), 0));
         assert_eq!(
-            rows(&[A, B]),
+            rows(&[A, B], None)[..5],
             [
                 (Entry::Folder(A), 0),
+                (pdf(1), 1),
                 (Entry::Folder(B), 1),
                 (note(1), 2),
-                (pdf(1), 1),
                 (pdf(2), 1),
-                (Entry::Folder(C), 0),
             ]
         );
         assert_eq!(l.folder_path(B), "A / B");
-        assert_eq!(l.count_in(A), 3);
-        assert!(!l.loose(Group::Pdf).contains(&ItemId::Pdf(DocId(1))));
+        assert_eq!(
+            (l.count_in(A, None), l.count_in(A, Some(Group::Pdf))),
+            (3, 2)
+        );
         assert_eq!(l.items(Group::Pdf).len(), 6);
+        // Lọc PDF: B chỉ có ghi chú nên ẩn, C trống nên còn
+        let pdfs = rows(&[A, B, C], Some(Group::Pdf));
+        assert!(!pdfs.iter().any(|(e, _)| *e == Entry::Folder(B)));
+        assert!(pdfs.iter().any(|(e, _)| *e == Entry::Folder(C)));
+        assert!(!pdfs.iter().any(|(e, _)| *e == note(2)));
+    }
+
+    #[test]
+    fn new_files_go_near_what_is_selected() {
+        let mut l = library();
+        assert_eq!(l.place_for(Group::Pdf, None), None);
+        l.current.as_mut().unwrap().homes = [Some(A), Some(C)];
+        let near = |group, at| l.place_for(group, at);
+        assert_eq!(near(Group::Pdf, None), Some(A));
+        assert_eq!(near(Group::Pdf, Some(pdf(3))), Some(A), "file ở ngoài");
+        assert_eq!(near(Group::Note, Some(Entry::Folder(B))), Some(B));
+        assert_eq!(near(Group::Pdf, Some(note(1))), Some(B));
+        assert_eq!(
+            near(Group::Note, Some(note(1))),
+            Some(C),
+            "B nằm trong nơi của PDF"
+        );
+        assert_eq!(near(Group::Note, Some(pdf(1))), Some(C));
     }
 
     #[test]
@@ -450,19 +444,45 @@ mod tests {
             [Entry::Folder(A), pdf(3)]
         );
         let beside = |row, after| Spot::Beside { row, after };
+        // Khác loại vẫn xếp cạnh nhau, theo thứ tự đang thấy
         let moves = l.plan(&[pdf(4), note(2), pdf(3)], beside(pdf(1), true));
         l.show_moves(&moves, None);
         assert_eq!(
             l.children(Some(A)),
-            [Entry::Folder(B), pdf(1), pdf(4), pdf(3), pdf(2), note(2)]
+            [pdf(1), pdf(3), pdf(4), note(2), Entry::Folder(B), pdf(2)]
         );
         // Thả ngay chỗ đang đứng
-        assert!(l.plan(&[pdf(4)], beside(pdf(1), true)).is_empty());
+        assert!(l.plan(&[pdf(3)], beside(pdf(1), true)).is_empty());
         assert!(l.plan(&[pdf(4)], beside(pdf(4), false)).is_empty());
-        let moves = l.plan(&[pdf(2), pdf(3)], beside(pdf(1), false));
+        let moves = l.plan(&[pdf(2), Entry::Folder(B)], beside(pdf(1), false));
         l.show_moves(&moves, None);
-        let pdfs: Vec<_> = l.children(Some(A))[1..5].to_vec();
-        assert_eq!(pdfs, [pdf(2), pdf(3), pdf(1), pdf(4)]);
+        assert_eq!(
+            l.children(Some(A)),
+            [Entry::Folder(B), pdf(2), pdf(1), pdf(3), pdf(4), note(2)]
+        );
+        // Dòng làm mốc cũng đang được kéo
+        let moves = l.plan(&[pdf(1), pdf(4)], beside(pdf(1), true));
+        l.show_moves(&moves, None);
+        assert_eq!(l.children(Some(A))[1..5], [pdf(2), pdf(1), pdf(4), pdf(3)]);
+    }
+
+    #[test]
+    fn rows_with_the_same_key_can_still_be_split() {
+        let mut l = library();
+        let p = l.current.as_mut().unwrap();
+        for d in &mut p.pdfs {
+            (d.folder, d.sort_key) = (Some(C), "a5".into());
+        }
+        let moves = l.plan(
+            &[note(2)],
+            Spot::Beside {
+                row: pdf(2),
+                after: true,
+            },
+        );
+        assert_eq!(moves[0].entry, note(2), "dòng đang kéo đứng đầu");
+        l.show_moves(&moves, None);
+        assert_eq!(l.children(Some(C))[..4], [pdf(1), pdf(2), note(2), pdf(3)]);
     }
 
     #[test]
@@ -471,7 +491,6 @@ mod tests {
         let inside = l.children(Some(A));
         let before = l.places(inside);
         l.show_moves(&[], Some(A));
-        assert_eq!(l.tree(&[]).len(), 2);
         assert_eq!(l.parent_of(Entry::Folder(B)), None);
         assert_eq!(l.parent_of(pdf(1)), None);
         assert_eq!(before.len(), 3);

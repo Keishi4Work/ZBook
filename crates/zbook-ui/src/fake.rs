@@ -355,7 +355,7 @@ impl State {
         self.projects.iter().map(|p| p.summary()).collect()
     }
 
-    fn pdf_from_path(&mut self, path: &Path, after: Option<&str>) -> PdfItem {
+    fn pdf_from_path(&mut self, path: &Path, sort_key: String) -> PdfItem {
         let title = stem(path);
         let id = DocId(self.fresh_id());
         PdfItem {
@@ -365,7 +365,7 @@ impl State {
             page_count: known_pages(&title),
             title,
             path: path.to_owned(),
-            sort_key: sort_key_between(after, None),
+            sort_key,
             folder: None,
             read: Vec::new(),
             skipped: Vec::new(),
@@ -388,6 +388,21 @@ impl Project {
         s.total_pages = d.pdfs.iter().filter_map(PdfItem::counted_pages).sum();
         s.books = d.pdfs.iter().take(SHELF_BOOKS).map(Book::from).collect();
         s
+    }
+
+    /// Khóa cho thứ mới thêm vào cây.
+    fn next_key(&self) -> String {
+        let d = &self.data;
+        let folders = d.folders.iter().map(|f| f.sort_key.as_str());
+        let pdfs = d.pdfs.iter().map(|d| d.sort_key.as_str());
+        let notes = d.notes.iter().map(|n| n.sort_key.as_str());
+        sort_key_between(folders.chain(pdfs).chain(notes).max(), None)
+    }
+
+    /// `None`, hoặc thư mục đã gỡ, là nơi nhận file mới loại này.
+    fn place(&self, group: Group, folder: Option<FolderId>) -> Option<FolderId> {
+        let known = |id: &FolderId| self.data.folders.iter().any(|f| f.id == *id);
+        (folder.filter(known)).or(self.data.homes[group.index()].filter(known))
     }
 
     fn data(&self) -> ProjectData {
@@ -753,6 +768,7 @@ impl State {
     }
 }
 
+/// `n` khóa thứ tự liên tiếp.
 fn keys(n: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(n);
     for _ in 0..n {
@@ -822,7 +838,8 @@ fn sample_project() -> Project {
         ("Câu hỏi chưa rõ", NOW_MS - 12 * HOUR_MS),
     ]
     .into_iter()
-    .zip(keys(4))
+    // Ghi chú đứng sau PDF trong cùng một thứ tự
+    .zip(keys(SAMPLE_PDFS.len() + 4).split_off(SAMPLE_PDFS.len()))
     .enumerate()
     .map(|(i, ((title, modified_ms), sort_key))| NoteItem {
         id: NoteId(i as i64 + 1),
@@ -867,8 +884,7 @@ fn sample_project() -> Project {
             layout: SavedLayout {
                 workspace,
                 split: crate::theme::metrics::SPLIT_PDF_NOTE,
-                folded: [false; 2],
-                tree_folded: false,
+                filter: None,
                 open_folders: Vec::new(),
                 recent: vec![
                     note(1),
@@ -887,6 +903,8 @@ fn sample_project() -> Project {
                 at_ms: YESTERDAY_2240_MS,
                 heading: Some("4.3 Kỳ vọng có điều kiện".into()),
             }),
+            homes: [None; 2],
+            notice: None,
         },
         removed_pdfs: Vec::new(),
     }
@@ -968,6 +986,8 @@ fn small_project(
             expressed: 0,
             layout: SavedLayout::default(),
             last_session: None,
+            homes: [None; 2],
+            notice: None,
         },
         removed_pdfs: Vec::new(),
     }
@@ -1076,10 +1096,23 @@ impl LibraryService for MemoryLibrary {
     fn create_project(&self, new: NewProject, _: &App) -> Task<Result<ProjectData>> {
         self.write("create_project", |state| {
             let mut project = small_project(state.fresh_id(), &new.name, Some(NOW_MS), &[], false);
+            for name in [crate::strings::PDF_FOLDER, crate::strings::NOTES_FOLDER] {
+                let (id, sort_key) = (FolderId(state.fresh_id()), project.next_key());
+                project.data.folders.push(FolderItem {
+                    id,
+                    parent: None,
+                    name: name.into(),
+                    path: new.folder.join(name),
+                    sort_key,
+                });
+                project.data.layout.open_folders.push(id);
+            }
+            let ids: Vec<_> = project.data.folders.iter().map(|f| Some(f.id)).collect();
+            project.data.homes = [ids[0], ids[1]];
             project.data.summary.folder = new.folder;
             for path in new.pdfs.iter().filter(|p| is_pdf(p)) {
-                let after = project.data.pdfs.last().map(|p| p.sort_key.clone());
-                let item = state.pdf_from_path(path, after.as_deref());
+                let mut item = state.pdf_from_path(path, project.next_key());
+                item.folder = ids[0];
                 project.data.pdfs.push(item);
             }
             let data = project.data();
@@ -1137,8 +1170,9 @@ impl LibraryService for MemoryLibrary {
                     report.duplicates.push(old.id);
                     continue;
                 }
-                let after = pdfs.iter().map(|d| d.sort_key.clone()).max();
-                let mut item = s.pdf_from_path(&path, after.as_deref());
+                let p = s.project(project)?;
+                let (key, folder) = (p.next_key(), p.place(Group::Pdf, folder));
+                let mut item = s.pdf_from_path(&path, key);
                 item.folder = folder;
                 s.project(project)?.data.pdfs.push(item.clone());
                 report.added.push(item);
@@ -1272,12 +1306,12 @@ impl LibraryService for MemoryLibrary {
         self.write("create_note", |s| {
             let id = NoteId(s.fresh_id());
             let p = s.project(project)?;
-            let after = p.data.notes.iter().map(|n| n.sort_key.as_str()).max();
+            let folder = p.place(Group::Note, folder);
             let item = NoteItem {
                 id,
                 path: p.data.summary.folder.join(format!("{title}.md")),
                 title: title.into(),
-                sort_key: sort_key_between(after, None),
+                sort_key: p.next_key(),
                 folder,
                 modified_ms: NOW_MS,
             };
@@ -1294,9 +1328,11 @@ impl LibraryService for MemoryLibrary {
                 Err(e) => return Task::ready(Err(e)),
             }
         };
-        let existing = self
-            .project(project)
-            .and_then(|p| p.notes.into_iter().find(|n| n.title.as_ref() == title));
+        let data = self.project(project);
+        // Như bản thật: PDF còn trong nơi của PDF thì ghi chú về nơi của ghi chú
+        let shelved = data.as_ref().is_some_and(|p| p.homes[0] == folder);
+        let folder = folder.filter(|_| !shelved);
+        let existing = data.and_then(|p| p.notes.into_iter().find(|n| n.title.as_ref() == title));
         match existing {
             Some(note) => Task::ready(Ok(note)),
             None => self.create_note(project, title, folder, cx),
@@ -1461,10 +1497,10 @@ impl LibraryService for MemoryLibrary {
         _: &App,
     ) -> Task<Result<(FolderId, Arrangement)>> {
         self.write("create_folder", |s| {
-            let id = FolderId(s.fresh_id());
-            let data = &mut s.project(project)?.data;
-            let last = data.folders.iter().map(|f| f.sort_key.as_str()).max();
-            let key = new.key.unwrap_or_else(|| sort_key_between(last, None));
+            let id = new.id.unwrap_or(FolderId(s.fresh_id()));
+            let p = s.project(project)?;
+            let key = new.key.unwrap_or_else(|| p.next_key());
+            let data = &mut p.data;
             let taken = |name: &str| {
                 let siblings = data.folders.iter().filter(|f| f.parent == new.parent);
                 siblings.into_iter().any(|f| f.name.as_ref() == name)

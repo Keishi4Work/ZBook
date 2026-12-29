@@ -5,14 +5,16 @@
 
 use super::{Backend, files, items, lock, notes};
 use anyhow::{Context, Result, bail};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use zbook_core::links::{local_links, must_stay};
 use zbook_core::{FolderId, ProjectId};
-use zbook_store::folder::{self, Folder};
+use zbook_store::folder::{self, Folder, Homes};
 use zbook_store::notes::service::wait;
-use zbook_store::notes::text::Hash;
+use zbook_store::notes::text::{Hash, decode};
 use zbook_store::notes::{NoteError, names};
 use zbook_store::project::Project;
-use zbook_store::{doc, note};
+use zbook_store::{doc, note, note_key};
 use zbook_ui::service::{Arrangement, Entry, ItemId, Move, NewFolder};
 use zbook_ui::strings;
 
@@ -93,11 +95,14 @@ impl Backend {
             }
         }
         let rel = made.context("không tìm được tên cho thư mục mới")?;
-        let key = new.key;
+        let (key, again) = (new.key, new.id);
         let id = self
             .store
             .user(move |c| {
-                let id = folder::ensure(c, project, &rel)?;
+                let id = match again {
+                    Some(id) => folder::bring_back(c, project, &rel, id)?,
+                    None => folder::ensure(c, project, &rel)?,
+                };
                 if let Some(key) = key {
                     folder::set_sort_key(c, id, &key)?;
                 }
@@ -184,12 +189,7 @@ impl Backend {
                     bail!("ghi chú này thuộc project khác");
                 }
                 if folder::parent(&n.rel_path) != dir.as_deref() {
-                    let to = PathBuf::from(dir.unwrap_or_default());
-                    let rel = wait(self.notes.move_note(Self::note_ref(p, &n), to))?;
-                    let (rel, title) = notes::rel_and_title(&rel);
-                    self.store
-                        .user(move |c| note::rename(c, id, &rel, &title))
-                        .recv()?;
+                    self.carry_note(p, &n, dir.unwrap_or_default())?;
                 }
                 self.store
                     .user(move |c| note::set_sort_key(c, id, &key))
@@ -205,6 +205,20 @@ impl Backend {
                     .recv()?;
             }
         }
+        Ok(())
+    }
+
+    /// Dời file ghi chú vào thư mục `dir`, rỗng là ngay trong project.
+    fn carry_note(&self, p: &Project, n: &note::Note, dir: String) -> Result<()> {
+        let id = n.id;
+        let rel = wait(
+            self.notes
+                .move_note(Self::note_ref(p, n), PathBuf::from(dir)),
+        )?;
+        let (rel, title) = notes::rel_and_title(&rel);
+        self.store
+            .user(move |c| note::rename(c, id, &rel, &title))
+            .recv()?;
         Ok(())
     }
 
@@ -286,6 +300,124 @@ impl Backend {
             self.log.line(&format!("xóa thư mục trống: {e}"));
         }
         Ok(missed)
+    }
+
+    /// Project mới có sẵn hai thư mục thường: PDF và Ghi chú. Thư mục đã có ghi chú, như kho của app khác, thì người
+    /// dùng đã có cách xếp riêng: để nguyên.
+    pub(super) fn furnish(&self, p: &Project) -> Result<()> {
+        let _one = lock(&self.sync);
+        let mut homes = Homes::default();
+        if notes::scan(&p.folder)?.is_empty() {
+            homes.pdf = Some(self.home(p, strings::PDF_FOLDER)?);
+            homes.note = Some(self.home(p, strings::NOTES_FOLDER)?);
+        }
+        let id = p.id;
+        self.store
+            .user(move |c| folder::set_homes(c, id, homes))
+            .recv()?;
+        Ok(())
+    }
+
+    /// Thư mục tên này, ngay trong project; chưa có thì tạo.
+    fn home(&self, p: &Project, name: &'static str) -> Result<FolderId> {
+        let id = p.id;
+        let known = self.store.read(move |c| folder::find(c, id, name)).recv()?;
+        if let Some(f) = known {
+            return Ok(f.id);
+        }
+        wait(self.notes.new_dir(p.folder.clone(), name.into()))?;
+        Ok(self
+            .store
+            .user(move |c| folder::ensure(c, id, name))
+            .recv()?)
+    }
+
+    /// Project của bản app còn tách PDF và ghi chú thành hai mục: xếp các file ở ngoài vào hai thư mục có sẵn của
+    /// project mới. Thư mục người dùng đã tự xếp thì giữ nguyên. Trả về hai thư mục ấy và câu báo cho người dùng, nếu
+    /// có gì đổi chỗ; `None` khi đã xếp từ trước.
+    ///
+    /// Dừng giữa chừng thì lần mở sau làm tiếp: mỗi file dời xong là đã đúng chỗ, dấu "đã xếp" ghi sau cùng.
+    pub(super) fn tidy(&self, p: &Project) -> Result<Option<(Homes, Option<String>)>> {
+        let _one = lock(&self.sync);
+        let id = p.id;
+        let (done, folders, pdfs, all) = self
+            .store
+            .read(move |c| {
+                Ok((
+                    folder::is_one_tree(c, id)?,
+                    folder::list(c, id)?,
+                    folder::loose_docs(c, id)?,
+                    note::list(c, id)?,
+                ))
+            })
+            .recv()?;
+        if done {
+            return Ok(None);
+        }
+        let loose = |n: &&note::Note| folder::parent(&n.rel_path).is_none();
+        let going: Vec<_> = all.iter().filter(loose).cloned().collect();
+        let have = |name: &str| {
+            folders
+                .iter()
+                .any(|f| note_key(&f.rel_path) == note_key(name))
+        };
+        let mut homes = Homes::default();
+        if folders.is_empty() || pdfs > 0 || have(strings::PDF_FOLDER) {
+            homes.pdf = Some(self.home(p, strings::PDF_FOLDER)?);
+        }
+        if folders.is_empty() || !going.is_empty() || have(strings::NOTES_FOLDER) {
+            homes.note = Some(self.home(p, strings::NOTES_FOLDER)?);
+        }
+        let stay = self.held(p, &going, &all)?;
+        let (mut moved, mut left) = (0, 0);
+        for n in &going {
+            let dir = strings::NOTES_FOLDER.to_owned();
+            if stay.contains(&note_key(&n.rel_path)) {
+                left += 1;
+            } else if let Err(e) = self.carry_note(p, n, dir) {
+                self.log.line(&format!("xếp ghi chú {}: {e:#}", n.id.0));
+                left += 1;
+            } else {
+                moved += 1;
+            }
+        }
+        self.store
+            .user(move |c| folder::make_one_tree(c, id, homes))
+            .recv()?;
+        Ok(Some((homes, strings::tidied(pdfs, moved, left))))
+    }
+
+    /// Những ghi chú trong `going` phải ở lại: còn chữ trong nháp, hoặc dời đi thì có link tới file khác bị hỏng.
+    fn held(
+        &self,
+        p: &Project,
+        going: &[note::Note],
+        all: &[note::Note],
+    ) -> Result<BTreeSet<String>> {
+        let mut stay: BTreeSet<String> = self.drafted(p)?.into_iter().collect();
+        let names: Vec<String> = going.iter().map(|n| note_key(&n.rel_path)).collect();
+        let mut links = Vec::new();
+        for n in all {
+            let me = note_key(&n.rel_path);
+            let Ok(bytes) = std::fs::read(p.folder.join(&n.rel_path)) else {
+                stay.insert(me);
+                continue;
+            };
+            let Some((text, _)) = decode(&bytes) else {
+                continue;
+            };
+            let dir = folder::parent(&n.rel_path).unwrap_or_default();
+            for to in local_links(&text, dir) {
+                let key = note_key(&to);
+                if names.contains(&key) || p.folder.join(&to).exists() {
+                    links.push((me.clone(), key));
+                }
+            }
+        }
+        // Ghi chú ở lại vì lý do khác cũng giữ những ghi chú nối với nó
+        let going: Vec<String> = names.into_iter().filter(|n| !stay.contains(n)).collect();
+        stay.extend(must_stay(&going, &links));
+        Ok(stay)
     }
 
     /// Thư mục vừa bị đổi tên hoặc dời bằng app khác: nhận ra nhờ ghi chú bên trong, để PDF và thứ tự đi theo. `names`

@@ -127,7 +127,7 @@ fn project_json_rebuilds_the_tree() {
     assert_eq!(got[0].folder, Some(at));
 }
 
-/// Kho của bản 0.1.0-12 (schema 2) lên schema 3: không mất dòng nào, có bản sao lưu trước khi đổi.
+/// Kho của bản 0.1.0-12 (schema 2) lên bản mới nhất: không mất dòng nào, có bản sao lưu trước khi đổi.
 #[test]
 fn a_database_from_the_previous_release_upgrades_in_place() {
     let dir = tempfile::tempdir().unwrap();
@@ -146,7 +146,7 @@ fn a_database_from_the_previous_release_upgrades_in_place() {
         .unwrap();
     }
     let db = Db::at(dir);
-    assert_eq!(schema::version(&db.user).unwrap(), 3);
+    assert_eq!(schema::version(&db.user).unwrap(), 4);
     let p = project::list(&db.user).unwrap().remove(0);
     let docs = doc::list(&db.user, p.id).unwrap();
     assert_eq!((docs.len(), docs[0].folder), (1, None));
@@ -156,4 +156,106 @@ fn a_database_from_the_previous_release_upgrades_in_place() {
     assert_eq!(count(&db.user, "SELECT count(*) FROM folder"), 0);
     let backups = std::fs::read_dir(db.dir.path().join("backups")).unwrap();
     assert!(backups.count() > 0, "phải sao lưu trước khi nâng cấp");
+}
+
+/// Kho của bản thử 28/12 (schema 3): mỗi loại còn dãy khóa riêng. Gom thành một cây thì giữ thứ tự của từng loại, và
+/// thứ mới thêm luôn đứng cuối cả cây.
+#[test]
+fn three_orders_become_one() {
+    let db = Db::new();
+    let c = &db.user;
+    let p = db.project("p");
+    assert!(!folder::is_one_tree(c, p).unwrap());
+    let old = folder::ensure(c, p, "Cũ").unwrap();
+    let (a, b, gone) = (
+        db.doc(p, "a", &["x"]),
+        db.doc(p, "b", &["x"]),
+        db.doc(p, "đã gỡ", &["x"]),
+    );
+    folder::put_doc(c, p, b, Some(old), None).unwrap();
+    doc::remove(c, p, gone, NOW).unwrap();
+    let n = note::create(c, p, "n.md", "n").unwrap();
+    // Như bản cũ ghi: ba loại trùng khóa nhau
+    for sql in [
+        "UPDATE folder SET sort_key = 'a0'",
+        "UPDATE note SET sort_key = 'a0'",
+        "UPDATE project_doc SET sort_key = 'a' || (3 - doc_id)",
+    ] {
+        c.execute(sql, []).unwrap();
+    }
+    let pdf = folder::ensure(c, p, "PDF").unwrap();
+    let homes = folder::Homes {
+        pdf: Some(pdf),
+        note: None,
+    };
+    folder::make_one_tree(c, p, homes).unwrap();
+    assert!(folder::is_one_tree(c, p).unwrap());
+    assert_eq!(folder::homes(c, p).unwrap(), homes);
+    let docs = doc::list(c, p).unwrap();
+    let at: Vec<_> = docs.iter().map(|d| (d.doc.id, d.folder)).collect();
+    assert_eq!(
+        at,
+        [(b, Some(old)), (a, Some(pdf))],
+        "đang xếp ở đâu thì ở đó"
+    );
+    let mut keys: Vec<_> = folder::list(c, p)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.sort_key)
+        .collect();
+    keys.extend(docs.into_iter().map(|d| d.sort_key));
+    keys.push(note::get(c, n).unwrap().unwrap().sort_key);
+    assert!(keys.is_sorted_by(|a, b| a < b), "{keys:?}");
+    doc::restore(c, p, gone).unwrap();
+    assert_eq!(
+        folder_of(&db, p, gone),
+        Some(pdf),
+        "hoàn tác gỡ về cạnh các PDF khác"
+    );
+
+    let last = db.doc(p, "mới", &["x"]);
+    let key = doc::list(c, p)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.doc.id == last);
+    assert!(key.unwrap().sort_key > *keys.last().unwrap());
+}
+
+#[test]
+fn a_home_survives_renames_and_undo_but_not_removal() {
+    let db = Db::new();
+    let c = &db.user;
+    let p = db.project("p");
+    let id = folder::ensure(c, p, "Ghi chú").unwrap();
+    let homes = folder::Homes {
+        pdf: None,
+        note: Some(id),
+    };
+    folder::set_homes(c, p, homes).unwrap();
+    folder::rename(c, id, "Bài học").unwrap();
+    assert_eq!(folder::homes(c, p).unwrap(), homes);
+    let file = project_file::build(c, p).unwrap();
+    assert_eq!(
+        (file.note_folder.as_deref(), file.one_tree),
+        (Some("Bài học"), true)
+    );
+
+    folder::remove(c, id).unwrap();
+    assert_eq!(folder::homes(c, p).unwrap(), folder::Homes::default());
+    assert_ne!(
+        folder::ensure(c, p, "Khác").unwrap(),
+        id,
+        "số cũ không dùng lại"
+    );
+    assert_eq!(folder::bring_back(c, p, "Bài học", id).unwrap(), id);
+    assert_eq!(folder::homes(c, p).unwrap(), homes);
+
+    // Mở lại trên máy khác
+    let fresh = Db::new();
+    let at = Path::new("/noi khac/p");
+    let (q, _) = project_file::open_folder(&fresh.user, at, Some(&file), |_| false, NOW).unwrap();
+    assert!(folder::is_one_tree(&fresh.user, q).unwrap());
+    let home = folder::homes(&fresh.user, q).unwrap().note.unwrap();
+    let home = folder::get(&fresh.user, home).unwrap().unwrap();
+    assert_eq!(home.rel_path, "Bài học");
 }

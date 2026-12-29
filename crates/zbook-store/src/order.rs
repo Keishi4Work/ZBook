@@ -3,6 +3,7 @@
 use crate::error::{Error, Result};
 use crate::util::{all, atomic, exec, first};
 use rusqlite::Connection;
+use zbook_core::ProjectId;
 use zbook_core::workspace::sort_key_between;
 
 /// Bảng có cột `sort_key`, thu hẹp vào các dòng cùng danh sách với `?1`.
@@ -35,19 +36,50 @@ pub(crate) const FOLDERS: Ordered = Ordered {
     list: "project_id = ?1",
 };
 
+/// Thư mục, PDF và note của một project chung một thứ tự, để người dùng xếp chúng xen kẽ được. PDF đã gỡ cũng tính, vì
+/// hoàn tác thì nó về chỗ cũ.
+const TREE: [Ordered; 3] = [FOLDERS, DOCS, NOTES];
+
+/// Khóa cho thứ mới thêm vào cây của project.
+pub(crate) fn end_of_tree(conn: &Connection, project: ProjectId) -> Result<String> {
+    let mut last: Option<String> = None;
+    for list in &TREE {
+        last = last.max(list.last_key(conn, project.0)?);
+    }
+    Ok(sort_key_between(last.as_deref(), None))
+}
+
+/// Chia lại khóa cho cả cây: thư mục, rồi PDF, rồi note, giữ thứ tự đang có của từng loại. Dùng khi ba loại còn xếp
+/// riêng, tức mỗi loại có dãy khóa của mình.
+pub(crate) fn join_tree(conn: &Connection, project: ProjectId) -> Result<()> {
+    atomic(conn, || {
+        let mut last: Option<String> = None;
+        for list in &TREE {
+            for (id, _) in list.others(conn, project.0, NOTHING)? {
+                let key = sort_key_between(last.as_deref(), None);
+                list.set_key(conn, project.0, id, &key)?;
+                last = Some(key);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Không dòng nào có số này.
+const NOTHING: i64 = -1;
+
 impl Ordered {
+    fn last_key(&self, conn: &Connection, list: i64) -> Result<Option<String>> {
+        let sql = format!(
+            "SELECT max(sort_key) FROM {} WHERE {}",
+            self.table, self.list
+        );
+        Ok(first(conn, &sql, [list], |r| r.get(0))?.flatten())
+    }
+
     /// Khóa cho phần tử thêm vào cuối danh sách.
     pub(crate) fn key_at_end(&self, conn: &Connection, list: i64) -> Result<String> {
-        let last: Option<String> = first(
-            conn,
-            &format!(
-                "SELECT max(sort_key) FROM {} WHERE {}",
-                self.table, self.list
-            ),
-            [list],
-            |r| r.get(0),
-        )?
-        .flatten();
+        let last = self.last_key(conn, list)?;
         Ok(sort_key_between(last.as_deref(), None))
     }
 
