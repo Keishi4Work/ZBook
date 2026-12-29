@@ -328,8 +328,9 @@ impl Library {
         if self.project_id() != Some(project) {
             return;
         }
+        let newest = new.rev >= self.arranged;
         self.arranged = self.arranged.max(new.rev);
-        if let Some(p) = &mut self.current {
+        if let Some(p) = self.current.as_mut().filter(|_| newest) {
             for (id, folder, key) in new.pdfs {
                 if let Some(d) = p.pdfs.iter_mut().find(|d| d.id == id) {
                     (d.folder, d.sort_key) = (folder, key);

@@ -188,6 +188,10 @@ impl Backend {
                 if n.project != project {
                     bail!("ghi chú này thuộc project khác");
                 }
+                // Hoàn tác có thể nhắc tới ghi chú đã xóa, mà chỗ cũ của nó nay là một file khác
+                if n.removed_at.is_some() {
+                    bail!("ghi chú này đã bị xóa");
+                }
                 if folder::parent(&n.rel_path) != dir.as_deref() {
                     self.carry_note(p, &n, dir.unwrap_or_default())?;
                 }
@@ -308,8 +312,8 @@ impl Backend {
         let _one = lock(&self.sync);
         let mut homes = Homes::default();
         if notes::scan(&p.folder)?.is_empty() {
-            homes.pdf = Some(self.home(p, strings::PDF_FOLDER)?);
-            homes.note = Some(self.home(p, strings::NOTES_FOLDER)?);
+            homes.pdf = Some(self.home(p, strings::PDF_FOLDER)?.id);
+            homes.note = Some(self.home(p, strings::NOTES_FOLDER)?.id);
         }
         let id = p.id;
         self.store
@@ -318,18 +322,36 @@ impl Backend {
         Ok(())
     }
 
-    /// Thư mục tên này, ngay trong project; chưa có thì tạo.
-    fn home(&self, p: &Project, name: &'static str) -> Result<FolderId> {
+    /// Thư mục tên này, ngay trong project; chưa có thì tạo. Trên đĩa đã có thư mục chỉ khác cách viết, như `pdf`, thì
+    /// dùng nó với đúng tên đang có. Tên bị một file hay một liên kết chiếm thì thêm số.
+    fn home(&self, p: &Project, name: &'static str) -> Result<Folder> {
         let id = p.id;
         let known = self.store.read(move |c| folder::find(c, id, name)).recv()?;
         if let Some(f) = known {
-            return Ok(f.id);
+            return Ok(f);
         }
-        wait(self.notes.new_dir(p.folder.clone(), name.into()))?;
-        Ok(self
-            .store
-            .user(move |c| folder::ensure(c, id, name))
-            .recv()?)
+        let mut there = Vec::new();
+        for item in std::fs::read_dir(&p.folder)? {
+            let item = item?;
+            if let Ok(name) = item.file_name().into_string() {
+                there.push((name, item.file_type()?.is_dir()));
+            }
+        }
+        let mut names = (1..1000).map(|n| match n {
+            1 => name.to_owned(),
+            n => format!("{name} ({n})"),
+        });
+        let rel = names.find_map(|want| {
+            match there.iter().find(|(n, _)| note_key(n) == note_key(&want)) {
+                Some((as_written, true)) => Some(as_written.clone()),
+                Some((_, false)) => None,
+                None => Some(want),
+            }
+        });
+        let rel = rel.context("không tìm được tên cho thư mục mới")?;
+        wait(self.notes.new_dir(p.folder.clone(), PathBuf::from(&rel)))?;
+        let made = self.store.user(move |c| folder::ensure(c, id, &rel));
+        self.folder_now(id, made.recv()?)
     }
 
     /// Project của bản app còn tách PDF và ghi chú thành hai mục: xếp các file ở ngoài vào hai thư mục có sẵn của
@@ -363,18 +385,19 @@ impl Backend {
         };
         let mut homes = Homes::default();
         if folders.is_empty() || pdfs > 0 || have(strings::PDF_FOLDER) {
-            homes.pdf = Some(self.home(p, strings::PDF_FOLDER)?);
+            homes.pdf = Some(self.home(p, strings::PDF_FOLDER)?.id);
         }
+        let mut into = String::new();
         if folders.is_empty() || !going.is_empty() || have(strings::NOTES_FOLDER) {
-            homes.note = Some(self.home(p, strings::NOTES_FOLDER)?);
+            let home = self.home(p, strings::NOTES_FOLDER)?;
+            (homes.note, into) = (Some(home.id), home.rel_path);
         }
-        let stay = self.held(p, &going, &all)?;
+        let stay = self.held(p, &into, &going, &all)?;
         let (mut moved, mut left) = (0, 0);
         for n in &going {
-            let dir = strings::NOTES_FOLDER.to_owned();
             if stay.contains(&note_key(&n.rel_path)) {
                 left += 1;
-            } else if let Err(e) = self.carry_note(p, n, dir) {
+            } else if let Err(e) = self.carry_note(p, n, into.clone()) {
                 self.log.line(&format!("xếp ghi chú {}: {e:#}", n.id.0));
                 left += 1;
             } else {
@@ -387,15 +410,31 @@ impl Backend {
         Ok(Some((homes, strings::tidied(pdfs, moved, left))))
     }
 
-    /// Những ghi chú trong `going` phải ở lại: còn chữ trong nháp, hoặc dời đi thì có link tới file khác bị hỏng.
+    /// Những ghi chú trong `going` phải ở lại thay vì vào `into`: còn chữ trong nháp, là liên kết, trùng tên với ghi
+    /// chú đã có ở đó, hoặc dời đi thì có link tới file khác bị hỏng.
     fn held(
         &self,
         p: &Project,
+        into: &str,
         going: &[note::Note],
         all: &[note::Note],
     ) -> Result<BTreeSet<String>> {
         let mut stay: BTreeSet<String> = self.drafted(p)?.into_iter().collect();
         let names: Vec<String> = going.iter().map(|n| note_key(&n.rel_path)).collect();
+        let mut there = BTreeSet::new();
+        if !going.is_empty() {
+            for item in std::fs::read_dir(p.folder.join(into))? {
+                there.insert(note_key(&item?.file_name().to_string_lossy()));
+            }
+        }
+        for n in going {
+            let is_link = |m: std::fs::Metadata| m.is_symlink();
+            if there.contains(&note_key(&n.rel_path))
+                || std::fs::symlink_metadata(p.folder.join(&n.rel_path)).is_ok_and(is_link)
+            {
+                stay.insert(note_key(&n.rel_path));
+            }
+        }
         let mut links = Vec::new();
         for n in all {
             let me = note_key(&n.rel_path);
@@ -458,7 +497,9 @@ impl Backend {
             for n in &notes {
                 let now = self.note_now(n.id)?;
                 if now.rel_path != n.rel_path {
-                    let follow = self.notes.follow(Self::note_ref(p, &now));
+                    let follow = self
+                        .notes
+                        .follow(Self::note_ref(p, &now), n.rel_path.clone().into());
                     if let Err(e) = wait(follow) {
                         self.log.line(&format!("theo ghi chú vừa dời: {e}"));
                     }

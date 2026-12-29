@@ -229,12 +229,13 @@ impl Backend {
     /// Ghi nhận tên file mới của một note đã có. Editor đang mở nó, nếu có, ghi tiếp vào chỗ mới.
     fn note_moved(&self, p: &Project, id: NoteId, name: &str) -> Result<note::Note> {
         let (rel, title) = rel_and_title(Path::new(name));
+        let was = self.note_now(id)?.rel_path;
         let row = self.store.user(move |c| {
             note::rename(c, id, &rel, &title)?;
             note::get(c, id)?.ok_or(Error::NotFound("note"))
         });
         let row = row.recv()?;
-        if let Err(e) = wait(self.notes.follow(Self::note_ref(p, &row))) {
+        if let Err(e) = wait(self.notes.follow(Self::note_ref(p, &row), was.into())) {
             self.log.line(&format!("theo ghi chú vừa dời: {e}"));
         }
         Ok(row)
@@ -419,9 +420,9 @@ impl Backend {
     }
 
     pub(super) async fn trash_note(&self, project: ProjectId, id: NoteId) -> Result<()> {
+        let _one = lock(&self.sync);
         let p = self.project_now(project)?;
         let n = self.note_now(id)?;
-        let _one = lock(&self.sync);
         self.trash(&p, &n)
     }
 
@@ -442,9 +443,9 @@ impl Backend {
         id: NoteId,
         name: String,
     ) -> Result<()> {
+        let _one = lock(&self.sync);
         let p = self.project_now(project)?;
         let n = self.note_now(id)?;
-        let _one = lock(&self.sync);
         let rel = wait(self.notes.rename(Self::note_ref(&p, &n), name))?;
         let (rel, title) = rel_and_title(&rel);
         self.store

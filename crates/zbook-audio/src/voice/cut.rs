@@ -100,24 +100,27 @@ fn bare(word: &str) -> &str {
     word.trim_matches(|c: char| !c.is_alphanumeric())
 }
 
-/// `None`: đừng chia trước từ `at`. Số nhỏ là chỗ tốt hơn.
-fn rank(words: &[&str], at: usize) -> Option<u8> {
+/// Chỗ chỉ dùng khi không còn chỗ nào khác: giữa hai số, hay giữa một cặp từ nối.
+const LAST: u8 = 4;
+
+/// Số nhỏ là chỗ tốt hơn để chia trước từ `at`.
+fn rank(words: &[&str], at: usize) -> u8 {
     let (prev, next) = (bare(words[at - 1]), bare(words[at]));
     // Dấu câu kẹp trong ngoặc hay dấu nháy vẫn là dấu câu
     let mark = words[at - 1]
         .trim_end_matches(['"', '\'', '”', '’', ')', ']', '»'])
         .ends_with([',', ';', ':', '.', '!', '?', '…']);
     if mark {
-        return Some(0);
+        return 0;
     }
     let after = words.get(at + 1).map_or("", |w| bare(w));
     let number = |w: &str| NUMBER.contains(&w) || w.starts_with(|c: char| c.is_ascii_digit());
     if PAIR.contains(&(prev, next)) || (number(prev) && number(next)) {
-        return None;
+        return LAST;
     }
     let hangs = CLAUSE.contains(&prev) || PHRASE.contains(&prev);
     let opens = |list: &[&str]| list.contains(&next);
-    Some(if hangs {
+    if hangs {
         // Từ nối bị bỏ lại cuối phần trước
         3
     } else if opens(CLAUSE) || PAIR.contains(&(next, after)) {
@@ -126,7 +129,7 @@ fn rank(words: &[&str], at: usize) -> Option<u8> {
         2
     } else {
         3
-    })
+    }
 }
 
 /// `words`: chữ sẽ đọc, đã chuẩn hóa. `sizes`: số ký tự phiên âm của từng từ, kể cả dấu cách sau nó.
@@ -157,13 +160,23 @@ pub fn cut(words: &[&str], sizes: &[usize]) -> Vec<(Range<usize>, Rest)> {
             .filter_map(|at| {
                 let size = sums[at] - sums[from];
                 let short = size.min(sums[n] - sums[at]);
-                let rank = rank(words, at)?;
+                let rank = rank(words, at);
                 let least = if rank == 0 { MIN_AFTER_MARK } else { MIN };
                 (short >= least).then_some((rank, size.abs_diff(target), at))
             })
             .min();
-        // Không có chỗ nào ổn: đọc hết một hơi, còn hơn cắt bừa
-        let Some((rank, _, at)) = best else { break };
+        // Model chỉ ra tối đa 24 giây mỗi lượt: để dài hơn là mất chữ, nên thà cắt chỗ xấu
+        let Some((rank, _, at)) = best else {
+            // Còn một cụm tiếng Anh, chỉ chia được sau khi nó hết
+            match (from + 1..n).find(|&at| !inside[at] && sums[at] - sums[from] >= MIN) {
+                Some(at) => {
+                    out.push((from..at, Rest::Breath));
+                    from = at;
+                    continue;
+                }
+                None => break,
+            }
+        };
         let rest = if rank == 0 { Rest::Mark } else { Rest::Breath };
         out.push((from..at, rest));
         from = at;
@@ -224,8 +237,12 @@ mod tests {
 
     #[test]
     fn numbers_and_english_runs_stay_whole() {
-        let number = "không trăm hai mươi mốt ".repeat(20);
-        assert_eq!(parts(number.trim()).len(), 1);
+        let got = parts(&format!("tổng số là {} đồng", "hai trăm ".repeat(12)));
+        assert_eq!(got.len(), 1);
+        // Bảng số lọt vào thân bài: không có chỗ đẹp, nhưng để nguyên thì model đọc cụt
+        let got = parts("không trăm hai mươi mốt ".repeat(40).trim());
+        assert!(got.len() > 2);
+        assert!(got.iter().all(|p| p.chars().count() < MAX));
         let english = format!("<en>{}</en>", "a b c d ".repeat(60).trim());
         assert_eq!(parts(&english).len(), 1);
         assert_eq!(parts("dài").len(), 1);

@@ -2315,25 +2315,35 @@ impl Shell {
         });
         self.sidebar.update(cx, |side, cx| side.slide(&before, cx));
         let task = self.models.service.move_entries(project, moves, drop, cx);
+        self.tree_moves += 1;
+        let turn = self.tree_moves;
         self.run(task, window, cx, move |this, new, _, cx| {
             if this.project(cx) != Some(project) {
                 return;
             }
             let missed = new.missed.len();
-            this.arranged(project, new, cx);
+            // Còn lần dời sau đang chờ thì cây này đã cũ so với màn hình: để kết quả cuối cùng nói
+            if this.tree_moves == turn {
+                this.arranged(project, new, cx);
+            } else {
+                this.say_missed(&new, cx);
+            }
             then(this, missed, cx);
         });
     }
 
     /// Áp cây mới, báo những dòng không dời được.
     fn arranged(&mut self, project: ProjectId, new: Arrangement, cx: &mut Context<Self>) {
-        let missed = new.missed.clone();
+        self.say_missed(&new, cx);
         self.models.library.update(cx, |library, cx| {
             library.arrange(project, new);
             cx.notify();
         });
-        if let Some(first) = missed.first() {
-            self.say(Toast::error(s::not_moved(first, missed.len() - 1)), cx);
+    }
+
+    fn say_missed(&mut self, new: &Arrangement, cx: &mut Context<Self>) {
+        if let Some(first) = new.missed.first() {
+            self.say(Toast::error(s::not_moved(first, new.missed.len() - 1)), cx);
         }
     }
 

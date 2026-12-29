@@ -4,7 +4,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Đang ở (25/12/2026, 11:30 UTC, sau PR 26):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối, bôi đen bằng chuột thì có thanh định dạng, liên kết về PDF hiện thành chip. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; "Tóm tắt …" thì đưa dàn ý và mời viết ý chính trước; model tải ngay trong app (tiếp được sau khi mất mạng) hoặc chọn file có sẵn, và được nạp sẵn khi mở app. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Lời giải nghĩa của AI chép được sang ghi chú, thành khối "Từ AI" nhìn khác lời của mình. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-12 (dựng từ `6a0b4b3`) đã gửi Keishi.
 
-**Đợt 28/12, chưa merge, chưa chạy CI (nhánh `claude/project-thread-jx98ge`):** thư mục nhiều cấp trong project (LIB-10), dời file bằng kéo thả, `Ctrl+Shift+M` và chọn nhiều, có hoàn tác. Nhánh đã gộp cả nút cài đặt ở chân sidebar và nghe sách. 29/12 Keishi thử bản gộp và chọn đổi thư mục sang **một cây như VSCode**: bỏ mục "Thư mục" và "chưa xếp", project mới có sẵn hai thư mục thường "PDF" và "Ghi chú", lọc Tất cả / Ghi chú / PDF, tự xếp thứ tự, project cũ được xếp vào hai thư mục đó ở lần mở đầu. Kho lên phiên bản 4.
+**Đợt 28/12 (PR 27):** nút trạng thái ở chân sidebar, nghe sách, và cây thư mục. Hai agent khác đã soát phần thư mục và phần giọng (29/12). Phần thư mục: thư mục nhiều cấp trong project (LIB-10), dời file bằng kéo thả, `Ctrl+Shift+M` và chọn nhiều, có hoàn tác. Nhánh đã gộp cả nút cài đặt ở chân sidebar và nghe sách. 29/12 Keishi thử bản gộp và chọn đổi thư mục sang **một cây như VSCode**: bỏ mục "Thư mục" và "chưa xếp", project mới có sẵn hai thư mục thường "PDF" và "Ghi chú", lọc Tất cả / Ghi chú / PDF, tự xếp thứ tự, project cũ được xếp vào hai thư mục đó ở lần mở đầu. Kho lên phiên bản 4.
 
 **Làm tiếp theo thứ tự này:**
 
@@ -15,7 +15,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Chạy thử:** `cargo run -p zbook`; thêm `--sample` để xem dữ liệu mẫu. `ZBOOK_DATA_DIR=/tmp/thu` để không đụng dữ liệu thật. Cần PDFium (`cargo run -p xtask -- fetch-pdfium linux <thư mục>`, rồi `ZBOOK_PDFIUM=<thư mục>/libpdfium.so`) và Tesseract có `vie`, `eng`. Muốn có AI: `ZBOOK_LLAMA_SERVER=<đường dẫn llama-server b12939>`, rồi tải hoặc chọn file model trong Cài đặt.
 
-**Nghe sách (28/12, nhánh riêng, chưa merge):** đọc PDF thành tiếng trong app và xuất `.m4b`, xem `docs/11-nghe-sach.md`. Keishi đã chọn giọng, chưa duyệt giao diện. Đã kiểm gì, chưa kiểm gì: mục 7 của tài liệu đó.
+**Nghe sách (28/12, PR 27):** đọc PDF thành tiếng trong app và xuất `.m4b`, xem `docs/11-nghe-sach.md`. Keishi đã chọn giọng, chưa duyệt giao diện. Đã kiểm gì, chưa kiểm gì: mục 7 của tài liệu đó.
 
 ## Mốc
 
@@ -312,6 +312,8 @@ GNOME Shell 46 ẩn, fcitx5 5.1.7, Unikey kiểu Telex, bài gõ ở `prototypes
 
 ## Còn yếu, đã biết
 
+- Thư mục (lượt soát 29/12, chưa sửa, không mất chữ): app khác chỉ đổi hoa thường hay cách ghép dấu của tên thư mục thì tạo hoặc dời ghi chú vào đó báo trùng tên; dời cả thư mục sang cấp khác làm đứt liên kết tượng trưng tương đối nằm bên trong.
+- Giọng và AI cùng lên một card trong cùng vài giây thì vẫn có thể thiếu VRAM: giọng chỉ buông card giữa hai câu.
 - Ngưỡng `text::quality` mới thử trên văn bản mẫu.
 - Sách tiếng Việt từng bị quét bằng OCR tiếng Anh, mất hết dấu, có thể được coi là dùng được.
 - GPUI chỉ chờ 200 ms khi thoát: đường lưu ghi chú không được dựa vào đó (`07` mục 8.2).

@@ -130,6 +130,8 @@ pub struct Shell {
     /// Bước cuối cùng là bước vừa làm. Số kèm theo để nút trên toast hoàn tác đúng bước của nó.
     pub(super) undo: Vec<(u64, Undo)>,
     pub(super) last_undo: u64,
+    /// Số lần đã nhờ dời dòng trong cây.
+    pub(super) tree_moves: u64,
     /// Sidebar hiện nổi trên các pane khi cửa sổ không đủ chỗ.
     pub(super) peek: bool,
     pub(super) side_width: f32,
@@ -312,6 +314,7 @@ impl Shell {
             popup: None,
             undo: Vec::new(),
             last_undo: 0,
+            tree_moves: 0,
             peek: false,
             side_width,
             resizing_side: false,

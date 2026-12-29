@@ -33,6 +33,10 @@ if [[ ! -f $cache/libaudiocpp.so ]]; then
     take shaderc/third_party/spirv-headers KhronosGroup/SPIRV-Headers 1c6bb2743599e6eb6f37b2969acc0aef812e32e3
     take vulkan KhronosGroup/Vulkan-Headers 217e93c664ec6704ec2d8c36fa116c1a4a1e2d40
     take spirv KhronosGroup/SPIRV-Headers 09913f088a1197aba4aefd300a876b2ebbaa3391
+    # Script của shaderc gọi tên "python", nhiều máy chỉ có python3
+    mkdir "$work/bin"
+    ln -s "$(command -v python3)" "$work/bin/python"
+    PATH=$work/bin:$PATH
     cmake -S "$work/shaderc" -B "$work/glslc" -DCMAKE_BUILD_TYPE=Release \
         -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON -DSHADERC_SKIP_COPYRIGHT_CHECK=ON \
         -DSHADERC_SKIP_INSTALL=ON >&2

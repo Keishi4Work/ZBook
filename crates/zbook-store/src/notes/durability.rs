@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use super::drafts::DraftInfo;
+use super::drafts::{DraftFile, DraftInfo, draft_path};
 use super::fs::NoteFs;
 use super::real_fs::RealFs;
 use super::service::{Config, NoteEditor, NoteService, wait};
@@ -1754,7 +1754,7 @@ fn d14_theo_file_app_khac_doi() {
     let p = dir.path().join("project");
     std::fs::create_dir(p.join("A")).unwrap();
     std::fs::rename(p.join("a.md"), p.join("A/a.md")).unwrap();
-    wait(app.s.follow(note(dir.path(), 1, "A/a.md"))).unwrap();
+    wait(app.s.follow(note(dir.path(), 1, "A/a.md"), "a.md".into())).unwrap();
     e.edit("một hai");
     app.saved("A/a.md", "một hai");
 
@@ -1764,6 +1764,42 @@ fn d14_theo_file_app_khac_doi() {
     app.until("mất file", || e.state() == NoteState::Missing);
     wait(app.s.resolve(NoteId(1), Choice::KeepMine)).unwrap();
     app.saved("A/a.md", "một hai ba");
+}
+
+/// Nháp của lần mở trước vẫn được hỏi sau khi app khác đổi tên thư mục chứa note.
+#[test]
+fn d14_nhap_cu_theo_thu_muc_app_khac_doi() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let p = dir.path().join("project");
+    std::fs::create_dir(p.join("X")).unwrap();
+    std::fs::write(p.join("X/a.md"), "trên đĩa").unwrap();
+    let file = DraftFile {
+        version: 1,
+        buffer: uuid::Uuid::new_v4(),
+        rev: 3,
+        project_uuid: "p".into(),
+        project_dir: p.clone(),
+        note_path: "X/a.md".into(),
+        base_hash: None,
+        others: vec![],
+        reason: "Conflict".into(),
+        saved_at_ms: 1,
+        text: "chữ chỉ có trong nháp".into(),
+    };
+    let to = draft_path(&dir.path().join("drafts"), file.buffer, false);
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::write(to, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let follow = || wait(app.s.follow(note(dir.path(), 1, "Y/a.md"), "X/a.md".into())).unwrap();
+    // Chỗ cũ còn file thì nháp là của file đó
+    follow();
+    assert_eq!(app.pending()[0].file.note_path, Path::new("X/a.md"));
+    std::fs::rename(p.join("X"), p.join("Y")).unwrap();
+    follow();
+    let (_e, drafts) = app.open(1, "Y/a.md");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].file.text, "chữ chỉ có trong nháp");
 }
 
 #[test]

@@ -284,7 +284,8 @@ impl Live {
 
     fn make(&mut self, studio: &mut Studio, index: usize) -> Result<()> {
         let line = &self.lines[index];
-        let had = studio.ready(&line.key)?.is_some();
+        // Chỉ thiếu mốc từ thì cũng là có tiếng rồi: nhanh hơn làm mới nhiều
+        let had = studio.has_sound(&line.key)?;
         let sentence = line.sentence.clone();
         let began = Instant::now();
         let made = studio.speech(&sentence);

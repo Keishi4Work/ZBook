@@ -385,7 +385,7 @@ impl Backend {
             .user(move |c| project::create(c, &name, &folder))
             .await?;
         if !revived {
-            self.furnish(&self.project(id).await?)?;
+            self.furnish_or_log(&self.project(id).await?);
         }
         // Project đã có rồi: file nào không vào được thì báo riêng, không coi như chưa tạo được project
         if !new.pdfs.is_empty()
@@ -395,6 +395,13 @@ impl Backend {
             self.send(AppEvent::Failed(strings::failed(&format!("{e:#}")).into()));
         }
         self.enter(id, turn).await
+    }
+
+    /// Project đã nằm trong kho: thiếu hai thư mục có sẵn thì vẫn dùng được, và lần mở sau thử lại.
+    fn furnish_or_log(&self, p: &project::Project) {
+        if let Err(e) = self.furnish(p) {
+            self.log.line(&format!("tạo thư mục có sẵn: {e:#}"));
+        }
     }
 
     async fn adopt_project(self: Arc<Self>, folder: PathBuf, turn: u64) -> Result<ProjectData> {
@@ -407,7 +414,7 @@ impl Backend {
             })
             .await?;
         if opened == project_file::FolderOpened::New {
-            self.furnish(&self.project(id).await?)?;
+            self.furnish_or_log(&self.project(id).await?);
         }
         self.enter(id, turn).await
     }
@@ -524,6 +531,8 @@ pub struct StoreLibrary {
     backend: Arc<Backend>,
     events: RefCell<Option<flume::Receiver<AppEvent>>>,
     searches: Generation,
+    /// Xong khi lần đổi cây vừa gọi gần nhất đã xong.
+    last_tree: RefCell<flume::Receiver<()>>,
     /// Luồng vẽ bìa sách. `None`: kệ sách dùng bìa chữ.
     covers: Option<Rc<Pdfium>>,
 }
@@ -534,6 +543,7 @@ impl StoreLibrary {
             searches: backend.store.new_search(),
             backend,
             events: RefCell::new(Some(events)),
+            last_tree: RefCell::new(flume::bounded(0).1),
             covers: None,
         }
     }
@@ -549,6 +559,23 @@ impl StoreLibrary {
         F: Future<Output = Result<T>> + Send + 'static,
     {
         cx.background_executor().spawn(work(self.backend.clone()))
+    }
+
+    /// Như [`Self::go`], cho việc đổi cây thư mục: làm đúng thứ tự gọi, vì giữ phím dời thì lần sau tính từ kết quả của
+    /// lần trước.
+    fn go_in_line<T: Send + 'static>(
+        &self,
+        cx: &App,
+        work: impl FnOnce(&Backend) -> Result<T> + Send + 'static,
+    ) -> Task<Result<T>> {
+        let (done, next) = flume::bounded(0);
+        let before = self.last_tree.replace(next);
+        self.go(cx, move |b| async move {
+            // Không ai gửi gì: việc trước xong hay bị bỏ thì đầu kia đóng
+            let _done: flume::Sender<()> = done;
+            let _ = before.recv_async().await;
+            work(&b)
+        })
     }
 
     /// Lệnh ghi ngắn: xếp hàng ngay lúc gọi, nên hai lần bấm liền nhau không bị đảo thứ tự, và lệnh cuối trước khi
@@ -860,7 +887,7 @@ impl LibraryService for StoreLibrary {
         new: NewFolder,
         cx: &App,
     ) -> Task<Result<(FolderId, Arrangement)>> {
-        self.go(cx, move |b| async move { b.create_folder(project, new) })
+        self.go_in_line(cx, move |b| b.create_folder(project, new))
     }
 
     fn rename_folder(
@@ -870,10 +897,7 @@ impl LibraryService for StoreLibrary {
         name: String,
         cx: &App,
     ) -> Task<Result<Arrangement>> {
-        self.go(
-            cx,
-            move |b| async move { b.rename_folder(project, id, &name) },
-        )
+        self.go_in_line(cx, move |b| b.rename_folder(project, id, &name))
     }
 
     fn move_entries(
@@ -883,10 +907,7 @@ impl LibraryService for StoreLibrary {
         drop: Option<FolderId>,
         cx: &App,
     ) -> Task<Result<Arrangement>> {
-        self.go(
-            cx,
-            move |b| async move { b.move_entries(project, moves, drop) },
-        )
+        self.go_in_line(cx, move |b| b.move_entries(project, moves, drop))
     }
 
     fn progress(&self, project: ProjectId, cx: &App) -> Task<Result<ProgressData>> {

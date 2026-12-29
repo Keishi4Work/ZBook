@@ -8,10 +8,10 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use super::engine::{Engine, NoteRef, read_opt, same_note};
-use super::names;
 use super::shared::NoteState;
 use super::text::Hash;
 use super::{NoteError, Result};
+use super::{drafts, names};
 
 fn name_of(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default();
@@ -211,7 +211,25 @@ impl Engine {
 
     /// Bên gọi vừa thấy file của note này đã sang chỗ khác, do app khác dời. Chỉ theo khi chỗ cũ không còn gì và
     /// chỗ mới đúng là bản của buffer.
-    pub(super) fn follow(&mut self, note: &NoteRef, now: Duration) {
+    ///
+    /// `was`: đường dẫn cũ. Nháp nối về note bằng đường dẫn, nên nháp của lần mở trước cũng phải theo; không thì chữ
+    /// trong đó không còn lối vào.
+    pub(super) fn follow(&mut self, note: &NoteRef, was: &Path, now: Duration) -> Result<()> {
+        self.follow_open(note, now);
+        let left = matches!(read_opt(&*self.fs, &note.project_dir.join(was)), Ok(None));
+        if !left || same_note(was, &note.rel_path) {
+            return Ok(());
+        }
+        for mut d in self.pending_drafts(&note.project_uuid)? {
+            if same_note(&d.file.note_path, was) {
+                d.file.note_path = note.rel_path.clone();
+                drafts::store(&*self.fs, &self.drafts_dir, &d.path, &d.file)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn follow_open(&mut self, note: &NoteRef, now: Duration) {
         let Some(i) = self.find(note.id) else { return };
         let at = self.bufs[i].p.note.clone();
         if at.rel_path == note.rel_path || at.project_dir != note.project_dir {

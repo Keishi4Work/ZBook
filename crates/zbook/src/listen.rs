@@ -154,7 +154,7 @@ impl Inner {
                 let gpu: Gpu = device.parse().ok()?;
                 Some(Box::new(card::Fixed(gpu)))
             }
-            Err(_) => Some(Box::new(card::Finder(self.clone()))),
+            Err(_) => Some(Box::new(card::Finder::new(self.clone()))),
         }
     }
 

@@ -49,10 +49,10 @@ LIB-05 (kéo mở 2 pane) và LIB-09 (tab xem trước) nằm ở tab Khung ứn
 ## Sidebar
 
 - **Một cây như VSCode** (Keishi, 29/12), không chia mục. Thư mục, PDF, ghi chú đứng cạnh nhau theo đúng thứ tự người dùng xếp; file nằm ngoài cùng cũng được, không gọi là "chưa xếp".
-- Project mới có sẵn hai thư mục "PDF" và "Ghi chú", mở sẵn. Chúng là thư mục thường: đổi tên, dời, gỡ được.
+- Project mới có sẵn hai thư mục "PDF" và "Ghi chú", mở sẵn. Chúng là thư mục thường: đổi tên, dời, gỡ được. Trên đĩa đã có thư mục chỉ khác cách viết, như `pdf`, thì dùng luôn nó; tên bị một file chiếm thì thêm số.
 - Hàng trên cây: bộ lọc **Tất cả, Ghi chú, PDF** bên trái; nút ghi chú mới, thư mục mới, thêm PDF bên phải. Sidebar hẹp thì hai ô lọc sau thành icon có chú thích. Lọc giữ nguyên cây thư mục, chỉ bỏ loại kia.
 - File mới vào thư mục đang chọn, hoặc thư mục chứa file đang chọn. Không chọn gì thì PDF vào "PDF", ghi chú vào "Ghi chú"; đã gỡ thư mục đó thì ra ngoài cùng. Bấm chỗ trống dưới cây để bỏ chọn.
-- Project làm bằng bản cũ: lần mở đầu, file ở ngoài cùng được xếp vào hai thư mục đó và app báo một câu. Ghi chú nào dời đi làm hỏng liên kết thì ở lại.
+- Project làm bằng bản cũ: lần mở đầu, file ở ngoài cùng được xếp vào hai thư mục đó và app báo một câu. Ghi chú nào dời đi làm hỏng liên kết, hoặc trùng tên với ghi chú đã có ở đó, thì ở lại.
 - Kéo trong cây: vạch chèn 2 px nằm giữa hai hàng, các hàng trượt về chỗ mới trong 160 ms sau khi thả. Kéo ra khỏi sidebar thì vạch biến mất và chuyển sang vùng nhận của pane. Cùng một cử chỉ, đích quyết định kết quả. Esc hủy.
 - Bàn phím **[Đề xuất]**: Alt+↑ và Alt+↓ đổi chỗ, F2 đổi tên, Del gỡ hoặc xóa, Alt+Enter mở bên cạnh.
 - Cả cây cuộn chung một danh sách, hàng lọc ở trên đứng yên. Danh sách dài được vẽ ảo.

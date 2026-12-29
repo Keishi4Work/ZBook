@@ -24,7 +24,7 @@ Nghiên cứu đứng sau tài liệu này nằm ngoài repo, ở thư mục chu
 | Lọc | `script/furniture.rs`, `layout.rs`, `script/regions.rs` | So các trang với nhau để bỏ số trang, đầu trang; PP-DocLayoutV4 cho hình, bảng, chú thích, thứ tự đọc |
 | Tách câu, chương | `script/sentences.rs`, `script/chapters.rs` | Mỗi từ nhớ chỗ của nó trên trang, có thể ở hai chỗ khi bị ngắt dòng |
 | Cách đọc | `voice/say.rs`, rồi sea-g2p | Viết tắt, hashtag, số, tiếng Anh xen tiếng Việt |
-| Chỗ lấy hơi | `voice/cut.rs` | Câu quá 256 ký tự phiên âm (khoảng 45 âm tiết) thì chia: sau dấu câu, không có thì trước từ nối, không bao giờ giữa cặp từ nối hay giữa con số |
+| Chỗ lấy hơi | `voice/cut.rs` | Câu quá 256 ký tự phiên âm (khoảng 45 âm tiết) thì chia: sau dấu câu, không có thì trước từ nối, chỉ khi hết cách mới chia giữa cặp từ nối hay giữa hai số. Model ra tối đa 24 giây mỗi hơi rồi bỏ phần sau mà không báo, nên hơi chạm trần tính là lỗi |
 | Giọng | tiến trình con "nói" (`voice/`) | VieNeu v3 Turbo qua `libaudiocpp` |
 | Nén | `voice/aac.rs` | AAC-LC 48 kHz một kênh 64 kbps, từng câu một, nên xuất file chỉ là ghép |
 | Mốc từng từ | `voice/`, model Cohere | Chỉ khi đã tải gói "Tô sáng theo từng từ", và chỉ lúc nghe trong app. Xuất file bỏ qua bước này, sau đó nghe tới câu nào thì căn thêm câu đó |
@@ -61,7 +61,7 @@ App tự chọn (`listen/card.rs`, `RemoteMouth` trong `worker.rs`):
 
 - Chỉ dùng card rời, chế độ "kèm CPU" (`gpuN+cpu`: phần giải mã nhỏ ở lại CPU). Danh sách card lấy từ `llama-server --list-devices`; tiến trình làm giọng soát lại đúng tên card.
 - Phải còn trống 450 MiB, **cộng phần AI sắp chiếm** nếu model dạy học chưa nạp (`LlamaServer::vram_to_come`). Thiếu bước này thì AI không đủ VRAM, tụt bậc và nhớ bậc chậm cho các lần sau.
-- Hết chỗ thì chạy CPU và mỗi phút hỏi lại một lần.
+- Hết chỗ thì chạy CPU và mỗi phút hỏi lại một lần. Đang ở trên card mà AI cần thêm chỗ so với lúc chọn (vừa bật lại, vừa đổi model) thì buông card trước câu kế tiếp rồi đo lại.
 - Card làm hỏng một câu thì mở lại tiến trình và thử lại một lần, vẫn hỏng thì câu đó làm bằng CPU và sách tiếp tục bằng CPU. CPU cũng hỏng thì là lỗi của câu. Bỏ card ba lần thì thôi tới lần mở sách sau.
 - Cài đặt > Giọng đọc ghi đang tạo giọng bằng gì, và vì sao không dùng card.
 

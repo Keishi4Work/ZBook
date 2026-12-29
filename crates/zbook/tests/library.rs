@@ -2756,6 +2756,92 @@ async fn an_older_project_is_put_into_the_two_folders(cx: &mut TestAppContext) {
     app.backend.close();
 }
 
+/// Thư mục chọn làm project đã có `pdf` viết thường và một file tên "Ghi chú".
+#[gpui::test]
+async fn ready_made_folders_give_way_to_what_is_there(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let new = home.project("Có sẵn", vec![home.pdf("chu-viet.pdf")]);
+    let root = new.folder.clone();
+    std::fs::create_dir_all(root.join("pdf")).unwrap();
+    std::fs::write(root.join("pdf/sách.pdf"), "của người dùng").unwrap();
+    std::fs::write(root.join("Ghi chú"), "một file").unwrap();
+    let made = ask!(cx, app, create_project(new)).unwrap();
+    let names: Vec<_> = made.folders.iter().map(|f| f.name.as_ref()).collect();
+    assert_eq!(names, ["pdf", "Ghi chú (2)"]);
+    assert_eq!(made.pdfs[0].folder, made.homes[0]);
+    let note = ask!(cx, app, create_note(made.summary.id, "Một".into(), None)).unwrap();
+    assert_eq!(note.path, root.join("Ghi chú (2)/Một.md"));
+    assert_eq!(
+        on_disk(&root),
+        [
+            "Ghi chú",
+            "Ghi chú (2)",
+            "Ghi chú (2)/Một.md",
+            "pdf",
+            "pdf/sách.pdf"
+        ]
+    );
+    app.backend.close();
+}
+
+/// Project cũ có thư mục "ghi chú" viết thường, trong đó đã có một ghi chú trùng tên.
+#[gpui::test]
+async fn tidying_uses_the_folder_as_written_and_never_renames_a_note(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let new = home.project("Cũ", vec![]);
+    let root = new.folder.clone();
+    let made = ask!(cx, app, create_project(new)).unwrap();
+    let project = made.summary.id;
+    as_before(cx, &app, &made).await;
+    std::fs::create_dir(root.join("ghi chú")).unwrap();
+    std::fs::write(root.join("ghi chú/a.md"), "a ở trong").unwrap();
+    std::fs::write(root.join("a.md"), "a ở ngoài").unwrap();
+    std::fs::write(root.join("b.md"), "xem [a](a.md)").unwrap();
+    std::fs::write(root.join("c.md"), "không nối với ai").unwrap();
+    // Lần quét đầu chỉ nhận ra ghi chú, lần sau mới xếp
+    ask!(cx, app, open_project(project)).unwrap();
+    wait_for("đã xếp", || root.join("ghi chú/c.md").is_file());
+    let now = ask!(cx, app, open_project(project)).unwrap();
+    let home = now.folders.iter().find(|f| Some(f.id) == now.homes[1]);
+    assert_eq!(home.unwrap().name.as_ref(), "ghi chú");
+    // `a` mà dời thì thành "a (2).md", và link trong `b` trỏ sang ghi chú khác
+    for (file, text) in [
+        ("a.md", "a ở ngoài"),
+        ("b.md", "xem [a](a.md)"),
+        ("ghi chú/a.md", "a ở trong"),
+    ] {
+        assert_eq!(read(&root.join(file)), text);
+    }
+    app.backend.close();
+}
+
+/// Giữ phím dời: nhiều lần gọi liền nhau, lần cuối phải thắng.
+#[gpui::test]
+async fn moves_are_done_in_the_order_they_were_asked(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let app = home.open(cx);
+    let new = home.project("Nhanh", vec![home.pdf("chu-viet.pdf")]);
+    let made = ask!(cx, app, create_project(new)).unwrap();
+    let (project, doc) = (made.summary.id, ItemId::Pdf(made.pdfs[0].id));
+    let keys = ["b", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
+    let mut asked = Vec::new();
+    for key in keys {
+        let moves = vec![into(doc, None, key)];
+        asked.push(cx.update(|cx| app.library.move_entries(project, moves, None, cx)));
+    }
+    // Lần gọi bị bỏ giữa chừng không được chặn các lần sau
+    drop(asked.remove(4));
+    let mut seen = Vec::new();
+    for task in asked {
+        seen.push(task.await.unwrap().pdfs[0].2.clone());
+    }
+    assert!(seen.is_sorted(), "{seen:?}");
+    assert_eq!(seen.last().unwrap(), "k");
+    app.backend.close();
+}
+
 #[gpui::test]
 async fn an_arranged_project_keeps_its_arrangement(cx: &mut TestAppContext) {
     let home = Home::new();

@@ -506,6 +506,8 @@ pub enum Room {
 /// Nơi biết card nào dùng được. Được hỏi trên luồng làm giọng, nên chờ một chút cũng được.
 pub trait Cards: Send {
     fn find(&mut self) -> Room;
+    /// Hỏi trước mỗi câu khi đang ở trên card, nên phải nhanh. `false`: có việc khác vừa cần chỗ, tìm lại từ đầu.
+    fn keep(&mut self) -> bool;
     /// Vừa phải bỏ card để về CPU.
     fn lost(&mut self, why: &str);
 }
@@ -570,8 +572,18 @@ impl RemoteMouth {
     }
 
     fn look(&mut self) {
-        let due = self.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY);
-        if self.on_card || !due {
+        let Some(cards) = &mut self.cards else {
+            return;
+        };
+        if self.on_card {
+            if cards.keep() {
+                return;
+            }
+            // Buông trước rồi mới đo, để chỗ của chính mình cũng tính là trống
+            self.run_on(None);
+            self.looked = None;
+        }
+        if self.looked.is_some_and(|at| at.elapsed() < LOOK_EVERY) {
             return;
         }
         let Some(cards) = &mut self.cards else {
@@ -594,6 +606,7 @@ impl RemoteMouth {
         // Máy ngủ dậy là driver có thể bỏ mất card của tiến trình cũ: mở lại một lần rồi mới thôi
         let mut why = String::new();
         for _ in 0..2 {
+            let since = Instant::now();
             match self.kept.ask(ask, blob) {
                 // Căn chữ chạy bằng CPU: bị từ chối là do câu, không do card
                 Err(e @ Fault::Refused(_))
@@ -605,13 +618,19 @@ impl RemoteMouth {
                     why = e.to_string();
                     eprintln!("nghe sách: card đồ họa không làm được: {why}");
                     self.kept.worker = None;
+                    if since.elapsed() >= PATIENCE {
+                        // Card treo: chờ thêm một lượt nữa cũng vậy
+                        break;
+                    }
                 }
                 got => return Ok(got?),
             }
         }
         self.run_on(None);
-        self.looked = Some(Instant::now());
+        // CPU cũng chịu thì là lỗi của câu: câu sau quay lại card ngay
+        self.looked = None;
         let got = self.kept.insist(ask, blob)?;
+        self.looked = Some(Instant::now());
         // CPU làm được câu mà card không làm được thì lỗi mới là của card
         self.lost += 1;
         if let Some(cards) = &mut self.cards {
@@ -719,6 +738,8 @@ mod tests {
         /// Câu hỏng ở mọi nơi.
         bad: bool,
         rooms: Vec<Room>,
+        /// AI vừa cần chỗ.
+        crowded: bool,
     }
 
     type Shared = std::sync::Arc<std::sync::Mutex<Desk>>;
@@ -754,6 +775,10 @@ mod tests {
             let mut desk = self.lock().unwrap();
             desk.log.push("tìm".into());
             desk.rooms.pop().unwrap_or(Room::Later)
+        }
+
+        fn keep(&mut self) -> bool {
+            !std::mem::take(&mut self.lock().unwrap().crowded)
         }
 
         fn lost(&mut self, why: &str) {
@@ -824,6 +849,11 @@ mod tests {
         assert!(!say(&mut m));
         assert_eq!(took(&desk), ["tìm", "nạp NVIDIA", "nạp NVIDIA", "nạp "]);
         assert_eq!(m.lost, 0);
+        let mut good = desk.lock().unwrap();
+        (good.bad, good.rooms) = (false, vec![nvidia()]);
+        drop(good);
+        assert!(say(&mut m));
+        assert_eq!(took(&desk), ["tìm", "nạp NVIDIA"]);
     }
 
     #[test]
@@ -836,6 +866,11 @@ mod tests {
         desk.lock().unwrap().rooms = vec![nvidia()];
         assert!(say(&mut m));
         assert_eq!(took(&desk), ["tìm", "nạp NVIDIA"]);
+
+        // AI vừa được bật lại và cần hết chỗ còn trống
+        desk.lock().unwrap().crowded = true;
+        assert!(say(&mut m));
+        assert_eq!(took(&desk), ["tìm", "nạp "]);
 
         let (mut m, desk) = mouth(0, false, Room::Never);
         assert!(say(&mut m));

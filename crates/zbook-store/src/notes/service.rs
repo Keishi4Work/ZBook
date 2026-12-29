@@ -356,12 +356,10 @@ impl NoteService {
         self.run(move |e, now| e.move_note(&note, &to, now))
     }
 
-    /// App khác vừa dời file của note tới `note.rel_path`: editor đang mở nó, nếu có, ghi tiếp vào chỗ mới.
-    pub fn follow(&self, note: NoteRef) -> Reply<()> {
-        self.run(move |e, now| {
-            e.follow(&note, now);
-            Ok(())
-        })
+    /// App khác vừa dời file của note từ `was` tới `note.rel_path`: editor đang mở nó, nếu có, ghi tiếp vào chỗ mới, và
+    /// nháp còn lại đi theo.
+    pub fn follow(&self, note: NoteRef, was: PathBuf) -> Reply<()> {
+        self.run(move |e, now| e.follow(&note, &was, now))
     }
 
     /// Tạo thư mục con, có sẵn rồi thì thôi.

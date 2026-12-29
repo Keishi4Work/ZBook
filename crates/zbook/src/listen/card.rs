@@ -22,29 +22,49 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 pub struct Running(pub Option<String>);
 
 /// Tự tìm card cho một cuốn sách.
-pub struct Finder(pub Arc<Inner>);
+pub struct Finder {
+    inner: Arc<Inner>,
+    /// Tên card đang dùng, và phần đã chừa cho AI lúc chọn nó.
+    on: Option<(String, u64)>,
+}
 
 impl Finder {
+    pub fn new(inner: Arc<Inner>) -> Self {
+        Self { inner, on: None }
+    }
+
+    fn to_come(&self) -> u64 {
+        self.inner.vram_to_come.get().map_or(0, |ask| ask())
+    }
+
     fn say(&self, runs: String, log: Option<&str>) {
-        let mut running = lock(&self.0.running);
-        if running.0.as_ref() == Some(&runs) {
-            return;
+        let was = lock(&self.inner.running).0.replace(runs.clone());
+        // Giao diện cũng đọc `running`: buông khóa rồi mới ghi đĩa
+        if was.as_ref() != Some(&runs) {
+            self.inner.log.line(log.unwrap_or(&runs));
+            self.inner.changed();
         }
-        self.0.log.line(log.unwrap_or(&runs));
-        running.0 = Some(runs);
-        drop(running);
-        self.0.changed();
     }
 }
 
 impl Cards for Finder {
     fn find(&mut self) -> Room {
-        // `None`: máy thiếu `llama-server`, nơi duy nhất liệt kê được card kèm VRAM còn trống
-        let devices = crate::ai::server_binary().map_or(Vec::new(), |server| devices(&server));
-        let to_come = self.0.vram_to_come.get().map_or(0, |ask| ask());
-        let room = choose(&devices, nvidia_free, to_come);
+        // Hỏi AI trước rồi mới đo: AI nạp xong ở giữa thì chỉ là chừa dư
+        let to_come = self.to_come();
+        // Chỉ `llama-server` liệt kê được card kèm VRAM còn trống
+        let devices = crate::ai::server_binary().map(|server| devices(&server));
+        let room = match &devices {
+            Some(Some(devices)) => choose(devices, nvidia_free, to_come),
+            // Driver chưa trả lời, như lúc máy vừa ngủ dậy
+            Some(None) => Room::Later,
+            None => Room::Never,
+        };
+        self.on = None;
         match &room {
-            Room::On(card) => self.say(strings::voice_on(&card.name), None),
+            Room::On(card) => {
+                self.on = Some((card.name.clone(), to_come));
+                self.say(strings::voice_on(&card.name), None);
+            }
             Room::Later => self.say(
                 strings::VOICE_NO_ROOM.into(),
                 Some(&format!(
@@ -57,7 +77,17 @@ impl Cards for Finder {
         room
     }
 
+    fn keep(&mut self) -> bool {
+        let Some((name, reserved)) = &self.on else {
+            return true;
+        };
+        // Đọc thử hay cuốn khác có thể vừa ghi dòng của nó
+        self.say(strings::voice_on(name), None);
+        self.to_come() <= *reserved
+    }
+
     fn lost(&mut self, why: &str) {
+        self.on = None;
         let line = format!("{} {why}", strings::VOICE_CARD_FAILED);
         self.say(strings::VOICE_CARD_FAILED.into(), Some(&line));
     }
@@ -72,6 +102,10 @@ impl Cards for Fixed {
             gpu: self.0,
             name: String::new(),
         })
+    }
+
+    fn keep(&mut self) -> bool {
+        true
     }
 
     fn lost(&mut self, why: &str) {
@@ -102,10 +136,12 @@ fn choose(devices: &[GpuDevice], free: impl Fn(&str) -> Option<u64>, to_come: u6
 }
 
 /// Thứ tự card ở đây trùng với `libaudiocpp`, vì cả hai liệt kê bằng ggml. Tiến trình làm giọng soát lại theo tên.
-fn devices(server: &Path) -> Vec<GpuDevice> {
+/// `None`: không hỏi được.
+fn devices(server: &Path) -> Option<Vec<GpuDevice>> {
     let mut cmd = Command::new(server);
     cmd.arg("--list-devices");
-    output(cmd).map_or(Vec::new(), |text| parse_devices(&text))
+    let text = output(cmd).filter(|text| text.contains("Available devices"))?;
+    Some(parse_devices(&text))
 }
 
 /// Mỗi card NVIDIA: tên, MiB đang dùng, MiB còn trống.

@@ -16,6 +16,8 @@ const QUIET: f32 = 0.004;
 /// Chừa lại ở hai đầu khi cắt im lặng, để không cụt phụ âm gió.
 const KEEP_HEAD_MS: usize = 40;
 const KEEP_TAIL_MS: usize = 80;
+/// Model ra tối đa 300 khung 80 ms, tức 24 giây, cho mỗi hơi.
+const LONGEST_MS: usize = 23_900;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Files {
@@ -131,15 +133,18 @@ impl Speaker {
                 ],
             )?;
             ensure!(part.rate == RATE, "giọng ra {} Hz, cần {RATE}", part.rate);
+            // Chạm trần của model thì phần sau đã bị bỏ mà thư viện không báo
+            ensure!(
+                part.samples.len() < LONGEST_MS * RATE as usize / 1000,
+                "câu quá dài cho một hơi"
+            );
             let part = trim(part);
-            if part.samples.is_empty() {
-                continue;
-            }
+            // Card đồ họa hỏng có thể trả về im lặng thay vì báo lỗi
+            ensure!(!part.samples.is_empty(), "model không ra tiếng");
             pcm.samples.resize(pcm.samples.len() + quiet, 0.0);
             pcm.samples.extend(part.samples);
             quiet = (rest.ms() - KEEP_HEAD_MS - KEEP_TAIL_MS) * RATE as usize / 1000;
         }
-        ensure!(!pcm.samples.is_empty(), "model không ra tiếng");
         Ok(aac::encode(&pcm.samples)?.0)
     }
 
@@ -165,7 +170,7 @@ impl Speaker {
         parts
             .into_iter()
             .map(|(range, rest)| (self.g2p.phonemize(&words[range].join(" ")), rest))
-            .filter(|(phonemes, _)| !phonemes.trim().is_empty())
+            .filter(|(phonemes, _)| phonemes.chars().any(char::is_alphanumeric))
             .collect()
     }
 

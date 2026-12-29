@@ -202,6 +202,10 @@ impl Studio {
         Ok(has.and_then(|(frames, marks)| (marks || !self.reader.aligns).then_some(frames)))
     }
 
+    pub fn has_sound(&self, key: &Key) -> Result<bool> {
+        Ok(self.shelf.has(key)?.is_some())
+    }
+
     /// Tạo tiếng của câu nếu chưa có, không cần mốc từng từ. Trả về số khung.
     pub fn sound(&mut self, sentence: &Sentence) -> Result<usize> {
         let key = self.key(sentence);
