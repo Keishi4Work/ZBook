@@ -65,6 +65,8 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 
 | Chỗ tài liệu chưa nói | Đã chọn |
 |---|---|
+| Nghe sách: câu dài | Trên khoảng 45 âm tiết thì chia: nghỉ 0,3 giây sau dấu câu, 0,18 giây trước từ nối (`voice/cut.rs`). Bản trước tạo tiếng sai chỗ nghỉ nên tiếng cũ được làm lại |
+| Nghe sách: xuất file | Không lấy mốc từng từ; nghe trong app tới câu nào thì lấy câu đó. Card đồ họa chưa tự bật, chờ số đo `--voice-bench` |
 | Nghe sách: đọc gì, bỏ gì | Danh sách ở `docs/11-nghe-sach.md` mục 2. Phần bị bỏ phủ mờ trên trang lúc đang nghe |
 | Trang chờ OCR lúc nghe | Nghe thì bỏ qua trang đó, xuất file thì từ chối và nói còn mấy trang |
 | Tốc độ, giọng, cách tô | Chung cho mọi sách |

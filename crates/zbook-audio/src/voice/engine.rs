@@ -2,6 +2,7 @@
 
 use anyhow::{Context as _, Result, anyhow, ensure};
 use libloading::Library;
+use serde::{Deserialize, Serialize};
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_void};
 use std::path::Path;
 use std::ptr::{null, null_mut};
@@ -61,7 +62,11 @@ api! {
     registry_free: fn(Handle);
     model_load: fn(Handle, *const c_char, *const ModelConfig, *const c_void, *mut Handle) -> Status;
     model_free: fn(Handle);
-    session_create: fn(Handle, *const c_char, *const c_char, *const BackendConfig, *const c_void, *mut Handle) -> Status;
+    session_create: fn(Handle, *const c_char, *const c_char, *const BackendConfig, Handle, *mut Handle) -> Status;
+    session_backend: fn(Handle, *mut *const c_char, *mut c_int, *mut *const c_char, *mut *const c_char) -> Status;
+    options_create: fn() -> Handle;
+    options_set: fn(Handle, *const c_char, *const c_char) -> Status;
+    options_free: fn(Handle);
     session_free: fn(Handle);
     session_run: fn(Handle, Handle, *mut Handle) -> Status;
     request_create: fn() -> Handle;
@@ -90,6 +95,36 @@ impl Api {
             }
         };
         Err(anyhow!("audio.cpp lỗi {status}: {text}"))
+    }
+}
+
+/// Chạy model trên card đồ họa qua Vulkan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gpu {
+    /// Thứ tự card theo Vulkan.
+    pub index: i32,
+    /// Phần giải mã nhỏ, gọi 16 lần mỗi khung, vẫn chạy trên CPU: có card mất thì giờ khởi động hơn là tính.
+    pub split: bool,
+}
+
+impl std::str::FromStr for Gpu {
+    type Err = anyhow::Error;
+
+    /// "gpu0", hoặc "gpu0+cpu" khi phần giải mã nhỏ ở lại CPU.
+    fn from_str(text: &str) -> Result<Self> {
+        let (gpu, split) = match text.strip_suffix("+cpu") {
+            Some(gpu) => (gpu, true),
+            None => (text, false),
+        };
+        let index = gpu.strip_prefix("gpu").context("cần dạng gpu0")?.parse()?;
+        Ok(Self { index, split })
+    }
+}
+
+impl std::fmt::Display for Gpu {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let tail = if self.split { "+cpu" } else { "" };
+        write!(f, "gpu{}{tail}", self.index)
     }
 }
 
@@ -131,7 +166,14 @@ impl Engine {
     }
 
     /// `task`: "tts" hay "align".
-    pub fn open(&self, model: &Path, family: &str, task: &str, threads: usize) -> Result<Session> {
+    pub fn open(
+        &self,
+        model: &Path,
+        family: &str,
+        task: &str,
+        threads: usize,
+        gpu: Option<Gpu>,
+    ) -> Result<Session> {
         let api = self.api.clone();
         let path = CString::new(model.to_str().context("đường dẫn model không phải UTF-8")?)?;
         let (family, task) = (CString::new(family)?, CString::new(task)?);
@@ -160,16 +202,29 @@ impl Engine {
             ))
             .with_context(|| format!("không nạp được {}", model.display()))?;
             let backend = BackendConfig {
-                backend: c"cpu".as_ptr(),
-                device: 0,
+                backend: if gpu.is_some() { c"vulkan" } else { c"cpu" }.as_ptr(),
+                device: gpu.map_or(0, |g| g.index),
                 threads: c_int::try_from(threads)?,
             };
+            let options = Owned {
+                handle: (api.options_create)(),
+                free: api.options_free,
+                _api: api,
+            };
+            if gpu.is_some_and(|g| g.split) {
+                let key = CString::new(format!("{}.code_predictor_backend", family.to_str()?))?;
+                api.check((api.options_set)(
+                    options.handle,
+                    key.as_ptr(),
+                    c"cpu".as_ptr(),
+                ))?;
+            }
             api.check((api.session_create)(
                 session.model,
                 task.as_ptr(),
                 c"offline".as_ptr(),
                 &backend,
-                null(),
+                options.handle,
                 &mut session.session,
             ))?;
         }
@@ -185,6 +240,34 @@ pub struct Session {
 }
 
 impl Session {
+    /// Tên thiết bị đang chạy model.
+    pub fn device(&self) -> String {
+        let (mut backend, mut name, mut about) = (null(), null(), null());
+        // SAFETY: chuỗi thuộc `session`, chép ra ngay
+        unsafe {
+            let status = (self.api.session_backend)(
+                self.session,
+                &mut backend,
+                null_mut(),
+                &mut name,
+                &mut about,
+            );
+            if status != 0 {
+                return String::new();
+            }
+            let text = |p: *const c_char| {
+                if p.is_null() {
+                    String::new()
+                } else {
+                    CStr::from_ptr(p).to_string_lossy().into_owned()
+                }
+            };
+            format!("{} {}", text(backend), text(about))
+                .trim()
+                .to_owned()
+        }
+    }
+
     pub fn speak(&mut self, phonemes: &str, options: &[(&str, &str)]) -> Result<Pcm> {
         let request = self.request(phonemes, options)?;
         let result = self.run(&request)?;

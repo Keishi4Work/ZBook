@@ -179,7 +179,7 @@ fn listening_starts_at_the_sentence_that_was_clicked_and_jumps_at_once() {
 struct Slow(Fake, Duration);
 
 impl Mouth for Slow {
-    fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<(Frames, Option<Vec<Mark>>)> {
+    fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<Frames> {
         std::thread::sleep(self.1);
         self.0.speak(words, voice)
     }
@@ -484,7 +484,7 @@ impl Eyes for Moody {
 }
 
 impl Mouth for Moody {
-    fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<(Frames, Option<Vec<Mark>>)> {
+    fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<Frames> {
         anyhow::ensure!(!self.mute.load(Ordering::SeqCst), "mất tiếng");
         self.fake.speak(words, voice)
     }

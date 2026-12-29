@@ -39,7 +39,7 @@ pub fn run(inbox: &flume::Receiver<Say>, mouth: impl FnOnce() -> RemoteMouth, te
             let made = mouth.speak(&words, &reader(&id).voice);
             if inbox.is_empty() {
                 match made {
-                    Ok((frames, _)) => {
+                    Ok(frames) => {
                         let speech = Speech {
                             frames,
                             marks: None,

@@ -24,9 +24,10 @@ Nghiên cứu đứng sau tài liệu này nằm ngoài repo, ở thư mục chu
 | Lọc | `script/furniture.rs`, `layout.rs`, `script/regions.rs` | So các trang với nhau để bỏ số trang, đầu trang; PP-DocLayoutV4 cho hình, bảng, chú thích, thứ tự đọc |
 | Tách câu, chương | `script/sentences.rs`, `script/chapters.rs` | Mỗi từ nhớ chỗ của nó trên trang, có thể ở hai chỗ khi bị ngắt dòng |
 | Cách đọc | `voice/say.rs`, rồi sea-g2p | Viết tắt, hashtag, số, tiếng Anh xen tiếng Việt |
+| Chỗ lấy hơi | `voice/cut.rs` | Câu quá 256 ký tự phiên âm (khoảng 45 âm tiết) thì chia: sau dấu câu, không có thì trước từ nối, không bao giờ giữa cặp từ nối hay giữa con số |
 | Giọng | tiến trình con "nói" (`voice/`) | VieNeu v3 Turbo qua `libaudiocpp` |
 | Nén | `voice/aac.rs` | AAC-LC 48 kHz một kênh 64 kbps, từng câu một, nên xuất file chỉ là ghép |
-| Mốc từng từ | `voice/`, model Cohere | Chỉ khi đã tải gói "Tô sáng theo từng từ" |
+| Mốc từng từ | `voice/`, model Cohere | Chỉ khi đã tải gói "Tô sáng theo từng từ", và chỉ lúc nghe trong app. Xuất file bỏ qua bước này, sau đó nghe tới câu nào thì căn thêm câu đó |
 | Kệ | `shelf.rs`, `<data>/audio/<hash>.db` | Khóa là nội dung câu, giọng và cách đọc |
 | Phát | `narrator/`, `player/` | Một luồng tạo, một luồng phát |
 
@@ -45,6 +46,17 @@ Khoảng nghỉ app tự chèn sau mỗi câu, đoạn, mục, chương (`studio
 | Dưới 1,1 | Tạo trước cả mục, có nút "Nghe ngay" |
 
 Chờ quá 15 giây thì không tự phát, chỉ báo "Nghe được rồi". Phần sẵn có dưới 60 giây thì OCR nhường máy (`Backend::set_voice_busy`). AI đang trả lời thì chỉ tạo tiếng cho chỗ sắp phát.
+
+### Tốc độ xuất và card đồ họa
+
+Xuất file chạy bằng CPU, bỏ bước căn từng từ. `libaudiocpp` đã có Vulkan nhưng app **chưa tự dùng card**, vì chưa có số đo trên máy thật và model dạy học đã chiếm khoảng 3,3 trong 4 GB VRAM.
+
+```
+zbook --voice-bench                # đóng app trước; đo CPU 1, 2, 3 tiến trình và từng card, ghi logs/voice-bench.txt
+ZBOOK_VOICE_DEVICE=gpu0 zbook      # làm giọng bằng card đầu tiên; gpu0+cpu: phần giải mã nhỏ ở lại CPU
+```
+
+Card không chạy được thì tiến trình con tự về CPU và ghi lý do vào `audio-worker.log`.
 
 ## 4. File
 
@@ -77,6 +89,7 @@ Trỏ thẳng tới file khác: `ZBOOK_AUDIOCPP`, `ZBOOK_ONNXRUNTIME`, `ZBOOK_VO
 - Thứ tự đọc có thể khác thứ tự chữ trong file. Nối dãy câu theo vị trí trong dãy, đừng so số ký tự.
 - Việc xuất ghim giọng từ lúc bắt đầu. Khóa của tiếng tính theo giọng, nên đổi giọng giữa chừng mà không ghim thì cuối cùng không tìm lại được tiếng đã tạo.
 - Bộ nén AAC (Fraunhofer FDK) nằm trong binary: gói cài phải kèm `packaging/licenses/fdk-aac.txt`.
+- `libaudiocpp` tự cắt chữ dài quá `text_chunk_size` rồi chèn 0,3 giây im lặng. Nó ghi là 200 ký tự nhưng đếm byte, và cắt ở dấu cách bất kỳ, nên giọng nghỉ giữa từ ghép ("đã dành | cho việc"), lần nào cũng đúng chỗ đó. App tự chia trước (`voice/cut.rs`) và đặt ngưỡng của thư viện thật lớn. Nâng `audio.cpp` thì kiểm lại tùy chọn này.
 - Bản int8 ONNX của VieNeu cần VNNI, Ryzen 4600H không có: dùng GGUF q8.
 - Một số PDF Việt lưu "ư" thành "ƣ". Đổi lại ở `script/page.rs`, không đổi chữ trong kho.
 - Sách còn trang chờ OCR thì nghe được phần đã có chữ, nhưng không cho xuất: file sẽ thiếu trang mà không ai biết.
@@ -88,7 +101,9 @@ Trỏ thẳng tới file khác: `ZBOOK_AUDIOCPP`, `ZBOOK_ONNXRUNTIME`, `ZBOOK_VO
 | Lọc và tách câu bằng Rust so với bản nghiên cứu | Đạt trên máy build: khớp 159 đến 160 trên 160 câu |
 | Chương 1 của một giáo trình 46 trang, 1.016 câu, 95 phút tiếng | Đạt trên máy build: không câu nào hỏng, file `.m4b` giải nén không lỗi |
 | Đọc đúng chữ | Nhận dạng ngược 170 câu của chương đó bằng máy: lệch 3,0% số từ, gần hết là số mục ("1.1.3" thành "một chấm một chấm ba"). Chưa có người nghe hết |
-| Tốc độ | 2,65 lần thời gian thực trên 4 nhân Xeon lúc rảnh, gồm căn chữ. Chờ đo trên Ryzen 4600H, nhất là khi AI đang chạy |
+| Nghỉ giữa từ ghép (29/12) | Đạt trên máy build: tạo lại 101 câu dài hay từng lỗi, chỗ lặng giữa từ ghép từ 10 còn 1 (0,14 giây, do model). Cả chương chỉ 4 chỗ lấy hơi không có dấu câu, đều trước từ nối. Máy nghe lại 31 câu: không rơi chữ. Chờ Keishi nghe |
+| Tốc độ | Trên 4 nhân Xeon, máy cho thuê nên dao động: 1,6 đến 2,65 lần thời gian thực khi có căn chữ, 2,3 đến 2,5 lần khi xuất. Cùng một lượt đo, bỏ căn chữ nhanh thêm khoảng 40%. Chờ đo trên Ryzen 4600H |
+| Card đồ họa | Mới biết là chạy ra tiếng qua Vulkan giả lập (llvmpipe). Tốc độ và VRAM: chờ Keishi chạy `--voice-bench` |
 | Nghe, tô từ, hết sách, xuất, đọc thử, cài đặt trong app thật | Đạt trên máy build (Xvfb, loa giả). Chờ Keishi thử trên Fedora |
 | Tai nghe Bluetooth, rút loa lúc đang nghe, sách tiếng Anh dài, trang quét thật | Chưa kiểm |
 | Windows | Chưa dựng thư viện, phần nghe tự ẩn |

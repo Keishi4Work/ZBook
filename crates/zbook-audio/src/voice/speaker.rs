@@ -1,7 +1,8 @@
 //! Một câu vào, tiếng đã nén kèm mốc từng từ ra. Chạy trong tiến trình con làm giọng.
 
 use super::aac::{self, Decoder, FRAME, Frames, RATE};
-use super::engine::{Engine, Pcm, Session};
+use super::cut::{Rest, cut};
+use super::engine::{Engine, Gpu, Pcm, Session};
 use super::say::{groups, prepare, spoken};
 use crate::script::is_vietnamese;
 use anyhow::{Context as _, Result, ensure};
@@ -25,6 +26,8 @@ pub struct Files {
     pub dictionary: PathBuf,
     /// Model căn chữ. Không có thì chỉ biết câu nào đang đọc, không biết từ nào.
     pub aligner: Option<PathBuf>,
+    /// `None`: chạy bằng CPU.
+    pub gpu: Option<Gpu>,
 }
 
 /// Nội dung hai file tả một giọng có sẵn của VieNeu.
@@ -61,7 +64,7 @@ pub struct Mark {
 pub struct Speech {
     /// Rỗng khi câu không có gì để đọc.
     pub frames: Frames,
-    /// `None` khi thiếu model căn chữ. Rỗng khi căn không được.
+    /// `None` khi chưa căn. Rỗng khi căn không được.
     pub marks: Option<Vec<Mark>>,
 }
 
@@ -84,49 +87,89 @@ impl Speaker {
         // Thiếu phần tô từ thì vẫn nghe được
         let aligner = files.aligner.as_ref().and_then(|model| {
             engine
-                .open(model, "cohere_asr2", "align", threads)
+                .open(model, "cohere_asr2", "align", threads, None)
                 .inspect_err(|e| eprintln!("nghe sách: không mở được model căn chữ: {e:#}"))
                 .ok()
         });
         Ok(Self {
             normalizer: Normalizer::new("vi", Some(dictionary)),
             g2p,
-            voice: engine.open(&files.model, "vieneu_v3_turbo", "tts", threads)?,
+            voice: engine.open(&files.model, "vieneu_v3_turbo", "tts", threads, files.gpu)?,
             aligner,
         })
     }
 
+    /// Tên thiết bị đang làm giọng.
+    pub fn device(&self) -> String {
+        self.voice.device()
+    }
+
     /// `words`: các từ in của câu, theo đúng thứ tự.
-    pub fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<Speech> {
-        let (prepared, normalized) = self.reading(words);
+    pub fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<Frames> {
+        let (_, normalized) = self.reading(words);
         let said = spoken(&normalized);
         let phonemes = self.g2p.phonemize(&normalized);
         if said.is_empty() || phonemes.trim().is_empty() {
-            return Ok(Speech::default());
+            return Ok(Frames::default());
         }
         let codes = voice.codes.split_whitespace().collect::<Vec<_>>().join(" ");
-        let pcm = self.voice.speak(
-            &phonemes,
-            &[
-                ("reference_codes", &codes),
-                ("speaker_embedding", voice.speaker.trim()),
-                // Cùng câu thì cùng tiếng
-                ("seed", "1"),
-            ],
-        )?;
-        ensure!(pcm.rate == RATE, "giọng ra {} Hz, cần {RATE}", pcm.rate);
-        let pcm = trim(pcm);
+        let mut pcm = Pcm {
+            samples: Vec::new(),
+            rate: RATE,
+        };
+        let mut quiet = 0;
+        for (phonemes, rest) in self.breaths(&normalized, phonemes) {
+            let part = self.voice.speak(
+                &phonemes,
+                &[
+                    ("reference_codes", &codes),
+                    ("speaker_embedding", voice.speaker.trim()),
+                    // Cùng câu thì cùng tiếng
+                    ("seed", "1"),
+                    // Đã tự chia rồi: đừng cắt thêm
+                    ("text_chunk_size", "1000000"),
+                ],
+            )?;
+            ensure!(part.rate == RATE, "giọng ra {} Hz, cần {RATE}", part.rate);
+            let part = trim(part);
+            if part.samples.is_empty() {
+                continue;
+            }
+            pcm.samples.resize(pcm.samples.len() + quiet, 0.0);
+            pcm.samples.extend(part.samples);
+            quiet = (rest.ms() - KEEP_HEAD_MS - KEEP_TAIL_MS) * RATE as usize / 1000;
+        }
         ensure!(!pcm.samples.is_empty(), "model không ra tiếng");
-        let (frames, delay) = aac::encode(&pcm.samples)?;
-        // Căn hỏng thì vẫn còn tiếng: câu này chỉ tô cả câu
-        let marks = self
-            .aligner
-            .as_mut()
-            .map(|a| marks(a, &prepared, &said, &pcm, delay).unwrap_or_default());
-        Ok(Speech { frames, marks })
+        Ok(aac::encode(&pcm.samples)?.0)
     }
 
-    /// Mốc từng từ cho tiếng đã tạo từ trước, lúc chưa có model căn chữ. `None` khi giờ vẫn chưa có.
+    /// Phiên âm của từng phần đọc liền một hơi. `whole` là phiên âm của cả câu.
+    fn breaths(&self, normalized: &str, whole: String) -> Vec<(String, Rest)> {
+        let words: Vec<&str> = normalized.split_whitespace().collect();
+        let mut sizes: Vec<usize> = whole
+            .split_whitespace()
+            .map(|p| p.chars().count() + 1)
+            .collect();
+        if sizes.len() != words.len() {
+            // Có từ lạ được đánh vần thành nhiều âm: chia theo số chữ
+            let ratio = whole.chars().count() as f32 / normalized.chars().count().max(1) as f32;
+            sizes = words
+                .iter()
+                .map(|w| (w.chars().count() as f32 * ratio) as usize + 1)
+                .collect();
+        }
+        let parts = cut(&words, &sizes);
+        if parts.len() == 1 {
+            return vec![(whole, Rest::Mark)];
+        }
+        parts
+            .into_iter()
+            .map(|(range, rest)| (self.g2p.phonemize(&words[range].join(" ")), rest))
+            .filter(|(phonemes, _)| !phonemes.trim().is_empty())
+            .collect()
+    }
+
+    /// Mốc từng từ cho tiếng đã tạo. `None` khi không có model căn chữ.
     pub fn align(&mut self, words: &[&str], frames: &Frames) -> Result<Option<Vec<Mark>>> {
         let (prepared, normalized) = self.reading(words);
         let said = spoken(&normalized);
@@ -153,7 +196,6 @@ impl Speaker {
                 samples,
                 rate: RATE,
             },
-            0,
         )
         .map(Some)
     }
@@ -176,7 +218,6 @@ fn marks(
     prepared: &[String],
     said: &[String],
     pcm: &Pcm,
-    delay: usize,
 ) -> Result<Vec<Mark>> {
     let language = if said.iter().any(|w| w.chars().any(is_vietnamese)) {
         "vi"
@@ -191,7 +232,7 @@ fn marks(
         said.len()
     );
     let ms = |sample: i64| {
-        let at = (sample.max(0) as usize).min(pcm.samples.len()) + delay;
+        let at = (sample.max(0) as usize).min(pcm.samples.len());
         (at as u64 * 1000 / u64::from(pcm.rate)) as u32
     };
     groups(prepared, said)

@@ -3,18 +3,25 @@
 #
 #   audiocpp.sh <thư mục ra>     ->  libaudiocpp.so, libgomp.so.1 và LICENSE
 #
-# Cần: git, cmake, g++. Mất khoảng 3 phút trên 4 nhân. Dựng rồi thì lần sau lấy lại từ cache.
+# Cần: git, cmake, g++. Có thêm glslc, libvulkan-dev và spirv-headers thì dựng kèm Vulkan, mất khoảng 10 phút thay
+# vì 3. Ubuntu 22.04 không có glslc: bản dựng ở đó chỉ chạy bằng CPU. Dựng rồi thì lần sau lấy lại từ cache.
 set -euo pipefail
 
-[[ $# -eq 1 ]] || { sed -n '2,6p' "$0" | cut -c3-; exit 2; }
+[[ $# -eq 1 ]] || { sed -n '2,7p' "$0" | cut -c3-; exit 2; }
 for need in git cmake g++; do
     command -v $need >/dev/null || { echo "Thiếu lệnh: $need" >&2; exit 1; }
 done
 commit=4e3880b5b575693487a72e64631bb351dc1711ab
 # Đổi cờ thì đổi số này, để cache cũ không được dùng lại.
-recipe=1
+recipe=2
+if command -v glslc >/dev/null; then
+    vulkan=ON
+else
+    vulkan=OFF
+    echo "Không có glslc: giọng đọc sẽ không chạy được trên card đồ họa" >&2
+fi
 out=$(realpath -m "$1")
-cache=${XDG_CACHE_HOME:-$HOME/.cache}/zbook-packaging/audiocpp-${commit:0:12}-$recipe-g++$(g++ -dumpversion)
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/zbook-packaging/audiocpp-${commit:0:12}-$recipe-vulkan$vulkan-g++$(g++ -dumpversion)
 
 if [[ ! -f $cache/libaudiocpp.so ]]; then
     work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -26,7 +33,8 @@ if [[ ! -f $cache/libaudiocpp.so ]]; then
     cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
         -DAUDIOCPP_DEPLOYMENT_BUILD=ON -DAUDIOCPP_BUILD_C_API=ON \
         -DAUDIOCPP_MODEL_SET=custom -DAUDIOCPP_MODELS=vieneu_v3_turbo,cohere_asr2 \
-        -DENGINE_ENABLE_NATIVE_CPU=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON >&2
+        -DENGINE_ENABLE_NATIVE_CPU=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON \
+        -DENGINE_ENABLE_VULKAN=$vulkan >&2
     cmake --build "$work/build" --target audiocpp -j "$(nproc)" >&2
     mkdir -p "$cache"
     cp "$work/src/LICENSE" "$cache/"

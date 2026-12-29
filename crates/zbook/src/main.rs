@@ -76,6 +76,15 @@ fn main() -> ExitCode {
         eprintln!("zbook: không biết thư mục nhà của người dùng");
         return ExitCode::FAILURE;
     };
+    if args.peek().is_some_and(|a| a == "--voice-bench") {
+        return match zbook::listen::bench(&dirs.data) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("Không đo được: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let request = Request::from_args(args);
     let instance = match single::claim(&dirs.data, &request) {
         Ok(Claim::Sent) => return ExitCode::SUCCESS,

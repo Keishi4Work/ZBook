@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Đổi bảng thì tăng số này: tệp cũ được bỏ đi.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 pub struct Shelf {
     conn: Connection,
@@ -61,7 +61,12 @@ impl Shelf {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != VERSION {
+        if version == 1 {
+            // Bản trước để thư viện cắt câu bừa, giọng nghỉ giữa từ. Tiếng làm lại hết, bố cục trang vẫn đúng
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; DELETE FROM speech; PRAGMA user_version = {VERSION}; COMMIT;"
+            ))?;
+        } else if version != VERSION {
             conn.execute_batch(&format!(
                 "BEGIN IMMEDIATE;
                  DROP TABLE IF EXISTS page;
@@ -260,6 +265,22 @@ mod tests {
         s.put_marks(&[7; 32], &[mark]).unwrap();
         assert_eq!(s.speech(&[7; 32]).unwrap().unwrap().marks, Some(vec![mark]));
         assert_eq!(s.duration().unwrap().as_millis(), 42);
+    }
+
+    #[test]
+    fn sound_of_the_first_version_is_made_again_but_layouts_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let s = Shelf::open(&path).unwrap();
+        s.put_layout(3, &Layout::default()).unwrap();
+        s.put_speech(&[1; 32], &speech()).unwrap();
+        s.conn.pragma_update(None, "user_version", 1).unwrap();
+        drop(s);
+        for _ in 0..2 {
+            let s = Shelf::open(&path).unwrap();
+            assert_eq!(s.has(&[1; 32]).unwrap(), None);
+            assert_eq!(s.layouts().unwrap().len(), 1);
+        }
     }
 
     #[test]

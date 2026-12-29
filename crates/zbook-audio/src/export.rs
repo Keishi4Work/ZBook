@@ -97,26 +97,21 @@ pub fn export(
     let (mut run, mut frames) = (0, 0);
     step(studio, Step::Sentences(0, sentences.len(), 0.0))?;
     for (i, s) in sentences.iter().enumerate() {
-        let len = match studio.ready(&studio.key(s))? {
-            Some(len) => {
+        // File xuất không cần mốc từng từ. Lúc nghe trong app thì căn thêm sau
+        let len = match studio.sound(s) {
+            Ok(len) => {
                 run = 0;
                 len
             }
-            None => match studio.speech(s) {
-                Ok(speech) => {
-                    run = 0;
-                    speech.frames.len()
+            Err(e) => {
+                run += 1;
+                if run >= MAX_BROKEN_RUN {
+                    return Err(e.context("không tạo được giọng đọc"));
                 }
-                Err(e) => {
-                    run += 1;
-                    if run >= MAX_BROKEN_RUN {
-                        return Err(e.context("không tạo được giọng đọc"));
-                    }
-                    eprintln!("nghe sách: bỏ câu ở trang {}: {e:#}", s.start().0 + 1);
-                    broken.push((s.start().0, s.text()));
-                    0
-                }
-            },
+                eprintln!("nghe sách: bỏ câu ở trang {}: {e:#}", s.start().0 + 1);
+                broken.push((s.start().0, s.text()));
+                0
+            }
         };
         lengths.push(len);
         frames += len + gap(s.pause);
@@ -421,6 +416,26 @@ mod tests {
         export(&mut s, &job(Target::Book(path.clone())), |_, _| Ok(())).unwrap();
         assert!(fake.take().is_empty());
         assert_eq!(std::fs::read(&path).unwrap(), first);
+    }
+
+    #[test]
+    fn exporting_leaves_word_times_for_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake {
+            marks: true,
+            ..Fake::default()
+        };
+        let mut s = studio(dir.path(), &book(), &fake);
+        let to = Target::Book(dir.path().join("a.m4b"));
+        export(&mut s, &job(to), |_, _| Ok(())).unwrap();
+        let log = fake.take();
+        assert!(log.iter().any(|l| l.starts_with("speak")), "{log:?}");
+        assert!(!log.iter().any(|l| l.starts_with("align")), "{log:?}");
+        // Lúc nghe mới căn, và không tạo lại tiếng
+        let first = s.sentences(0..1, |_, _| Ok(())).unwrap().remove(0);
+        assert!(s.speech(&first).unwrap().marks.is_some());
+        let log = fake.take();
+        assert!(log.len() == 1 && log[0].starts_with("align"), "{log:?}");
     }
 
     #[test]

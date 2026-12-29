@@ -47,7 +47,10 @@ pub enum Ask {
     LoadVoice {
         files: Files,
         threads: usize,
+        /// Card đồ họa không chạy được thì báo lỗi, không lặng lẽ chuyển sang CPU.
+        strict: bool,
     },
+    /// Tiếng nằm ở dữ liệu thô của câu trả lời.
     Speak {
         words: Vec<String>,
         voice: Voice,
@@ -72,8 +75,10 @@ pub enum Told {
     Layout {
         layout: Layout,
     },
-    /// Tiếng nằm ở dữ liệu thô.
-    Speech {
+    Voice {
+        device: String,
+    },
+    Marks {
         marks: Option<Vec<Mark>>,
     },
     Failed {
@@ -208,20 +213,32 @@ impl Hands {
                     layout: model.find(&image)?,
                 })
             }
-            Ask::LoadVoice { files, threads } => {
-                self.speaker = Some(Speaker::load(&files, threads)?);
-                plain(Told::Done)
+            Ask::LoadVoice {
+                files,
+                threads,
+                strict,
+            } => {
+                let speaker = match Speaker::load(&files, threads) {
+                    // Card hết chỗ hay thiếu driver thì vẫn phải nghe được
+                    Err(e) if files.gpu.is_some() && !strict => {
+                        eprintln!("nghe sách: không chạy được trên card đồ họa: {e:#}");
+                        Speaker::load(&Files { gpu: None, ..files }, threads)
+                    }
+                    got => got,
+                }?;
+                let device = speaker.device();
+                self.speaker = Some(speaker);
+                plain(Told::Voice { device })
             }
             Ask::Speak { words, voice } => {
                 let words: Vec<&str> = words.iter().map(String::as_str).collect();
-                let speech = self.speaker()?.speak(&words, &voice)?;
-                let marks = speech.marks;
-                Ok((Told::Speech { marks }, speech.frames.to_bytes()))
+                let frames = self.speaker()?.speak(&words, &voice)?;
+                Ok((Told::Done, frames.to_bytes()))
             }
             Ask::Align { words } => {
                 let words: Vec<&str> = words.iter().map(String::as_str).collect();
                 let marks = self.speaker()?.align(&words, &Frames::from_bytes(blob)?)?;
-                plain(Told::Speech { marks })
+                plain(Told::Marks { marks })
             }
         }
     }
@@ -350,8 +367,7 @@ pub trait Eyes: Send {
 
 /// Làm giọng.
 pub trait Mouth: Send {
-    /// Mốc từ là `None` khi không có model căn chữ.
-    fn speak(&mut self, words: &[&str], voice: &Voice) -> Outcome<(Frames, Option<Vec<Mark>>)>;
+    fn speak(&mut self, words: &[&str], voice: &Voice) -> Outcome<Frames>;
     /// `None` khi không có model căn chữ.
     fn align(&mut self, words: &[&str], frames: &Frames) -> Outcome<Option<Vec<Mark>>>;
 }
@@ -469,7 +485,11 @@ impl RemoteMouth {
             kept: Kept {
                 launch,
                 priority: Priority::Normal,
-                warm: vec![Ask::LoadVoice { files, threads }],
+                warm: vec![Ask::LoadVoice {
+                    files,
+                    threads,
+                    strict: false,
+                }],
                 worker: None,
             },
         }
@@ -481,13 +501,13 @@ fn owned(words: &[&str]) -> Vec<String> {
 }
 
 impl Mouth for RemoteMouth {
-    fn speak(&mut self, words: &[&str], voice: &Voice) -> Outcome<(Frames, Option<Vec<Mark>>)> {
+    fn speak(&mut self, words: &[&str], voice: &Voice) -> Outcome<Frames> {
         let ask = Ask::Speak {
             words: owned(words),
             voice: voice.clone(),
         };
         match self.kept.insist(&ask, &[])? {
-            (Told::Speech { marks }, blob) => Ok((Frames::from_bytes(&blob)?, marks)),
+            (Told::Done, blob) => Ok(Frames::from_bytes(&blob)?),
             (other, _) => bail!(odd(other)),
         }
     }
@@ -497,7 +517,7 @@ impl Mouth for RemoteMouth {
             words: owned(words),
         };
         match self.kept.insist(&ask, &frames.to_bytes())?.0 {
-            Told::Speech { marks } => Ok(marks),
+            Told::Marks { marks } => Ok(marks),
             other => bail!(odd(other)),
         }
     }
@@ -509,7 +529,7 @@ mod tests {
 
     #[test]
     fn frames_round_trip_and_damage_is_an_error() {
-        let sent = Told::Speech {
+        let sent = Told::Marks {
             marks: Some(vec![Mark {
                 first: 0,
                 last: 2,

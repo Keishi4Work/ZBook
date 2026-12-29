@@ -98,9 +98,13 @@ impl Kits {
     }
 }
 
+pub(super) fn kit_dir(data: &Path) -> PathBuf {
+    data.join("models").join("voice")
+}
+
 impl Inner {
     pub(super) fn kit_dir(&self) -> PathBuf {
-        self.data.join("models").join("voice")
+        kit_dir(&self.data)
     }
 
     /// Gói nào đã đủ, gói nào còn dở từ lần trước.

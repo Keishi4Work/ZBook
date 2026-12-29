@@ -68,6 +68,7 @@ fn main() -> Result<std::process::ExitCode> {
         model: var("ZBOOK_VOICE_MODEL")?,
         dictionary: var("ZBOOK_SEA_G2P")?,
         aligner: var("ZBOOK_ALIGNER").ok(),
+        gpu: None,
     };
     let aligns = files.aligner.is_some();
     let launch = Launch::this_exe()?;

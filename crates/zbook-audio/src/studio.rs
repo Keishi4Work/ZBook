@@ -13,7 +13,7 @@ use std::sync::Arc;
 use zbook_pdf::{CharBox, OutlineItem};
 
 /// Đổi cách đọc hay cách nén thì tăng số này: câu cũ sẽ được làm lại.
-const RECIPE: &str = "vieneu-v3-turbo-q8 1";
+const RECIPE: &str = "vieneu-v3-turbo-q8 2";
 /// Mỗi lần hỏi kiểu chữ của chừng này trang.
 const LOOK_BATCH: u32 = 64;
 /// Point, cho trang không mở được để đo.
@@ -202,34 +202,47 @@ impl Studio {
         Ok(has.and_then(|(frames, marks)| (marks || !self.reader.aligns).then_some(frames)))
     }
 
+    /// Tạo tiếng của câu nếu chưa có, không cần mốc từng từ. Trả về số khung.
+    pub fn sound(&mut self, sentence: &Sentence) -> Result<usize> {
+        let key = self.key(sentence);
+        if let Some((frames, _)) = self.shelf.has(&key)? {
+            return Ok(frames);
+        }
+        Ok(self.make(&key, &texts(sentence))?.frames.len())
+    }
+
+    fn make(&mut self, key: &Key, words: &[&str]) -> Result<Speech> {
+        let speech = Speech {
+            frames: self.reader.mouth.speak(words, &self.reader.voice)?,
+            marks: None,
+        };
+        self.shelf.put_speech(key, &speech)?;
+        Ok(speech)
+    }
+
+    /// Tiếng của câu, kèm mốc từng từ khi có model căn chữ.
     pub fn speech(&mut self, sentence: &Sentence) -> Result<Arc<Speech>> {
         let key = self.key(sentence);
-        let words: Vec<&str> = sentence.words.iter().map(|w| w.text.as_str()).collect();
-        if let Some(mut speech) = self.shelf.speech(&key)? {
-            if speech.marks.is_none() && self.reader.aligns {
-                // Căn không được thì vẫn còn tiếng: câu này chỉ tô cả câu
-                speech.marks = match self.reader.mouth.align(&words, &speech.frames) {
-                    Ok(marks) => marks,
-                    Err(e) => {
-                        eprintln!("nghe sách: không căn được chữ: {e:#}");
-                        refused(&e).then(Vec::new)
-                    }
-                };
-                match &speech.marks {
-                    Some(marks) => self.shelf.put_marks(&key, marks)?,
-                    // Lỗi của bộ căn chữ chứ không của câu: thôi căn, và không ghi gì để lần mở sau căn lại
-                    None => self.reader.aligns = false,
+        let words = texts(sentence);
+        let mut speech = match self.shelf.speech(&key)? {
+            Some(speech) => speech,
+            None => self.make(&key, &words)?,
+        };
+        if speech.marks.is_none() && self.reader.aligns {
+            // Căn không được thì vẫn còn tiếng: câu này chỉ tô cả câu
+            speech.marks = match self.reader.mouth.align(&words, &speech.frames) {
+                Ok(marks) => marks,
+                Err(e) => {
+                    eprintln!("nghe sách: không căn được chữ: {e:#}");
+                    refused(&e).then(Vec::new)
                 }
+            };
+            match &speech.marks {
+                Some(marks) => self.shelf.put_marks(&key, marks)?,
+                // Lỗi của bộ căn chữ chứ không của câu: thôi căn, và không ghi gì để lần mở sau căn lại
+                None => self.reader.aligns = false,
             }
-            return Ok(Arc::new(speech));
         }
-        let (frames, marks) = self.reader.mouth.speak(&words, &self.reader.voice)?;
-        if marks.is_none() && !frames.is_empty() {
-            // Model căn chữ không mở được: đừng chờ mốc từ nữa
-            self.reader.aligns = false;
-        }
-        let speech = Speech { frames, marks };
-        self.shelf.put_speech(&key, &speech)?;
         Ok(Arc::new(speech))
     }
 
@@ -244,6 +257,10 @@ impl Studio {
     pub(crate) fn shelf(&self) -> &Shelf {
         &self.shelf
     }
+}
+
+fn texts(sentence: &Sentence) -> Vec<&str> {
+    sentence.words.iter().map(|w| w.text.as_str()).collect()
 }
 
 /// Có trang làm tiến trình đọc PDF sập thì hỏi lại từng trang, và chỉ bỏ kiểu chữ của những trang đó.
@@ -332,13 +349,13 @@ pub(crate) mod tests {
     }
 
     impl Mouth for Fake {
-        fn speak(&mut self, words: &[&str], _: &Voice) -> Result<(Frames, Option<Vec<Mark>>)> {
+        fn speak(&mut self, words: &[&str], _: &Voice) -> Result<Frames> {
             let text = words.join(" ");
             self.note(format!("speak {text}"));
             if self.breaks.is_some_and(|b| text.contains(b)) {
                 bail!("câu hỏng");
             }
-            Ok((silence(words.len() * 5)?, self.marks.then(Vec::new)))
+            silence(words.len() * 5)
         }
 
         fn align(&mut self, words: &[&str], _: &Frames) -> Result<Option<Vec<Mark>>> {
@@ -487,7 +504,7 @@ pub(crate) mod tests {
     }
 
     impl Mouth for Clumsy {
-        fn speak(&mut self, words: &[&str], v: &Voice) -> Result<(Frames, Option<Vec<Mark>>)> {
+        fn speak(&mut self, words: &[&str], v: &Voice) -> Result<Frames> {
             self.fake.speak(words, v)
         }
 

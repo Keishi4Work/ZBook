@@ -1,10 +1,12 @@
 //! Nghe sách trong app: gói giọng đã tải, giọng đang chọn, và các cuốn đang mở (`docs/11-nghe-sach.md`).
 
+mod bench;
 mod book;
 mod config;
 mod kits;
 mod sample;
 
+pub use bench::bench;
 pub use kits::Site;
 
 use crate::library::Backend;
@@ -23,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use zbook_audio::kit;
 use zbook_audio::shelf::Shelf;
-use zbook_audio::voice::Files;
+use zbook_audio::voice::{Files, Gpu};
 use zbook_audio::worker::{Launch, LayoutFiles, RemoteMouth};
 use zbook_core::DocId;
 use zbook_pdf::runtime::{Found, locate};
@@ -37,6 +39,8 @@ const VOICE_LIB: (&str, &str) = ("ZBOOK_AUDIOCPP", "audiocpp");
 const LAYOUT_LIB: (&str, &str) = ("ZBOOK_ONNXRUNTIME", "onnxruntime");
 const VOICE_ENV: [&str; 3] = ["ZBOOK_VOICE_MODEL", "ZBOOK_SEA_G2P", "ZBOOK_LAYOUT_MODEL"];
 const WORDS_ENV: &str = "ZBOOK_ALIGNER";
+/// "gpu0": làm giọng bằng card đồ họa. Mặc định là CPU cho tới khi có số đo trên máy thật.
+const DEVICE_ENV: &str = "ZBOOK_VOICE_DEVICE";
 
 /// Chờ các luồng buông file chừng này rồi mới xóa. Câu đang tạo dở phải xong đã.
 const LET_GO: Duration = Duration::from_secs(30);
@@ -83,6 +87,15 @@ fn env(name: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+fn gpu_wanted() -> Option<Gpu> {
+    std::env::var(DEVICE_ENV).ok()?.parse().ok()
+}
+
+fn library((env, name): (&str, &str)) -> Found {
+    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+    locate(env, name, &format!("{DLL_PREFIX}{name}{DLL_SUFFIX}"))
+}
+
 /// Nhân thật, không tính luồng ảo: hai luồng chung một nhân chỉ tranh nhau.
 fn threads() -> usize {
     match std::thread::available_parallelism().map_or(4, |n| n.get()) {
@@ -125,6 +138,7 @@ impl Inner {
             model: model.unwrap_or_else(|| self.part(&kit::SPEAKER)),
             dictionary: dictionary.unwrap_or_else(|| self.part(&kit::DICTIONARY)),
             aligner: env(WORDS_ENV).or(words),
+            gpu: gpu_wanted(),
         };
         let layout = LayoutFiles {
             library: libraries.layout.clone(),
@@ -243,6 +257,7 @@ fn no_voice() -> Files {
         model: PathBuf::new(),
         dictionary: PathBuf::new(),
         aligner: None,
+        gpu: None,
     }
 }
 
@@ -254,16 +269,13 @@ impl StoreListen {
         log: Arc<Log>,
         site: Site,
     ) -> Result<Self> {
-        let find = |(env, name): (&str, &str)| {
-            use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
-            match locate(env, name, &format!("{DLL_PREFIX}{name}{DLL_SUFFIX}")) {
-                Found::At(path) => Some(path),
-                Found::BadOverride(path) => {
-                    log.line(&format!("{env}: không có {}", path.display()));
-                    None
-                }
-                Found::Nowhere => None,
+        let find = |which: (&str, &str)| match library(which) {
+            Found::At(path) => Some(path),
+            Found::BadOverride(path) => {
+                log.line(&format!("{}: không có {}", which.0, path.display()));
+                None
             }
+            Found::Nowhere => None,
         };
         let libraries = find(VOICE_LIB).zip(find(LAYOUT_LIB));
         let logs = dirs.data.join("logs");
