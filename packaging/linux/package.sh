@@ -5,7 +5,7 @@
 #   package.sh spikes target/release/spikes    ->  chỉ AppImage
 #
 # Biến:      VERSION (0.1.0), RELEASE (1), OUT (dist/).
-# Cần:       rpmbuild, patchelf, rsvg-convert, curl, file; gói zbook cần thêm git, cmake, g++.
+# Cần:       rpmbuild, patchelf, rsvg-convert, curl, file; gói zbook cần thêm git, cmake, g++, python3, libvulkan-dev.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
