@@ -71,6 +71,14 @@ pub struct Reader {
     pub aligns: bool,
 }
 
+fn is_english(pages: &[PageText]) -> bool {
+    // Trang quét còn chờ nhận dạng thì chưa có chữ
+    let texts = pages.iter().map(|p| p.text.as_str());
+    let texts: Vec<&str> = texts.filter(|t| !t.trim().is_empty()).collect();
+    let taste = texts.iter().step_by(texts.len().div_ceil(TASTE).max(1));
+    guess_lang(&taste.copied().collect::<Vec<_>>().join("\n")) == Some(Lang::En)
+}
+
 impl Studio {
     /// `progress`: số trang đã xem trên tổng số. Lần đầu mở một cuốn sách mất vài giây, từ lần sau thì có ngay.
     pub fn open(
@@ -82,10 +90,7 @@ impl Studio {
         mut progress: impl FnMut(u32, u32),
     ) -> Result<Self> {
         let total = pages.len() as u32;
-        let taste: Vec<&str> = (pages.iter().step_by(pages.len().div_ceil(TASTE).max(1)))
-            .map(|p| p.text.as_str())
-            .collect();
-        let english_book = guess_lang(&taste.join("\n")) == Some(Lang::En);
+        let english_book = is_english(pages);
         let mut looks: HashMap<u32, Look> = shelf.looks()?.into_iter().collect();
         let mut at = 0;
         while at < total {
@@ -505,6 +510,16 @@ pub(crate) mod tests {
 
         s.set_cast(cast("khác", "en"));
         assert_eq!(s.ready(&s.key(&all[0])).unwrap(), None);
+    }
+
+    #[test]
+    fn pages_still_waiting_for_ocr_do_not_hide_an_english_book() {
+        let mut book = vec![PageText::default(); 400];
+        assert!(!is_english(&book));
+        book[1].text = "The effect depends on the feedback that the learner can get.".into();
+        assert!(is_english(&book));
+        book[2].text = "Người học nhớ lâu hơn khi được hỏi lại về những gì vừa đọc. ".repeat(3);
+        assert!(!is_english(&book));
     }
 
     #[test]

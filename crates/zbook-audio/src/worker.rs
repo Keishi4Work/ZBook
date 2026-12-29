@@ -635,6 +635,11 @@ impl RemoteMouth {
 
     fn ask(&mut self, voice: &Voice, ask: &Ask, blob: &[u8]) -> Outcome<(Told, Vec<u8>)> {
         if matches!(voice, Voice::English { .. }) {
+            // Giọng chính đang rảnh mà AI cần chỗ thì trả card, đừng chờ tới câu tiếng Việt kế tiếp
+            if self.on_card && self.cards.as_mut().is_some_and(|cards| !cards.keep()) {
+                self.run_on(None);
+                self.looked = None;
+            }
             let english = self.english.as_mut().context("chưa có giọng tiếng Anh")?;
             return english.insist(ask, blob);
         }
@@ -894,6 +899,10 @@ mod tests {
         assert!(say(&mut m));
         let log = desk.lock().unwrap().log.join(", ");
         assert_eq!(log, "nạp tiếng Anh, tìm, nạp NVIDIA");
+        // AI cần chỗ giữa một đoạn tiếng Anh dài: trả card ngay
+        desk.lock().unwrap().crowded = true;
+        assert!(m.speak(&["hello"], &voice).is_ok());
+        assert!(!m.on_card && m.kept.worker.is_none());
     }
 
     fn viet() -> Voice {

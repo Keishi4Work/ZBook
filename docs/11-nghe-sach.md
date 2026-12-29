@@ -42,7 +42,7 @@ Khoảng nghỉ app tự chèn sau mỗi câu, đoạn, mục, chương (`studio
 VieNeu đọc được cả hai thứ tiếng nhưng tiếng Anh nghe lơ lớ và hay đọc sai số, đơn vị. Keishi yêu cầu giọng chuyên tiếng Anh (29/12/2026). Gói "Giọng chuyên tiếng Anh" là tùy chọn; chưa tải thì VieNeu đọc hết như trước.
 
 - Mỗi câu một giọng từ đầu tới cuối. Câu Việt có xen từ tiếng Anh vẫn do VieNeu đọc.
-- Câu có chữ mang dấu tiếng Việt là câu Việt, trừ khi cả cuốn là tiếng Anh và chữ đó chỉ là tên người ("Nguyễn Văn An wrote..."). Câu không dấu nào thì phải có đủ từ thường gặp của tiếng Anh. Câu dưới 6 từ mà không rõ tiếng gì ("MapReduce", "Why?") theo tiếng của cả cuốn, đoán từ tối đa 40 trang rải đều.
+- Câu có chữ mang dấu tiếng Việt là câu Việt, trừ khi cả cuốn là tiếng Anh và chữ đó chỉ chiếm một phần câu hay là tên riêng ("Nguyễn Văn An wrote..."). Câu không dấu nào thì phải có đủ từ thường gặp của tiếng Anh. Câu dưới 6 từ mà không rõ tiếng gì ("MapReduce", "Why?") theo tiếng của cả cuốn, đoán từ tối đa 40 trang rải đều.
 - Hai giọng ở hai tiến trình, chỉ mở khi có câu cần tới. Sách tiếng Anh vì thế không nạp VieNeu và không đụng tới card đồ họa.
 - Tải thêm gói thì chỉ các câu tiếng Anh phải tạo lại; tiếng Việt đã tạo giữ nguyên.
 
@@ -126,7 +126,8 @@ Trỏ thẳng tới file khác: `ZBOOK_AUDIOCPP`, `ZBOOK_ONNXRUNTIME`, `ZBOOK_VO
 - `libaudiocpp` tự cắt chữ dài quá `text_chunk_size` rồi chèn 0,3 giây im lặng. Nó ghi là 200 ký tự nhưng đếm byte, và cắt ở dấu cách bất kỳ, nên giọng nghỉ giữa từ ghép ("đã dành | cho việc"), lần nào cũng đúng chỗ đó. App tự chia trước (`voice/cut.rs`) và đặt ngưỡng của thư viện thật lớn. Nâng `audio.cpp` thì kiểm lại tùy chọn này.
 - Bản int8 ONNX của VieNeu cần VNNI, Ryzen 4600H không có: dùng GGUF q8.
 - Khóa đúng bản `ptts` và `xn`: bộ đọc số, ký hiệu nằm trong đó, đổi bản là đổi cách đọc. Đổi thì tăng số cuối của `ENGLISH_RECIPE`.
-- Bộ chuẩn hóa của Phonon bỏ dấu mọi chữ trừ "đ", nghỉ như hết câu sau "J." trong "J. R. Smith", đọc "§5.6" thành "T5. 6." và "(ii)" thành "E": `voice/english.rs` sửa chữ trước khi đưa cho nó. Số của ghi chú chân trang dính sau dấu câu ("before.7") cũng bỏ ở đó, mới làm cho giọng tiếng Anh.
+- Bộ chuẩn hóa của Phonon bỏ dấu mọi chữ trừ "đ", nghỉ như hết câu sau "J." trong "J. R. Smith", đọc "§5.6" thành "T5. 6." và "(ii)" thành "E", và đổi gạch ngang dài thành dấu cách nên mất chỗ nghỉ: `voice/english.rs` sửa chữ trước khi đưa cho nó. Số của ghi chú chân trang dính sau dấu câu ("before.7") cũng bỏ ở đó, chỉ khi chắc, và mới làm cho giọng tiếng Anh.
+- Phonon có lúc không biết dừng và bị ngắt ở trần mà không báo. Tiếng chạm trần thì đọc lại bằng hạt giống khác, tối đa ba lần, rồi báo lỗi câu đó. Câu bị `ptts` chia nhiều đoạn thì chưa kiểm được.
 - Tiếng Phonon nhỏ hơn VieNeu khoảng 2 dB, nhân thêm 1,25.
 - Một số PDF Việt lưu "ư" thành "ƣ". Đổi lại ở `script/page.rs`, không đổi chữ trong kho.
 - Sách còn trang chờ OCR thì nghe được phần đã có chữ, nhưng không cho xuất: file sẽ thiếu trang mà không ai biết.
@@ -141,6 +142,7 @@ Trỏ thẳng tới file khác: `ZBOOK_AUDIOCPP`, `ZBOOK_ONNXRUNTIME`, `ZBOOK_VO
 | Nghỉ giữa từ ghép (29/12) | Đạt trên máy build: tạo lại 101 câu dài hay từng lỗi, chỗ lặng giữa từ ghép từ 10 còn 1 (0,14 giây, do model). Cả chương chỉ 4 chỗ lấy hơi không có dấu câu, đều trước từ nối. Máy nghe lại 31 câu: không rơi chữ. Chờ Keishi nghe |
 | Giọng tiếng Anh, 6 trang của một tài liệu nghiên cứu, 103 câu, 20 phút tiếng (29/12) | Đạt trên máy build: không câu nào hỏng. Máy nghe lại cả 103 câu: chữ thường không sai; chỗ sai là ký hiệu (đã sửa, thử lại 6 câu thì đúng) và vài tên riêng, tên model. 54 câu không có số và ký hiệu: 99% dấu câu có nghỉ; 9 chỗ nghỉ không có dấu câu thì 6 ở trước dấu ngoặc mở, 1 sau dấu ngoặc đóng, 2 trước "and", "but". Chờ Keishi nghe |
 | Trang trộn hai thứ tiếng | Đạt trên máy build: 12 câu, mốc từng từ đủ ở cả hai giọng |
+| Tải gói tiếng Anh, danh sách giọng, đọc thử, nghe một PDF tiếng Anh trong app thật (29/12) | Đạt trên máy build (Xvfb, loa giả). Chờ Keishi thử trên Fedora |
 | Tốc độ giọng tiếng Anh | Trên 4 nhân Xeon: khoảng 5,5 lần thời gian thực khi xuất, khoảng 4 lần khi có căn chữ. Chờ đo trên Ryzen 4600H (`--voice-bench` đo luôn giọng này) |
 | Tốc độ | Trên 4 nhân Xeon, máy cho thuê nên dao động: 1,6 đến 2,65 lần thời gian thực khi có căn chữ, 2,3 đến 2,5 lần khi xuất. Cùng một lượt đo, bỏ căn chữ nhanh thêm khoảng 40%. Chờ đo trên Ryzen 4600H |
 | Card đồ họa | Tốc độ và VRAM đo trên máy Keishi, bảng ở mục 3. Tự chọn card, lùi về CPU: test với card giả và chạy thật qua Vulkan giả lập. Chờ Keishi: nghe tiếng do GTX 1650 Ti tạo, và xuất lúc AI đang nạp |

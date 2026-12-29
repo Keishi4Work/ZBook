@@ -311,18 +311,24 @@ fn the_tail_of_a_sentence_does_not_count_as_its_first_page() {
 }
 
 fn slow(voice: u64) -> Rig {
+    slow_book(voice, book(), false)
+}
+
+fn slow_book(voice: u64, book: Vec<PageText>, english: bool) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.db");
     let fake = Fake::default();
     let eyes = fake.clone();
     let open = move |_: &mut dyn FnMut(u32, u32)| {
         let mouth = Slow(eyes.clone(), Duration::from_millis(voice));
+        let mut reader = reader(mouth, false);
+        reader.english = english;
         Studio::open(
-            &book(),
+            &book,
             &[],
             Shelf::open(&path)?,
             Box::new(eyes),
-            reader(mouth, false),
+            reader,
             |_, _| {},
         )
     };
@@ -365,6 +371,38 @@ fn a_new_voice_does_not_spoil_the_file_being_exported() {
     assert!(r.exported());
     let said = r.fake.take();
     let said = said.iter().filter(|l| l.starts_with("speak")).count();
+    assert_eq!(said, 6);
+
+    let r = slow_book(
+        60,
+        pages(&[
+            &[
+                "This is the first of the lines.",
+                "",
+                "",
+                "That was not the last of them.",
+            ],
+            &[
+                "The second page has more of it.",
+                "",
+                "",
+                "And there would be one more page.",
+            ],
+            &[
+                "They can stop at any of these.",
+                "",
+                "",
+                "This one should be the last.",
+            ],
+        ]),
+        true,
+    );
+    r.export("a.m4b");
+    r.until(|v| matches!(v.export, Some(Exporting::Working(Step::Sentences(1.., ..)))));
+    r.narrator.send(Command::Voice(cast("1", "khác")));
+    assert!(r.exported());
+    let said = r.fake.take();
+    let said = said.iter().filter(|l| l.starts_with("english")).count();
     assert_eq!(said, 6);
 }
 

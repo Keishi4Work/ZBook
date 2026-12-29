@@ -6,8 +6,10 @@ use super::say::{core, joint, prepare};
 use super::speaker::{Mark, Voice, marks, trim, unpack};
 use crate::script::is_vietnamese;
 use anyhow::{Context as _, Result, bail, ensure};
+use ptts::plan;
 use ptts::preprocess::{Lang, Normalize};
 use ptts::synth::{DeviceKind, Quant, SpeechOptions, Synth};
+use ptts::tok::Tok;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use zbook_core::text::quality::is_english_marker;
@@ -16,6 +18,10 @@ use zbook_core::text::quality::is_english_marker;
 const MAX_THREADS: usize = 2;
 /// Bù cho nhỏ tiếng hơn VieNeu khoảng 2 dB, để sách hai thứ tiếng không phải vặn loa.
 const GAIN: f32 = 1.25;
+/// Mẫu tiếng trong một khung của model: 80 ms ở 24 kHz.
+const FRAME: usize = 1920;
+/// Câu ngắn hơn chừng này được gộp chung một lượt đọc.
+const MAX_TOKENS: usize = 50;
 const NORMALIZE: Normalize = Normalize::for_lang(Lang::En);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +36,7 @@ pub struct EnglishFiles {
 
 pub struct EnglishSpeaker {
     synth: Synth,
+    tokens: Tok,
     files: EnglishFiles,
     threads: usize,
     /// Chỉ nạp khi có câu cần căn: xuất file không cần.
@@ -52,6 +59,7 @@ impl EnglishSpeaker {
         );
         Ok(Self {
             synth,
+            tokens: Tok::open(&files.tokenizer)?,
             files,
             threads,
             aligner: None,
@@ -70,15 +78,34 @@ impl EnglishSpeaker {
             self.synth
                 .add_voice_file(file, &self.files.voices.join(file))?;
         }
-        // Cùng câu thì cùng tiếng
-        let options = SpeechOptions::default().voice(file).seed(1);
-        let samples = self.synth.say_with(&text, &options)?;
+        let samples = self.whole(&text, file)?;
         let pcm = trim(Pcm {
             samples: double(&samples),
             rate: RATE,
         });
         ensure!(!pcm.samples.is_empty(), "model không ra tiếng");
         Ok(aac::encode(&pcm.samples)?.0)
+    }
+
+    /// Đọc trọn câu. Model có lúc không biết dừng: nó bị ngắt ở trần mà không báo gì, nên tiếng chạm trần là hỏng.
+    fn whole(&self, text: &str, file: &str) -> Result<Vec<f32>> {
+        let rate = f64::from(self.synth.sample_rate()) / FRAME as f64;
+        let chunks = plan::chunks(&self.tokens, text, NORMALIZE, MAX_TOKENS, rate)?;
+        // Nhiều đoạn thì không biết đoạn nào chạm trần
+        let most = match &chunks[..] {
+            [one] => one.frame_budget * FRAME,
+            _ => usize::MAX,
+        };
+        // Cùng câu thì cùng tiếng, trừ khi phải thử lại
+        for seed in 1..=3 {
+            let options = SpeechOptions::default().voice(file).seed(seed);
+            let options = options.max_tokens_per_chunk(MAX_TOKENS);
+            let samples = self.synth.say_with(text, &options)?;
+            if samples.len() + FRAME < most {
+                return Ok(samples);
+            }
+        }
+        bail!("model đọc mãi không dừng");
     }
 
     /// Mốc từng từ cho tiếng đã tạo. `None` khi không có model căn chữ.
@@ -124,22 +151,39 @@ fn readable(words: &[&str]) -> Vec<String> {
         // Bộ chuẩn hóa của Phonon bỏ được mọi dấu trừ chữ này
         out[at].push_str(&said.replace('đ', "d").replace('Đ', "D"));
     }
-    let last = words.len().saturating_sub(1);
-    for word in &mut out[..last] {
-        // "J. R. Smith": dấu chấm sau tên viết tắt làm nó nghỉ như hết câu
-        if word.len() == 2 && word.starts_with(|c: char| c.is_ascii_uppercase()) {
-            word.truncate(word.trim_end_matches('.').len());
+    for (at, said) in out.iter_mut().enumerate() {
+        if is_initial(words, at) {
+            // "J. R. Smith": dấu chấm sau tên viết tắt làm nó nghỉ như hết câu
+            said.truncate(said.trim_end_matches('.').len());
         }
     }
     out
 }
 
+fn is_initial(words: &[&str], at: usize) -> bool {
+    const TITLED: [&str; 7] = [
+        "appendix", "chapter", "figure", "lemma", "part", "section", "table",
+    ];
+    let capital = |w: &str| w.starts_with(char::is_uppercase);
+    let word = words[at];
+    let before = at.checked_sub(1).map(|b| words[b].to_lowercase());
+    word.len() == 2
+        && word.ends_with('.')
+        && capital(word)
+        && words.get(at + 1).is_some_and(|w| capital(w))
+        // "A. Background" là tiêu đề, "Appendix B. Proofs" cũng vậy
+        && match before {
+            None => words.len() > 5,
+            Some(before) => !TITLED.contains(&&*before),
+        }
+}
+
 fn tidy(word: &str) -> String {
     const ROMAN: [&str; 9] = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"];
     /// Số đứng ngay sau những chữ này là số thật, không phải số của ghi chú chân trang.
-    const COUNTED: [&str; 17] = [
-        "fig", "figs", "eq", "eqs", "no", "nos", "vol", "sec", "secs", "ch", "pp", "tab", "art",
-        "ver", "ref", "refs", "app",
+    const COUNTED: [&str; 16] = [
+        "approx", "chap", "figs", "item", "line", "note", "page", "part", "prop", "refs", "sect",
+        "secs", "spec", "step", "table", "tabs",
     ];
     // "(ii)" đọc là "hai"
     if let Some((number, tail)) = word.strip_prefix('(').and_then(|w| w.split_once(')'))
@@ -148,12 +192,14 @@ fn tidy(word: &str) -> String {
         return format!("({}){tail}", n + 1);
     }
     let word = word.replace("§§", "sections ").replace('§', "section ");
-    // "before.7": số nhỏ trên đầu dòng, dính vào sau dấu câu
+    // "before.7": số nhỏ trên đầu dòng, dính vào sau dấu câu. Chỉ bỏ khi chắc: thà đọc thừa còn hơn mất một con số
     let body = word.trim_end_matches(|c: char| c.is_ascii_digit());
-    let text = body.trim_end_matches(|c: char| ".,;:?!)]”\"".contains(c));
+    let text = body.trim_end_matches(|c: char| ".,;?!)]”\"".contains(c));
     let last = text.rsplit(|c: char| !c.is_alphabetic()).next();
-    let last = last.unwrap_or_default().to_lowercase();
-    let after_text = last.chars().count() > 1 && !COUNTED.contains(&&*last);
+    let last = last.unwrap_or_default();
+    let after_text = last.chars().count() > 3
+        && last.chars().all(char::is_lowercase)
+        && !COUNTED.contains(&last);
     let note = (1..=3).contains(&(word.len() - body.len()))
         && body.len() > text.len()
         && (after_text || body[text.len()..].contains(']'));
@@ -165,7 +211,21 @@ fn text(words: &[&str]) -> String {
     let words: Vec<&str> = (words.iter().map(String::as_str))
         .filter(|w| !w.is_empty())
         .collect();
-    words.join(" ")
+    // Bộ chuẩn hóa đổi gạch ngang dài thành dấu cách, tức là mất chỗ nghỉ
+    let mut out = String::new();
+    for word in words.join(" ").split(' ') {
+        if matches!(word, "—" | "–") {
+            if out.ends_with(char::is_alphanumeric) {
+                out.push(',');
+            }
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 fn spoken(normalized: &str) -> Vec<String> {
@@ -203,22 +263,26 @@ fn double(samples: &[f32]) -> Vec<f32> {
 pub fn sounds_english(words: &[&str], english_book: bool) -> bool {
     /// Ít hơn chừng này từ thì phải rõ hẳn mới đoán.
     const SURE: usize = 6;
-    let (mut all, mut english, mut vietnamese) = (0, 0, 0);
-    for word in words.iter().flat_map(|w| w.split(joint)) {
-        let word = core(word);
+    let (mut all, mut english, mut vietnamese, mut named) = (0, 0, 0, true);
+    for printed in words.iter().flat_map(|w| w.split(joint)) {
+        let word = core(printed);
         if word.is_empty() || !word.chars().any(char::is_alphabetic) {
             continue;
         }
         all += 1;
         if word.chars().any(is_vietnamese) {
             vietnamese += 1;
+            named &= printed
+                .chars()
+                .find(|c| c.is_alphabetic())
+                .is_some_and(char::is_uppercase);
         } else if is_english_marker(&word) {
             english += 1;
         }
     }
     if vietnamese > 0 {
         // "Nguyễn Văn An wrote the first version.", hoặc "café"
-        return english_book && (vietnamese * 2 <= all || all < SURE);
+        return english_book && (vietnamese * 2 <= all || (all < SURE && named));
     }
     let sure = match all {
         ..SURE => english >= 2 && english * 2 >= all,
@@ -262,7 +326,11 @@ mod tests {
         }
         // Tên Việt trong sách tiếng Anh không làm đổi giọng
         assert!(sounds("The idea came from Nguyễn Văn An in 1998.", true));
-        assert!(!sounds("Cuốn sách này được dịch từ tiếng Anh.", true));
+        assert!(sounds("Nguyễn Văn Ánh", true));
+        for text in ["Cuốn sách này được dịch từ tiếng Anh.", "Cảm ơn rất nhiều."]
+        {
+            assert!(!sounds(text, true), "{text}");
+        }
     }
 
     #[test]
@@ -302,7 +370,7 @@ mod tests {
         for (printed, said) in [
             (
                 "some domains—e.g., images",
-                "some domains — for example, images",
+                "some domains, for example, images",
             ),
             ("as before.7 We go", "as before. We go"),
             ("in 2018].4", "in 2018]."),
@@ -313,7 +381,13 @@ mod tests {
                 "the harms (§5.1: fairness)",
                 "the harms (section 5.1: fairness)",
             ),
-            ("a — b", "a — b"),
+            ("the model — a net — learns", "the model, a net, learns"),
+            (
+                "Sept.11 and Table.3 at localhost:80",
+                "Sept.11 and Table.3 at localhost:80",
+            ),
+            ("Appendix B. Proofs", "Appendix B. Proofs"),
+            ("A. Background", "A. Background"),
         ] {
             assert_eq!(text(&printed.split(' ').collect::<Vec<_>>()), said);
         }
