@@ -12,7 +12,7 @@ use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use stretch::HOP;
@@ -22,6 +22,8 @@ const AHEAD_MS: usize = 160;
 const TICK: Duration = Duration::from_millis(15);
 /// Tắt hẳn thiết bị khi im chừng này, để máy được nghỉ.
 const REST: Duration = Duration::from_secs(5);
+/// Loa báo lỗi liền chừng này lần mà không lấy mẫu nào thì mở lại.
+const FAULTS: u32 = 20;
 
 enum Command {
     Push {
@@ -121,6 +123,8 @@ struct Meter {
     skip_to: AtomicU64,
     playing: AtomicBool,
     broken: AtomicBool,
+    /// Số lỗi liên tiếp của loa, về 0 mỗi khi loa còn lấy mẫu.
+    faults: AtomicU32,
     /// Từ lúc rút tới lúc ra loa, micro giây.
     latency: AtomicU64,
 }
@@ -284,6 +288,23 @@ impl Loop {
     }
 }
 
+impl Meter {
+    /// Loa báo một lỗi không nói là đã mất. ALSA báo mãi như vậy khi PipeWire
+    /// hay PulseAudio khởi động lại, nên lỗi liền nhau nhiều lần thì coi là mất.
+    /// `true` khi nên ghi vào nhật ký.
+    fn fault(&self) -> bool {
+        let before = self.faults.fetch_add(1, Ordering::AcqRel);
+        if before + 1 >= FAULTS {
+            self.broken.store(true, Ordering::Release);
+        }
+        before == 0
+    }
+
+    fn alive(&self) {
+        self.faults.store(0, Ordering::Release);
+    }
+}
+
 impl Device {
     fn waiting(&self) -> usize {
         self.ring.buffer().capacity() - self.ring.slots()
@@ -386,6 +407,7 @@ fn build<T: SizedSample + FromSample<f32>>(
         .build_output_stream(
             config,
             move |out: &mut [T], info: &cpal::OutputCallbackInfo| {
+                mine.alive();
                 let at = info.timestamp();
                 let late = at.playback.duration_since(at.callback);
                 mine.latency
@@ -417,7 +439,7 @@ fn build<T: SizedSample + FromSample<f32>>(
                     DeviceChanged | DeviceNotAvailable | StreamInvalidated
                 ) {
                     theirs.broken.store(true, Ordering::Release);
-                } else {
+                } else if theirs.fault() {
                     eprintln!("nghe sách: loa báo {e}");
                 }
             },
@@ -485,6 +507,20 @@ mod tests {
             let ups = out.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
             assert!(ups.abs_diff(300) <= 1, "{ups}");
         }
+    }
+
+    #[test]
+    fn a_speaker_that_only_reports_errors_is_opened_again() {
+        let meter = Meter::default();
+        // Lỗi lẻ tẻ, loa vẫn lấy mẫu
+        for _ in 0..FAULTS * 2 {
+            assert!(meter.fault());
+            meter.alive();
+        }
+        assert!(!meter.broken.load(Ordering::Acquire));
+        let logged = (0..FAULTS).filter(|_| meter.fault()).count();
+        assert_eq!(logged, 1);
+        assert!(meter.broken.load(Ordering::Acquire));
     }
 
     #[test]
