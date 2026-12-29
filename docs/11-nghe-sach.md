@@ -50,7 +50,7 @@ Vì sao là Phonon 31M (Gradium, 10/2026, Apache-2.0, cả model lẫn giọng):
 
 | Model | Tốc độ, lần thời gian thực | Từ đọc sai | Nghỉ ở dấu câu / nghỉ sai chỗ |
 |---|---|---|---|
-| Phonon 31M, 4 giọng | 7,7 (2 luồng) | 0 | gần hết các giọng 100% / 0 |
+| Phonon 31M, 4 giọng | 7,7 (2 luồng, chạy riêng) | 0 | gần hết các giọng 100% / 0 |
 | VieNeu v3 Turbo | 3,1 | 3 | 95% / 2 |
 | Kokoro 82M | 2,0 | không đo | không đo; cần espeak-ng (GPL) |
 | Qwen3-TTS 0.6B | 0,68 | không đo | chậm hơn thời gian thực |
@@ -143,7 +143,7 @@ Trỏ thẳng tới file khác: `ZBOOK_AUDIOCPP`, `ZBOOK_ONNXRUNTIME`, `ZBOOK_VO
 | Giọng tiếng Anh, 6 trang của một tài liệu nghiên cứu, 103 câu, 20 phút tiếng (29/12) | Đạt trên máy build: không câu nào hỏng. Máy nghe lại cả 103 câu: chữ thường không sai; chỗ sai là ký hiệu (đã sửa, thử lại 6 câu thì đúng) và vài tên riêng, tên model. 54 câu không có số và ký hiệu: 99% dấu câu có nghỉ; 9 chỗ nghỉ không có dấu câu thì 6 ở trước dấu ngoặc mở, 1 sau dấu ngoặc đóng, 2 trước "and", "but". Chờ Keishi nghe |
 | Trang trộn hai thứ tiếng | Đạt trên máy build: 12 câu, mốc từng từ đủ ở cả hai giọng |
 | Tải gói tiếng Anh, danh sách giọng, đọc thử, nghe một PDF tiếng Anh trong app thật (29/12) | Đạt trên máy build (Xvfb, loa giả). Chờ Keishi thử trên Fedora |
-| Tốc độ giọng tiếng Anh | Trên 4 nhân Xeon: khoảng 5,5 lần thời gian thực khi xuất, khoảng 4 lần khi có căn chữ. Chờ đo trên Ryzen 4600H (`--voice-bench` đo luôn giọng này) |
+| Tốc độ giọng tiếng Anh | Trên 4 nhân Xeon: 4,5 lần thời gian thực trong app (`--voice-bench`, cùng lượt VieNeu được 3,2), khoảng 4 lần khi có căn chữ. Chờ đo trên Ryzen 4600H |
 | Tốc độ | Trên 4 nhân Xeon, máy cho thuê nên dao động: 1,6 đến 2,65 lần thời gian thực khi có căn chữ, 2,3 đến 2,5 lần khi xuất. Cùng một lượt đo, bỏ căn chữ nhanh thêm khoảng 40%. Chờ đo trên Ryzen 4600H |
 | Card đồ họa | Tốc độ và VRAM đo trên máy Keishi, bảng ở mục 3. Tự chọn card, lùi về CPU: test với card giả và chạy thật qua Vulkan giả lập. Chờ Keishi: nghe tiếng do GTX 1650 Ti tạo, và xuất lúc AI đang nạp |
 | Nghe, tô từ, hết sách, xuất, đọc thử, cài đặt trong app thật | Đạt trên máy build (Xvfb, loa giả). Chờ Keishi thử trên Fedora |
