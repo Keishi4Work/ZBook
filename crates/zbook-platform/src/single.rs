@@ -186,8 +186,136 @@ mod channel {
     }
 }
 
-/// Windows: có khóa, chưa chuyển được yêu cầu sang bản đang chạy (M8).
-#[cfg(not(unix))]
+/// Windows: named pipe, vì khóa file ở đây không kèm kênh nào để chuyển yêu cầu.
+#[cfg(windows)]
+mod channel {
+    use super::Request;
+    use std::fs::{File, OpenOptions};
+    use std::io::{self, Read, Write};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows::Win32::Foundation::{ERROR_PIPE_CONNECTED, HANDLE};
+    use windows::Win32::Storage::FileSystem::{
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_DUPLEX,
+        SECURITY_IDENTIFICATION,
+    };
+    use windows::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+        PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    use windows::core::HSTRING;
+
+    const MAX_BYTES: u32 = 1 << 20;
+    const BUFFER: u32 = 4096;
+
+    fn name(data_dir: &Path) -> io::Result<String> {
+        let data_dir = data_dir.canonicalize()?;
+        let id = blake3::hash(data_dir.as_os_str().as_encoded_bytes()).to_hex();
+        Ok(format!(r"\\.\pipe\zbook-{}", &id[..16]))
+    }
+
+    /// Một đầu nhận, chờ sẵn một lần nối. `first`: tên này phải chưa có ai dùng, để không nhận nhầm kênh của
+    /// chương trình khác.
+    fn pipe(name: &str, first: bool) -> io::Result<File> {
+        let mut mode = PIPE_ACCESS_DUPLEX;
+        if first {
+            mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+        }
+        // SAFETY: tên sống qua lời gọi; handle trả về chưa ai giữ nên `File` là chủ duy nhất.
+        unsafe {
+            let handle = CreateNamedPipeW(
+                &HSTRING::from(name),
+                FILE_FLAGS_AND_ATTRIBUTES(mode.0),
+                PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_UNLIMITED_INSTANCES,
+                BUFFER,
+                BUFFER,
+                0,
+                None,
+            );
+            if handle.is_invalid() {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(File::from_raw_handle(handle.0))
+        }
+    }
+
+    fn connect(pipe: &File) -> io::Result<()> {
+        // SAFETY: `pipe` giữ handle sống qua lời gọi.
+        match unsafe { ConnectNamedPipe(HANDLE(pipe.as_raw_handle()), None) } {
+            Err(e) if e.code() != ERROR_PIPE_CONNECTED.to_hresult() => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn listen(
+        data_dir: &Path,
+        closing: Arc<AtomicBool>,
+    ) -> io::Result<flume::Receiver<Request>> {
+        let name = name(data_dir)?;
+        let mut stream = pipe(&name, true)?;
+        let (tx, rx) = flume::unbounded();
+        std::thread::Builder::new()
+            .name("single".into())
+            .spawn(move || {
+                loop {
+                    let request = connect(&stream).and_then(|()| receive(&stream));
+                    if closing.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Ok(request) = request
+                        && tx.send(request).is_ok()
+                        && stream.write_all(b"+").is_ok()
+                    {
+                        // Bên kia đọc xong thì đóng, và lần đọc này hết chờ. Đóng trước thì byte trả lời có thể mất
+                        let _ = stream.read(&mut [0]);
+                    }
+                    // Đầu nhận mới có trước khi đầu cũ đóng, nên tên không lúc nào trống
+                    stream = match pipe(&name, false) {
+                        Ok(next) => next,
+                        Err(_) => return,
+                    };
+                }
+            })?;
+        Ok(rx)
+    }
+
+    /// Độ dài trong 4 byte rồi tới nội dung: pipe không đóng riêng được chiều gửi.
+    fn receive(mut stream: &File) -> io::Result<Request> {
+        let mut len = [0; 4];
+        stream.read_exact(&mut len)?;
+        let len = u32::from_le_bytes(len);
+        if len > MAX_BYTES {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut bytes = vec![0; len as usize];
+        stream.read_exact(&mut bytes)?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    pub fn send(data_dir: &Path, request: &Request) -> io::Result<()> {
+        let mut stream = OpenOptions::new()
+            .read(true)
+            .write(true)
+            // Bên nhận không được mượn quyền của tiến trình này
+            .security_qos_flags(SECURITY_IDENTIFICATION.0)
+            .open(name(data_dir)?)?;
+        // Windows chỉ cho app đang ở trước nhường chỗ. Không được thì yêu cầu vẫn tới, chỉ là cửa sổ không tự lên.
+        // SAFETY: không có con trỏ nào.
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        let bytes = serde_json::to_vec(request)?;
+        let len = u32::try_from(bytes.len()).map_err(io::Error::other)?;
+        stream.write_all(&len.to_le_bytes())?;
+        stream.write_all(&bytes)?;
+        stream.read_exact(&mut [0])
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 mod channel {
     use super::Request;
     use std::io;
@@ -220,17 +348,17 @@ mod tests {
             token: Some("t".into()),
         };
         assert!(matches!(claim(dir.path(), &want).unwrap(), Claim::Sent));
-        if cfg!(unix) {
-            let wait = Duration::from_secs(5);
-            assert_eq!(first.requests().recv_timeout(wait).unwrap(), want);
-        }
+        let wait = Duration::from_secs(5);
+        assert_eq!(first.requests().recv_timeout(wait).unwrap(), want);
+        // Đầu nhận phải mở lại sau mỗi lần
+        assert!(matches!(claim(dir.path(), &none).unwrap(), Claim::Sent));
+        assert_eq!(first.requests().recv_timeout(wait).unwrap(), none);
         drop(first);
         assert!(matches!(claim(dir.path(), &none).unwrap(), Claim::Owner(_)));
     }
 
     /// Mở lại ngay khi bản cũ đang ghi nốt: phải chờ rồi tự chạy, không được im lặng thoát.
     #[test]
-    #[cfg(unix)]
     fn launching_while_the_old_one_closes_waits_for_it() {
         let dir = tempfile::tempdir().unwrap();
         let none = Request::default();

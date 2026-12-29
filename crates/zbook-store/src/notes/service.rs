@@ -505,6 +505,14 @@ impl NoteService {
         wait(self.run(|_, _| panic!("test làm sập io-notes")))
     }
 
+    /// Như panic hook, lúc luồng khác đang giữ danh sách note thêm `busy` nữa.
+    #[cfg(test)]
+    pub(super) fn dump_while_busy(&self, busy: Duration) {
+        self.registry.hold(busy, || {
+            self.registry.emergency_dump(&*self.fs, &self.drafts_dir);
+        });
+    }
+
     pub fn drafts_dir(&self) -> &Path {
         &self.drafts_dir
     }

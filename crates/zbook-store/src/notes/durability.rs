@@ -771,6 +771,17 @@ fn d12_luong_giao_dien_sap() {
     assert!(app.file("Ghi chú mới.md").contains("t20.") || d[0].file.text.contains("t20."));
 }
 
+/// Sập đúng lúc luồng khác đang mở hoặc đóng một note: chờ nó xong chứ không bỏ cuộc.
+#[test]
+fn d12_sap_khi_danh_sach_note_dang_ban() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let (mut e, _) = app.open(1, "a.md");
+    e.edit("chưa kịp lưu");
+    app.s.dump_while_busy(Duration::from_millis(50));
+    assert!(has(&dir.path().join("drafts"), "chưa kịp lưu"));
+}
+
 #[test]
 fn d12_io_notes_sap_ke_ca_khi_dang_xung_dot() {
     for conflict in [false, true] {
@@ -1637,16 +1648,17 @@ fn d14_doi_ca_thu_muc_khi_dang_go() {
     let dir = tempfile::tempdir().unwrap();
     let app = App::new(dir.path());
     let project = dir.path().join("project");
-    std::fs::create_dir_all(project.join("A/con")).unwrap();
+    // Không đặt tên "con": Windows dành riêng tên đó
+    std::fs::create_dir_all(project.join("A/nhánh")).unwrap();
     app.external("A/hình.png", "ảnh");
     app.external("A/đóng.md", "note đang đóng");
-    let (mut e, _) = app.open(1, "A/con/a.md");
+    let (mut e, _) = app.open(1, "A/nhánh/a.md");
     let (mut other, _) = app.open(2, "Ab.md");
     e.edit("chưa lưu");
     other.edit("tên thư mục là phần đầu của tên này");
 
     assert!(matches!(
-        dir_moved(&app, "A", "A/con/A"),
+        dir_moved(&app, "A", "A/nhánh/A"),
         Err(NoteError::BadName)
     ));
     std::fs::create_dir(project.join("có sẵn")).unwrap();
@@ -1655,17 +1667,17 @@ fn d14_doi_ca_thu_muc_khi_dang_go() {
         Err(NoteError::NameTaken)
     ));
     dir_moved(&app, "A", "B/A mới").unwrap();
-    assert_eq!(app.file("B/A mới/con/a.md"), "chưa lưu");
+    assert_eq!(app.file("B/A mới/nhánh/a.md"), "chưa lưu");
     assert_eq!(app.file("B/A mới/hình.png"), "ảnh");
     assert_eq!(app.file("B/A mới/đóng.md"), "note đang đóng");
     assert!(!project.join("A").exists());
     e.edit("gõ tiếp");
-    app.saved("B/A mới/con/a.md", "gõ tiếp");
+    app.saved("B/A mới/nhánh/a.md", "gõ tiếp");
     assert_eq!(app.file("Ab.md"), "tên thư mục là phần đầu của tên này");
 
     // Chỉ đổi hoa thường, rồi thư mục chưa từng có trên đĩa
     dir_moved(&app, "B/A mới", "B/a Mới").unwrap();
-    assert_eq!(app.file("B/a Mới/con/a.md"), "gõ tiếp");
+    assert_eq!(app.file("B/a Mới/nhánh/a.md"), "gõ tiếp");
     dir_moved(&app, "không có", "C").unwrap();
     assert!(project.join("C").is_dir());
 }

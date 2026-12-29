@@ -50,7 +50,7 @@ Dừng thêm khi: S1 hỏng ở cả hai ô sau 3 vòng sửa (hỏi về Tauri)
 
 Trên Linux: bản Vulkan của llama.cpp cần glibc từ 2.34 và `libssl3`; đã chạy `llama-server --version` trên Ubuntu 24.04, chưa chạy với GPU. Máy thiếu Tesseract hoặc gói `vie` thì app nói rõ lệnh cần cài, đọc và ghi chú vẫn chạy.
 
-Trên Windows, chưa thử: Tesseract chỉ có bộ cài `.exe`, chưa có gói giải nén sẵn. Giải nén bằng 7-Zip hoặc cài vào thư mục tạm rồi chép `tesseract.exe` cùng các DLL sang `runtime/tesseract/`. Số đo OCR ở `04` là của bản 5.3.4, nên đo lại N5 với bản này khi làm M8. Kiểm `pdfium-render` 0.9.8 nhận PDFium 8230; không được thì lùi về bản mà crate đó ghi hỗ trợ.
+Trên Windows, `packaging/windows/package.sh` giải nén bộ cài Tesseract bằng 7-Zip, lấy `tesseract.exe` cùng các DLL nó cần và đặt vào `runtime/tesseract/`. Số đo OCR ở `04` là của bản 5.3.4, nên đo lại N5 với bản này khi làm M8. Kiểm `pdfium-render` 0.9.8 nhận PDFium 8230; không được thì lùi về bản mà crate đó ghi hỗ trợ.
 
 ## M1. Nền và khung app
 
@@ -132,7 +132,7 @@ Bắt đầu được khi hai bản vá bộ gõ đã áp và phép thử gõ xa
 
 - [ ] **Linux:** `.rpm` cho Fedora trước, rồi AppImage. Có file `.desktop` (`io.github.keishi4work.Zbook`) và đăng ký `zbook://`. Danh sách phụ thuộc ở `07` mục 13 (M8). Cài thử trên Fedora.
 - [ ] **Windows:** chạy lại S1 bằng `SendInput` và gõ tay với Unikey; D1 đến D13 với cách ghi file của Windows; N1 đến N7, N16, N20, N23.
-- [ ] Bộ cài Windows theo người dùng, không cần admin, đăng ký `zbook://`.
+- [x] Bộ cài Windows theo người dùng, không cần admin, đăng ký `zbook://`. Dựng trên Linux: `packaging/windows/README.md`.
 - [ ] Danh sách giấy phép bên thứ ba (đọc lại bản gốc của Bolt, Bonsai, font, Tesseract).
 - [ ] Chạy lại N1 đến N24, ghi bảng cuối vào `STATUS.md`.
 

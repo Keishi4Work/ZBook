@@ -128,7 +128,9 @@ mod tests {
         assert_eq!(f.path, documents.join("Zbook/Xác suất kỳ 1"));
         assert_eq!(
             f.display.as_ref(),
-            Path::new("Tài liệu/Zbook/Xác suất kỳ 1")
+            Path::new("Tài liệu")
+                .join("Zbook")
+                .join("Xác suất kỳ 1")
                 .display()
                 .to_string()
         );

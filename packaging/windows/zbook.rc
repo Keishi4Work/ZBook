@@ -1,0 +1,24 @@
+// Icon số 1 là icon GPUI lấy cho cửa sổ. Manifest đã có sẵn trong `gpui`.
+#pragma code_page(65001)
+1 ICON "zbook.ico"
+
+1 VERSIONINFO
+FILEVERSION ZBOOK_VERSION
+PRODUCTVERSION ZBOOK_VERSION
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "042A04B0"
+        BEGIN
+            VALUE "FileDescription", "Zbook"
+            VALUE "ProductName", "Zbook"
+            VALUE "OriginalFilename", "zbook.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x042A, 0x04B0
+    END
+END

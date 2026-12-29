@@ -22,18 +22,11 @@ esac
 
 version=${VERSION:-0.1.0} release=${RELEASE:-1}
 out=$(realpath -m "${OUT:-dist}")
-cache=${XDG_CACHE_HOME:-$HOME/.cache}/zbook-packaging
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-mkdir -p "$out" "$cache"
+mkdir -p "$out"
 
-fetch() { # tên url sha256
-    local f=$cache/$1-${3:0:12}
-    [[ -f $f ]] || curl -fsSL --retry 3 -o "$f" "$2" || { rm -f "$f"; return 1; }
-    # Kiểm cả bản trong cache. Trong $(…) bash tắt "set -e", nên phải tự thoát.
-    echo "$3  $f" | sha256sum -c --quiet >&2 || { rm -f "$f"; echo "Sai SHA-256: $2" >&2; return 1; }
-    chmod +x "$f"
-    echo "$f"
-}
+# shellcheck source=../fetch.sh
+. "$here/../fetch.sh"
 
 # Cây thư mục chung của hai loại gói.
 root=$work/root/usr

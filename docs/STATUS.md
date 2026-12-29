@@ -27,7 +27,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Bảng "Việc nền" xem file đang nhận dạng, tạm dừng, xem và thử lại trang lỗi. Còn: đo trên máy Keishi |
 | M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, tải model trong app (đã tải thật Bonsai 2 9B từ huggingface.co, tự kiểm rồi dùng), khởi động lại AI, xóa model khỏi máy, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Tóm tắt có dàn ý trước, nhật ký lượt vào `ai_turn`, nạp model sẵn khi mở app. Còn: chạy với GPU, xem lại lượt cũ (P1) |
 | M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
-| M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-12 (kèm llama.cpp Vulkan) cài, mở, đọc PDF, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
+| M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-12 (kèm llama.cpp Vulkan) cài, mở, đọc PDF, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Bộ cài Windows: dựng trên Linux bằng MinGW (`packaging/windows/`), chưa ai mở giao diện trên Windows thật. Còn: OCR trên Fedora, giấy phép bên thứ ba, số đo và gõ tay trên Windows |
 | M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút, phím và kéo thả, bấm trích dẫn về nguồn, dấu ở lề PDF, menu `/`, thanh định dạng, chip nguồn, khối "Từ AI". Còn: gõ tay trên Fedora |
 | M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc, đoạn còn vướng và đoạn đã diễn đạt: chạy trên kho thật. Nhớ chỗ đang đọc và mức zoom của từng PDF. Còn: thử tay trên Fedora |
 
@@ -63,7 +63,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N23 | chờ đo | 0,7 giây mỗi trang mẫu thưa; trang sách thật sẽ chậm hơn | Cloud, release |
 | N24 | chờ đo | Một file `.VnTime` tự tạo được nhận ra | Cloud |
 
-Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), chưa thử tay.
+Trên Windows mới biên dịch, chạy test và chạy bộ cài (Wine ở máy build), chưa ai mở giao diện. Kiểm gì rồi, chưa kiểm gì: `packaging/windows/README.md`.
 
 ## Đã tự chọn
 
@@ -142,7 +142,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Khi nào chạy job "Gói cài Linux" | Chỉ bấm tay (mỗi lần 11 phút) |
 | Khi nào chạy CI | Gắn nhãn `ci` hoặc `ci-windows` vào PR ngay trước khi merge; push không chạy gì. Phép thử gõ cũng chạy ở máy của phiên mỗi khi sửa editor |
 | Hạn giờ OCR một trang | 50 giây CPU của Tesseract, không phải giờ đồng hồ: máy bận hay ngủ không làm hỏng trang |
-| Mở app lần hai | Linux: bản đang chạy nhận file và lên trước; đang đóng dở thì chờ tới 10 giây. Windows: bản thứ hai chỉ thoát, chưa chuyển file (M8) |
+| Mở app lần hai | Bản đang chạy nhận file và lên trước, bản đang đóng dở thì chờ tới 10 giây. Linux qua Unix socket, Windows qua named pipe |
 | Thiếu Tesseract | Trang chủ và Cài đặt > Nhận dạng chữ có lệnh cài (dnf, apt hoặc pacman) và nút "Copy". Có bản quét đang chờ thì chân sidebar ghi "Chưa đọc được bản scan", bảng Việc nền có nút "Cách cài". Kiểm lại khi mở app, khi quay lại cửa sổ và khi bấm "Kiểm tra lại"; đủ rồi thì tự nhận dạng tiếp |
 | Trang chủ: mở project | Vào thẳng bố cục đã lưu, không qua trang tổng quan |
 | Trang chủ: mốc lọc | 7 ngày, 30 ngày, lâu hơn 30 ngày; project chưa mở lần nào nằm ở "Lâu hơn" |

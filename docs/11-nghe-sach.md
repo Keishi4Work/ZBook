@@ -118,10 +118,10 @@ Trỏ thẳng tới file khác: `ZBOOK_AUDIOCPP`, `ZBOOK_ONNXRUNTIME`, `ZBOOK_VO
 | Card đồ họa | Tốc độ và VRAM đo trên máy Keishi, bảng ở mục 3. Tự chọn card, lùi về CPU: test với card giả và chạy thật qua Vulkan giả lập. Chờ Keishi: nghe tiếng do GTX 1650 Ti tạo, và xuất lúc AI đang nạp |
 | Nghe, tô từ, hết sách, xuất, đọc thử, cài đặt trong app thật | Đạt trên máy build (Xvfb, loa giả). Chờ Keishi thử trên Fedora |
 | Tai nghe Bluetooth, rút loa lúc đang nghe, sách tiếng Anh dài, trang quét thật | Chưa kiểm |
-| Windows | Chưa dựng thư viện, phần nghe tự ẩn |
+| Windows | Thư viện dựng bằng MinGW, chạy được model bằng CPU trong Wine trên máy build (2,9 lần thời gian thực với 4 luồng), kể cả khi thư mục dữ liệu có dấu. Chờ Keishi: nghe thử, card đồ họa và loa trên Windows thật |
 
 ## 8. Chưa làm
 
-Hẹn giờ tắt, phím media và MPRIS, dòng "đang nghe" ở sidebar, bù trễ tai nghe Bluetooth, tốc độ riêng cho từng sách, "Nghe từ đây" ở menu chuột phải, "Đọc phần này" cho phần bị bỏ qua, kéo trên thanh thời gian, chọn chỗ lưu model, Windows (chưa dựng `audiocpp.dll`).
+Hẹn giờ tắt, phím media và MPRIS, dòng "đang nghe" ở sidebar, bù trễ tai nghe Bluetooth, tốc độ riêng cho từng sách, "Nghe từ đây" ở menu chuột phải, "Đọc phần này" cho phần bị bỏ qua, kéo trên thanh thời gian, chọn chỗ lưu model.
 
 Đã biết và để lại: trang OCR không ra chữ nào thì bị bỏ khỏi file xuất mà chỉ thấy ở danh sách trang lỗi của OCR; tải gói tô từ lúc đang mở trình nghe thì phải đóng mở lại mới có tác dụng; thoát app ngay lúc đang xóa gói giọng có thể chờ vài giây.

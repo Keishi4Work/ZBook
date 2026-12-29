@@ -9667,6 +9667,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "blake3",
+ "embed-resource",
  "flume",
  "gpui",
  "gpui-kit",

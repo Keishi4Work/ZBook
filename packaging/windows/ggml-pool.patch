@@ -1,0 +1,66 @@
+--- a/src/ggml-cpu/ggml-cpu.c
++++ b/src/ggml-cpu/ggml-cpu.c
+@@ -605,8 +605,13 @@
+     }
+ 
+     // wait for other threads
+-    while (atomic_load_explicit(&tp->n_barrier_passed, memory_order_relaxed) == n_passed) {
+-        ggml_thread_cpu_relax();
++    // Zbook: when the machine is busy the thread we wait for may not be running, so give up the core after a short spin
++    for (int spins = 0; atomic_load_explicit(&tp->n_barrier_passed, memory_order_relaxed) == n_passed; spins++) {
++        if (spins < 4000) {
++            ggml_thread_cpu_relax();
++        } else {
++            SwitchToThread();
++        }
+     }
+ 
+     // exit barrier (full seq-cst fence)
+@@ -3528,6 +3533,29 @@
+     return ggml_threadpool_new_impl(tpp, NULL, NULL);
+ }
+ 
++// Zbook: keep one pool alive between graphs. Reading aloud runs a few hundred tiny graphs a second, and starting
++// threads for each one costs more than the maths on Windows. A second caller at the same time gets its own pool.
++static atomic_flag zbook_pool_busy = ATOMIC_FLAG_INIT;
++static struct ggml_threadpool * zbook_pool = NULL;
++
++static struct ggml_threadpool * zbook_take_pool(int n_threads) {
++    if (n_threads < 2 || atomic_flag_test_and_set(&zbook_pool_busy)) {
++        return NULL;
++    }
++    if (zbook_pool != NULL && zbook_pool->n_threads < n_threads) {
++        ggml_threadpool_free(zbook_pool);
++        zbook_pool = NULL;
++    }
++    if (zbook_pool == NULL) {
++        // the threads run code of this DLL until the process ends, so it must never be unloaded
++        HMODULE self;
++        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR) &zbook_pool, &self);
++        struct ggml_threadpool_params ttp = ggml_threadpool_params_default(n_threads);
++        zbook_pool = ggml_threadpool_new_impl(&ttp, NULL, NULL);
++    }
++    return zbook_pool;
++}
++
+ enum ggml_status ggml_graph_compute(struct ggml_cgraph * cgraph, struct ggml_cplan * cplan) {
+     ggml_cpu_init();
+ 
+@@ -3539,6 +3567,7 @@
+     struct ggml_threadpool * threadpool = cplan->threadpool;
+ 
+     bool disposable_threadpool = false;
++    const bool kept_threadpool = threadpool == NULL && (threadpool = zbook_take_pool(n_threads)) != NULL;
+ 
+     if (threadpool == NULL) {
+         //GGML_PRINT_DEBUG("Threadpool is not specified. Will create a disposable threadpool : n_threads %d\n", n_threads);
+@@ -3601,6 +3630,9 @@
+     if (disposable_threadpool) {
+         ggml_threadpool_free(threadpool);
+     }
++    if (kept_threadpool) {
++        atomic_flag_clear(&zbook_pool_busy);
++    }
+ 
+     return ret;
+ }
