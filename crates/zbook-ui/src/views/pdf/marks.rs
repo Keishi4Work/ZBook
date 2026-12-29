@@ -67,6 +67,7 @@ impl PdfView {
             )
             .chain(self.match_marks(page, rects, paper, colors))
             .chain(self.card_marks(rects, page, colors, cx))
+            .chain(self.voice_marks(page, rects, colors.accent, cx))
             .chain(self.selection.into_iter().flat_map(|s| paint(s, selected)))
             .collect()
     }
@@ -103,6 +104,18 @@ impl PdfView {
             let range = selection.on_page(page, text.chars.len() as u32);
             range.is_some_and(|range| contains(text, range, at))
         })
+    }
+
+    /// Khe chữ dưới con trỏ, chỉ khi con trỏ thật sự nằm trên một dòng chữ.
+    pub(super) fn on_text(&self, at: Point<Pixels>) -> Option<TextPos> {
+        let pos = self.position_at(at)?;
+        let line = line_at(self.chars(pos.page)?, pos.ch);
+        let end = |ch| TextPos { ch, ..pos };
+        let line = Selection {
+            anchor: end(line.start),
+            head: end(line.end),
+        };
+        self.holds(line, at).then_some(pos)
     }
 
     fn highlight_at(&self, at: Point<Pixels>, cx: &App) -> Option<SharedString> {
@@ -240,6 +253,9 @@ impl PdfView {
             if clicked {
                 self.selection = None;
                 self.editing = self.highlight_at(at, cx);
+                if self.editing.is_none() {
+                    self.listen_click(at, cx);
+                }
             }
             return cx.notify();
         }
@@ -257,6 +273,9 @@ impl PdfView {
         if !self.bar {
             self.selection = None;
             self.editing = self.highlight_at(at, cx);
+            if self.editing.is_none() {
+                self.listen_click(at, cx);
+            }
         }
         cx.notify();
     }

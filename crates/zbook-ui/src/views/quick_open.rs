@@ -31,6 +31,8 @@ struct Row {
     icon: Option<IconName>,
     title: SharedString,
     ranges: Vec<Range<usize>>,
+    /// Thư mục đang chứa file, để phân biệt hai file cùng tên.
+    folder: SharedString,
     meta: SharedString,
 }
 
@@ -116,6 +118,7 @@ impl QuickOpen {
                     icon: Some(command.icon),
                     title: command.label.into(),
                     ranges: hit.ranges,
+                    folder: SharedString::default(),
                     meta: command.key.map(key_label).unwrap_or_default().into(),
                 })
             })
@@ -169,11 +172,14 @@ impl QuickOpen {
                             .unwrap_or_default(),
                     },
                 };
+                let folder = library.parent_of(item.into());
+                let folder = folder.map(|f| library.folder_path(f));
                 Row {
                     target: Target::File(item),
                     icon: None,
                     title: titles[hit.index].clone(),
                     ranges: hit.ranges,
+                    folder: folder.unwrap_or_default().into(),
                     meta: meta.into(),
                 }
             })
@@ -187,6 +193,7 @@ impl QuickOpen {
             icon: Some(IconName::ScanSearch),
             title: s::find_content(query).into(),
             ranges: Vec::new(),
+            folder: SharedString::default(),
             meta: key_label(keys::SEARCH_PROJECT).into(),
         });
         if nothing {
@@ -196,10 +203,16 @@ impl QuickOpen {
                 icon: Some(IconName::Plus),
                 title: s::create_note(query).into(),
                 ranges: Vec::new(),
+                folder: SharedString::default(),
                 meta: SharedString::default(),
             });
         }
         rows
+    }
+
+    /// Thư mục ghi cạnh từng hàng. Dùng trong test.
+    pub fn folders(&self) -> Vec<SharedString> {
+        self.rows.iter().map(|r| r.folder.clone()).collect()
     }
 
     /// Tên các hàng, theo thứ tự hiện. Dùng trong test.
@@ -279,11 +292,28 @@ impl QuickOpen {
                 }),
             )
             .child(lead)
-            .child(div().flex_1().min_w_0().truncate().child(marked(
-                row.title.clone(),
-                &row.ranges,
-                cx,
-            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_row()
+                    .gap(px(space::S8))
+                    .child(div().min_w_0().truncate().child(marked(
+                        row.title.clone(),
+                        &row.ranges,
+                        cx,
+                    )))
+                    .when(!row.folder.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text(text::SMALL)
+                                .text_color(t.text_tertiary)
+                                .child(row.folder.clone()),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .flex_none()

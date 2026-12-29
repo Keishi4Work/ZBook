@@ -14,15 +14,18 @@ use super::toast::{Toast, ToastView};
 use super::welcome::empty_project;
 use crate::actions::{Quit, SHELL};
 use crate::ai::AiService;
+use crate::listen::ListenService;
 use crate::model::drag::{Dropped, SharedGeometry};
 use crate::model::layout::Layout;
 use crate::model::library::Library;
+use crate::model::listen::Exported;
 use crate::model::menus::{Menus, OpenMenu};
 use crate::model::prefs::{Prefs, SaveFailed};
 use crate::model::reading::ReadPlace;
-use crate::model::{Ai, Drag, Models, Reading, Search, Setup};
+use crate::model::{Ai, Drag, Listen, Models, Reading, Search, Setup};
 use crate::service::{
-    AppEvent, JobState, LibraryService, PdfItem, ProjectData, SavedLayout, Settings,
+    AppEvent, Entry, JobState, LibraryService, Move, NewFolder, PdfItem, ProjectData, SavedLayout,
+    Settings,
 };
 use crate::strings as s;
 use crate::theme::tokens::{font, motion, size, space, text};
@@ -42,7 +45,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use zbook_core::reading::ReadEvent;
-use zbook_core::{NoteId, ProjectId};
+use zbook_core::{FolderId, NoteId, ProjectId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
@@ -52,6 +55,7 @@ pub enum PopupKind {
     Dialog,
     Settings,
     Jobs,
+    MoveTo,
 }
 
 pub(super) struct Open {
@@ -63,8 +67,23 @@ pub(super) struct Open {
     _events: Vec<Subscription>,
 }
 
-/// PDF vừa gỡ, giữ 8 giây để Hoàn tác.
-pub(super) struct Undo {
+/// Một bước để Hoàn tác.
+pub(super) enum Undo {
+    Removed(Box<Removed>),
+    /// Đưa các dòng về chỗ cũ; `drop` là thư mục đã tạo cho lần gom đó.
+    Move {
+        back: Vec<Move>,
+        drop: Option<FolderId>,
+    },
+    /// Dựng lại thư mục vừa gỡ.
+    Folder {
+        new: NewFolder,
+        open: bool,
+    },
+}
+
+/// PDF vừa gỡ.
+pub(super) struct Removed {
     pub removed: PdfItem,
     pub before: SavedLayout,
     pub after: SavedLayout,
@@ -77,6 +96,8 @@ pub struct Options {
     pub content: Rc<dyn ContentProvider>,
     /// `None`: không có phần AI.
     pub ai: Option<Rc<dyn AiService>>,
+    /// `None`: không có phần nghe sách.
+    pub listen: Option<Rc<dyn ListenService>>,
 }
 
 impl Default for Options {
@@ -85,6 +106,7 @@ impl Default for Options {
             window_controls: true,
             content: Rc::new(Placeholders),
             ai: None,
+            listen: None,
         }
     }
 }
@@ -105,7 +127,11 @@ pub struct Shell {
     home: Entity<Home>,
     pub start: Entity<Start>,
     pub(super) popup: Option<Open>,
-    pub(super) undo: Option<Undo>,
+    /// Bước cuối cùng là bước vừa làm. Số kèm theo để nút trên toast hoàn tác đúng bước của nó.
+    pub(super) undo: Vec<(u64, Undo)>,
+    pub(super) last_undo: u64,
+    /// Số lần đã nhờ dời dòng trong cây.
+    pub(super) tree_moves: u64,
     /// Sidebar hiện nổi trên các pane khi cửa sổ không đủ chỗ.
     pub(super) peek: bool,
     pub(super) side_width: f32,
@@ -156,6 +182,8 @@ impl Shell {
             let service = service.clone();
             cx.new(|cx| Reading::new(layout, library, search, service, cx))
         };
+        let ai = cx.new(|cx| Ai::new(options.ai, cx));
+        let listen = cx.new(|cx| Listen::new(options.listen, &ai, &layout, cx));
         let models = Models {
             library,
             layout,
@@ -164,7 +192,8 @@ impl Shell {
             search,
             reading,
             menus: cx.new(|_| Menus),
-            ai: cx.new(|cx| Ai::new(options.ai, cx)),
+            ai,
+            listen,
             setup: cx.new(|_| Setup::new(service.clone())),
             geometry: SharedGeometry::default(),
             service,
@@ -181,6 +210,9 @@ impl Shell {
             cx.observe(&models.prefs, |_, _, cx| cx.notify()),
             cx.subscribe(&models.prefs, |this, _, failed: &SaveFailed, cx| {
                 this.say(Toast::error(s::failed(&failed.0)), cx)
+            }),
+            cx.subscribe(&models.listen, |this, _, event: &Exported, cx| {
+                this.exported(event, cx)
             }),
             cx.subscribe_in(
                 &models.drag,
@@ -242,6 +274,10 @@ impl Shell {
                 let save = this.save_layout_now(cx);
                 let mut events = std::mem::take(&mut this.unsaved_reading);
                 events.extend(this.models.reading.update(cx, |r, _| r.flush()));
+                events.extend(this.models.listen.update(cx, |l, _| {
+                    l.stop();
+                    l.take_heard()
+                }));
                 let read = this.record(events, cx);
                 let places = this.save_places(true, cx);
                 async move {
@@ -276,7 +312,9 @@ impl Shell {
             panes,
             models,
             popup: None,
-            undo: None,
+            undo: Vec::new(),
+            last_undo: 0,
+            tree_moves: 0,
             peek: false,
             side_width,
             resizing_side: false,
@@ -308,6 +346,7 @@ impl Shell {
                     let on = window.is_window_active();
                     let mut events = std::mem::take(&mut this.unsaved_reading);
                     events.extend(this.models.reading.update(cx, |r, cx| r.tick(on, cx)));
+                    events.extend(this.models.listen.update(cx, |l, _| l.take_heard()));
                     this.save_places(false, cx).into_iter().for_each(|saving| {
                         this.watch_place(saving, cx);
                     });
@@ -406,6 +445,7 @@ impl Shell {
                 .settings
                 .sidebar_width
                 .clamp(size::SIDEBAR_MIN, size::SIDEBAR_MAX);
+            this.fit_sidebar(cx);
             this.models.prefs.update(cx, |prefs, cx| {
                 prefs.settings = startup.settings;
                 crate::theme::apply(prefs.settings.theme, prefs.appearance, cx);
@@ -580,7 +620,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.undo = None;
+        self.undo.clear();
         // Màn hình vừa có project: kết quả của lần bấm trước đó tới sau thì bỏ
         self.opening += 1;
         self.entering = false;
@@ -588,6 +628,7 @@ impl Shell {
             .as_ref()
             .map(|p| p.layout.clone())
             .unwrap_or_default();
+        let notice = project.as_ref().and_then(|p| p.notice.clone());
         self.models.library.update(cx, |library, cx| {
             library.show(project);
             cx.notify();
@@ -603,6 +644,9 @@ impl Shell {
         self.land_waiting(cx);
         self.land_page(cx);
         self.focus_main(window, cx);
+        if let Some(notice) = notice {
+            self.say(Toast::new(notice), cx);
+        }
     }
 
     /// Đưa bàn phím về phần chính: nút Đọc tiếp, nội dung đang mở, hoặc project mở gần nhất ở trang chủ.
@@ -753,15 +797,17 @@ impl Shell {
 
     fn sidebar_event(&mut self, event: &SidebarEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            SidebarEvent::Menu { item, at } => {
-                let entries = super::shell_actions::item_menu(*item);
-                self.menu(entries, *at, window, cx);
-            }
+            SidebarEvent::Menu { entry, at } => self.entry_menu(*entry, *at, window, cx),
             SidebarEvent::Rename {
-                item,
+                entry: Entry::Item(item),
                 name,
                 then_open,
             } => self.rename(*item, name, *then_open, window, cx),
+            SidebarEvent::Rename {
+                entry: Entry::Folder(id),
+                name,
+                ..
+            } => self.name_folder(*id, name, window, cx),
             SidebarEvent::Done => window.focus(&self.sidebar.focus_handle(cx), cx),
             SidebarEvent::Read => {
                 self.peek = false;
@@ -832,10 +878,21 @@ impl Shell {
             )
     }
 
+    fn fit_sidebar(&self, cx: &mut Context<Self>) {
+        let narrow = self.side_width < metrics::SIDE_WORDS;
+        self.sidebar.update(cx, |sidebar, cx| {
+            if sidebar.narrow != narrow {
+                sidebar.narrow = narrow;
+                cx.notify();
+            }
+        });
+    }
+
     fn set_side_width(&mut self, width: f32, save: bool, cx: &mut Context<Self>) {
         self.side_width = width.clamp(size::SIDEBAR_MIN, size::SIDEBAR_MAX).round();
         let now = cx.background_executor().now();
         self.side = Tween::new(self.side_width, self.side_width, motion::LAYOUT, now);
+        self.fit_sidebar(cx);
         if save {
             let width = self.side_width;
             self.models.prefs.update(cx, |p, cx| {
@@ -905,10 +962,10 @@ impl Shell {
                 .top(px(size::TITLEBAR + space::S2))
                 .child(view)
                 .into_any_element(),
-            Place::Foot { left } => div()
+            Place::Foot { left, up } => div()
                 .absolute()
                 .left(px(left))
-                .bottom(px(size::STATUSBAR + space::S4))
+                .bottom(px(size::STATUSBAR + up + space::S4))
                 .child(view)
                 .into_any_element(),
             Place::Top => div()

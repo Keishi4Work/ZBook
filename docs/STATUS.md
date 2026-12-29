@@ -2,17 +2,20 @@
 
 Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọn một điều tài liệu chưa nói.
 
-**Đang ở (25/12/2026, 10:00 UTC, nhánh của PR 26):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối, bôi đen bằng chuột thì có thanh định dạng, liên kết về PDF hiện thành chip. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; "Tóm tắt …" thì đưa dàn ý và mời viết ý chính trước; model tải ngay trong app (tiếp được sau khi mất mạng) hoặc chọn file có sẵn, và được nạp sẵn khi mở app. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Lời giải nghĩa của AI chép được sang ghi chú, thành khối "Từ AI" nhìn khác lời của mình. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-10 (dựng từ `1f8a6ef`, có AI, chưa có công thức) đã gửi Keishi.
+**Đang ở (25/12/2026, 11:30 UTC, sau PR 26):** app chạy với **kho thật** và mở **PDF thật**: tạo project từ file hoặc thư mục, trích chữ, OCR nền, đọc, chọn chữ, highlight, tìm xuyên nhiều PDF rồi nhảy tới chỗ khớp, theo dõi trang đã đọc, mở lại thấy đúng chỗ và đúng mức zoom cũ. **Ghi chú soạn được**: markdown hiện dạng đã định dạng, tự lưu ra file `.md`, hỏi chọn bản khi app khác cũng sửa. **Trích đoạn PDF vào ghi chú** bằng nút "Trích", `Ctrl+Shift+E` hoặc kéo thả vào giữa hai khối; bấm trích dẫn thì về đúng đoạn, bấm dấu ở lề PDF thì tới đúng khối trích trong ghi chú; menu `/` đổi kiểu khối, bôi đen bằng chuột thì có thanh định dạng, liên kết về PDF hiện thành chip. **AI cạnh trang sách**: bôi đen để Hỏi, Kiểm tra ý hiểu, Giải nghĩa; `Ctrl+J` để hỏi bằng câu tự gõ; "Tóm tắt …" thì đưa dàn ý và mời viết ý chính trước; model tải ngay trong app (tiếp được sau khi mất mạng) hoặc chọn file có sẵn, và được nạp sẵn khi mở app. **Kiểm tra ý hiểu ngay trong ghi chú**: `Ctrl+Enter` ở đoạn viết dưới một trích dẫn, câu trả lời hiện dưới đoạn đó và không vào file. Lời giải nghĩa của AI chép được sang ghi chú, thành khối "Từ AI" nhìn khác lời của mình. **Công thức LaTeX** `$…$` và `$$` hiện thành hình trong ghi chú. Bản cài thử 0.1.0-12 (dựng từ `6a0b4b3`) đã gửi Keishi.
+
+**Đợt 28/12 (PR 27):** nút trạng thái ở chân sidebar, nghe sách, và cây thư mục. Hai agent khác đã soát phần thư mục và phần giọng (29/12). Phần thư mục: thư mục nhiều cấp trong project (LIB-10), dời file bằng kéo thả, `Ctrl+Shift+M` và chọn nhiều, có hoàn tác. Nhánh đã gộp cả nút cài đặt ở chân sidebar và nghe sách. 29/12 Keishi thử bản gộp và chọn đổi thư mục sang **một cây như VSCode**: bỏ mục "Thư mục" và "chưa xếp", project mới có sẵn hai thư mục thường "PDF" và "Ghi chú", lọc Tất cả / Ghi chú / PDF, tự xếp thứ tự, project cũ được xếp vào hai thư mục đó ở lần mở đầu. Kho lên phiên bản 4.
 
 **Làm tiếp theo thứ tự này:**
 
-1. Góp ý của Keishi sau bản cài thử (25/12), gộp chung vào PR 26 rồi mới chạy CI một lần: trang chủ và hướng dẫn cài đặt, nút kéo trang, xóa dữ liệu theo sách, bộ icon riêng, bốn theme (Keishi đã duyệt 09:33Z). Xong phần code, còn chạy CI rồi đóng bản cài.
+1. Góp ý của Keishi sau khi dùng bản 0.1.0-12.
 2. Phần còn lại của ghi chú (`docs/ui/note.md`): ô nổi sửa liên kết và công thức, đậm nghiêng, liên kết và công thức hiện đúng kiểu trong ô bảng (hiện còn thấy dấu markdown), nút xóa trên khối "Từ AI".
 3. OCR theo `docs/10-ocr.md` (Keishi chưa duyệt): trait `OcrEngine`, cột `ocr_engine` và `ocr_pass`, ngưỡng "OCR mờ" 0,85, nhiều trang cùng lúc, 20 trang đầu của mỗi file trước.
 4. `xtask gen-corpus`, `bench`.
-5. Bản cài kế tiếp ngay sau PR 26: `RELEASE` lớn hơn 10.
 
 **Chạy thử:** `cargo run -p zbook`; thêm `--sample` để xem dữ liệu mẫu. `ZBOOK_DATA_DIR=/tmp/thu` để không đụng dữ liệu thật. Cần PDFium (`cargo run -p xtask -- fetch-pdfium linux <thư mục>`, rồi `ZBOOK_PDFIUM=<thư mục>/libpdfium.so`) và Tesseract có `vie`, `eng`. Muốn có AI: `ZBOOK_LLAMA_SERVER=<đường dẫn llama-server b12939>`, rồi tải hoặc chọn file model trong Cài đặt.
+
+**Nghe sách (28/12, PR 27):** đọc PDF thành tiếng trong app và xuất `.m4b`, xem `docs/11-nghe-sach.md`. Keishi đã chọn giọng, chưa duyệt giao diện. Đã kiểm gì, chưa kiểm gì: mục 7 của tài liệu đó.
 
 ## Mốc
 
@@ -24,7 +27,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 | M3 | Gần xong | OCR nền, chỉ mục, tìm ba bước, bảng tìm và `Ctrl+F` chạy trên kho thật, nhảy tới và tô chỗ khớp trên trang PDF. Bảng "Việc nền" xem file đang nhận dạng, tạm dừng, xem và thử lại trang lỗi. Còn: đo trên máy Keishi |
 | M6 | Dùng được | Hỏi (bôi đen hoặc tự gõ, nhắc khi chưa đọc), Giải nghĩa, mục AI trong Cài đặt, tải model trong app (đã tải thật Bonsai 2 9B từ huggingface.co, tự kiểm rồi dùng), khởi động lại AI, xóa model khỏi máy, `cargo xtask eval`. Đã chạy trong app với Bonsai 2 9B bằng CPU. Tóm tắt có dàn ý trước, nhật ký lượt vào `ai_turn`, nạp model sẵn khi mở app. Còn: chạy với GPU, xem lại lượt cũ (P1) |
 | M7 | Dùng được | Kiểm tra ý hiểu trong thẻ cạnh trang sách và ngay dưới đoạn văn trong ghi chú, "Sửa và kiểm lại", "Tôi không đồng ý". Còn: ngoặc ở lề đoạn nguồn trên PDF khi khối trong ghi chú đang mở, chạy đủ 110 bài của N13 |
-| M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-10 (kèm llama.cpp Vulkan) cài, mở, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
+| M8 | Xong trước phần gói Linux | `.rpm` và AppImage, job "Gói cài Linux"; bản thử 0.1.0-12 (kèm llama.cpp Vulkan) cài, mở, đọc PDF, gõ và gỡ đạt trên Fedora 45 trong Actions, đã gửi Keishi. Còn: OCR trên Fedora, giấy phép bên thứ ba, Windows |
 | M5 | Đang làm | Đường lưu (`crates/zbook-store/src/notes/`) và `NoteView` (`crates/zbook-ui/src/views/note/`) chạy trên kho thật. Trích đoạn bằng nút, phím và kéo thả, bấm trích dẫn về nguồn, dấu ở lề PDF, menu `/`, thanh định dạng, chip nguồn, khối "Từ AI". Còn: gõ tay trên Fedora |
 | M4 | Đang làm | Tab Tiến độ, đánh dấu và bỏ qua trang, tính thời gian đọc, đoạn còn vướng và đoạn đã diễn đạt: chạy trên kho thật. Nhớ chỗ đang đọc và mức zoom của từng PDF. Còn: thử tay trên Fedora |
 
@@ -41,6 +44,8 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N10 | đạt trên máy build | Test trên kho thật: trích, ghi vào ghi chú, từ liên kết về đúng đoạn, kể cả khi chữ của trang đã nhận dạng lại (`zbook/tests/library.rs`, `zbook-core/tests/anchor.rs`); test khung: đoạn nằm trong vùng nhìn; đã xem trong app thật | Cloud |
 | N7 | đạt | Giết tiến trình thật 8 lần giữa lúc ghi trang; giết worker giữa chừng | Cloud |
 | N8 | đạt | `proptest` trên `Workspace`, cộng test khung bằng action | Cloud |
+| LIB-10 (thư mục) | đạt trên máy build, chờ thử trên máy Keishi | Test trên kho thật: dời note đang gõ, đổi tên và gỡ thư mục, app khác đổi tên hay xóa thư mục, mở lại app; chuyển project cũ sang một cây (liên kết, chữ chưa lưu, dừng giữa chừng, ổ chưa gắn, project đã xếp). Dữ liệu tạo bằng code của 0.1.0-12 và của bản thử 28/12 mở lên trong app thật, đủ PDF và ghi chú, xếp đúng. Đã kéo thả, gom, hoàn tác trong app thật trên X11; chưa thử trên Wayland và Windows | Cloud |
+| D14 (dời note và thư mục) | đạt trên máy build | 7 test `d14_*` ở `notes/durability.rs`, gồm chết ở từng bước | Cloud |
 | D1 đến D13 | đạt trên máy build | 20 test ở `notes/durability.rs`; thêm test cho từng lỗi do hai lượt soát độc lập và CI Windows tìm ra; bài ngẫu nhiên `notes/sim.rs` 9.000 chuỗi không mất chữ (Windows trên CI: 400 chuỗi, từ nay 120) | Cloud, Ubuntu, hệ file thật, không `fsync` trong bài ngẫu nhiên |
 | N9 (≤ 2 giây) | đạt trên máy build, chờ đo trên Fedora | Giết tiến trình 50 lần khi đang gõ, nhịp thật: chữ cuối bị mất gõ trước lúc chết nhiều nhất 1,50 giây | Cloud, Ubuntu |
 | Mất điện thật, ổ mạng thật, USB rút thật | chờ đo | Mới giả lập ở tầng lời gọi hệ thống | |
@@ -64,6 +69,24 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 
 | Chỗ tài liệu chưa nói | Đã chọn |
 |---|---|
+| Nghe sách: câu dài | Trên khoảng 45 âm tiết thì chia: nghỉ 0,3 giây sau dấu câu, 0,18 giây trước từ nối (`voice/cut.rs`). Bản trước tạo tiếng sai chỗ nghỉ nên tiếng cũ được làm lại |
+| Nghe sách: xuất file | Không lấy mốc từng từ; nghe trong app tới câu nào thì lấy câu đó. Giọng tự chạy trên card rời khi còn chỗ cho cả AI (`docs/11-nghe-sach.md` mục 3) |
+| Nghe sách: đọc gì, bỏ gì | Danh sách ở `docs/11-nghe-sach.md` mục 2. Phần bị bỏ phủ mờ trên trang lúc đang nghe |
+| Trang chờ OCR lúc nghe | Nghe thì bỏ qua trang đó, xuất file thì từ chối và nói còn mấy trang |
+| Tốc độ, giọng, cách tô | Chung cho mọi sách |
+| Tiếng đã tạo của sách đã bỏ khỏi app | Giữ lại, tính vào "Tiếng đã tạo" trong Cài đặt, xóa bằng "Xóa hết" |
+| "Đã đọc" bằng tai | Nghe từ 80% số chữ được đọc của trang trở lên |
+| Nơi nhận file mới | Thư mục đang chọn; đang chọn một file thì là thư mục chứa nó, trừ khi file đó nằm trong thư mục có sẵn của loại kia. Không chọn gì thì PDF vào "PDF", ghi chú vào "Ghi chú", dù hai thư mục đã đổi tên hay dời; đã gỡ thì ra ngoài cùng. Bấm chỗ trống dưới cây để bỏ chọn |
+| Ghi chú kèm một PDF | Nằm cạnh PDF, trừ khi PDF còn trong thư mục "PDF": khi đó vào "Ghi chú" |
+| Project cũ khi mở lần đầu | Chỉ file ở ngoài cùng vào "PDF" và "Ghi chú"; thư mục đã tự xếp giữ nguyên. Đã có thư mục riêng thì chỉ thêm thư mục nào có file để nhận. Báo một câu, làm một lần |
+| Ghi chú cũ có liên kết tới file khác | Dời cả nhóm nối với nhau; liên kết tới file không dời (như ảnh cạnh nó) thì ghi chú ở lại ngoài cùng. Ghi chú còn chữ chưa vào file cũng ở lại |
+| Mở một thư mục đã có file `.md` (như kho Obsidian) làm project mới | Không thêm hai thư mục có sẵn, không dời gì |
+| Lọc Ghi chú hoặc PDF | Ẩn loại kia và các thư mục chỉ có loại kia; thư mục trống vẫn hiện. Nhớ theo project |
+| Thứ tự trong cây | Thư mục, PDF, ghi chú đứng xen nhau tùy ý. File mới vào cuối thư mục. `project.json` chỉ giữ thứ tự thư mục và PDF, không giữ thứ tự ghi chú |
+| Thư mục con đã có sẵn trong thư mục project | File `.md` trong đó giờ hiện ra trong app (trước đây bị bỏ qua) |
+| Ảnh trong ghi chú được dời | Liên kết ảnh tương đối không tự sửa theo; liên kết `zbook://` không bị ảnh hưởng |
+| Gỡ thư mục | Không xóa file, không hỏi, có hoàn tác. Đang chọn nhiều hàng mà bấm Del thì chỉ nhắc, không xóa |
+| Thả một thư mục của hệ điều hành vào sidebar | Lấy các PDF bên trong, không dựng lại cây thư mục của nó |
 | Xóa dữ liệu của một sách | Menu chuột phải ở sidebar, menu của file trong tab Tiến độ, và bảng lệnh khi đang xem PDF. Bốn phần chọn riêng (ghi chú, highlight và đoạn vướng, tiến độ, dữ liệu AI) hoặc tất cả; mở ra không chọn sẵn gì, bàn phím ở nút Hủy. Không bao giờ đụng file PDF, tên hiển thị, chữ đã nhận dạng |
 | Ghi chú nào là "của một sách" | Ghi chú kèm, và ghi chú mà mọi trích dẫn đều về sách đó (kể cả bản cũ của file), chỉ trong project đang mở; bỏ chọn được từng cái. Còn nhắc sách khác hoặc còn chữ chưa vào file thì giữ, và kể tên. Xem lại lần nữa ngay trước khi xóa. Vào Thùng rác của máy |
 | Highlight, tiến độ, dữ liệu AI đã xóa | Mất ở mọi project có sách đó (hộp hỏi kể tên project), không có "Hoàn tác". Bản sao lưu tự động hằng ngày của kho vẫn còn giữ chúng cho tới khi bị bản mới thế chỗ (tối đa 7 bản) |
@@ -130,7 +153,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Đăng xuất, tắt máy, `kill` | Thoát như bấm nút đóng: ghi chú và bố cục kịp xuống đĩa. Tín hiệu tới sau 5 giây thì giết ngay |
 | Thêm nhiều PDF | Trả kết quả sau tối đa 400 ms (một file thì chờ tới 10 giây), file băm xong sau đó hiện dần. Thứ tự giữ như lúc thả |
 | Thả thư mục | Lấy mọi PDF bên trong, bỏ qua thư mục ẩn; file khác loại trong đó không nhắc tới. PDF có tên không phải UTF-8 thì tính vào số file bỏ qua |
-| Ghi chú trong project | Chỉ file `.md` nằm ngay trong thư mục project. Hai file chỉ khác hoa thường thì chỉ hiện một |
+| Ghi chú trong project | File `.md` trong thư mục project và các thư mục con. Hai file chỉ khác hoa thường thì chỉ hiện một |
 | Ghi chú đổi tên ngoài app | Nhận ra bằng nội dung giống hệt; vừa đổi tên vừa sửa thì thành note mới. Lấy lại từ Thùng rác mà nội dung y nguyên thì vẫn là note cũ |
 | Project có ghi chú mà thư mục trống trơn | Coi như ổ chưa gắn: giữ danh sách ghi chú, không ghi `project.json` vào đó |
 | File PDF đổi nội dung mà giữ tên | So khi mở project và mỗi lần quay lại cửa sổ. Hỏi ngay trong pane, không dùng hộp thoại: "Dùng bản mới" hay "Tìm bản cũ". Chưa chọn thì vẫn tìm được chữ của bản cũ, và không lấy chữ từ bản mới |
@@ -214,6 +237,7 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Luồng tải model | Luồng riêng `model-load`, không phải `net` như `07` mục 4.2: ghi và kiểm vài GB ở `net` thì câu trả lời đang ra bị khựng |
 | Nút đang giữ bàn phím vừa biến mất | Hộp hoặc thẻ chứa nó giữ bàn phím tiếp, để `Esc` vẫn đóng được |
 | Mục đang mở trong Cài đặt | Chỉ nhớ tới khi thoát app |
+| Chân sidebar (28/12) | "Cài đặt" bên trái, nút trạng thái AI, OCR, Nghe bên phải, bấm là mở đúng mục. Việc nền có hàng riêng ở trên nên hàng này không nhảy. "Nghe" ghi "bản này chưa có" tới khi phần sách nói nối vào (`ui/system.md`) |
 | AI đọc đoạn bôi đen | Hỏi: nới ra trọn câu và thêm câu quanh đó. Kiểm tra ý hiểu: đúng phần đã bôi đen |
 | Câu bị ngắt dòng trên trang | Nối lại thành một câu trước khi đưa cho AI, số ký tự không đổi nên vị trí trên trang vẫn đúng |
 | Mã đoạn model tự nhắc (`s1`, `h1`, `k1`) trong lời nhận xét | Đổi thành "câu gốc", "câu của bạn", "ý chính" |
@@ -288,6 +312,9 @@ GNOME Shell 46 ẩn, fcitx5 5.1.7, Unikey kiểu Telex, bài gõ ở `prototypes
 
 ## Còn yếu, đã biết
 
+- Thư mục (lượt soát 29/12, chưa sửa, không mất chữ): app khác chỉ đổi hoa thường hay cách ghép dấu của tên thư mục thì tạo hoặc dời ghi chú vào đó báo trùng tên; dời cả thư mục sang cấp khác làm đứt liên kết tượng trưng tương đối nằm bên trong.
+- Đổi tên một ghi chú còn nháp chưa trả lời đúng lúc ổ chứa nháp đầy hoặc lỗi: nháp vẫn còn trên đĩa nhưng app không tự mời khôi phục nữa. Cách sửa: lúc mở project, liệt kê cả nháp không khớp ghi chú nào.
+- Giọng và AI cùng lên một card trong cùng vài giây thì vẫn có thể thiếu VRAM: giọng chỉ buông card giữa hai câu.
 - Ngưỡng `text::quality` mới thử trên văn bản mẫu.
 - Sách tiếng Việt từng bị quét bằng OCR tiếng Anh, mất hết dấu, có thể được coi là dùng được.
 - GPUI chỉ chờ 200 ms khi thoát: đường lưu ghi chú không được dựa vào đó (`07` mục 8.2).

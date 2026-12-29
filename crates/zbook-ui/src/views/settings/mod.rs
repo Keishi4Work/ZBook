@@ -1,8 +1,9 @@
-//! Cài đặt: Giao diện, Nhận dạng chữ và AI học tập. Mục Dữ liệu tới cùng tính năng của nó.
+//! Cài đặt: Giao diện, AI học tập, Nhận dạng chữ và Giọng đọc. Mục Dữ liệu tới cùng tính năng của nó.
 
 mod ai;
 mod look;
 mod ocr;
+mod voice;
 
 use crate::actions::{Cancel, LIST, ListDown, ListUp};
 use crate::model::Models;
@@ -25,14 +26,16 @@ pub enum Section {
     Look,
     Ai,
     Ocr,
+    Voice,
 }
 
 impl Section {
-    fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Self::Look => s::LOOK,
             Self::Ocr => s::OCR,
             Self::Ai => s::AI,
+            Self::Voice => s::VOICE,
         }
     }
 
@@ -41,6 +44,7 @@ impl Section {
             Self::Look => IconName::Palette,
             Self::Ocr => IconName::ScanText,
             Self::Ai => IconName::Lightbulb,
+            Self::Voice => IconName::Headphones,
         }
     }
 }
@@ -69,6 +73,20 @@ impl SettingsView {
         cx.observe(&models.prefs, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.ai, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.setup, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.listen, |_, _, cx| cx.notify()).detach();
+        // Đóng Cài đặt thì thôi đọc thử
+        cx.on_release(|this, cx| {
+            let listen = this.models.listen.clone();
+            listen.update(cx, |l, cx| {
+                if l.info().sample.is_some() {
+                    l.sample(None, cx);
+                }
+            });
+        })
+        .detach();
+        if models.listen.read(cx).has_service() {
+            models.listen.update(cx, |l, cx| l.count_space(cx));
+        }
         cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
         Self {
             models,
@@ -90,10 +108,13 @@ impl SettingsView {
     }
 
     fn sections(&self, cx: &App) -> &'static [Section] {
-        if self.models.ai.read(cx).service().is_some() {
-            &[Section::Look, Section::Ai, Section::Ocr]
-        } else {
-            &[Section::Look, Section::Ocr]
+        use Section::{Ai, Look, Ocr, Voice};
+        let ai = self.models.ai.read(cx).service().is_some();
+        match (ai, self.models.listen.read(cx).has_service()) {
+            (true, true) => &[Look, Ai, Ocr, Voice],
+            (true, false) => &[Look, Ai, Ocr],
+            (false, true) => &[Look, Ocr, Voice],
+            (false, false) => &[Look, Ocr],
         }
     }
 
@@ -201,6 +222,7 @@ impl Render for SettingsView {
             Section::Look => self.look(cx),
             Section::Ocr => self.ocr(cx),
             Section::Ai => self.ai(cx),
+            Section::Voice => self.voice(cx),
         };
         let body: Stateful<Div> = div()
             .id(("settings-body", section as usize))

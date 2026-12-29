@@ -26,6 +26,10 @@ pub struct State {
     pub pdf: bool,
     /// AI đang bật.
     pub ai: bool,
+    /// Bản cài có phần nghe sách.
+    pub listen: bool,
+    /// Đã tải giọng.
+    pub voice: bool,
 }
 
 pub fn commands(state: State) -> Vec<Command> {
@@ -149,6 +153,20 @@ pub fn commands(state: State) -> Vec<Command> {
         Box::new(AskTyped),
     );
     add(
+        state.pdf && state.listen,
+        I::Headphones,
+        s::CMD_LISTEN,
+        Some(keys::LISTEN),
+        Box::new(ListenBook),
+    );
+    add(
+        state.pdf && state.voice,
+        I::Download,
+        s::EXPORT_BOOK,
+        None,
+        Box::new(ExportShownBook),
+    );
+    add(
         reading,
         I::History,
         s::CMD_BACK,
@@ -267,6 +285,24 @@ pub fn commands(state: State) -> Vec<Command> {
         s::CMD_MOVE_DOWN,
         Some(keys::MOVE_DOWN),
         Box::new(RowMoveDown),
+    );
+    add(
+        row || reading,
+        I::Folder,
+        s::MOVE_TO,
+        Some(keys::MOVE_TO),
+        Box::new(RowMoveTo),
+    );
+    add(
+        project,
+        I::FolderPlus,
+        s::NEW_FOLDER,
+        None,
+        Box::new(MakeFolder {
+            name: None,
+            parent: None,
+            entries: Vec::new(),
+        }),
     );
     add(
         row,

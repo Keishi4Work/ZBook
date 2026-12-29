@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     # glibc 2.35 của 22.04, để chạy được trên bản phân phối cũ hơn Fedora mới.
     container: ubuntu:22.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -29,13 +29,15 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl file git build-essential pkg-config cmake clang rpm patchelf librsvg2-bin \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev \
-            libfontconfig-dev libfreetype-dev libssl-dev
+            libfontconfig-dev libfreetype-dev libssl-dev libasound2-dev libvulkan-dev python3
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
           key: package
+          # Thư viện giọng đọc dựng mất khoảng 15 phút
+          cache-directories: ~/.cache/zbook-packaging
           workspaces: |
             . -> target
             spikes -> target

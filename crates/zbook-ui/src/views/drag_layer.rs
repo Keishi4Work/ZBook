@@ -2,6 +2,8 @@
 
 use crate::model::Models;
 use crate::model::drag::{Drop, Source};
+use crate::model::tree::Spot;
+use crate::service::{Entry, Group};
 use crate::strings as s;
 use crate::theme::tokens::{motion, radius, size, space, text};
 use crate::theme::tween::Tween;
@@ -11,10 +13,11 @@ use crate::ui::{icon, kind_icon};
 use gpui::{
     AnyElement, App, Bounds, Context, DragMoveEvent, ExternalPaths, Hsla, InteractiveElement,
     IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    SharedString, Styled, Window, canvas, div, prelude::FluentBuilder, px,
+    SharedString, Styled, Task, Window, canvas, div, prelude::FluentBuilder, px,
 };
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use zbook_core::FolderId;
 use zbook_core::workspace::{Side, TabKind};
 
 pub struct DragLayer {
@@ -22,7 +25,9 @@ pub struct DragLayer {
     at: Point<Pixels>,
     pub drop: Option<Drop>,
     zone: Option<Tween<Bounds<Pixels>>>,
-    /// Lần cuộn ghi chú gần nhất, khi con trỏ đang ở sát mép của nó.
+    /// Thư mục đang gập ở dưới con trỏ, sắp tự mở ra.
+    opening: Option<(FolderId, Task<()>)>,
+    /// Lần cuộn gần nhất, khi con trỏ đang ở sát mép của ghi chú hoặc của cây trong sidebar.
     rolled: Option<Instant>,
     /// Đã hẹn cuộn tiếp ở khung hình sau.
     waiting: bool,
@@ -35,6 +40,7 @@ impl DragLayer {
             if drag.read(cx).active.is_none() {
                 this.drop = None;
                 this.zone = None;
+                this.opening = None;
                 this.rolled = None;
                 this.models.geometry.borrow_mut().note = None;
             }
@@ -46,6 +52,7 @@ impl DragLayer {
             at: Point::default(),
             drop: None,
             zone: None,
+            opening: None,
             rolled: None,
             waiting: false,
         }
@@ -63,7 +70,36 @@ impl DragLayer {
     fn aim(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.at = at;
         self.retarget(cx);
+        self.hover_folder(cx);
         cx.notify();
+    }
+
+    /// Dừng trên một thư mục đang gập thì nó mở ra, để thả được vào sâu hơn.
+    fn hover_folder(&mut self, cx: &mut Context<Self>) {
+        let into = matches!(
+            self.drop,
+            Some(Drop::Place(Spot::Into(Some(_))) | Drop::Add(Some(_)))
+        );
+        let folder = (self.models.geometry.borrow())
+            .closed_folder_at(self.at)
+            .filter(|_| into);
+        if folder == self.opening.as_ref().map(|(id, _)| *id) {
+            return;
+        }
+        self.opening = folder.map(|id| {
+            let wait = Duration::from_millis(metrics::HOVER_OPEN_MS);
+            let timer = cx.background_executor().timer(wait);
+            let task = cx.spawn(async move |this, cx| {
+                timer.await;
+                this.update(cx, |this, cx| {
+                    this.models
+                        .layout
+                        .update(cx, |layout, cx| layout.open_folder(id, true, cx));
+                })
+                .ok();
+            });
+            (id, task)
+        });
     }
 
     /// Tính lại đích từ vị trí con trỏ.
@@ -82,6 +118,17 @@ impl DragLayer {
             geometry.note = None;
         }
         let drop = geometry.drop_at(at, &active.source, self.alone(&active.source, cx));
+        // Chỗ thả không đổi gì, hoặc thư mục không vào được chính nó: coi như không có đích
+        let library = self.models.library.read(cx);
+        let drop = drop.map(|drop| match drop {
+            // Không trỏ vào thư mục nào: file sẽ vào nơi nhận PDF mới
+            Drop::Add(None) => Drop::Add(library.home(Group::Pdf)),
+            other => other,
+        });
+        let drop = drop.filter(|drop| match (drop, &active.source) {
+            (Drop::Place(spot), Source::Rows(rows)) => !library.plan(rows, *spot).is_empty(),
+            _ => true,
+        });
         let area = drop.and_then(|d| geometry.zone(d));
         std::mem::drop(geometry);
         if drop != self.drop {
@@ -97,20 +144,28 @@ impl DragLayer {
         }
     }
 
-    /// Con trỏ sát mép trên hoặc dưới của ghi chú: cuộn ở từng khung hình, tới khi rời ra, hết chỗ hoặc thả.
+    /// Con trỏ sát mép trên hoặc dưới của ghi chú, hoặc của cây trong sidebar: cuộn ở từng khung hình, tới khi rời ra, hết chỗ hoặc thả.
     fn roll(&mut self, window: &Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let last = self.rolled.take();
         let rolled = {
             let mut geometry = self.models.geometry.borrow_mut();
-            let Some(area) = &mut geometry.note else {
-                return;
-            };
-            let pull = area.pull(self.at);
-            if pull == 0.0 {
-                return;
+            let by = |speed: f32| last.map(|last| px(speed * (now - last).as_secs_f32()));
+            if let Some(area) = &mut geometry.note {
+                let speed = area.pull(self.at);
+                if speed == 0.0 {
+                    return;
+                }
+                by(speed).map(|by| (area.roll(by), area.view))
+            } else {
+                let Some(speed) = geometry.list_pull(self.at) else {
+                    return;
+                };
+                let Some(view) = geometry.side_view else {
+                    return;
+                };
+                by(speed).map(|by| (geometry.roll_list(by), view))
             }
-            last.map(|last| (area.roll(px(pull * (now - last).as_secs_f32())), area.view))
         };
         match rolled {
             Some((false, _)) if last != Some(now) => return,
@@ -257,10 +312,28 @@ impl DragLayer {
                 )
                 .into_any_element()
         };
+        let frame = |area: Bounds<Pixels>| {
+            div()
+                .absolute()
+                .left(area.left() + px(space::S4))
+                .top(area.top())
+                .w(area.size.width - px(space::S8))
+                .h(area.size.height)
+                .rounded(px(radius::CONTROL))
+                .bg(t.accent_soft)
+                .border_2()
+                .border_color(t.accent)
+                .into_any_element()
+        };
         match self.drop? {
-            Drop::Reorder { group, index } => {
-                Some(line(geometry.insert_line(group, index)?, t.bg_chrome))
+            Drop::Place(Spot::Beside { row, after }) => {
+                Some(line(geometry.insert_line(row, after)?, t.bg_chrome))
             }
+            // Hàng của thư mục có thể đang khuất vì cuộn hoặc vì lọc
+            Drop::Place(Spot::Into(folder)) | Drop::Add(folder) => Some(frame(
+                (geometry.folder_block(folder)).or_else(|| geometry.folder_block(None))?,
+            )),
+            Drop::Group => Some(frame(geometry.list.head?)),
             // Khe không có chỗ cho chấm rỗng như ở sidebar
             Drop::Quote { at, .. } => Some(line(geometry.quote_line(at)?, t.accent)),
             Drop::Strip { pane, index } => {
@@ -276,30 +349,23 @@ impl DragLayer {
                         .into_any_element(),
                 )
             }
-            Drop::Add => {
-                let side = geometry.sidebar?;
-                // Khung ôm nhóm PDF, nơi file sẽ hiện ra; nhóm đang gập thì ôm cả sidebar
-                let (top, bottom) = match geometry.lists[0].view {
-                    Some(list) => (list.top() - px(metrics::GROUP_H), list.bottom()),
-                    None => (
-                        side.top() + px(metrics::SIDE_SEARCH_H),
-                        side.bottom() - px(size::STATUSBAR + space::S4),
-                    ),
-                };
-                Some(
-                    div()
-                        .absolute()
-                        .left(side.left() + px(space::S4))
-                        .top(top)
-                        .w(side.size.width - px(space::S8))
-                        .h(bottom - top)
-                        .rounded(px(radius::CONTROL))
-                        .bg(t.accent_soft)
-                        .border_2()
-                        .border_color(t.accent)
-                        .into_any_element(),
-                )
+            _ => None,
+        }
+    }
+
+    /// Nói trước việc sẽ xảy ra khi thả vào sidebar.
+    fn tip(&self, count: usize, cx: &App) -> Option<String> {
+        let library = self.models.library.read(cx);
+        let folder = |id| library.folder(id).map(|f| f.name.clone());
+        match self.drop? {
+            Drop::Add(None) => {
+                let project = &library.current.as_ref()?.summary;
+                Some(s::drop_add(count, &project.name))
             }
+            Drop::Add(Some(id)) => Some(s::drop_add(count, &folder(id)?)),
+            Drop::Place(Spot::Into(Some(id))) => Some(s::into_folder(&folder(id)?)),
+            Drop::Place(Spot::Into(None)) => Some(s::OUT_OF_FOLDERS.to_owned()),
+            Drop::Group => Some(s::INTO_NEW_FOLDER.to_owned()),
             _ => None,
         }
     }
@@ -324,10 +390,15 @@ impl DragLayer {
         };
         let files = match &active.source {
             Source::Files(paths) => Some(paths.iter().filter(|p| is_pdf(p)).count().max(1)),
+            Source::Rows(rows) if rows.len() > 1 => Some(rows.len()),
             _ => None,
         };
         let lead = match (&active.source, active.source.kind()) {
             (Source::Passage { .. }, _) => icon(IconName::Quote, size::ICON, t.kind_pdf),
+            (Source::Rows(rows), _) => match rows.first()? {
+                Entry::Folder(_) => icon(IconName::Folder, size::ICON, t.text_secondary),
+                Entry::Item(item) => kind_icon(*item, size::ICON, cx),
+            },
             (_, Some(kind)) => kind_icon(kind, size::ICON, cx),
             (_, None) => pdf_icon(size::ICON, cx),
         };
@@ -366,28 +437,22 @@ impl DragLayer {
                     .text_color(t.accent_on)
                     .child(n.to_string())
             }));
-        let tip = files
-            .filter(|_| self.drop == Some(Drop::Add))
-            .and_then(|n| {
-                let library = self.models.library.read(cx);
-                let project = library.current.as_ref()?.summary.name.clone();
-                Some(
-                    div()
-                        .absolute()
-                        .left(left)
-                        .top(top + px(size::INPUT + space::S8))
-                        .h_row()
-                        .h(px(size::BUTTON - space::S2))
-                        .px(px(space::S8))
-                        .rounded(px(radius::CONTROL))
-                        .bg(t.accent)
-                        .text(text::LABEL)
-                        .medium()
-                        .whitespace_nowrap()
-                        .text_color(t.accent_on)
-                        .child(s::drop_add(n, &project)),
-                )
-            });
+        let tip = self.tip(files.unwrap_or(1), cx).map(|tip| {
+            div()
+                .absolute()
+                .left(left)
+                .top(top + px(size::INPUT + space::S8))
+                .h_row()
+                .h(px(size::BUTTON - space::S2))
+                .max_w(px(widest))
+                .px(px(space::S8))
+                .rounded(px(radius::CONTROL))
+                .bg(t.accent)
+                .text(text::LABEL)
+                .medium()
+                .text_color(t.accent_on)
+                .child(div().min_w_0().truncate().child(tip))
+        });
         Some(
             div()
                 .absolute()
@@ -419,8 +484,13 @@ impl Render for DragLayer {
         }
         let drag = self.models.drag.read(cx);
         let dragging = drag.active.is_some();
-        if drag.quoting() {
-            // Ghi chú có thể vừa cuộn hay vừa đổi dưới con trỏ đứng yên
+        if dragging
+            && !matches!(
+                drag.active.as_ref().map(|a| &a.source),
+                Some(Source::Tab { .. })
+            )
+        {
+            // Ghi chú hoặc cây file có thể vừa cuộn hay vừa đổi dưới con trỏ đứng yên
             self.retarget(cx);
         }
         let view = cx.entity();

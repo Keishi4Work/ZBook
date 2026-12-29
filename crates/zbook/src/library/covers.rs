@@ -76,26 +76,31 @@ async fn find(backend: &Backend, id: DocId) -> Result<Found> {
     if doc.state != DocState::Ok || crashed.iter().any(|(page, _)| *page == PageIx(0)) {
         return Ok(Found::Nothing);
     }
+    Ok(match unchanged(paths) {
+        Some(from) => Found::Draw { from, to },
+        None => Found::Nothing,
+    })
+}
+
+/// Chỗ mà file vẫn đúng là bản đã nhập.
+pub(crate) fn unchanged(paths: Vec<doc::DocPath>) -> Option<PathBuf> {
     let same = |p: &doc::DocPath| {
         let now = std::fs::metadata(&p.path).ok().filter(|m| m.is_file());
         now.is_some_and(|m| (m.len(), mtime(&m)) == (p.size, p.mtime))
     };
-    Ok(match paths.into_iter().find(same) {
-        Some(p) => Found::Draw { from: p.path, to },
-        None => Found::Nothing,
-    })
+    Some(paths.into_iter().find(same)?.path)
 }
 
 fn dir(backend: &Backend) -> PathBuf {
     backend.dirs.data.join("covers")
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// PDFium vẽ ra BGRA, PNG giữ RGB.
-fn save(to: &Path, cover: &Bitmap) -> Result<()> {
+pub(crate) fn png(cover: &Bitmap) -> Result<Vec<u8>> {
     let rgb = (cover.data.as_chunks::<4>().0.iter())
         .flat_map(|p| [p[2], p[1], p[0]])
         .collect();
@@ -103,6 +108,11 @@ fn save(to: &Path, cover: &Bitmap) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("ảnh bìa sai cỡ"))?;
     let mut png = Vec::new();
     image.write_to(&mut Cursor::new(&mut png), ImageFormat::Png)?;
+    Ok(png)
+}
+
+fn save(to: &Path, cover: &Bitmap) -> Result<()> {
+    let png = png(cover)?;
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir)?;
     }

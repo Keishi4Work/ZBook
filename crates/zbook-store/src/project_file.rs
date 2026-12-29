@@ -3,9 +3,8 @@
 
 use crate::doc::{self, NewDoc};
 use crate::error::{Error, Result};
-use crate::order::DOCS;
 use crate::util::{all, atomic, clean_path, exec, first, path_key, write_atomic};
-use crate::{note, project};
+use crate::{folder, note, order, project};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -21,6 +20,21 @@ pub struct ProjectFile {
     pub name: String,
     /// Theo thứ tự người dùng xếp.
     pub docs: Vec<DocRef>,
+    /// Đường dẫn các thư mục trong project, theo thứ tự người dùng xếp. Bản app cũ không biết trường này và bỏ qua nó.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+    /// Thư mục nhận PDF mới và ghi chú mới, trong số [`Self::folders`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_folder: Option<String>,
+    /// Đã xếp thành một cây, xem [`folder::is_one_tree`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub one_tree: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +44,9 @@ pub struct DocRef {
     pub path: String,
     #[serde(default)]
     pub size: u64,
+    /// Một trong [`ProjectFile::folders`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 pub fn location(folder: &Path) -> PathBuf {
@@ -38,9 +55,15 @@ pub fn location(folder: &Path) -> PathBuf {
 
 pub fn build(conn: &Connection, id: ProjectId) -> Result<ProjectFile> {
     let p = project::get(conn, id)?.ok_or(Error::NotFound("project"))?;
+    let folders = folder::list(conn, id)?;
+    let path_of = |id| {
+        let found = folders.iter().find(|f| Some(f.id) == id);
+        found.map(|f| f.rel_path.clone())
+    };
     let docs = doc::list(conn, id)?
         .into_iter()
         .map(|d| DocRef {
+            folder: path_of(d.folder),
             hash: d.doc.hash,
             title: d.doc.title,
             path: d
@@ -50,11 +73,16 @@ pub fn build(conn: &Connection, id: ProjectId) -> Result<ProjectFile> {
             size: d.doc.size,
         })
         .collect();
+    let homes = folder::homes(conn, id)?;
     Ok(ProjectFile {
+        pdf_folder: path_of(homes.pdf),
+        note_folder: path_of(homes.note),
+        one_tree: folder::is_one_tree(conn, id)?,
         format: FORMAT,
         id: p.uuid,
         name: p.name,
         docs,
+        folders: folders.into_iter().map(|f| f.rel_path).collect(),
     })
 }
 
@@ -183,8 +211,20 @@ pub fn open_folder(
             name => name.to_owned(),
         };
         let (id, _) = project::create_with(conn, &name, folder, uuid)?;
+        for path in file.folders.iter().filter(|f| folder::is_valid(f)) {
+            folder::ensure(conn, id, path)?;
+        }
         for d in &file.docs {
             import_doc(conn, id, d, now)?;
+        }
+        if file.one_tree {
+            let find = |path: &str| folder::find(conn, id, path);
+            let at = |path: &Option<String>| path.as_deref().map(find).transpose();
+            let homes = folder::Homes {
+                pdf: at(&file.pdf_folder)?.flatten().map(|f| f.id),
+                note: at(&file.note_folder)?.flatten().map(|f| f.id),
+            };
+            folder::set_homes(conn, id, homes)?;
         }
         Ok((id, FolderOpened::Imported))
     })
@@ -250,6 +290,25 @@ fn usable_path(path: &str) -> bool {
 /// Đường dẫn trong `project.json` chưa được kiểm trên máy này: `mtime = 0`, `seen_at = 0` để mọi lần thấy thật
 /// đều mới hơn, và không chen lên trước đường dẫn DB đã biết.
 fn import_doc(conn: &Connection, project: ProjectId, d: &DocRef, now: i64) -> Result<()> {
+    add_doc(conn, project, d, now)?;
+    let Some(path) = d.folder.as_deref().filter(|f| folder::is_valid(f)) else {
+        return Ok(());
+    };
+    let (Some(doc), dir) = (
+        doc::find_by_hash(conn, &d.hash)?,
+        folder::ensure(conn, project, path)?,
+    ) else {
+        return Ok(());
+    };
+    exec(
+        conn,
+        "UPDATE project_doc SET folder_id = ?3 WHERE project_id = ?1 AND doc_id = ?2",
+        (project.0, doc.0, dir.0),
+    )?;
+    Ok(())
+}
+
+fn add_doc(conn: &Connection, project: ProjectId, d: &DocRef, now: i64) -> Result<()> {
     let no_path = !usable_path(&d.path);
     if no_path || knows_path(conn, d)? {
         if let Some(id) = doc::find_by_hash(conn, &d.hash)? {
@@ -287,7 +346,7 @@ fn knows_path(conn: &Connection, d: &DocRef) -> Result<bool> {
 }
 
 fn link(conn: &Connection, project: ProjectId, doc: i64) -> Result<()> {
-    let key = DOCS.key_at_end(conn, project.0)?;
+    let key = order::end_of_tree(conn, project)?;
     exec(
         conn,
         "INSERT INTO project_doc(project_id, doc_id, sort_key) VALUES(?1, ?2, ?3)
@@ -306,12 +365,19 @@ pub(crate) fn track_changes(conn: &Connection) -> Result<()> {
         "CREATE TEMP TABLE project_dirty(id INTEGER PRIMARY KEY);
          CREATE TEMP TRIGGER project_ins AFTER INSERT ON main.project BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.id); END;
-         CREATE TEMP TRIGGER project_upd AFTER UPDATE OF name, folder, removed_at ON main.project BEGIN
+         CREATE TEMP TRIGGER project_upd AFTER UPDATE OF name, folder, removed_at, pdf_folder_id, note_folder_id, one_tree
+             ON main.project BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.id); END;
          CREATE TEMP TRIGGER project_doc_ins AFTER INSERT ON main.project_doc BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.project_id); END;
-         CREATE TEMP TRIGGER project_doc_upd AFTER UPDATE OF sort_key, removed_at ON main.project_doc BEGIN
+         CREATE TEMP TRIGGER project_doc_upd AFTER UPDATE OF sort_key, removed_at, folder_id ON main.project_doc BEGIN
            INSERT OR IGNORE INTO project_dirty VALUES(new.project_id); END;
+         CREATE TEMP TRIGGER folder_ins AFTER INSERT ON main.folder BEGIN
+           INSERT OR IGNORE INTO project_dirty VALUES(new.project_id); END;
+         CREATE TEMP TRIGGER folder_upd AFTER UPDATE OF rel_path, sort_key ON main.folder BEGIN
+           INSERT OR IGNORE INTO project_dirty VALUES(new.project_id); END;
+         CREATE TEMP TRIGGER folder_del AFTER DELETE ON main.folder BEGIN
+           INSERT OR IGNORE INTO project_dirty VALUES(old.project_id); END;
          CREATE TEMP TRIGGER doc_upd AFTER UPDATE OF title, hash ON main.doc BEGIN
            INSERT OR IGNORE INTO project_dirty SELECT project_id FROM project_doc WHERE doc_id = new.id; END;
          CREATE TEMP TRIGGER doc_path_ins AFTER INSERT ON main.doc_path BEGIN

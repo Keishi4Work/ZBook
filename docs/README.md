@@ -11,6 +11,7 @@
 | Lưu note, xung đột file | `07` mục 8.2, 8.3, 8.5 |
 | Prompt, schema, model | `03-ai-harness.md`, `07` mục 9 |
 | OCR và hàng đợi OCR nền | `07` mục 5, `10-ocr.md` |
+| Nghe sách, xuất sách nói, giọng đọc | `11-nghe-sach.md` |
 | Vì sao chọn thư viện này | `04-tech-stack.md` |
 | Vì sao AI cư xử như vậy | `01-pedagogy.md`, `05` mục 10 |
 | Hai tài liệu nói ngược nhau | `08-handoff.md` mục 4, `05` mục 11, `07` mục 15 |

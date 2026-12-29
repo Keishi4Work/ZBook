@@ -5,6 +5,7 @@
 | `package.sh` | Binary đã build thành `.rpm` (chỉ `zbook`) và AppImage (`zbook`, `spikes`) |
 | `test-fedora.sh` | Trong container Fedora dùng một lần: cài và gỡ `.rpm`, kiểm `zbook://`, mở `zbook` rồi đọc một PDF, gõ tiếng Việt vào `spikes` |
 | `check-pdf.py` | Kiểm app đang chạy đã trích được chữ từ PDF |
+| `audiocpp.sh` | Dựng `libaudiocpp.so` từ đúng commit đã thử, giữ trong cache |
 | `zbook.spec` | Gói `.rpm`: file, phụ thuộc, đăng ký `zbook://` |
 | `AppRun` | Lệnh chạy trong AppImage, kèm `--install-desktop` và `--remove-desktop` |
 | `*.desktop`, `icons/` | Mục trong menu và icon. Icon là bản tạm, Keishi chưa duyệt |
@@ -19,6 +20,13 @@ ZBOOK_IME_OPEN_ONLY=io.github.keishi4work.Zbook ZBOOK_IME_THEN=$PWD/packaging/li
 
 Job **Gói cài Linux** (`.github/workflows/package-linux.yml`) build, đóng gói, rồi thử trên Fedora. Chỉ chạy khi bấm tay ở tab Actions, dành cho bản gửi Keishi; gói nằm trong mục Artifacts của lần chạy, tên `zbook-linux`.
 
+Trước khi bấm, thử ở máy: `xtask ci` không đụng tới `spikes/`, nên đổi `vendor/` mà quên app thử gõ thì job hỏng ngay bước đầu.
+
+```
+(cd spikes && cargo check --locked --all-targets)
+cargo build --release --locked -p zbook && packaging/linux/package.sh zbook target/release/zbook
+```
+
 ## Người dùng cài thế nào
 
 ```
@@ -31,7 +39,7 @@ AppImage không cần cài: `chmod +x Zbook-*.AppImage` rồi chạy. Muốn đ�
 ## App phải theo
 
 - **app_id** của cửa sổ là `io.github.keishi4work.Zbook` (`spikes`: `io.github.keishi4work.ZbookSpikes`), trùng tên file `.desktop`. Lệch thì GNOME trên Wayland không hiện icon.
-- **File đi kèm** nằm ở `runtime/` cạnh binary, đúng thứ tự tìm của `zbook-pdf::runtime`. Binary thật ở `lib/zbook/zbook`, `bin/zbook` là symlink. PDFium và llama.cpp (bản Vulkan, chỉ `llama-server` và thư viện nó nạp) do `package.sh` tải và kiểm SHA-256. File model không đóng kèm.
+- **File đi kèm** nằm ở `runtime/` cạnh binary, đúng thứ tự tìm của `zbook-pdf::runtime`. Binary thật ở `lib/zbook/zbook`, `bin/zbook` là symlink. PDFium và llama.cpp (bản Vulkan, chỉ `llama-server` và thư viện nó nạp) do `package.sh` tải và kiểm SHA-256, ONNX Runtime cũng vậy. Thư viện giọng đọc không có bản dựng sẵn đúng ý nên `audiocpp.sh` tự dựng. File model không đóng kèm.
 - **Tiến trình con** mở bằng `current_exe()`. Không dựa vào `argv[0]`.
 - **Link** `zbook://…` tới qua tham số đầu tiên. App đang mở thì tiến trình mới phải chuyển link sang đó rồi thoát.
 - Không ghi gì cạnh binary: `/usr` và AppImage đều chỉ đọc.

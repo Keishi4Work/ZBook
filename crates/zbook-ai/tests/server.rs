@@ -281,9 +281,14 @@ fn slow_turns_move_down_and_restart() {
 #[test]
 fn refusal_keeps_the_server() {
     let b = Bench::new(json!({}));
+    // Chưa nạp thì phải chừa chỗ trên card, nạp rồi thì chỗ đó đã tính vào phần đang dùng
+    assert!(b.server.vram_to_come() > 0);
     assert!(matches!(b.ask("quá dài"), Err(AiError::Rejected(m)) if m == "vượt context"));
+    assert_eq!(b.server.vram_to_come(), 0);
     assert_eq!(b.ask("hỏi").unwrap(), ANSWER);
     assert_eq!(b.starts(), 1);
+    b.server.set_enabled(false);
+    assert_eq!(b.server.vram_to_come(), 0);
 }
 
 #[test]

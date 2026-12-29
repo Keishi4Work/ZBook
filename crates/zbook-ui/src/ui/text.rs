@@ -3,8 +3,8 @@ use crate::actions::key_parts;
 use crate::theme::tokens::{radius, size, space, text};
 use crate::theme::{StyledExt, metrics, theme};
 use gpui::{
-    AnyView, App, AppContext, ClickEvent, Context, Div, ElementId, FontWeight, HighlightStyle,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
+    AnyElement, AnyView, App, AppContext, ClickEvent, Context, Div, ElementId, FontWeight,
+    HighlightStyle, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
     StatefulInteractiveElement, Styled, StyledText, Window, accesskit::Role, div,
     prelude::FluentBuilder, px,
 };
@@ -93,29 +93,45 @@ pub fn segmented<T: PartialEq + Copy + 'static, L: Clone + Into<SharedString>>(
     cx: &App,
     choose: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> Div {
+    let items = items.iter().map(|(value, label)| {
+        let label: SharedString = label.clone().into();
+        (*value, label.clone(), label.into_any_element())
+    });
+    segments(id, items.collect(), on, space::S8 + space::S2, cx, choose)
+}
+
+/// Như [`segmented`], mỗi mục có tên để đọc và phần hiện ra riêng. `pad`: khoảng đệm hai bên mỗi mục.
+pub fn segments<T: PartialEq + Copy + 'static>(
+    id: &'static str,
+    items: Vec<(T, impl Into<SharedString>, AnyElement)>,
+    on: T,
+    pad: f32,
+    cx: &App,
+    choose: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> Div {
     let t = theme(cx);
     let choose = std::rc::Rc::new(choose);
+    let items = items.into_iter().enumerate();
     div()
         .flex()
         .gap(px(space::S2))
         .p(px(space::S2))
         .rounded(px(radius::CONTROL))
         .bg(t.bg_sunken)
-        .children(items.iter().enumerate().map(|(i, (value, label))| {
-            let (value, choose, active) = (*value, choose.clone(), *value == on);
-            let label: SharedString = label.clone().into();
+        .children(items.map(|(i, (value, label, shown))| {
+            let (choose, active) = (choose.clone(), value == on);
             let ring = t.focus_ring();
             div()
                 .id((id, i))
                 .test_support()
                 .role(Role::RadioButton)
-                .aria_label(label.clone())
+                .aria_label(label.into())
                 .aria_selected(active)
                 .tab_index(0)
                 .keep_focus()
                 .h_row()
                 .h(px(size::HIT_MIN))
-                .px(px(space::S8 + space::S2))
+                .px(px(pad))
                 .rounded(px(radius::ROW))
                 .text(text::LABEL)
                 .text_color(t.text_secondary)
@@ -133,7 +149,7 @@ pub fn segmented<T: PartialEq + Copy + 'static, L: Clone + Into<SharedString>>(
                 })
                 .focus_visible(move |s| s.shadow(ring))
                 .on_click(move |_, window, cx| choose(value, window, cx))
-                .child(label)
+                .child(shown)
         }))
 }
 

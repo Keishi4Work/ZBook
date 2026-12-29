@@ -1,13 +1,14 @@
 //! Mọi thao tác là một action có tên: phím tắt, menu, bảng lệnh và test cùng gọi (07 mục 10.1).
 //! Bảng phím theo `docs/06-ui-design.md` mục 5.
 
+use crate::listen::Paint;
 use crate::model::search::{QuotePlace, SearchScope};
-use crate::service::{ItemId, Mark};
+use crate::service::{Entry, ItemId, Mark};
 use gpui::{Action, App, KeyBinding, SharedString, actions};
 use std::path::PathBuf;
 use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::workspace::TabId;
-use zbook_core::{DocId, NoteId, PageIx, ProjectId};
+use zbook_core::{DocId, FolderId, NoteId, PageIx, ProjectId};
 
 actions!(
     zbook,
@@ -73,6 +74,12 @@ actions!(
         /// Hộp xóa dữ liệu của PDF đang xem.
         ClearShownBook,
         AskTyped,
+        /// Nghe từ chỗ đang đọc, đang nghe thì tạm dừng.
+        ListenBook,
+        /// Cài đặt, mục Giọng đọc.
+        OpenVoiceSettings,
+        /// Mở hộp xuất sách nói của PDF đang hiện.
+        ExportShownBook,
         UndoLast,
         /// Thoát app, sau khi mọi chữ đã nằm trên đĩa.
         Quit,
@@ -88,6 +95,8 @@ actions!(
         RowMoveUp,
         RowMoveDown,
         RowMenu,
+        /// Chuyển các hàng đang chọn vào một thư mục.
+        RowMoveTo,
         RowFold,
         RowUnfold,
         // Danh sách trong lớp nổi
@@ -218,6 +227,25 @@ pub struct SetStuck {
     pub stuck: bool,
 }
 
+/// Dời các dòng này vào cuối thư mục `to`.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct PlaceEntries {
+    pub entries: Vec<Entry>,
+    /// `None`: ra ngoài mọi thư mục.
+    pub to: Option<FolderId>,
+}
+
+/// Tạo thư mục, gom luôn các dòng này vào đó.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = zbook, no_json)]
+pub struct MakeFolder {
+    /// `None`: đặt tên mặc định rồi sửa tại chỗ.
+    pub name: Option<String>,
+    pub parent: Option<FolderId>,
+    pub entries: Vec<Entry>,
+}
+
 macro_rules! item_actions {
     ($($(#[$doc:meta])* $name:ident($ty:ty);)*) => {$(
         $(#[$doc])*
@@ -246,6 +274,13 @@ item_actions! {
     UseNewFile(DocId);
     /// Làm lại các trang chưa nhận dạng được của một PDF.
     RetryPages(DocId);
+    /// Tốc độ nghe, tính bằng phần trăm.
+    ListenRate(u32);
+    ListenPaint(Paint);
+    /// Hộp xuất sách nói.
+    ExportBook(DocId);
+    StopExport(DocId);
+    RevealFile(PathBuf);
     /// Tạm dừng (`true`) hoặc chạy tiếp việc nhận dạng chữ của mọi file.
     PauseOcr(bool);
     OpenProject(ProjectId);
@@ -256,6 +291,16 @@ item_actions! {
     CloseTabById(TabId);
     CreateNoteNamed(String);
     SearchContent(String);
+    /// Hộp chọn thư mục cho các dòng này.
+    MoveTo(Vec<Entry>);
+    RenameFolder(FolderId);
+    /// Hoàn tác đúng một bước, dù sau đó đã làm việc khác.
+    UndoStep(u64);
+    /// Gỡ thư mục, đưa mọi thứ bên trong lên thư mục chứa nó.
+    DissolveFolder(FolderId);
+    RevealFolder(FolderId);
+    AddPdfsTo(FolderId);
+    NewNoteIn(FolderId);
     /// Danh sách file không phải PDF vừa bị bỏ qua.
     ShowSkipped(Vec<PathBuf>);
     /// Báo một việc không làm được.
@@ -295,6 +340,7 @@ pub mod keys {
     pub const REMOVE: &str = "delete";
     pub const MOVE_UP: &str = "alt-up";
     pub const MOVE_DOWN: &str = "alt-down";
+    pub const MOVE_TO: &str = "ctrl-shift-m";
     pub const OPEN_BESIDE: &str = "alt-enter";
     pub const CONFIRM: &str = "enter";
     pub const CONFIRM_BESIDE: &str = "ctrl-enter";
@@ -302,6 +348,7 @@ pub mod keys {
     pub const QUOTE: &str = "ctrl-shift-e";
     pub const ASK: &str = "ctrl-j";
     pub const OUTLINE: &str = "ctrl-shift-o";
+    pub const LISTEN: &str = "ctrl-shift-l";
     pub const GO_TO_PAGE: &str = "ctrl-g";
     pub const BOLD: &str = "ctrl-b";
     pub const ITALIC: &str = "ctrl-i";
@@ -352,6 +399,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(keys::BACK, GoBack, shell),
         KeyBinding::new(keys::ASK, AskTyped, shell),
         KeyBinding::new(keys::OUTLINE, ToggleOutline, shell),
+        KeyBinding::new(keys::LISTEN, ListenBook, shell),
         KeyBinding::new(keys::GO_TO_PAGE, GoToPage, shell),
         KeyBinding::new(keys::SPLIT, ToggleSplit, shell),
         KeyBinding::new(keys::LEFT_PANE, FocusLeftPane, shell),
@@ -361,6 +409,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(keys::LIBRARY, OpenLibrary, shell),
         KeyBinding::new(keys::SIDEBAR, ToggleSidebar, shell),
         KeyBinding::new(keys::NEW_NOTE, NewNote, shell),
+        KeyBinding::new(keys::MOVE_TO, RowMoveTo, shell),
         KeyBinding::new(keys::CANCEL, Cancel, shell),
         KeyBinding::new("up", RowUp, side),
         KeyBinding::new("down", RowDown, side),
@@ -372,6 +421,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(keys::REMOVE, RowRemove, side),
         KeyBinding::new(keys::MOVE_UP, RowMoveUp, side),
         KeyBinding::new(keys::MOVE_DOWN, RowMoveDown, side),
+        KeyBinding::new("ctrl-z", UndoLast, side),
         KeyBinding::new("shift-f10", RowMenu, side),
         KeyBinding::new("menu", RowMenu, side),
     ]);

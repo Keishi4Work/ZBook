@@ -16,6 +16,7 @@ license = "UNLICENSED"
 # Trong repo
 zbook-core = { path = "crates/zbook-core" }
 zbook-ai = { path = "crates/zbook-ai" }
+zbook-audio = { path = "crates/zbook-audio" }
 zbook-platform = { path = "crates/zbook-platform" }
 zbook-store = { path = "crates/zbook-store" }
 zbook-pdf = { path = "crates/zbook-pdf" }
@@ -81,6 +82,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
+
+# Mã nguồn FDK ép inline qua con trỏ hàm, GCC chỉ làm được từ -O2
+[profile.dev.package.fdk-aac-sys]
+opt-level = 2
 
 [profile.release]
 lto = "thin"

@@ -1,27 +1,9 @@
+pub use crate::service::Group;
 use crate::service::*;
 use gpui::{EventEmitter, SharedString};
 use std::rc::Rc;
-use zbook_core::workspace::{TabKind, sort_key_between};
-use zbook_core::{DocId, NoteId, PageIx, ProjectId};
-
-/// Hai nhóm cố định trong sidebar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Group {
-    Pdf,
-    Note,
-}
-
-impl Group {
-    pub const ALL: [Self; 2] = [Self::Pdf, Self::Note];
-
-    pub fn of(item: ItemId) -> Self {
-        if item.is_pdf() { Self::Pdf } else { Self::Note }
-    }
-
-    pub fn index(self) -> usize {
-        self as usize
-    }
-}
+use zbook_core::workspace::TabKind;
+use zbook_core::{DocId, FolderId, NoteId, PageIx, ProjectId};
 
 /// Danh sách project, PDF và ghi chú đang có trong bộ nhớ.
 pub struct Library {
@@ -38,10 +20,12 @@ pub struct Library {
     pub passages_version: u64,
     /// Tăng mỗi khi nội dung ghi chú trong kho có thể đã đổi, để PDF xếp lại dấu của các đoạn đã trích.
     pub notes_version: u64,
+    /// [`Arrangement::rev`] của lần sắp xếp gần nhất: hàng PDF đọc từ trước đó còn mang chỗ cũ.
+    pub(super) arranged: u64,
     /// Sự kiện tới trước khi hàng của nó có mặt.
     early: Vec<Early>,
     /// Danh sách ghi chú tới trước khi project của nó hiện ra.
-    early_notes: Option<(ProjectId, Vec<NoteItem>, u64)>,
+    early_notes: Option<(ProjectId, Vec<NoteItem>, Vec<FolderItem>, u64)>,
     pub service: Rc<dyn LibraryService>,
 }
 
@@ -78,6 +62,7 @@ impl Library {
             seen_failures: 0,
             landing: None,
             flagged: None,
+            arranged: 0,
             early: Vec::new(),
             early_notes: None,
             service,
@@ -111,6 +96,7 @@ impl Library {
     /// Đổi project đang mở.
     pub fn show(&mut self, project: Option<ProjectData>) {
         self.current = project;
+        self.arranged = 0;
         self.flagged = None;
         let current = self.project_id();
         for early in std::mem::take(&mut self.early) {
@@ -121,8 +107,8 @@ impl Library {
                 self.add_pdf(early.item);
             }
         }
-        if let Some((project, items, rev)) = self.early_notes.take() {
-            self.set_notes(project, items, rev);
+        if let Some((project, items, folders, rev)) = self.early_notes.take() {
+            self.set_notes(project, items, folders, rev);
         }
         self.sync_summary();
     }
@@ -134,16 +120,30 @@ impl Library {
             return;
         };
         let rev = project.rev;
+        let stale = rev < self.arranged;
         self.current = Some(project);
+        // Bản vừa đọc có trước lần sắp xếp gần nhất: PDF ở yên chỗ đang thấy
+        for old in old.pdfs.iter().filter(|_| stale) {
+            let pdfs = self.current.iter_mut().flat_map(|p| &mut p.pdfs);
+            if let Some(new) = pdfs.into_iter().find(|d| d.id == old.id) {
+                (new.folder, new.sort_key) = (old.folder, old.sort_key.clone());
+            }
+        }
         for item in old.pdfs.into_iter().filter(|p| p.rev > rev) {
             self.add_pdf(item);
         }
-        self.set_notes(old.summary.id, old.notes, old.rev);
-        self.sync_summary();
+        self.set_notes(old.summary.id, old.notes, old.folders, old.rev);
+        self.sort_rows();
     }
 
-    /// Thay cả danh sách ghi chú. `false` khi danh sách này không mới hơn.
-    fn set_notes(&mut self, project: ProjectId, items: Vec<NoteItem>, rev: u64) -> bool {
+    /// Thay cả danh sách ghi chú và thư mục. `false` khi danh sách này không mới hơn.
+    pub(super) fn set_notes(
+        &mut self,
+        project: ProjectId,
+        items: Vec<NoteItem>,
+        folders: Vec<FolderItem>,
+        rev: u64,
+    ) -> bool {
         let Some(p) = self
             .current
             .as_mut()
@@ -153,6 +153,7 @@ impl Library {
         };
         p.rev = rev;
         p.notes = items;
+        p.folders = folders;
         self.notes_version += 1;
         true
     }
@@ -231,14 +232,30 @@ impl Library {
             .unwrap_or_default()
     }
 
+    /// Mọi file cùng loại theo thứ tự trong sidebar, kể cả trong thư mục đang gập.
     pub fn items(&self, group: Group) -> Vec<ItemId> {
-        let Some(p) = &self.current else {
-            return Vec::new();
+        (self.whole_tree(Some(group)).into_iter())
+            .filter_map(|row| row.entry.item())
+            .collect()
+    }
+
+    /// Nơi nhận file mới loại này khi không chọn thư mục nào.
+    pub fn home(&self, group: Group) -> Option<FolderId> {
+        let home = self.current.as_ref()?.homes[group.index()]?;
+        self.folder(home).map(|f| f.id)
+    }
+
+    /// Nơi nhận file mới loại này khi đang chọn `at`: thư mục đang chọn, hoặc thư mục chứa file đang chọn. File đang
+    /// chọn nằm trong nơi dành cho loại kia thì không kéo file mới vào đó.
+    pub fn place_for(&self, group: Group, at: Option<Entry>) -> Option<FolderId> {
+        let near = match at {
+            Some(Entry::Folder(id)) => return Some(id),
+            Some(item) => self.parent_of(item),
+            None => None,
         };
-        match group {
-            Group::Pdf => p.pdfs.iter().map(|d| ItemId::Pdf(d.id)).collect(),
-            Group::Note => p.notes.iter().map(|n| ItemId::Note(n.id)).collect(),
-        }
+        let others = self.home(group.other());
+        let theirs = others.is_some_and(|home| self.chain(near).contains(&home));
+        near.filter(|_| !theirs).or(self.home(group))
     }
 
     /// Trang đã đọc và tổng số trang của project.
@@ -257,46 +274,11 @@ impl Library {
         pdfs.filter(|p| p.status == *status).count()
     }
 
+    /// Chưa có file nào. Thư mục trống không tính: project mới có sẵn hai cái.
     pub fn is_empty_project(&self) -> bool {
         self.current
             .as_ref()
             .is_some_and(|p| p.pdfs.is_empty() && p.notes.is_empty())
-    }
-
-    /// Đưa hàng tới vị trí `to` trong danh sách khi chưa có hàng đó. Trả về khóa mới nếu có đổi.
-    pub fn move_item(&mut self, item: ItemId, to: usize) -> Option<String> {
-        fn shift<T>(
-            list: &mut Vec<T>,
-            from: usize,
-            to: usize,
-            key: impl Fn(&mut T) -> &mut String,
-        ) -> Option<String> {
-            let mut row = list.remove(from);
-            let to = to.min(list.len());
-            let before = to.checked_sub(1).map(|i| key(&mut list[i]).clone());
-            let after = list.get_mut(to).map(|r| key(r).clone());
-            if from != to {
-                *key(&mut row) = sort_key_between(before.as_deref(), after.as_deref());
-            }
-            let new = key(&mut row).clone();
-            list.insert(to, row);
-            (from != to).then_some(new)
-        }
-        let p = self.current.as_mut()?;
-        match item {
-            ItemId::Pdf(id) => {
-                let from = p.pdfs.iter().position(|d| d.id == id)?;
-                shift(&mut p.pdfs, from, to, |d| &mut d.sort_key)
-            }
-            ItemId::Note(id) => {
-                let from = p.notes.iter().position(|n| n.id == id)?;
-                shift(&mut p.notes, from, to, |n| &mut n.sort_key)
-            }
-        }
-    }
-
-    pub fn index_of(&self, item: ItemId) -> Option<usize> {
-        self.items(Group::of(item)).iter().position(|i| *i == item)
     }
 
     pub fn set_title(&mut self, item: ItemId, name: &str) {
@@ -326,7 +308,8 @@ impl Library {
     }
 
     /// Thay một hàng đã có bằng bản mới từ dịch vụ. `false` khi không có hàng đó hoặc không có gì mới.
-    pub fn replace_pdf(&mut self, item: PdfItem) -> bool {
+    pub fn replace_pdf(&mut self, mut item: PdfItem) -> bool {
+        let arranged = self.arranged;
         let Some(old) = self
             .current
             .as_mut()
@@ -336,6 +319,9 @@ impl Library {
         };
         if item.rev < old.rev {
             return false;
+        }
+        if item.rev < arranged {
+            (item.folder, item.sort_key) = (old.folder, old.sort_key.clone());
         }
         let changed = *old != item;
         *old = item;
@@ -433,13 +419,14 @@ impl Library {
             AppEvent::Notes {
                 project,
                 items,
+                folders,
                 rev,
             } => {
                 if current != Some(project) {
-                    self.early_notes = Some((project, items, rev));
+                    self.early_notes = Some((project, items, folders, rev));
                     return false;
                 }
-                if !self.set_notes(project, items, rev) {
+                if !self.set_notes(project, items, folders, rev) {
                     return false;
                 }
                 self.sync_summary();

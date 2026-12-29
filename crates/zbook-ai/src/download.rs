@@ -14,6 +14,31 @@ use std::time::Duration;
 use tokio::sync::oneshot::{Receiver, error::TryRecvError};
 use tokio::time::MissedTickBehavior;
 
+/// Một file tải được: nằm ở đâu trên mạng và phải khớp với gì.
+pub trait Remote: Sync {
+    /// Tên file khi đã tải xong.
+    fn file(&self) -> &str;
+    fn url(&self) -> &str;
+    fn size(&self) -> u64;
+    /// Chữ thường, dạng hex.
+    fn sha256(&self) -> &str;
+}
+
+impl Remote for ModelProfile {
+    fn file(&self) -> &str {
+        &self.file
+    }
+    fn url(&self) -> &str {
+        &self.url
+    }
+    fn size(&self) -> u64 {
+        self.size
+    }
+    fn sha256(&self) -> &str {
+        &self.sha256
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Phase {
     Loading,
@@ -76,12 +101,12 @@ pub fn client() -> reqwest::Result<Client> {
         .build()
 }
 
-pub fn part_path(dir: &Path, model: &ModelProfile) -> PathBuf {
-    dir.join(format!("{}.part", model.file))
+pub fn part_path(dir: &Path, model: &dyn Remote) -> PathBuf {
+    dir.join(format!("{}.part", model.file()))
 }
 
 /// Phần đã tải, tính bằng byte.
-pub fn done(dir: &Path, model: &ModelProfile) -> u64 {
+pub fn done(dir: &Path, model: &dyn Remote) -> u64 {
     fs::metadata(part_path(dir, model)).map_or(0, |m| m.len())
 }
 
@@ -103,7 +128,7 @@ impl<E: Into<DownloadError>> From<E> for Cut {
 /// Ghi và đọc đĩa ngay trên luồng gọi, nên phải chạy ở luồng riêng.
 pub async fn download(
     client: &Client,
-    model: &ModelProfile,
+    model: &dyn Remote,
     dir: &Path,
     limits: &Limits,
     mut stop: Receiver<()>,
@@ -112,24 +137,24 @@ pub async fn download(
     fs::create_dir_all(dir)?;
     let part = part_path(dir, model);
     // Đã có sẵn file đúng, như ổ ngoài vừa cắm lại, thì khỏi tải
-    let here = dir.join(&model.file);
-    if fs::metadata(&here).is_ok_and(|m| m.is_file() && m.len() == model.size) {
-        tell(Phase::Checking, model.size);
+    let here = dir.join(model.file());
+    if fs::metadata(&here).is_ok_and(|m| m.is_file() && m.len() == model.size()) {
+        tell(Phase::Checking, model.size());
         if matches(&here, model, &mut stop)? {
             return Ok(here);
         }
     }
-    if done(dir, model) > model.size {
+    if done(dir, model) > model.size() {
         fs::remove_file(&part)?;
     }
     let mut wait = limits.retry_first;
     tell(Phase::Loading, done(dir, model));
     loop {
         let from = done(dir, model);
-        if from == model.size {
+        if from == model.size() {
             break;
         }
-        room(dir, model.size.saturating_sub(from), limits.spare)?;
+        room(dir, model.size().saturating_sub(from), limits.spare)?;
         let mut pull = Pull {
             client,
             model,
@@ -155,7 +180,7 @@ pub async fn download(
             }
         }
     }
-    tell(Phase::Checking, model.size);
+    tell(Phase::Checking, model.size());
     if !matches(&part, model, &mut stop)? {
         fs::remove_file(&part)?;
         return Err(DownloadError::Damaged);
@@ -168,7 +193,7 @@ pub async fn download(
 /// File có đúng SHA-256 của `model` không. Đọc vài GB mất vài chục giây nên `stop` có tin thì thôi.
 fn matches(
     path: &Path,
-    model: &ModelProfile,
+    model: &dyn Remote,
     stop: &mut Receiver<()>,
 ) -> Result<bool, DownloadError> {
     let mut stopped = false;
@@ -181,7 +206,7 @@ fn matches(
     if stopped {
         return Err(DownloadError::Stopped);
     }
-    Ok(sum? == model.sha256)
+    Ok(sum? == model.sha256())
 }
 
 /// `model.gguf`, hoặc `model (2).gguf` khi tên đó đang là một file khác: có thể là file của người dùng.
@@ -210,7 +235,7 @@ fn room(dir: &Path, left: u64, spare: u64) -> Result<(), DownloadError> {
 /// Một lần nối tới trang tải.
 struct Pull<'a, T> {
     client: &'a Client,
-    model: &'a ModelProfile,
+    model: &'a dyn Remote,
     dir: &'a Path,
     limits: &'a Limits,
     stop: &'a mut Receiver<()>,
@@ -219,7 +244,7 @@ struct Pull<'a, T> {
 
 impl<T: FnMut(Phase, u64)> Pull<'_, T> {
     async fn run(&mut self, part: &Path, from: u64) -> Result<(), Cut> {
-        let mut request = self.client.get(&self.model.url);
+        let mut request = self.client.get(self.model.url());
         if from > 0 {
             request = request.header(RANGE, format!("bytes={from}-"));
         }
@@ -232,7 +257,7 @@ impl<T: FnMut(Phase, u64)> Pull<'_, T> {
         let mut got = match reply.status() {
             StatusCode::PARTIAL_CONTENT if starts_at(&reply) == Some(from) => from,
             // Không phải file này: đừng nhận, và đừng xóa phần đang có
-            StatusCode::OK if (reply.content_length()).is_some_and(|n| n != self.model.size) => {
+            StatusCode::OK if (reply.content_length()).is_some_and(|n| n != self.model.size()) => {
                 return Err(match from {
                     0 => DownloadError::Damaged.into(),
                     _ => Cut::Lost("trang tải gửi thứ khác".into()),
@@ -256,8 +281,8 @@ impl<T: FnMut(Phase, u64)> Pull<'_, T> {
         let mut tick = tokio::time::interval(self.limits.tick);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         tick.reset();
-        while got < self.model.size {
-            let left = self.model.size - got;
+        while got < self.model.size() {
+            let left = self.model.size() - got;
             let chunk = tokio::select! {
                 _ = &mut *self.stop => return Err(DownloadError::Stopped.into()),
                 // Cả khi không có gì tới, để tốc độ đang hiện không đứng ở số cũ
@@ -281,7 +306,7 @@ impl<T: FnMut(Phase, u64)> Pull<'_, T> {
             })?;
         }
         file.sync_all()?;
-        if got > self.model.size {
+        if got > self.model.size() {
             drop(file);
             fs::remove_file(part)?;
             return Err(DownloadError::Damaged.into());

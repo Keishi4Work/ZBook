@@ -2,6 +2,7 @@
 
 use crate::closed::status;
 use crate::harness::Zbook;
+use crate::listen::{self, Voice};
 use crate::note::{self, Writing};
 use crate::pdf::{self, LINE, sweep};
 use anyhow::Result;
@@ -315,6 +316,7 @@ pub struct Reading {
     pub w: Writing,
     seen: Rc<RefCell<Option<WeakEntity<PdfView>>>>,
     pub ai: Rc<Ai>,
+    pub voice: Rc<Voice>,
     pages: Rc<pdf::Pages>,
 }
 
@@ -335,11 +337,19 @@ pub fn reading_beside(text: &str, ai: Rc<Ai>, cx: &mut TestAppContext) -> Readin
         seen: Rc::clone(&seen),
     };
     let service = Rc::new(Shared(ai.clone()));
-    let w = Writing::with_ai(Rc::new(content), fake, Some(service), cx);
+    let voice = Voice::new();
+    let listen = Rc::new(listen::Shared(voice.clone()));
+    let w = Writing::with_ai(Rc::new(content), fake, (Some(service), Some(listen)), cx);
     w.app.act(actions::ContinueReading, cx);
     w.app.act(actions::FocusLeftPane, cx);
     w.app.press("home", cx);
-    Reading { w, seen, ai, pages }
+    Reading {
+        w,
+        seen,
+        ai,
+        voice,
+        pages,
+    }
 }
 
 impl Reading {

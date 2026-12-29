@@ -405,7 +405,7 @@ impl Engine {
     }
 
     /// Bỏ buffer không còn editor khi không còn gì để chờ. File đang bị khóa thì giữ lại để thử tiếp.
-    fn settle(&mut self, i: usize) {
+    pub(super) fn settle(&mut self, i: usize) {
         let b = &self.bufs[i];
         if b.has_editor() || (b.p.state == NoteState::Blocked) || self.waiting_retry(i) {
             return;
@@ -531,10 +531,8 @@ impl Engine {
                 if self.bufs[i].p.base.is_none() {
                     return self.create(i, snap, &bytes, new);
                 }
-                // Cả thư mục không còn nghĩa là ổ đĩa vừa rút, không phải note bị xóa.
-                if let Some(dir) = path.parent() {
-                    self.fs.list(dir)?;
-                }
+                // Cả thư mục project không còn nghĩa là ổ đĩa vừa rút, không phải note bị xóa.
+                self.fs.list(&self.bufs[i].p.note.project_dir)?;
                 if self.follow_rename(i)? {
                     continue;
                 }
@@ -583,6 +581,9 @@ impl Engine {
         let want = note.path();
         self.bufs[i].p.attempted = Some(new);
         self.bufs[i].publish();
+        if let Some(dir) = note.rel_path.parent() {
+            self.ensure_dir(&note.project_dir, dir)?;
+        }
         let got = self.put_new(&note, &want, 1, bytes)?;
         if got != want {
             self.moved_to(i, &got);
@@ -855,7 +856,12 @@ impl Engine {
         else {
             return Ok(false);
         };
-        for (name, is_dir) in self.fs.list(&dir)? {
+        let items = match self.fs.list(&dir) {
+            // Chỉ mất thư mục con chứa note
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            r => r?,
+        };
+        for (name, is_dir) in items {
             let path = dir.join(&name);
             let hidden = name.to_string_lossy().starts_with(AUX_PREFIX);
             if is_dir || hidden || self.fs.file_id(&path).ok() != Some(id) {
@@ -932,8 +938,12 @@ impl Engine {
                 })?;
             let _ = self.fs.sync_dir(&dir);
         }
+        let was = self.bufs[i].p.note.rel_path.clone();
         self.moved_to(i, &new);
-        Ok(self.bufs[i].p.note.rel_path.clone())
+        let note = self.bufs[i].p.note.clone();
+        // File đã đổi tên xong: nháp không theo được thì nó vẫn còn nguyên trên đĩa
+        let _ = self.carry_drafts(&note, &was);
+        Ok(note.rel_path)
     }
 
     /// Xóa note: mọi bản còn lại đều vào Thùng rác, kể cả chữ chưa kịp lưu và bản của app khác.
@@ -993,18 +1003,18 @@ impl Engine {
         Ok(Deleted { note, bytes })
     }
 
-    /// Tên chưa ai dùng cho note mới, tính cả note đang mở mà chưa có file.
-    pub(super) fn free_name(&self, project_dir: &Path, title: &str) -> Result<PathBuf> {
+    /// Tên chưa ai dùng cho note mới trong thư mục con `dir` (rỗng: ngay trong thư mục project), tính cả note đang mở
+    /// mà chưa có file.
+    pub(super) fn free_name(&self, project_dir: &Path, dir: &Path, title: &str) -> Result<PathBuf> {
         let stem = names::sanitize(title).ok_or(NoteError::BadName)?;
-        let want = project_dir.join(format!("{stem}.md"));
+        self.ensure_dir(project_dir, dir)?;
+        let at = project_dir.join(dir);
+        let want = at.join(format!("{stem}.md"));
         for path in names::candidates(&want, 1) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let open = self.bufs.iter().any(|b| {
-                b.p.note.project_dir == project_dir
-                    && same_note(&b.p.note.rel_path, Path::new(&*name))
-            });
-            if !open && !names::taken(&*self.fs, project_dir, &name)? {
-                return Ok(PathBuf::from(&*name));
+            let rel = dir.join(&*name);
+            if !self.is_open(project_dir, &rel) && !names::taken(&*self.fs, &at, &name)? {
+                return Ok(rel);
             }
         }
         Err(NoteError::NameTaken)
@@ -1012,6 +1022,10 @@ impl Engine {
 
     /// Hoàn tác xóa. Không đè: tên đã có thì thêm số.
     pub(super) fn undelete(&mut self, d: &Deleted, now: Duration) -> Result<PathBuf> {
+        // Thư mục chứa nó có thể đã bị gỡ sau đó
+        if let Some(dir) = d.note.rel_path.parent() {
+            self.ensure_dir(&d.note.project_dir, dir)?;
+        }
         let got = self.put_new(&d.note, &d.note.path(), 1, &d.bytes)?;
         if let Some(i) = self.find(d.note.id)
             && self.bufs[i].p.state == NoteState::Deleted
@@ -1074,6 +1088,6 @@ impl Engine {
 }
 
 /// Đường dẫn trong nháp có trỏ tới note này không.
-fn same_note(a: &Path, b: &Path) -> bool {
+pub(super) fn same_note(a: &Path, b: &Path) -> bool {
     names::path_key(&a.to_string_lossy()) == names::path_key(&b.to_string_lossy())
 }

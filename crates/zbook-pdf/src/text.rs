@@ -1,6 +1,7 @@
 //! Ghép ký tự PDFium trả về thành `text` và `geom` (07 mục 3.4).
 
 use crate::geometry::{CharBox, to_unit};
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::{canonical_combining_class, compose};
@@ -32,7 +33,17 @@ impl PageExtract {
     }
 }
 
+/// Cỡ chữ và độ đậm của một chuỗi ký tự liền nhau trong `text`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StyleRun {
+    pub chars: u32,
+    /// Point. 0 khi không biết.
+    pub size: f32,
+    pub bold: bool,
+}
+
 type Rect = [f32; 4];
+type Style = (f32, bool);
 
 /// Một ký tự như PDFium đưa ra.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +51,8 @@ pub(crate) struct RawChar {
     pub ch: char,
     /// Tỉ lệ trên trang hiển thị. `None` khi PDFium tự thêm ký tự này.
     pub rect: Option<Rect>,
+    /// Cỡ chữ, chữ đậm.
+    pub style: Style,
 }
 
 /// PDFium thay dấu gạch nối cuối dòng bằng ký tự này rồi nối luôn dòng sau, không trả về xuống dòng.
@@ -49,32 +62,52 @@ pub(crate) const LINE_HYPHEN: char = '\u{2}';
 struct Placed {
     ch: char,
     rect: Option<Rect>,
+    style: Style,
 }
 
-pub(crate) fn assemble(raw: impl IntoIterator<Item = RawChar>) -> (String, Vec<CharBox>) {
+/// `text`, `geom` và kiểu chữ.
+pub(crate) type Assembled = (String, Vec<CharBox>, Vec<StyleRun>);
+
+pub(crate) fn assemble(raw: impl IntoIterator<Item = RawChar>) -> Assembled {
     let composed = compose_marks(clean(raw));
     let geom = (0..composed.len())
         .map(|i| place(&composed, i).map(to_unit))
         .collect();
-    (composed.iter().map(|p| p.ch).collect(), geom)
+    let styles = composed
+        .chunk_by(|a, b| a.style == b.style)
+        .map(|run| StyleRun {
+            chars: run.len() as u32,
+            size: run[0].style.0,
+            bold: run[0].style.1,
+        })
+        .collect();
+    (composed.iter().map(|p| p.ch).collect(), geom, styles)
 }
 
 /// Bỏ ký tự điều khiển, gộp dấu cách, bỏ dòng trống, bỏ chữ nằm ngoài trang, trả lại dòng bị gạch nối.
 fn clean(raw: impl IntoIterator<Item = RawChar>) -> Vec<Placed> {
     let mut out: Vec<Placed> = Vec::new();
-    for RawChar { ch, rect } in raw {
+    for RawChar { ch, rect, style } in raw {
         if rect.is_some_and(|r| r[2] <= 0.0 || r[3] <= 0.0 || r[0] >= 1.0 || r[1] >= 1.0) {
             continue;
         }
         match ch {
             '\n' => end_line(&mut out),
             LINE_HYPHEN => {
-                out.push(Placed { ch: '-', rect });
+                out.push(Placed {
+                    ch: '-',
+                    rect,
+                    style,
+                });
                 end_line(&mut out);
             }
             ' ' | '\t' | '\u{a0}' => {
                 if out.last().is_some_and(|p| p.ch != ' ' && p.ch != '\n') {
-                    out.push(Placed { ch: ' ', rect });
+                    out.push(Placed {
+                        ch: ' ',
+                        rect,
+                        style,
+                    });
                 }
             }
             c if c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}') => {}
@@ -85,7 +118,7 @@ fn clean(raw: impl IntoIterator<Item = RawChar>) -> Vec<Placed> {
                 {
                     out.pop();
                 }
-                out.push(Placed { ch: c, rect });
+                out.push(Placed { ch: c, rect, style });
             }
         }
     }
@@ -97,10 +130,12 @@ fn end_line(out: &mut Vec<Placed>) {
     while out.last().is_some_and(|p| p.ch == ' ') {
         out.pop();
     }
-    if out.last().is_some_and(|p| p.ch != '\n') {
+    if let Some(last) = out.last().filter(|p| p.ch != '\n') {
+        let style = last.style;
         out.push(Placed {
             ch: '\n',
             rect: None,
+            style,
         });
     }
 }
@@ -115,12 +150,13 @@ fn compose_marks(chars: Vec<Placed>) -> Vec<Placed> {
             .iter()
             .filter_map(|p| p.rect)
             .reduce(union);
+        let style = chars[from].style;
         out.extend(
             chars[group.clone()]
                 .iter()
                 .map(|p| p.ch)
                 .nfc()
-                .map(|ch| Placed { ch, rect }),
+                .map(|ch| Placed { ch, rect, style }),
         );
         from = group.end;
     }
@@ -188,17 +224,22 @@ mod tests {
             .map(|(i, ch)| RawChar {
                 ch,
                 rect: Some([i as f32 * 0.1, 0.0, (i + 1) as f32 * 0.1, 0.1]),
+                style: (10.0, false),
             })
             .collect()
     }
 
     fn generated(ch: char) -> RawChar {
-        RawChar { ch, rect: None }
+        RawChar {
+            ch,
+            rect: None,
+            style: (10.0, false),
+        }
     }
 
     #[test]
     fn composes_marks_and_unions_boxes() {
-        let (text, geom) = assemble(raw("e\u{302}\u{301}a"));
+        let (text, geom, _) = assemble(raw("e\u{302}\u{301}a"));
         assert_eq!(text, "ếa\n");
         assert_eq!(geom[0], [0, 0, to_unit(0.3), to_unit(0.1)]);
         assert_eq!(geom[1][0], to_unit(0.3));
@@ -207,11 +248,11 @@ mod tests {
 
     #[test]
     fn marks_in_any_order_become_nfc() {
-        let (text, _) = assemble(raw("e\u{323}\u{302}"));
+        let (text, _, _) = assemble(raw("e\u{323}\u{302}"));
         assert_eq!(text, "ệ\n");
-        let (text, _) = assemble(raw("e\u{302}\u{323}"));
+        let (text, _, _) = assemble(raw("e\u{302}\u{323}"));
         assert_eq!(text, "ệ\n");
-        let (text, geom) = assemble(raw("\u{1112}\u{1161}\u{11ab}"));
+        let (text, geom, _) = assemble(raw("\u{1112}\u{1161}\u{11ab}"));
         assert_eq!((text.as_str(), geom.len()), ("한\n", 2));
     }
 
@@ -234,7 +275,7 @@ mod tests {
         ]);
         chars.extend([generated('\n'), generated(' ')]);
         chars.extend(raw("mis\u{2}sing"));
-        let (text, geom) = assemble(chars);
+        let (text, geom, _) = assemble(chars);
         assert_eq!(text, "ab\nmis-\nsing\n");
         assert_eq!(geom.len(), text.chars().count());
         // Xuống dòng: hộp rộng 0 ngay sau ký tự cuối dòng.
@@ -246,19 +287,22 @@ mod tests {
         let left = RawChar {
             ch: 'a',
             rect: Some([0.1, 0.1, 0.2, 0.2]),
+            style: (10.0, false),
         };
         let right = RawChar {
             ch: 'b',
             rect: Some([0.4, 0.1, 0.5, 0.2]),
+            style: (10.0, false),
         };
         let below = RawChar {
             ch: 'b',
             rect: Some([0.1, 0.6, 0.2, 0.7]),
+            style: (10.0, false),
         };
-        let (_, geom) = assemble([left, generated(' '), right]);
+        let (_, geom, _) = assemble([left, generated(' '), right]);
         assert_eq!(geom[1], [0.2, 0.1, 0.4, 0.2].map(to_unit));
         // Chữ chạy dọc theo trang (bảng nằm ngang).
-        let (_, geom) = assemble([left, generated(' '), below]);
+        let (_, geom, _) = assemble([left, generated(' '), below]);
         assert_eq!(geom[1], [0.1, 0.2, 0.2, 0.6].map(to_unit));
     }
 
@@ -267,8 +311,9 @@ mod tests {
         let outside = RawChar {
             ch: 'x',
             rect: Some([1.1, 0.0, 1.2, 0.1]),
+            style: (10.0, false),
         };
-        let (text, geom) = assemble([outside]);
+        let (text, geom, _) = assemble([outside]);
         assert_eq!((text.as_str(), geom.len()), ("", 0));
     }
 }

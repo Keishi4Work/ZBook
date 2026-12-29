@@ -5,6 +5,7 @@ mod bench;
 mod clear;
 mod crash;
 mod evidence;
+mod folder;
 mod library;
 mod pages;
 mod passage;

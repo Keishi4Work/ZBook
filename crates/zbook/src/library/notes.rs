@@ -3,46 +3,75 @@
 
 use super::{Backend, files, items, lock};
 use anyhow::{Context, Result, anyhow};
+use std::collections::VecDeque;
 use std::fs::{OpenOptions, read_dir};
 use std::io;
 use std::path::{Path, PathBuf};
-use zbook_core::{DocId, NoteId, ProjectId};
+use zbook_core::{DocId, FolderId, NoteId, ProjectId};
 use zbook_store::notes::NoteRef;
 use zbook_store::notes::names::AUX_PREFIX;
 use zbook_store::notes::service::wait;
 use zbook_store::notes::text::{Hash, decode};
 use zbook_store::project::Project;
-use zbook_store::{Connection, Error, doc, note, note_key, now_ms, project, project_file};
+use zbook_store::{Connection, Error, doc, folder, note, note_key, now_ms, project, project_file};
 use zbook_ui::service::{AppEvent, NoteItem};
 use zbook_ui::strings;
 
-/// Tên các file `.md` nằm ngay trong thư mục, theo thứ tự tên.
+/// Không quét quá chừng này thư mục: người dùng có thể chọn cả thư mục nhà làm project.
+const MAX_DIRS: usize = 1000;
+
+/// Các file `.md` trong thư mục project và các thư mục con, tính từ thư mục project, theo thứ tự tên. Bỏ qua thư mục
+/// ẩn, liên kết tới thư mục và project khác nằm lồng bên trong.
 pub fn scan(dir: &Path) -> io::Result<Vec<String>> {
-    let mut names = Vec::new();
-    for entry in read_dir(dir)? {
-        let entry = entry?;
-        // Tên không phải UTF-8 thì không link tới được: bỏ qua, file vẫn nguyên
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
+    let mut found = Vec::new();
+    let mut dirs = VecDeque::from([None::<String>]);
+    let mut seen = 0;
+    while let Some(at) = dirs.pop_front() {
+        let here = at.as_ref().map_or(dir.to_path_buf(), |rel| dir.join(rel));
+        let entries = match read_dir(&here).and_then(Iterator::collect::<io::Result<Vec<_>>>) {
+            Ok(entries) => entries,
+            // Thư mục con không đọc được thì chỉ thiếu phần đó
+            Err(_) if at.is_some() => continue,
+            Err(e) => return Err(e),
         };
-        let md = Path::new(&name)
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("md"));
-        if md && !name.starts_with('.') && !name.starts_with(AUX_PREFIX) && entry.path().is_file() {
-            names.push(name);
+        if at.is_some() && entries.iter().any(|e| e.file_name() == ".zbook") {
+            continue;
+        }
+        for entry in entries {
+            // Tên không phải UTF-8 thì không link tới được: bỏ qua, file vẫn nguyên
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name.starts_with('.') || name.starts_with(AUX_PREFIX) {
+                continue;
+            }
+            let rel = folder::join(at.as_deref(), &name);
+            let md = Path::new(&name)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"));
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                seen += 1;
+                if seen <= MAX_DIRS && folder::is_valid(&rel) {
+                    dirs.push_back(Some(rel));
+                }
+            } else if md && entry.path().is_file() {
+                found.push(rel);
+            }
         }
     }
-    names.sort_by_cached_key(|n| (note_key(n), n.clone()));
-    Ok(names)
+    found.sort_by_cached_key(|n| (note_key(n), n.clone()));
+    Ok(found)
 }
 
-/// Đường dẫn như trong kho và tên hiển thị của một file note.
+/// Đường dẫn như trong kho, luôn ngăn bằng `/`, và tên hiển thị của một file note.
 pub fn rel_and_title(rel: &Path) -> (String, String) {
+    let parts: Vec<_> = rel.iter().map(|p| p.to_string_lossy()).collect();
     let title = rel.file_stem().unwrap_or_default();
-    (
-        rel.to_string_lossy().into_owned(),
-        title.to_string_lossy().into_owned(),
-    )
+    (parts.join("/"), title.to_string_lossy().into_owned())
+}
+
+fn file_name(rel: &str) -> &str {
+    rel.rsplit_once('/').map_or(rel, |(_, name)| name)
 }
 
 impl Backend {
@@ -59,7 +88,7 @@ impl Backend {
         Ok(drafts
             .iter()
             .filter(|d| d.file.project_uuid == p.uuid)
-            .map(|d| note_key(&d.file.note_path.to_string_lossy()))
+            .map(|d| note_key(&rel_and_title(&d.file.note_path).0))
             .collect())
     }
 
@@ -91,11 +120,20 @@ impl Backend {
     /// note có nội dung mới.
     pub(super) fn sync_notes(&self, p: &Project) -> Result<()> {
         let _one = lock(&self.sync);
+        self.sync_rows(p)?;
+        if !project_file::looks_unmounted(&p.folder) {
+            self.settle_folders(p)?;
+        }
+        Ok(())
+    }
+
+    fn sync_rows(&self, p: &Project) -> Result<()> {
         let names = scan(&p.folder).with_context(|| p.folder.display().to_string())?;
         let id = p.id;
+        self.folders_moved(p, &names)?;
         let mut rows = self.store.read(move |c| note::list(c, id)).recv()?;
         let mut new = Vec::new();
-        for (name, row) in self.pair(names, &mut rows)? {
+        for (name, row) in self.pair(p, names, &mut rows)? {
             match (std::fs::read(p.folder.join(&name)), row) {
                 (Ok(bytes), Some(n)) => self.note_text(id, &n, &bytes)?,
                 (Ok(bytes), None) => new.push((name, bytes)),
@@ -107,11 +145,12 @@ impl Backend {
         for (name, bytes) in new {
             let hash = Hash::of(&bytes).0;
             // File trống giống nhau hết nên không nói lên điều gì
-            let moved = rows
-                .iter()
-                .position(|n| !bytes.is_empty() && n.content_hash == Some(hash));
+            let same = |n: &note::Note| !bytes.is_empty() && n.content_hash == Some(hash);
+            let kept_name = |n: &note::Note| file_name(&n.rel_path) == file_name(&name);
+            let moved = (rows.iter().position(|n| same(n) && kept_name(n)))
+                .or_else(|| rows.iter().position(same));
             let n = match moved {
-                Some(i) => self.note_moved(rows.swap_remove(i).id, &name)?,
+                Some(i) => self.note_moved(p, rows.swap_remove(i).id, &name)?,
                 None => {
                     let (rel, title) = rel_and_title(Path::new(&name));
                     let add = move |c: &Connection| {
@@ -130,6 +169,8 @@ impl Backend {
             self.log.line("thư mục project trống, chưa gỡ ghi chú nào");
             return Ok(());
         }
+        // Nằm ở chỗ lượt quét không tới, như một thư mục con không đọc được: file còn thì ghi chú còn
+        rows.retain(|gone| !p.folder.join(&gone.rel_path).is_file());
         // Đang mở thì người dùng còn chữ trong tay và được hỏi phải làm gì; đóng rồi mới gỡ
         rows.retain(|gone| !self.open_notes.keep(gone.id));
         if rows.is_empty() {
@@ -155,6 +196,7 @@ impl Backend {
     /// `Bài.md` và `bài.md` là hai file, còn kho chỉ giữ được một.
     fn pair(
         &self,
+        p: &Project,
         names: Vec<String>,
         rows: &mut Vec<note::Note>,
     ) -> Result<Vec<(String, Option<note::Note>)>> {
@@ -178,20 +220,49 @@ impl Backend {
             if row.is_none()
                 && let Some(i) = renamed()
             {
-                *row = Some(self.note_moved(rows.swap_remove(i).id, name)?);
+                *row = Some(self.note_moved(p, rows.swap_remove(i).id, name)?);
             }
         }
         Ok(pairs)
     }
 
-    /// Ghi nhận tên file mới của một note đã có.
-    fn note_moved(&self, id: NoteId, name: &str) -> Result<note::Note> {
+    /// Ghi nhận tên file mới của một note đã có. Editor đang mở nó, nếu có, ghi tiếp vào chỗ mới.
+    fn note_moved(&self, p: &Project, id: NoteId, name: &str) -> Result<note::Note> {
         let (rel, title) = rel_and_title(Path::new(name));
+        let was = self.note_now(id)?.rel_path;
         let row = self.store.user(move |c| {
             note::rename(c, id, &rel, &title)?;
             note::get(c, id)?.ok_or(Error::NotFound("note"))
         });
-        Ok(row.recv()?)
+        let row = row.recv()?;
+        if let Err(e) = wait(self.notes.follow(Self::note_ref(p, &row), was.into())) {
+            self.log.line(&format!("theo ghi chú vừa dời: {e}"));
+        }
+        Ok(row)
+    }
+
+    /// Đường lưu báo note đang ở `rel_path`. Tin tới chậm có thể nói về một chỗ cũ, nên đối chiếu với đĩa.
+    pub(super) fn note_renamed(&self, id: NoteId, rel_path: &Path) -> Result<()> {
+        {
+            let _one = lock(&self.sync);
+            let n = self.note_now(id)?;
+            let p = self.project_now(n.project)?;
+            let there = |rel: &Path| p.folder.join(rel).is_file();
+            let (rel, title) = rel_and_title(rel_path);
+            if n.rel_path != rel && (there(rel_path) || !there(Path::new(&n.rel_path))) {
+                let project = n.project;
+                self.store
+                    .user(move |c| {
+                        note::rename(c, id, &rel, &title)?;
+                        match folder::parent(&rel) {
+                            Some(dir) => folder::ensure(c, project, dir).map(drop),
+                            None => Ok(()),
+                        }
+                    })
+                    .recv()?;
+            }
+        }
+        self.tell_note(id)
     }
 
     /// Ghi nhận nội dung đang có trên đĩa, nếu khác lần trước hoặc chưa có trong chỉ mục.
@@ -225,7 +296,14 @@ impl Backend {
     fn note_item(&self, id: NoteId) -> Result<(ProjectId, NoteItem)> {
         let n = self.note_now(id)?;
         let p = self.project_now(n.project)?;
-        Ok((p.id, files::check_note(items::note_item(&p.folder, n))))
+        Ok((p.id, self.item_of(&p, n)?))
+    }
+
+    fn item_of(&self, p: &Project, n: note::Note) -> Result<NoteItem> {
+        let id = p.id;
+        let folders = self.store.read(move |c| folder::list(c, id)).recv()?;
+        let tree = items::Tree::new(&folders);
+        Ok(files::check_note(items::note_item(&p.folder, &tree, n)))
     }
 
     pub(super) fn tell_note(&self, id: NoteId) -> Result<()> {
@@ -244,34 +322,49 @@ impl Backend {
             return Ok(());
         }
         self.sync_notes(&p)?;
-        let (rev, rows) = self
-            .store
-            .read(move |c| Ok((items::next_rev(), note::list(c, id)?)))
-            .recv()?;
-        let items = rows
-            .into_iter()
-            .map(|n| files::check_note(items::note_item(&p.folder, n)))
-            .collect();
+        let now = self.arrangement(&p, Vec::new())?;
         self.send(AppEvent::Notes {
             project: id,
-            items,
-            rev,
+            items: now.notes,
+            folders: now.folders,
+            rev: now.rev,
         });
         Ok(())
     }
 
-    pub(super) async fn create_note(&self, project: ProjectId, title: String) -> Result<NoteItem> {
+    pub(super) async fn create_note(
+        &self,
+        project: ProjectId,
+        title: String,
+        folder: Option<FolderId>,
+    ) -> Result<NoteItem> {
         // Watcher không được thấy file trước khi có dòng trong kho
         let _one = lock(&self.sync);
-        self.new_note(project, &title)
+        self.new_note(project, &title, folder)
     }
 
-    /// Bên gọi phải đang giữ `sync`.
-    fn new_note(&self, project: ProjectId, title: &str) -> Result<NoteItem> {
+    /// `folder` là `None` thì vào nơi nhận ghi chú mới. Bên gọi phải đang giữ `sync`.
+    fn new_note(
+        &self,
+        project: ProjectId,
+        title: &str,
+        folder: Option<FolderId>,
+    ) -> Result<NoteItem> {
         let p = self.project_now(project)?;
+        let folder = match folder {
+            Some(id) => Some(id),
+            None => {
+                let homes = self.store.read(move |c| folder::homes(c, project));
+                homes.recv()?.note
+            }
+        };
+        let dir = self.dir_of(project, folder)?.unwrap_or_default();
         std::fs::create_dir_all(&p.folder)
             .with_context(|| format!("không tạo được {}", p.folder.display()))?;
-        let rel = wait(self.notes.free_name(p.folder.clone(), title.to_owned()))?;
+        let rel = wait(
+            self.notes
+                .free_name(p.folder.clone(), dir.into(), title.to_owned()),
+        )?;
         let path = p.folder.join(&rel);
         OpenOptions::new()
             .write(true)
@@ -288,7 +381,7 @@ impl Backend {
             .recv()?
             .context("không thấy ghi chú vừa tạo")?;
         self.note_text(project, &n, &[])?;
-        Ok(files::check_note(items::note_item(&p.folder, n)))
+        self.item_of(&p, n)
     }
 
     pub(super) async fn companion_note(&self, project: ProjectId, id: DocId) -> Result<NoteItem> {
@@ -302,7 +395,23 @@ impl Backend {
         if let Some(n) = d.companion_note {
             return Ok(self.note_item(n)?.1);
         }
-        let item = self.new_note(project, &strings::companion_title(&d.doc.title))?;
+        // PDF được xếp theo chủ đề thì ghi chú kèm nằm cùng chỗ; còn trong nơi chỉ chứa PDF thì về nơi của ghi chú
+        let beside = self
+            .store
+            .read(move |c| {
+                let Some(at) = d.folder else { return Ok(None) };
+                let home = match folder::homes(c, project)?.pdf {
+                    Some(home) => folder::get(c, home)?,
+                    None => None,
+                };
+                let at = folder::get(c, at)?;
+                let shelved = home.zip(at.as_ref()).is_some_and(|(home, at)| {
+                    at.id == home.id || folder::is_inside(&at.rel_path, &home.rel_path)
+                });
+                Ok(at.filter(|_| !shelved).map(|f| f.id))
+            })
+            .recv()?;
+        let item = self.new_note(project, &strings::companion_title(&d.doc.title), beside)?;
         let n = item.id;
         self.store
             .user(move |c| doc::set_companion(c, project, id, Some(n)))
@@ -311,9 +420,9 @@ impl Backend {
     }
 
     pub(super) async fn trash_note(&self, project: ProjectId, id: NoteId) -> Result<()> {
+        let _one = lock(&self.sync);
         let p = self.project_now(project)?;
         let n = self.note_now(id)?;
-        let _one = lock(&self.sync);
         self.trash(&p, &n)
     }
 
@@ -334,9 +443,9 @@ impl Backend {
         id: NoteId,
         name: String,
     ) -> Result<()> {
+        let _one = lock(&self.sync);
         let p = self.project_now(project)?;
         let n = self.note_now(id)?;
-        let _one = lock(&self.sync);
         let rel = wait(self.notes.rename(Self::note_ref(&p, &n), name))?;
         let (rel, title) = rel_and_title(&rel);
         self.store

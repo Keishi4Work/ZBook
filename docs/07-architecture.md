@@ -141,8 +141,8 @@ config.json   theme, cỡ chữ, data_dir, ai_enabled, model, đường dẫn .g
   models/       file .gguf, file .part khi đang tải
   logs/         xoay vòng, tối đa 20 MB, không ghi nội dung tài liệu hay câu hỏi
 <thư mục project>
-  *.md, assets/*.png
-  .zbook/project.json    id, tên, thứ tự, danh sách PDF (hash, đường dẫn, tên)
+  *.md, assets/*.png; thư mục con có *.md là thư mục trong sidebar (8.6)
+  .zbook/project.json    id, tên, thứ tự, thư mục, danh sách PDF (hash, đường dẫn, tên, thư mục)
 ```
 
 - `zbook.db` là nguồn thật. `project.json` là bản chép để mở lại project trên máy khác hoặc khi mất DB: app ghi sau mỗi thay đổi (gộp 1 giây), chỉ đọc khi mở một thư mục mà DB chưa biết.
@@ -215,6 +215,24 @@ CREATE TABLE project_doc(
   PRIMARY KEY(project_id, doc_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX project_doc_by_doc ON project_doc(doc_id);
+
+-- bản 3: thư mục trong project
+CREATE TABLE folder(                    -- thư mục người dùng xếp trong project, chứa cả PDF lẫn note
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES project(id),
+  rel_path TEXT NOT NULL,               -- "Chương 1/Bài tập", dấu "/", đúng như thư mục thật trong thư mục project
+  path_key TEXT NOT NULL,               -- như note.path_key
+  sort_key TEXT NOT NULL,
+  CHECK(path_key <> '')
+) STRICT;
+CREATE UNIQUE INDEX folder_by_path ON folder(project_id, path_key);
+-- Chỗ của PDF chỉ có trong Zbook: file PDF không dời đi đâu. Note thì nằm đúng trong thư mục thật, nên thư mục của nó
+-- đọc từ note.rel_path. NULL: ngay trong project, không ở thư mục nào.
+ALTER TABLE project_doc ADD COLUMN folder_id INTEGER REFERENCES folder(id) ON DELETE SET NULL;
+
+-- bản 4: một cây
+ALTER TABLE project ADD COLUMN pdf_folder_id INTEGER;   -- nơi nhận PDF mới. Không có khóa ngoại: thư mục bị gỡ rồi
+ALTER TABLE project ADD COLUMN note_folder_id INTEGER;  -- hoàn tác thì về đúng id cũ, và lại là nơi nhận
+ALTER TABLE project ADD COLUMN one_tree INTEGER NOT NULL DEFAULT 0;  -- project cũ đã được xếp vào hai thư mục có sẵn
 
 CREATE TABLE doc_view(                  -- vị trí đọc gần nhất, dùng cho "Đọc tiếp"
   doc_id INTEGER PRIMARY KEY REFERENCES doc(id),
@@ -672,6 +690,16 @@ Mỗi dòng là một test tự động. Điều kiện chung: sau khi mở lạ
 | D11 | Đóng tab và đóng app khi bộ gõ đang ghép dấu |
 | D12 | Panic ở luồng UI, `db-user` và `io-notes` khi có chữ chưa lưu, kể cả khi note đang `Conflict` |
 | D13 | `Ctrl+N` rồi gõ một đoạn dài ngay dòng tiêu đề, không xuống dòng, giết app |
+| D14 | Dời note, đổi tên hay dời cả thư mục khi đang gõ; giết app ở từng bước; app khác vừa sửa file; đích có file trùng tên hoặc là liên kết trỏ ra ngoài |
+
+### 8.6 Thư mục
+
+- **Ghi chú:** thư mục của note là thư mục thật, đọc từ `note.rel_path`. **PDF:** `project_doc.folder_id`, file không dời. Bảng `folder` giữ thứ tự, và giữ thư mục chỉ có PDF hoặc đang rỗng. Thư mục, PDF và ghi chú trong cùng một thư mục dùng chung một dãy `sort_key` nên đứng xen nhau được.
+- Dời note và đổi tên thư mục chạy trên `io-notes`, sau khi ghi nốt chữ chưa lưu; còn nháp hoặc đang xung đột thì không dời, và nói rõ note nào ở lại. Mọi bước là đổi tên không đè. Trên đĩa xong mới ghi DB; chết ở giữa thì lần quét sau tự khớp lại.
+- Trùng tên ở đích: note thêm số như khi tạo mới, thư mục được dời cũng vậy; đổi tên thư mục thành tên đã có thì báo lỗi.
+- Quét thư mục project đi vào thư mục con (tối đa 1.000), bỏ qua thư mục ẩn, liên kết và project khác nằm lồng bên trong. App khác đổi tên thư mục thì nhận ra nhờ hash của note bên trong, PDF trong đó đi theo.
+- **Project cũ** (`one_tree = 0`): sau lượt quét lúc mở project, `tidy` dời ghi chú ở ngoài cùng vào "Ghi chú", đặt PDF ở ngoài vào "PDF", rồi đánh dấu trong cùng một giao dịch với PDF. Dừng giữa chừng thì lần sau làm tiếp. Ổ chưa gắn thì chưa làm. Ghi chú ở lại khi còn nháp, không đọc được, hoặc dời đi thì hỏng một liên kết tương đối (`core::links`: tìm nhóm lớn nhất dời được mà không cắt liên kết nào).
+- `zbook-core/src/links.rs`; `zbook-store/src/folder.rs`, `notes/moves.rs`; `zbook/src/library/folders.rs`; `zbook-ui/src/model/tree.rs`.
 
 ---
 
@@ -1178,7 +1206,7 @@ Chuyển sang Tauri thì `core`, `store`, `pdf`, `ingest`, `ai` giữ nguyên; c
 | PRO-01 đến 06, 08 | `core::reading`, bảng `page_read`, `mark`, `attempt`; mục 7.4 |
 | APP-01 đến 07 | `ui::shell`, `ui::settings`, `config.json`; mục 10, 12.2 |
 
-P1 đã có chỗ đặt mà không phải đổi schema: thư mục con dùng `note.rel_path` và thêm một cột nhóm; tìm theo ý nghĩa thêm một bảng vector vào `text.db`; lịch sử AI đã có `ai_turn`; so sánh hai đoạn (AI-10) thêm một cách tạo `PassageSet` từ hai vùng chọn; nhìn lại mục cũ (AI-11) và quiz đọc từ `attempt`.
+P1 đã có chỗ đặt mà không phải đổi schema: tìm theo ý nghĩa thêm một bảng vector vào `text.db`; lịch sử AI đã có `ai_turn`; so sánh hai đoạn (AI-10) thêm một cách tạo `PassageSet` từ hai vùng chọn; nhìn lại mục cũ (AI-11) và quiz đọc từ `attempt`.
 
 | Yêu cầu gốc của Keishi | Kiến trúc trả lời |
 |---|---|

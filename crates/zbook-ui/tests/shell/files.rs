@@ -103,7 +103,7 @@ fn delete_key_keeps_the_place_in_the_list(cx: &mut TestAppContext) {
     app.click(slides, ClickOptions::new(), cx);
     app.press("delete", cx);
     let cursor = app.on(cx, |_, cx| app.shell.read(cx).sidebar.read(cx).cursor);
-    assert_eq!(cursor, Some(ENGLISH));
+    assert_eq!(cursor, Some(ENGLISH.into()));
 }
 
 #[gpui::test]
@@ -208,5 +208,5 @@ fn duplicates_point_at_the_existing_row(cx: &mut TestAppContext) {
     let (_, action) = app.toast(cx).expect("báo file trùng");
     assert_eq!(action.as_deref(), Some("Mở"));
     let cursor = app.on(cx, |_, cx| app.shell.read(cx).sidebar.read(cx).cursor);
-    assert_eq!(cursor, Some(ENGLISH));
+    assert_eq!(cursor, Some(ENGLISH.into()));
 }

@@ -428,6 +428,7 @@ pub struct GpuDevice {
     pub id: String,
     pub name: String,
     pub total_mib: u64,
+    pub free_mib: u64,
 }
 
 /// Dạng dòng: `  Vulkan0: NVIDIA GeForce GTX 1650 (4096 MiB, 3900 MiB free)`.
@@ -437,11 +438,14 @@ pub fn parse_devices(output: &str) -> Vec<GpuDevice> {
         .filter_map(|line| {
             let (id, rest) = line.strip_prefix("  ")?.split_once(": ")?;
             let (name, memory) = rest.trim_end().rsplit_once(" (")?;
-            let total_mib = memory.split_once(" MiB")?.0.parse().ok()?;
+            let mut sizes = memory
+                .split(", ")
+                .map(|m| m.split_once(" MiB")?.0.parse().ok());
             Some(GpuDevice {
                 id: id.trim().to_owned(),
                 name: name.to_owned(),
-                total_mib,
+                total_mib: sizes.next()??,
+                free_mib: sizes.next().flatten().unwrap_or(0),
             })
         })
         .collect()
@@ -478,18 +482,26 @@ fn is_integrated(name: &str) -> bool {
     }
 }
 
+fn is_software(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["llvmpipe", "swiftshader", "basic render"]
+        .iter()
+        .any(|s| name.contains(s))
+}
+
+/// GPU rời nhiều VRAM nhất, kèm thứ tự của nó trong danh sách.
+pub fn discrete_device(devices: &[GpuDevice]) -> Option<(usize, &GpuDevice)> {
+    (devices.iter().enumerate())
+        .filter(|(_, d)| !is_software(&d.name) && !is_integrated(&d.name))
+        .max_by_key(|(_, d)| d.total_mib)
+}
+
 /// GPU đã nhớ nếu còn đó, không thì GPU rời nhiều VRAM nhất, cuối cùng mới tới GPU tích hợp.
 pub fn pick_device<'a>(
     devices: &'a [GpuDevice],
     remembered: Option<&str>,
 ) -> Option<&'a GpuDevice> {
-    let software = |d: &GpuDevice| {
-        let name = d.name.to_lowercase();
-        ["llvmpipe", "swiftshader", "basic render"]
-            .iter()
-            .any(|s| name.contains(s))
-    };
-    let real = || devices.iter().filter(|d| !software(d));
+    let real = || devices.iter().filter(|d| !is_software(&d.name));
     real()
         .find(|d| Some(d.name.as_str()) == remembered)
         .or_else(|| real().max_by_key(|d| (!is_integrated(&d.name), d.total_mib)))
@@ -646,6 +658,25 @@ impl LlamaServer {
 
     pub fn status(&self) -> watch::Receiver<ServerStatus> {
         self.inner.status.subscribe()
+    }
+
+    /// VRAM (MiB) mà model đang chọn còn sẽ chiếm khi nạp. 0 khi nó đã nạp xong, đang tắt, hoặc chạy bằng CPU.
+    /// Ai dùng chung card phải chừa phần này: thiếu nó thì AI xuống bậc chậm hơn, và nhớ bậc đó cho lần sau.
+    pub fn vram_to_come(&self) -> u64 {
+        let profile = match &*lock(&self.inner.model) {
+            Some(model) => model.profile.clone(),
+            None => return 0,
+        };
+        let machine = lock(&self.inner.machine);
+        let rung = match machine.state {
+            ServerState::Starting { rung } => rung,
+            ServerState::Stopped => machine.rung,
+            _ => return 0,
+        };
+        if machine.no_gpu || profile.ladder.get(rung).is_none_or(|r| r.is_cpu()) {
+            return 0;
+        }
+        (f64::from(profile.vram_gb) * 1024.0) as u64
     }
 
     /// Nút "Thử lại" sau `Failed`. Lượt gọi kế tiếp sẽ khởi động.
@@ -1408,6 +1439,9 @@ mod tests {
         let devices = parse_devices(out);
         assert_eq!(devices.len(), 3);
         assert_eq!(devices[0].name, "AMD Radeon Graphics (RADV RENOIR)");
+        assert_eq!((devices[1].total_mib, devices[1].free_mib), (4096, 3900));
+        assert_eq!(discrete_device(&devices), Some((1, &devices[1])));
+        assert_eq!(discrete_device(&devices[..1]), None);
         assert_eq!(pick_device(&devices, None).unwrap().id, "Vulkan1");
         assert_eq!(
             pick_device(&devices, Some("AMD Radeon Graphics (RADV RENOIR)"))

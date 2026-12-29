@@ -387,57 +387,22 @@ impl SettingsView {
         download: &Download,
         cx: &Context<Self>,
     ) -> Div {
-        let quiet = theme(cx).text_secondary;
-        let badge = match &download.state {
-            Loading::Running { .. } => {
-                let percent = s::loading_percent(download.percent());
-                Some(tag(percent, Tone::Plain, None, cx))
-            }
-            Loading::Offline => Some(tag(s::OFFLINE, Tone::Warn, Some(IconName::WifiOff), cx)),
-            Loading::Damaged => {
-                let sign = Some(IconName::CircleAlert);
-                Some(tag(s::DAMAGED, Tone::Bad, sign, cx))
-            }
-            Loading::NoSpace { .. } => {
-                Some(tag(s::NO_SPACE, Tone::Bad, Some(IconName::HardDrive), cx))
-            }
-            Loading::Unwritable(_) | Loading::Failed(_) => {
-                let sign = Some(IconName::CircleAlert);
-                Some(tag(s::NOT_LOADED, Tone::Bad, sign, cx))
-            }
-            Loading::Paused | Loading::Checking => None,
-        };
-        let go_on = |label| {
-            Button::new(("get-model", i), label).on_click(self.ask(|ai, cx| ai.download(&m.id, cx)))
-        };
-        // Bỏ là mất phần đã tải: chỉ hiện khi đã dừng, và không nằm đúng chỗ nút dừng vừa bấm
-        let give_up = IconButton::new(("drop-model", i), IconName::X, s::DROP_DOWNLOAD)
-            .on_click(self.ask(|ai, cx| ai.drop_download(&m.id, cx)));
-        let act = div().h_row().flex_none().gap(px(space::S4));
-        let act = match &download.state {
-            Loading::Running { .. } | Loading::Offline => act.child(
-                IconButton::new(("pause-model", i), IconName::Pause, s::PAUSE_DOWNLOAD)
-                    .on_click(self.ask(|ai, cx| ai.pause_download(cx))),
-            ),
-            Loading::Checking => act.child(spinner("verifying-model", size::ICON, quiet, cx)),
-            Loading::Paused => act
-                .child(give_up)
-                .child(go_on(s::RESUME_DOWNLOAD).icon(IconName::Play)),
-            Loading::Damaged => act
-                .child(give_up)
-                .child(go_on(s::RELOAD).icon(IconName::RotateCw)),
-            Loading::NoSpace { .. } | Loading::Unwritable(_) | Loading::Failed(_) => act
-                .child(give_up)
-                .child(go_on(s::RETRY).icon(IconName::RotateCw)),
-        };
+        let ai = self.models.ai.clone();
+        let act = controls(i, download, cx, move |tap, cx| {
+            ai.update(cx, |ai, cx| match tap {
+                Tap::Go => ai.download(&m.id, cx),
+                Tap::Pause => ai.pause_download(cx),
+                Tap::Drop => ai.drop_download(&m.id, cx),
+            })
+        });
         let elsewhere = download.needs_folder().then(|| {
             Button::new(("move-model", i), s::OTHER_DRIVE)
                 .icon(IconName::FolderOpen)
                 .on_click(self.ask(|ai, cx| ai.download_elsewhere(&m.id, cx)))
         });
-        row(quiet)
+        row(theme(cx).text_secondary)
             .child(
-                about(m, badge)
+                about(m, badge(download, cx))
                     .child(hint(s::download(download), cx))
                     .when(download.got > 0, |d| d.child(progress(download.part(), cx)))
                     .children(elsewhere.map(|button| div().flex().child(button))),
@@ -452,6 +417,67 @@ impl SettingsView {
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let ai = self.models.ai.clone();
         move |_, _, cx| ai.update(cx, |ai, cx| act(ai, cx))
+    }
+}
+
+/// Tình trạng của một lượt tải, đặt cạnh tên.
+pub(super) fn badge(download: &Download, cx: &App) -> Option<Div> {
+    let bad = |label, sign| Some(tag(label, Tone::Bad, Some(sign), cx));
+    match &download.state {
+        Loading::Running { .. } => {
+            let percent = s::loading_percent(download.percent());
+            Some(tag(percent, Tone::Plain, None, cx))
+        }
+        Loading::Offline => Some(tag(s::OFFLINE, Tone::Warn, Some(IconName::WifiOff), cx)),
+        Loading::Damaged => bad(s::DAMAGED, IconName::CircleAlert),
+        Loading::NoSpace { .. } => bad(s::NO_SPACE, IconName::HardDrive),
+        Loading::Unwritable(_) | Loading::Failed(_) => bad(s::NOT_LOADED, IconName::CircleAlert),
+        Loading::Paused | Loading::Checking => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Tap {
+    /// Tải tiếp, tải lại hoặc thử lại.
+    Go,
+    Pause,
+    Drop,
+}
+
+/// Các nút của một lượt tải đang dở.
+pub(super) fn controls(
+    i: usize,
+    download: &Download,
+    cx: &App,
+    tap: impl Fn(Tap, &mut App) + Clone + 'static,
+) -> Div {
+    let on = |to: Tap| {
+        let tap = tap.clone();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| tap(to, cx)
+    };
+    let go = |label, sign| {
+        Button::new(("get-model", i), label)
+            .icon(sign)
+            .on_click(on(Tap::Go))
+    };
+    // Bỏ là mất phần đã tải: chỉ hiện khi đã dừng, và không nằm đúng chỗ nút dừng vừa bấm
+    let give_up =
+        IconButton::new(("drop-model", i), IconName::X, s::DROP_DOWNLOAD).on_click(on(Tap::Drop));
+    let act = div().h_row().flex_none().gap(px(space::S4));
+    match &download.state {
+        Loading::Running { .. } | Loading::Offline => act.child(
+            IconButton::new(("pause-model", i), IconName::Pause, s::PAUSE_DOWNLOAD)
+                .on_click(on(Tap::Pause)),
+        ),
+        Loading::Checking => {
+            let quiet = theme(cx).text_secondary;
+            act.child(spinner("verifying-model", size::ICON, quiet, cx))
+        }
+        Loading::Paused => (act.child(give_up)).child(go(s::RESUME_DOWNLOAD, IconName::Play)),
+        Loading::Damaged => (act.child(give_up)).child(go(s::RELOAD, IconName::RotateCw)),
+        Loading::NoSpace { .. } | Loading::Unwritable(_) | Loading::Failed(_) => {
+            (act.child(give_up)).child(go(s::RETRY, IconName::RotateCw))
+        }
     }
 }
 
@@ -482,7 +508,7 @@ fn waiting(line: &'static str, cx: &App) -> Div {
         .child(hint(line, cx))
 }
 
-fn refused(why: SharedString, cx: &App) -> Div {
+pub(super) fn refused(why: SharedString, cx: &App) -> Div {
     let t = theme(cx);
     div()
         .p(px(space::S12))

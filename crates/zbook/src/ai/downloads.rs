@@ -53,13 +53,13 @@ struct Running {
 
 /// Tốc độ trung bình vài giây gần nhất.
 #[derive(Default)]
-struct Pace(VecDeque<(Instant, u64)>);
+pub(crate) struct Pace(VecDeque<(Instant, u64)>);
 
 const PACE_OVER: Duration = Duration::from_secs(5);
 const PACE_FROM: Duration = Duration::from_secs(1);
 
 impl Pace {
-    fn rate(&mut self, now: Instant, got: u64) -> Option<u64> {
+    pub(crate) fn rate(&mut self, now: Instant, got: u64) -> Option<u64> {
         // Tải lại từ đầu thì số cũ không còn nghĩa
         if self.0.back().is_some_and(|(_, before)| *before > got) {
             self.0.clear();
@@ -289,13 +289,7 @@ impl Inner {
                 self.save();
                 return self.changed();
             }
-            Err(DownloadError::Stopped) => Loading::Paused,
-            Err(DownloadError::NoSpace { need, free }) => Loading::NoSpace { need, free },
-            Err(DownloadError::Damaged) => Loading::Damaged,
-            Err(DownloadError::Io(e)) if e.raw_os_error().is_some() => {
-                Loading::Unwritable(dir.to_owned())
-            }
-            Err(error) => Loading::Failed(error.to_string()),
+            Err(error) => stopped_by(error, dir),
         };
         // Đã bấm tải tiếp thì trạng thái là của lượt sau
         let again = (state.downloads.running.as_ref()).is_some_and(|r| r.id == model.id);
@@ -357,7 +351,18 @@ impl Inner {
     }
 }
 
-fn wait_for(before: Option<JoinHandle<()>>) {
+/// Trạng thái sau một lượt tải không tới đích.
+pub(crate) fn stopped_by(error: DownloadError, dir: &Path) -> Loading {
+    match error {
+        DownloadError::Stopped => Loading::Paused,
+        DownloadError::NoSpace { need, free } => Loading::NoSpace { need, free },
+        DownloadError::Damaged => Loading::Damaged,
+        DownloadError::Io(e) if e.raw_os_error().is_some() => Loading::Unwritable(dir.to_owned()),
+        error => Loading::Failed(error.to_string()),
+    }
+}
+
+pub(crate) fn wait_for(before: Option<JoinHandle<()>>) {
     if let Some(before) = before {
         let _ = before.join();
     }

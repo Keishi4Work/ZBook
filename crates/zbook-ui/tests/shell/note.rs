@@ -16,6 +16,7 @@ use zbook_core::workspace::{Tab, TabKind};
 use zbook_ui::actions;
 use zbook_ui::ai::AiService;
 use zbook_ui::fake::MemoryLibrary;
+use zbook_ui::listen::ListenService;
 use zbook_ui::model::Models;
 use zbook_ui::model::library::Group;
 use zbook_ui::model::search::HitPos;
@@ -27,6 +28,9 @@ use zbook_ui::views::note::{
 use zbook_ui::views::placeholder::{ContentProvider, Placeholders, QuoteAt, TabContent};
 use zbook_ui::views::shell::Options;
 use zorite_editor::EditorState;
+
+/// AI và trình nghe: bản chạy với dữ liệu mẫu có thể không có.
+type Helpers = (Option<Rc<dyn AiService>>, Option<Rc<dyn ListenService>>);
 
 /// Một file duy nhất cho mọi ghi chú, ghi lại mọi việc giao diện nhờ làm.
 #[derive(Default)]
@@ -235,13 +239,13 @@ impl Writing {
 
     /// `next` dựng các tab không phải ghi chú.
     pub fn beside(next: Rc<dyn ContentProvider>, fake: Fake, cx: &mut TestAppContext) -> Self {
-        Self::with_ai(next, fake, None, cx)
+        Self::with_ai(next, fake, (None, None), cx)
     }
 
     pub fn with_ai(
         next: Rc<dyn ContentProvider>,
         fake: Fake,
-        ai: Option<Rc<dyn AiService>>,
+        (ai, listen): Helpers,
         cx: &mut TestAppContext,
     ) -> Self {
         let seen = Rc::default();
@@ -252,6 +256,7 @@ impl Writing {
                 seen: Rc::clone(&seen),
             }),
             ai,
+            listen,
             ..Options::default()
         };
         let app = Zbook::with_options(MemoryLibrary::sample(), options, (1440.0, 900.0), cx);

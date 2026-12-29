@@ -21,6 +21,7 @@ pub mod clear;
 pub mod doc;
 mod error;
 pub mod evidence;
+pub mod folder;
 pub mod geom;
 pub mod index;
 pub mod mark;

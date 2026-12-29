@@ -7,6 +7,7 @@ pub mod anchor;
 pub mod gate;
 pub mod guide;
 pub mod ids;
+pub mod links;
 pub mod query;
 pub mod reading;
 pub mod text;
@@ -15,4 +16,4 @@ pub mod verdict;
 pub mod verify;
 pub mod workspace;
 
-pub use ids::{DocHash, DocId, NoteId, PageIx, ProjectId};
+pub use ids::{DocHash, DocId, FolderId, NoteId, PageIx, ProjectId};

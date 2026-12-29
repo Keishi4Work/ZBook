@@ -3,8 +3,9 @@
 pub use open_notes::StoreNotes;
 
 mod clear;
-mod covers;
+pub(crate) mod covers;
 mod files;
+mod folders;
 mod import;
 mod items;
 mod notes;
@@ -30,7 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
-use zbook_core::{DocId, NoteId, PageIx, ProjectId};
+use zbook_core::{DocId, FolderId, NoteId, PageIx, ProjectId};
 use zbook_ingest::{FileStamp, Ingest, IngestConfig, WorkerCommand};
 use zbook_platform::dirs::Dirs;
 use zbook_store::notes::fs::Trash;
@@ -64,6 +65,8 @@ pub struct Backend {
     /// Ghi chú đang mở trong giao diện.
     open_notes: open_notes::OpenNotes,
     turns: AtomicU64,
+    /// Ai đang bắt OCR nhường máy: AI, nghe sách.
+    busy: Mutex<(bool, bool)>,
     /// Một lượt tìm hoặc thay file của PDF mỗi lúc.
     files: Mutex<()>,
     checking: Mutex<import::Checking>,
@@ -142,6 +145,7 @@ impl Backend {
             current: Mutex::default(),
             open_notes,
             turns: AtomicU64::new(0),
+            busy: Mutex::default(),
             files: Mutex::default(),
             checking: Mutex::default(),
             hashed: Mutex::default(),
@@ -202,6 +206,10 @@ impl Backend {
         Ok(())
     }
 
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
     /// File ghi trang đang vẽ, cho [`Pdfium::start`](crate::pdf::Pdfium::start).
     pub fn draw_marker(&self) -> PathBuf {
         self.dirs.data.join("pdf-render.mark")
@@ -209,7 +217,23 @@ impl Backend {
 
     /// AI đang nạp hoặc đang trả lời: chưa OCR trang mới.
     pub fn set_ai_busy(&self, busy: bool) {
-        self.with_ingest(|i| i.set_ai_busy(busy));
+        self.set_busy(|now| now.0 = busy);
+    }
+
+    /// Tiếng đọc sắp hết phần sẵn có: chưa OCR trang mới.
+    pub fn set_voice_busy(&self, busy: bool) {
+        self.set_busy(|now| now.1 = busy);
+    }
+
+    fn set_busy(&self, change: impl FnOnce(&mut (bool, bool))) {
+        // Giữ khóa tới khi gửi xong, để hai bên báo cùng lúc không tới sai thứ tự
+        let mut now = lock(&self.busy);
+        let was = now.0 || now.1;
+        change(&mut now);
+        let busy = now.0 || now.1;
+        if busy != was {
+            self.with_ingest(|i| i.set_ai_busy(busy));
+        }
     }
 
     fn with_ingest(&self, f: impl FnOnce(&Ingest)) {
@@ -274,6 +298,7 @@ impl Backend {
     /// Phần chung của mở, tạo và nhận project: note trên đĩa, việc nền, rồi dữ liệu để hiện.
     async fn enter(self: Arc<Self>, id: ProjectId, turn: u64) -> Result<ProjectData> {
         let p = self.project(id).await?;
+        let mut tidied = None;
         if p.folder.is_dir() {
             // Theo dõi trước rồi mới quét, để không sót thay đổi nào ở giữa
             let watch = self.notes.watch(&p.folder);
@@ -296,6 +321,14 @@ impl Backend {
                     .recv_async()
                     .await,
             );
+            // Ổ chưa gắn thì chưa biết có những ghi chú nào
+            if !project_file::looks_unmounted(&p.folder) || self.rows.project(id)?.notes.is_empty()
+            {
+                match self.tidy(&p) {
+                    Ok(done) => tidied = done,
+                    Err(e) => self.log.line(&format!("xếp lại project: {e:#}")),
+                }
+            }
         } else {
             self.set_current(Current {
                 turn,
@@ -307,7 +340,13 @@ impl Backend {
         self.store
             .user(move |c| project::mark_opened(c, id, now))
             .await?;
-        let data = self.rows.project(id)?;
+        let mut data = self.rows.project(id)?;
+        if let Some((homes, said)) = tidied {
+            data.layout
+                .open_folders
+                .extend([homes.pdf, homes.note].into_iter().flatten());
+            data.notice = said.map(Into::into);
+        }
         let docs: Vec<DocId> = data.pdfs.iter().map(|d| d.id).collect();
         if let current = &mut *lock(&self.current)
             && current.project == Some(id)
@@ -341,13 +380,16 @@ impl Backend {
         std::fs::create_dir_all(&new.folder)
             .with_context(|| format!("không tạo được {}", new.folder.display()))?;
         let (name, folder) = (new.name, new.folder);
-        let (id, _) = self
+        let (id, revived) = self
             .store
             .user(move |c| project::create(c, &name, &folder))
             .await?;
+        if !revived {
+            self.furnish_or_log(&self.project(id).await?);
+        }
         // Project đã có rồi: file nào không vào được thì báo riêng, không coi như chưa tạo được project
         if !new.pdfs.is_empty()
-            && let Err(e) = self.clone().add_pdfs(id, new.pdfs).await
+            && let Err(e) = self.clone().add_pdfs(id, new.pdfs, None).await
         {
             self.log.line(&format!("nhập PDF: {e:#}"));
             self.send(AppEvent::Failed(strings::failed(&format!("{e:#}")).into()));
@@ -355,15 +397,25 @@ impl Backend {
         self.enter(id, turn).await
     }
 
+    /// Project đã nằm trong kho: thiếu hai thư mục có sẵn thì vẫn dùng được, và lần mở sau thử lại.
+    fn furnish_or_log(&self, p: &project::Project) {
+        if let Err(e) = self.furnish(p) {
+            self.log.line(&format!("tạo thư mục có sẵn: {e:#}"));
+        }
+    }
+
     async fn adopt_project(self: Arc<Self>, folder: PathBuf, turn: u64) -> Result<ProjectData> {
         let file = project_file::read(&folder)?;
         let now = now_ms();
-        let (id, _) = self
+        let (id, opened) = self
             .store
             .user(move |c| {
                 project_file::open_folder(c, &folder, file.as_ref(), |old| old.is_dir(), now)
             })
             .await?;
+        if opened == project_file::FolderOpened::New {
+            self.furnish_or_log(&self.project(id).await?);
+        }
         self.enter(id, turn).await
     }
 
@@ -438,14 +490,7 @@ impl Backend {
                 self.index_note(id, hash.0, text.to_string())?;
                 self.tell_note(id)
             }
-            NoteEvent::Renamed { note, rel_path } => {
-                let id = NoteId(note.0);
-                let (rel, title) = notes::rel_and_title(&rel_path);
-                self.store
-                    .user(move |c| note::rename(c, id, &rel, &title))
-                    .recv()?;
-                self.tell_note(id)
-            }
+            NoteEvent::Renamed { note, rel_path } => self.note_renamed(NoteId(note.0), &rel_path),
             NoteEvent::Folder { project_dir } => self.folder_changed(&project_dir),
             NoteEvent::OnDisk {
                 error: Some(why), ..
@@ -486,6 +531,8 @@ pub struct StoreLibrary {
     backend: Arc<Backend>,
     events: RefCell<Option<flume::Receiver<AppEvent>>>,
     searches: Generation,
+    /// Xong khi lần đổi cây vừa gọi gần nhất đã xong.
+    last_tree: RefCell<flume::Receiver<()>>,
     /// Luồng vẽ bìa sách. `None`: kệ sách dùng bìa chữ.
     covers: Option<Rc<Pdfium>>,
 }
@@ -496,6 +543,7 @@ impl StoreLibrary {
             searches: backend.store.new_search(),
             backend,
             events: RefCell::new(Some(events)),
+            last_tree: RefCell::new(flume::bounded(0).1),
             covers: None,
         }
     }
@@ -511,6 +559,23 @@ impl StoreLibrary {
         F: Future<Output = Result<T>> + Send + 'static,
     {
         cx.background_executor().spawn(work(self.backend.clone()))
+    }
+
+    /// Như [`Self::go`], cho việc đổi cây thư mục: làm đúng thứ tự gọi, vì giữ phím dời thì lần sau tính từ kết quả của
+    /// lần trước.
+    fn go_in_line<T: Send + 'static>(
+        &self,
+        cx: &App,
+        work: impl FnOnce(&Backend) -> Result<T> + Send + 'static,
+    ) -> Task<Result<T>> {
+        let (done, next) = flume::bounded(0);
+        let before = self.last_tree.replace(next);
+        self.go(cx, move |b| async move {
+            // Không ai gửi gì: việc trước xong hay bị bỏ thì đầu kia đóng
+            let _done: flume::Sender<()> = done;
+            let _ = before.recv_async().await;
+            work(&b)
+        })
     }
 
     /// Lệnh ghi ngắn: xếp hàng ngay lúc gọi, nên hai lần bấm liền nhau không bị đảo thứ tự, và lệnh cuối trước khi
@@ -612,9 +677,10 @@ impl LibraryService for StoreLibrary {
         &self,
         project: ProjectId,
         paths: Vec<PathBuf>,
+        folder: Option<FolderId>,
         cx: &App,
     ) -> Task<Result<AddReport>> {
-        self.go(cx, |b| b.add_pdfs(project, paths))
+        self.go(cx, move |b| b.add_pdfs(project, paths, folder))
     }
 
     fn remove_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>> {
@@ -724,11 +790,16 @@ impl LibraryService for StoreLibrary {
         })
     }
 
-    fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>> {
-        self.go(
-            cx,
-            move |b| async move { b.create_note(project, title).await },
-        )
+    fn create_note(
+        &self,
+        project: ProjectId,
+        title: String,
+        folder: Option<FolderId>,
+        cx: &App,
+    ) -> Task<Result<NoteItem>> {
+        self.go(cx, move |b| async move {
+            b.create_note(project, title, folder).await
+        })
     }
 
     fn companion_note(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<NoteItem>> {
@@ -810,17 +881,33 @@ impl LibraryService for StoreLibrary {
         }
     }
 
-    fn set_sort_key(
+    fn create_folder(
         &self,
         project: ProjectId,
-        item: ItemId,
-        key: String,
+        new: NewFolder,
         cx: &App,
-    ) -> Task<Result<()>> {
-        self.write(cx, move |c| match item {
-            ItemId::Pdf(id) => doc::set_sort_key(c, project, id, &key),
-            ItemId::Note(id) => note::set_sort_key(c, id, &key),
-        })
+    ) -> Task<Result<(FolderId, Arrangement)>> {
+        self.go_in_line(cx, move |b| b.create_folder(project, new))
+    }
+
+    fn rename_folder(
+        &self,
+        project: ProjectId,
+        id: FolderId,
+        name: String,
+        cx: &App,
+    ) -> Task<Result<Arrangement>> {
+        self.go_in_line(cx, move |b| b.rename_folder(project, id, &name))
+    }
+
+    fn move_entries(
+        &self,
+        project: ProjectId,
+        moves: Vec<Move>,
+        drop: Option<FolderId>,
+        cx: &App,
+    ) -> Task<Result<Arrangement>> {
+        self.go_in_line(cx, move |b| b.move_entries(project, moves, drop))
     }
 
     fn progress(&self, project: ProjectId, cx: &App) -> Task<Result<ProgressData>> {

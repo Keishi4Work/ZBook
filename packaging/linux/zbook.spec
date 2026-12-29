@@ -1,9 +1,9 @@
 # Đóng gói binary đã build sẵn. Không gọi trực tiếp: dùng package.sh.
 %global appid io.github.keishi4work.Zbook
-# Thư viện riêng (PDFium, llama.cpp) không phải là thứ gói khác được dựa vào,
+# Thư viện riêng (PDFium, llama.cpp, audio.cpp, ONNX Runtime) không phải là thứ gói khác được dựa vào,
 # và không đòi hệ thống cung cấp chúng.
 %global __provides_exclude_from ^%{_prefix}/lib/zbook/.*$
-%global __requires_exclude ^lib(pdfium|llama|ggml|mtmd).*$
+%global __requires_exclude ^lib(pdfium|llama|ggml|mtmd|audiocpp|onnxruntime|gomp).*$
 %global _binary_payload w12.zstdio
 %global debug_package %{nil}
 %global __strip /bin/true

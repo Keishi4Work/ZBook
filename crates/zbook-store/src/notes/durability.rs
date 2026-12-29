@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use super::drafts::DraftInfo;
+use super::drafts::{DraftFile, DraftInfo, draft_path};
 use super::fs::NoteFs;
 use super::real_fs::RealFs;
 use super::service::{Config, NoteEditor, NoteService, wait};
@@ -1590,5 +1590,293 @@ fn rv_loi_moi_cua_lan_mo_truoc_khong_duoc_nhan() {
     assert!(
         !took && kept.contains("một đoạn vừa gõ"),
         "nhận: {took}; còn trên đĩa: {kept:?}"
+    );
+}
+
+// ---- D14: dời note và thư mục ----
+
+fn moved(app: &App, id: i64, from: &str, to: &str) -> super::Result<PathBuf> {
+    wait(app.s.move_note(note(&app.root, id, from), to.into()))
+}
+
+fn dir_moved(app: &App, from: &str, to: &str) -> super::Result<()> {
+    let project = app.root.join("project");
+    wait((app.s).rename_dir(project, "p".into(), from.into(), to.into()))
+}
+
+/// Dời note đang gõ dở: chữ đi theo, và gõ tiếp thì vào chỗ mới.
+#[test]
+fn d14_doi_note_dang_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let (mut e, _) = app.open(1, "a.md");
+    e.edit("chưa lưu");
+    assert_eq!(moved(&app, 1, "a.md", "Chương 1/Bài 2").unwrap(), {
+        PathBuf::from("Chương 1/Bài 2/a.md")
+    });
+    assert_eq!(app.file("Chương 1/Bài 2/a.md"), "chưa lưu");
+    assert!(!dir.path().join("project/a.md").exists());
+    e.edit("gõ tiếp");
+    app.saved("Chương 1/Bài 2/a.md", "gõ tiếp");
+
+    // Trùng tên, kể cả chỉ khác hoa thường: thêm số, không đè
+    app.external("A.md", "của người khác");
+    assert_eq!(
+        moved(&app, 1, "Chương 1/Bài 2/a.md", "").unwrap(),
+        PathBuf::from("a (2).md")
+    );
+    assert_eq!(app.file("A.md"), "của người khác");
+    e.edit("gõ nữa");
+    app.saved("a (2).md", "gõ nữa");
+    assert!(moved(&app, 1, "a (2).md", "../ngoài").is_err());
+    assert_eq!(app.file("a (2).md"), "gõ nữa");
+}
+
+#[test]
+fn d14_doi_ca_thu_muc_khi_dang_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join("A/con")).unwrap();
+    app.external("A/hình.png", "ảnh");
+    app.external("A/đóng.md", "note đang đóng");
+    let (mut e, _) = app.open(1, "A/con/a.md");
+    let (mut other, _) = app.open(2, "Ab.md");
+    e.edit("chưa lưu");
+    other.edit("tên thư mục là phần đầu của tên này");
+
+    assert!(matches!(
+        dir_moved(&app, "A", "A/con/A"),
+        Err(NoteError::BadName)
+    ));
+    std::fs::create_dir(project.join("có sẵn")).unwrap();
+    assert!(matches!(
+        dir_moved(&app, "A", "Có Sẵn"),
+        Err(NoteError::NameTaken)
+    ));
+    dir_moved(&app, "A", "B/A mới").unwrap();
+    assert_eq!(app.file("B/A mới/con/a.md"), "chưa lưu");
+    assert_eq!(app.file("B/A mới/hình.png"), "ảnh");
+    assert_eq!(app.file("B/A mới/đóng.md"), "note đang đóng");
+    assert!(!project.join("A").exists());
+    e.edit("gõ tiếp");
+    app.saved("B/A mới/con/a.md", "gõ tiếp");
+    assert_eq!(app.file("Ab.md"), "tên thư mục là phần đầu của tên này");
+
+    // Chỉ đổi hoa thường, rồi thư mục chưa từng có trên đĩa
+    dir_moved(&app, "B/A mới", "B/a Mới").unwrap();
+    assert_eq!(app.file("B/a Mới/con/a.md"), "gõ tiếp");
+    dir_moved(&app, "không có", "C").unwrap();
+    assert!(project.join("C").is_dir());
+}
+
+/// Chữ chưa vào được file, đang xung đột, hoặc còn nháp chờ hỏi: không dời, không mất.
+#[test]
+fn d14_khong_doi_khi_chu_chua_yen() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    std::fs::create_dir(dir.path().join("project/A")).unwrap();
+    let (mut e, _) = app.open(1, "A/a.md");
+    e.edit("một");
+    app.saved("A/a.md", "một");
+    app.external("A/a.md", "bản khác");
+    e.edit("một hai");
+    let r = moved(&app, 1, "A/a.md", "B");
+    assert!(matches!(r, Err(NoteError::Unsaved(NoteState::Conflict))));
+    assert!(matches!(
+        dir_moved(&app, "A", "B"),
+        Err(NoteError::Unsaved(NoteState::Conflict))
+    ));
+    app.until("nháp", || has(&dir.path().join("drafts"), "một hai"));
+    app.kill();
+
+    let app = App::new(dir.path());
+    let r = moved(&app, 1, "A/a.md", "B");
+    assert!(matches!(r, Err(NoteError::HasDraft)), "{r:?}");
+    assert!(matches!(
+        dir_moved(&app, "A", "B"),
+        Err(NoteError::HasDraft)
+    ));
+    let (_e, drafts) = app.open(1, "A/a.md");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(app.file("A/a.md"), "bản khác");
+}
+
+/// Chết ở từng bước của lần dời: lần mở sau, chữ vẫn nằm ở đúng một chỗ hoặc trong nháp.
+#[test]
+fn d14_chet_o_tung_buoc() {
+    for whole_dir in [false, true] {
+        for at in 0..60 {
+            let dir = tempfile::tempdir().unwrap();
+            let app = App::new(dir.path());
+            std::fs::create_dir(dir.path().join("project/A")).unwrap();
+            let (mut e, _) = app.open(1, "A/a.md");
+            e.edit("gốc");
+            app.saved("A/a.md", "gốc");
+            e.edit("gốc và thêm");
+            let now = app.fs.steps.load(Ordering::SeqCst);
+            app.fs.die_at.store(now + at, Ordering::SeqCst);
+            let ok = match whole_dir {
+                true => dir_moved(&app, "A", "B").is_ok(),
+                false => moved(&app, 1, "A/a.md", "B").is_ok(),
+            };
+            // Chỉ xét trong một thư mục mỗi lúc, chữ có thể còn ở nháp
+            app.until("nháp hoặc file", || {
+                app.fs.dead.load(Ordering::SeqCst) || e.in_file()
+            });
+            let alive = !app.fs.dead.load(Ordering::SeqCst);
+            app.kill();
+            let app = App::new(dir.path());
+            app.pending();
+            let (a, b) = (app.file("A/a.md"), app.file("B/a.md"));
+            assert!(a.is_empty() != b.is_empty(), "bước {at}: {a:?} {b:?}");
+            assert!(format!("{a}{b}").starts_with("gốc"), "bước {at}");
+            if ok {
+                assert_eq!(b, "gốc và thêm", "bước {at}");
+            }
+            drop(e);
+            if alive {
+                break;
+            }
+            assert!(at < 59, "chưa đi hết các bước");
+        }
+    }
+}
+
+/// App khác dời file sang thư mục khác: lượt quét báo cho đường lưu, gõ tiếp vào chỗ mới.
+#[test]
+fn d14_theo_file_app_khac_doi() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let (mut e, _) = app.open(1, "a.md");
+    e.edit("một");
+    app.saved("a.md", "một");
+    let p = dir.path().join("project");
+    std::fs::create_dir(p.join("A")).unwrap();
+    std::fs::rename(p.join("a.md"), p.join("A/a.md")).unwrap();
+    wait(app.s.follow(note(dir.path(), 1, "A/a.md"), "a.md".into())).unwrap();
+    e.edit("một hai");
+    app.saved("A/a.md", "một hai");
+
+    // Cả thư mục con mất: không phải rút ổ, nên hỏi như khi mất file, và tạo lại được
+    std::fs::remove_dir_all(p.join("A")).unwrap();
+    e.edit("một hai ba");
+    app.until("mất file", || e.state() == NoteState::Missing);
+    wait(app.s.resolve(NoteId(1), Choice::KeepMine)).unwrap();
+    app.saved("A/a.md", "một hai ba");
+}
+
+/// Nháp của lần mở trước vẫn được hỏi sau khi app khác đổi tên thư mục chứa note.
+#[test]
+fn d14_nhap_cu_theo_thu_muc_app_khac_doi() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let p = dir.path().join("project");
+    std::fs::create_dir(p.join("X")).unwrap();
+    std::fs::write(p.join("X/a.md"), "trên đĩa").unwrap();
+    let file = DraftFile {
+        version: 1,
+        buffer: uuid::Uuid::new_v4(),
+        rev: 3,
+        project_uuid: "p".into(),
+        project_dir: p.clone(),
+        note_path: "X/a.md".into(),
+        base_hash: None,
+        others: vec![],
+        reason: "Conflict".into(),
+        saved_at_ms: 1,
+        text: "chữ chỉ có trong nháp".into(),
+    };
+    let to = draft_path(&dir.path().join("drafts"), file.buffer, false);
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::write(to, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let follow = || wait(app.s.follow(note(dir.path(), 1, "Y/a.md"), "X/a.md".into())).unwrap();
+    // Chỗ cũ còn file thì nháp là của file đó
+    follow();
+    assert_eq!(app.pending()[0].file.note_path, Path::new("X/a.md"));
+    std::fs::rename(p.join("X"), p.join("Y")).unwrap();
+    follow();
+    let (e, drafts) = app.open(1, "Y/a.md");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].file.text, "chữ chỉ có trong nháp");
+    drop(e);
+
+    // Đổi tên ngay trong app khi chưa trả lời nháp
+    wait(app.s.rename(note(dir.path(), 1, "Y/a.md"), "b".into())).unwrap();
+    let (_e, drafts) = app.open(1, "Y/b.md");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].file.text, "chữ chỉ có trong nháp");
+}
+
+/// App chết giữa lúc ghi, rồi app khác đổi tên thư mục: phần ghi dở vẫn được hỏi ở chỗ mới.
+#[test]
+fn d14_phan_ghi_do_theo_thu_muc_moi() {
+    use super::engine::Sidecar;
+    use super::text::Hash;
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let p = dir.path().join("project");
+    std::fs::create_dir(p.join("Y")).unwrap();
+    std::fs::write(p.join("Y/a.md"), "cũ").unwrap();
+    let side = Sidecar {
+        project_uuid: "p".into(),
+        note_path: "X/a.md".into(),
+        target: p.join("X/a.md"),
+        base: Some(Hash::of("cũ".as_bytes())),
+        new: Hash::of("mới".as_bytes()),
+    };
+    std::fs::write(
+        p.join("Y/.~zbook-1.json"),
+        serde_json::to_vec(&side).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(p.join("Y/.~zbook-1.tmp"), "mới").unwrap();
+    let (_e, drafts) = app.open(1, "Y/a.md");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].file.text, "mới");
+}
+
+#[test]
+fn d14_xoa_thu_muc_chi_khi_trong_va_hoan_tac_xoa_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let p = dir.path().join("project");
+    let make = |rel: &str| wait(app.s.new_dir(p.clone(), rel.into()));
+    let drop_dir = |rel: &str| wait(app.s.drop_dir(p.clone(), rel.into()));
+    make("A/B").unwrap();
+    assert!(matches!(make("a"), Err(NoteError::NameTaken)));
+    assert!(make("../x").is_err());
+    assert!(!drop_dir("A").unwrap());
+    app.external("A/B/a.md", "chữ");
+    assert!(!drop_dir("A/B").unwrap());
+    let d = wait(app.s.delete(note(dir.path(), 1, "A/B/a.md"))).unwrap();
+    assert!(drop_dir("A/B").unwrap() && drop_dir("A").unwrap());
+    assert!(!p.join("A").exists());
+    wait(app.s.undelete(d)).unwrap();
+    assert_eq!(app.file("A/B/a.md"), "chữ");
+}
+
+#[cfg(unix)]
+#[test]
+fn d14_khong_di_qua_lien_ket() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let p = dir.path().join("project");
+    let out = dir.path().join("ngoài");
+    std::fs::create_dir(&out).unwrap();
+    std::fs::write(out.join("thật.md"), "chữ thật").unwrap();
+    std::os::unix::fs::symlink(&out, p.join("L")).unwrap();
+    std::os::unix::fs::symlink("../ngoài/thật.md", p.join("l.md")).unwrap();
+    app.external("a.md", "chữ");
+    let into = moved(&app, 1, "a.md", "L");
+    assert!(matches!(into, Err(NoteError::NameTaken)));
+    assert!(matches!(
+        moved(&app, 2, "l.md", "A"),
+        Err(NoteError::Linked)
+    ));
+    assert_eq!(
+        (app.file("a.md"), app.file("l.md")),
+        ("chữ".into(), "chữ thật".into())
     );
 }

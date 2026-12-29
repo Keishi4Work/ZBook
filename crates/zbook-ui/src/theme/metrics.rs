@@ -24,7 +24,10 @@ pub const TRAFFIC_LIGHTS: f32 = 72.0;
 // Sidebar
 pub const SIDE_SEARCH_H: f32 = 44.0;
 pub const SIDE_PROGRESS_H: f32 = 40.0;
-pub const GROUP_H: f32 = 28.0;
+/// Từ bề rộng này chân sidebar đủ chỗ cho chữ "Cài đặt" cạnh các nút trạng thái.
+pub const SIDE_WORDS: f32 = 240.0;
+/// Hàng bộ lọc và các nút tạo file, ngay trên cây.
+pub const SIDE_BAR_H: f32 = 36.0;
 pub const PROGRESS_W: f32 = 1080.0;
 /// Từ bề rộng này tab Tiến độ có hai cột.
 pub const PROGRESS_WIDE: f32 = 900.0;
@@ -73,16 +76,21 @@ pub const SEARCH_FIRST_HITS: usize = 3;
 pub const SEARCH_ID_STEP: usize = 100_000;
 /// Nền chỗ khớp trong danh sách ở theme tối.
 pub const MATCH_DARK: f32 = 0.24;
-pub const GROUP_GAP: f32 = 11.0;
 /// Bước hàng: 28 cộng khe 1.
 pub const ROW_STEP: f32 = 29.0;
-/// Ghi chú cao tối đa bao nhiêu phần khi hai nhóm không vừa.
-pub const NOTES_MAX_FRAC: f32 = 0.4;
 /// Vạch chèn khi kéo xếp.
 pub const INSERT_LINE: f32 = 2.0;
 pub const INSERT_DOT: f32 = 7.0;
 /// Khoảng đệm hai bên danh sách hàng.
 pub const LIST_PAD: f32 = 6.0;
+/// Mỗi cấp thư mục thụt vào chừng này, để chữ còn chỗ ở cấp sâu nhất.
+pub const TREE_INDENT: f32 = 12.0;
+/// Phần mép trên và mép dưới của một thư mục nhận việc xếp cạnh; ở giữa là đưa vào trong.
+pub const INTO_EDGE: f32 = 0.25;
+/// Kéo dừng trên một thư mục đang gập chừng này thì nó mở ra.
+pub const HOVER_OPEN_MS: u64 = 600;
+/// Số bước Hoàn tác giữ lại.
+pub const UNDO_STEPS: usize = 20;
 /// Ô đổi tên lùi ra để chữ không nhảy.
 pub const RENAME_H: f32 = 24.0;
 pub const EMPTY_DROP_H: f32 = 116.0;
@@ -256,6 +264,30 @@ pub const SELECTION_BAR_W: f32 = 206.0;
 pub const SELECTION_BAR_AI_W: f32 = 474.0;
 /// Pane hẹp hơn thì thanh đoạn chọn chỉ còn icon.
 pub const SELECTION_BAR_MIN_PANE: f32 = 500.0;
+
+// Nghe sách
+pub const READER_ROW: f32 = 36.0;
+/// Sáu hàng rưỡi, để thấy là còn cuộn được.
+pub const READERS_H: f32 = 236.0;
+pub const RADIO_DOT: f32 = 8.0;
+pub const PLAYER_H: f32 = 52.0;
+pub const PLAYER_LINE: f32 = 16.0;
+pub const PLAY: f32 = 32.0;
+/// Độ đậm của nền câu và nền từ đang đọc.
+pub const VOICE_SENTENCE: f32 = 0.15;
+pub const VOICE_WORD: f32 = 0.34;
+/// Gạch dưới từ đang đọc.
+pub const VOICE_LINE: f32 = 2.0;
+/// Lớp phủ trên phần không đọc.
+pub const VOICE_VEIL: f32 = 0.55;
+/// Phần đã tạo sẵn trên thanh thời gian.
+pub const VOICE_BUFFER: f32 = 0.45;
+/// Chỗ đang đọc ở trong khoảng này của chiều cao pane thì không cần cuộn.
+pub const VOICE_BAND: (f32, f32) = (0.04, 0.72);
+/// Cuộn tới thì đặt nó ở đây.
+pub const VOICE_AT: f32 = 0.28;
+/// Phải chờ lâu hơn chừng này giây thì có nút "Nghe ngay".
+pub const VOICE_WAIT: f64 = 15.0;
 
 // Kéo thả
 pub const GHOST_DX: f32 = 10.0;

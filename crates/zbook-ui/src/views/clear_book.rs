@@ -32,6 +32,7 @@ enum Part {
     Marks,
     Progress,
     Ai,
+    Speech,
 }
 
 impl EventEmitter<DismissEvent> for ClearDialog {}
@@ -64,6 +65,7 @@ impl ClearDialog {
             Part::Marks => d.highlights + d.stuck > 0,
             Part::Progress => d.progress || d.read_pages > 0,
             Part::Ai => d.turns + d.attempts > 0,
+            Part::Speech => d.speech > 0,
         }
     }
 
@@ -77,6 +79,7 @@ impl ClearDialog {
             marks: self.has(Part::Marks),
             progress: self.has(Part::Progress),
             ai: self.has(Part::Ai),
+            speech: self.has(Part::Speech),
         }
     }
 
@@ -87,13 +90,15 @@ impl ClearDialog {
                 Part::All => {
                     let all = self.everything();
                     p.notes.len() == all.notes.len()
-                        && (p.marks, p.progress, p.ai) == (all.marks, all.progress, all.ai)
+                        && (p.marks, p.progress, p.ai, p.speech)
+                            == (all.marks, all.progress, all.ai, all.speech)
                 }
                 Part::Notes => p.notes.len() == self.data.notes.len(),
                 Part::Note(i) => p.notes.contains(&self.note(i)),
                 Part::Marks => p.marks,
                 Part::Progress => p.progress,
                 Part::Ai => p.ai,
+                Part::Speech => p.speech,
             }
     }
 
@@ -112,6 +117,7 @@ impl ClearDialog {
             Part::Marks => self.picked.marks = on,
             Part::Progress => self.picked.progress = on,
             Part::Ai => self.picked.ai = on,
+            Part::Speech => self.picked.speech = on,
         }
         cx.notify();
     }
@@ -256,7 +262,12 @@ impl Render for ClearDialog {
                 Some(progress),
                 cx,
             ))
-            .child(self.row("clear-ai", Part::Ai, s::CLEAR_AI, Some(ai), cx));
+            .child(self.row("clear-ai", Part::Ai, s::CLEAR_AI, Some(ai), cx))
+            // Chưa từng nghe sách này thì khỏi nhắc
+            .children(self.has(Part::Speech).then(|| {
+                let speech = Some(s::clear_speech(d.speech).into());
+                self.row("clear-speech", Part::Speech, s::CLEAR_SPEECH, speech, cx)
+            }));
         frame(
             s::clear_title(&self.title).into(),
             metrics::DIALOG_WIDE_W,
