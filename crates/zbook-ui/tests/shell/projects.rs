@@ -263,6 +263,7 @@ fn reloading_keeps_what_arrived_while_it_was_being_read(cx: &mut TestAppContext)
     library.apply(AppEvent::Notes {
         project: id,
         items: notes.clone(),
+        folders: Vec::new(),
         rev: 6,
     });
     library.show(Some(old.clone()));
@@ -280,6 +281,7 @@ fn reloading_keeps_what_arrived_while_it_was_being_read(cx: &mut TestAppContext)
     library.apply(AppEvent::Notes {
         project: id,
         items: Vec::new(),
+        folders: Vec::new(),
         rev: 9,
     });
     let mut read = old.clone();

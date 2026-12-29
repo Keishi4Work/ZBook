@@ -5,6 +5,7 @@ pub use open_notes::StoreNotes;
 mod clear;
 pub(crate) mod covers;
 mod files;
+mod folders;
 mod import;
 mod items;
 mod notes;
@@ -30,7 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use zbook_core::anchor::{LinkTarget, TextPos};
 use zbook_core::query::Query;
 use zbook_core::reading::ReadEvent;
-use zbook_core::{DocId, NoteId, PageIx, ProjectId};
+use zbook_core::{DocId, FolderId, NoteId, PageIx, ProjectId};
 use zbook_ingest::{FileStamp, Ingest, IngestConfig, WorkerCommand};
 use zbook_platform::dirs::Dirs;
 use zbook_store::notes::fs::Trash;
@@ -297,6 +298,7 @@ impl Backend {
     /// Phần chung của mở, tạo và nhận project: note trên đĩa, việc nền, rồi dữ liệu để hiện.
     async fn enter(self: Arc<Self>, id: ProjectId, turn: u64) -> Result<ProjectData> {
         let p = self.project(id).await?;
+        let mut tidied = None;
         if p.folder.is_dir() {
             // Theo dõi trước rồi mới quét, để không sót thay đổi nào ở giữa
             let watch = self.notes.watch(&p.folder);
@@ -319,6 +321,14 @@ impl Backend {
                     .recv_async()
                     .await,
             );
+            // Ổ chưa gắn thì chưa biết có những ghi chú nào
+            if !project_file::looks_unmounted(&p.folder) || self.rows.project(id)?.notes.is_empty()
+            {
+                match self.tidy(&p) {
+                    Ok(done) => tidied = done,
+                    Err(e) => self.log.line(&format!("xếp lại project: {e:#}")),
+                }
+            }
         } else {
             self.set_current(Current {
                 turn,
@@ -330,7 +340,13 @@ impl Backend {
         self.store
             .user(move |c| project::mark_opened(c, id, now))
             .await?;
-        let data = self.rows.project(id)?;
+        let mut data = self.rows.project(id)?;
+        if let Some((homes, said)) = tidied {
+            data.layout
+                .open_folders
+                .extend([homes.pdf, homes.note].into_iter().flatten());
+            data.notice = said.map(Into::into);
+        }
         let docs: Vec<DocId> = data.pdfs.iter().map(|d| d.id).collect();
         if let current = &mut *lock(&self.current)
             && current.project == Some(id)
@@ -364,13 +380,16 @@ impl Backend {
         std::fs::create_dir_all(&new.folder)
             .with_context(|| format!("không tạo được {}", new.folder.display()))?;
         let (name, folder) = (new.name, new.folder);
-        let (id, _) = self
+        let (id, revived) = self
             .store
             .user(move |c| project::create(c, &name, &folder))
             .await?;
+        if !revived {
+            self.furnish(&self.project(id).await?)?;
+        }
         // Project đã có rồi: file nào không vào được thì báo riêng, không coi như chưa tạo được project
         if !new.pdfs.is_empty()
-            && let Err(e) = self.clone().add_pdfs(id, new.pdfs).await
+            && let Err(e) = self.clone().add_pdfs(id, new.pdfs, None).await
         {
             self.log.line(&format!("nhập PDF: {e:#}"));
             self.send(AppEvent::Failed(strings::failed(&format!("{e:#}")).into()));
@@ -381,12 +400,15 @@ impl Backend {
     async fn adopt_project(self: Arc<Self>, folder: PathBuf, turn: u64) -> Result<ProjectData> {
         let file = project_file::read(&folder)?;
         let now = now_ms();
-        let (id, _) = self
+        let (id, opened) = self
             .store
             .user(move |c| {
                 project_file::open_folder(c, &folder, file.as_ref(), |old| old.is_dir(), now)
             })
             .await?;
+        if opened == project_file::FolderOpened::New {
+            self.furnish(&self.project(id).await?)?;
+        }
         self.enter(id, turn).await
     }
 
@@ -461,14 +483,7 @@ impl Backend {
                 self.index_note(id, hash.0, text.to_string())?;
                 self.tell_note(id)
             }
-            NoteEvent::Renamed { note, rel_path } => {
-                let id = NoteId(note.0);
-                let (rel, title) = notes::rel_and_title(&rel_path);
-                self.store
-                    .user(move |c| note::rename(c, id, &rel, &title))
-                    .recv()?;
-                self.tell_note(id)
-            }
+            NoteEvent::Renamed { note, rel_path } => self.note_renamed(NoteId(note.0), &rel_path),
             NoteEvent::Folder { project_dir } => self.folder_changed(&project_dir),
             NoteEvent::OnDisk {
                 error: Some(why), ..
@@ -635,9 +650,10 @@ impl LibraryService for StoreLibrary {
         &self,
         project: ProjectId,
         paths: Vec<PathBuf>,
+        folder: Option<FolderId>,
         cx: &App,
     ) -> Task<Result<AddReport>> {
-        self.go(cx, |b| b.add_pdfs(project, paths))
+        self.go(cx, move |b| b.add_pdfs(project, paths, folder))
     }
 
     fn remove_pdf(&self, project: ProjectId, id: DocId, cx: &App) -> Task<Result<()>> {
@@ -747,11 +763,16 @@ impl LibraryService for StoreLibrary {
         })
     }
 
-    fn create_note(&self, project: ProjectId, title: String, cx: &App) -> Task<Result<NoteItem>> {
-        self.go(
-            cx,
-            move |b| async move { b.create_note(project, title).await },
-        )
+    fn create_note(
+        &self,
+        project: ProjectId,
+        title: String,
+        folder: Option<FolderId>,
+        cx: &App,
+    ) -> Task<Result<NoteItem>> {
+        self.go(cx, move |b| async move {
+            b.create_note(project, title, folder).await
+        })
     }
 
     fn companion_note(&self, project: ProjectId, doc: DocId, cx: &App) -> Task<Result<NoteItem>> {
@@ -833,17 +854,39 @@ impl LibraryService for StoreLibrary {
         }
     }
 
-    fn set_sort_key(
+    fn create_folder(
         &self,
         project: ProjectId,
-        item: ItemId,
-        key: String,
+        new: NewFolder,
         cx: &App,
-    ) -> Task<Result<()>> {
-        self.write(cx, move |c| match item {
-            ItemId::Pdf(id) => doc::set_sort_key(c, project, id, &key),
-            ItemId::Note(id) => note::set_sort_key(c, id, &key),
-        })
+    ) -> Task<Result<(FolderId, Arrangement)>> {
+        self.go(cx, move |b| async move { b.create_folder(project, new) })
+    }
+
+    fn rename_folder(
+        &self,
+        project: ProjectId,
+        id: FolderId,
+        name: String,
+        cx: &App,
+    ) -> Task<Result<Arrangement>> {
+        self.go(
+            cx,
+            move |b| async move { b.rename_folder(project, id, &name) },
+        )
+    }
+
+    fn move_entries(
+        &self,
+        project: ProjectId,
+        moves: Vec<Move>,
+        drop: Option<FolderId>,
+        cx: &App,
+    ) -> Task<Result<Arrangement>> {
+        self.go(
+            cx,
+            move |b| async move { b.move_entries(project, moves, drop) },
+        )
     }
 
     fn progress(&self, project: ProjectId, cx: &App) -> Task<Result<ProgressData>> {

@@ -1,8 +1,8 @@
 //! Kéo thả trong app. Không dùng `on_drag` của GPUI: ngưỡng của nó cố định 2 px, và mỗi lần chuột di nó vẽ lại cả
 //! cửa sổ, bỏ qua view đã cache. Ở đây chỉ `DragLayer` vẽ lại (07 mục 10.2).
 
-use super::library::Group;
-use crate::service::ItemId;
+use super::tree::{Row, Spot};
+use crate::service::{Entry, ItemId};
 use crate::theme::metrics;
 use crate::theme::tokens::{motion, size};
 use gpui::{
@@ -14,15 +14,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use zbook_core::anchor::TextPos;
 use zbook_core::workspace::{Side, TabId, TabKind, Target};
-use zbook_core::{DocId, NoteId};
+use zbook_core::{DocId, FolderId, NoteId};
 
 /// Thứ đang được kéo.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
-    Row {
-        item: ItemId,
-        index: usize,
-    },
+    /// Các dòng của sidebar, dòng đang giữ chuột đứng đầu.
+    Rows(Vec<Entry>),
     Tab {
         pane: usize,
         id: TabId,
@@ -40,20 +38,30 @@ pub enum Source {
 impl Source {
     pub fn kind(&self) -> Option<TabKind> {
         match self {
-            Self::Row { item, .. } => Some((*item).into()),
+            Self::Rows(_) => self.item().map(TabKind::from),
             Self::Tab { kind, .. } => Some(*kind),
             Self::Files(_) | Self::Passage { .. } => None,
+        }
+    }
+
+    /// File duy nhất đang kéo từ sidebar: chỉ khi đó mới mở được vào pane.
+    pub fn item(&self) -> Option<ItemId> {
+        match self {
+            Self::Rows(rows) => match rows[..] {
+                [Entry::Item(item)] => Some(item),
+                _ => None,
+            },
+            _ => None,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Drop {
-    /// Chèn trước hàng `index` của nhóm.
-    Reorder {
-        group: Group,
-        index: usize,
-    },
+    /// Xếp vào chỗ này của cây.
+    Place(Spot),
+    /// Gom các dòng đang kéo vào một thư mục mới.
+    Group,
     /// Mở pane mới ở bên này.
     Edge(Side),
     Pane(usize),
@@ -62,8 +70,8 @@ pub enum Drop {
         pane: usize,
         index: usize,
     },
-    /// Chỉ thêm vào project.
-    Add,
+    /// Chỉ thêm vào project, trong thư mục này nếu có.
+    Add(Option<FolderId>),
     /// Chưa có project: tạo mới từ các file này.
     Create,
     /// Trích vào giữa hai khối của ghi chú, ở byte `at`.
@@ -83,7 +91,7 @@ impl Drop {
                 index: pane,
                 at: Some(index),
             }),
-            Self::Reorder { .. } | Self::Add | Self::Create | Self::Quote { .. } => None,
+            Self::Place(_) | Self::Group | Self::Add(_) | Self::Create | Self::Quote { .. } => None,
         }
     }
 }
@@ -92,7 +100,9 @@ impl Drop {
 #[derive(Clone, Debug, Default)]
 pub struct Geometry {
     pub sidebar: Option<Bounds<Pixels>>,
-    pub lists: [ListArea; 2],
+    pub list: ListArea,
+    /// View của sidebar, để vẽ lại khi lớp kéo cuộn danh sách của nó.
+    pub side_view: Option<EntityId>,
     /// Vùng bên phải sidebar.
     pub main: Option<Bounds<Pixels>>,
     pub panes: Vec<PaneArea>,
@@ -147,34 +157,75 @@ impl NoteArea {
 
     /// Mỗi giây cuộn bao nhiêu pixel khi con trỏ sát mép trên (âm) hoặc mép dưới, kể cả khi đã vượt mép.
     pub fn pull(&self, at: Point<Pixels>) -> f32 {
-        let view = self.scroll.bounds();
-        if at.x < view.left() || at.x > view.right() {
-            return 0.0;
-        }
-        let edge = metrics::DRAG_EDGE.min(f32::from(view.size.height) / 4.0);
-        let deep = |inside: Pixels| (edge - f32::from(inside)).clamp(0.0, edge) / edge;
-        (deep(view.bottom() - at.y) - deep(at.y - view.top())) * metrics::DRAG_EDGE_SPEED
+        pull(self.scroll.bounds(), at)
     }
 
     /// Cuộn thêm `by`. `false`: đã hết chỗ cuộn.
     pub fn roll(&mut self, by: Pixels) -> bool {
-        let old = self.scroll.offset();
-        let y = (old.y - by).clamp(-self.scroll.max_offset().y, px(0.));
-        self.scroll.set_offset(point(old.x, y));
         // Khung hình kế tiếp mới ghi lại các khe: dời trước để vạch đi cùng chữ
+        let moved = roll(&self.scroll, by);
         for (gap, _) in &mut self.gaps {
-            *gap += y - old.y;
+            *gap += moved;
         }
-        y != old.y
+        moved != px(0.)
     }
 }
 
+fn pull(view: Bounds<Pixels>, at: Point<Pixels>) -> f32 {
+    if at.x < view.left() || at.x > view.right() {
+        return 0.0;
+    }
+    let edge = metrics::DRAG_EDGE.min(f32::from(view.size.height) / 4.0);
+    let deep = |inside: Pixels| (edge - f32::from(inside)).clamp(0.0, edge) / edge;
+    (deep(view.bottom() - at.y) - deep(at.y - view.top())) * metrics::DRAG_EDGE_SPEED
+}
+
+/// Cuộn thêm `by`, trả về nội dung đã dời bao nhiêu.
+fn roll(scroll: &ScrollHandle, by: Pixels) -> Pixels {
+    let old = scroll.offset();
+    let y = (old.y - by).clamp(-scroll.max_offset().y, px(0.));
+    scroll.set_offset(point(old.x, y));
+    y - old.y
+}
+
+/// Cây file trong sidebar.
 #[derive(Clone, Debug, Default)]
 pub struct ListArea {
+    /// Hàng nút và bộ lọc ngay trên cây.
+    pub head: Option<Bounds<Pixels>>,
+    /// Vùng nhìn thấy của danh sách.
     pub view: Option<Bounds<Pixels>>,
     /// Tung độ của hàng đầu tiên, đã trừ phần cuộn.
     pub top: Pixels,
-    pub count: usize,
+    pub rows: Rc<Vec<Row>>,
+    pub scroll: Option<ScrollHandle>,
+}
+
+impl ListArea {
+    /// Hàng ở tung độ này, và con trỏ đang ở phần nào của hàng, 0 đến 1.
+    fn row_at(&self, y: Pixels) -> Option<(Row, f32)> {
+        let step = (y - self.top) / px(metrics::ROW_STEP);
+        let row = self.rows.get(step.max(0.0) as usize)?;
+        Some((*row, step.max(0.0).fract()))
+    }
+
+    fn position(&self, entry: Entry) -> Option<usize> {
+        self.rows.iter().position(|r| r.entry == entry)
+    }
+
+    /// Tung độ mép trên của hàng.
+    fn row_top(&self, index: usize) -> Pixels {
+        self.top + px(index as f32 * metrics::ROW_STEP)
+    }
+
+    /// Các hàng `from..to`, cắt theo phần đang thấy.
+    fn block(&self, from: usize, to: usize) -> Option<Bounds<Pixels>> {
+        let view = self.view?;
+        let top = self.row_top(from).max(view.top());
+        let bottom = (self.row_top(to) - px(metrics::HAIRLINE)).min(view.bottom());
+        let seen = bottom > top;
+        seen.then(|| Bounds::from_corners(point(view.left(), top), point(view.right(), bottom)))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -223,10 +274,14 @@ impl Geometry {
         }
         if self.sidebar.is_some_and(|b| b.contains(&at)) {
             return match source {
-                Source::Files(_) => Some(Drop::Add),
-                Source::Row { item, .. } => self.reorder_at(at, Group::of(*item)),
+                Source::Files(_) => Some(Drop::Add(self.folder_near(at))),
+                Source::Rows(rows) => self.place_at(at, rows),
                 Source::Tab { .. } | Source::Passage { .. } => None,
             };
+        }
+        // Thư mục và nhiều file một lúc thì không mở vào pane được
+        if matches!(source, Source::Rows(_)) && source.item().is_none() {
+            return None;
         }
         let main = self.main.filter(|b| b.contains(&at))?;
         if self.home || self.panes.is_empty() {
@@ -264,21 +319,71 @@ impl Geometry {
         }
     }
 
-    fn reorder_at(&self, at: Point<Pixels>, group: Group) -> Option<Drop> {
-        let list = &self.lists[group.index()];
-        let view = list.view?;
-        let (dx, dy) = metrics::REORDER_SLOP;
-        let rows = px(list.count as f32 * metrics::ROW_STEP);
-        let bottom = (list.top + rows).min(view.bottom());
-        let inside = at.x >= view.left() - px(dx)
-            && at.x <= view.right() + px(dx)
-            && at.y >= view.top() - px(dy)
-            && at.y <= bottom + px(dy);
-        let row = ((at.y - list.top) / px(metrics::ROW_STEP)).round().max(0.0) as usize;
-        inside.then_some(Drop::Reorder {
-            group,
-            index: row.min(list.count),
-        })
+    /// Hàng ở ngay con trỏ.
+    fn row_under(&self, at: Point<Pixels>) -> Option<(Row, f32)> {
+        self.list.view.filter(|v| v.contains(&at))?;
+        self.list.row_at(at.y)
+    }
+
+    /// Thư mục có hàng của nó, hoặc một hàng nằm trong nó, ở ngay con trỏ.
+    fn folder_near(&self, at: Point<Pixels>) -> Option<FolderId> {
+        let (row, _) = self.row_under(at)?;
+        row.entry.folder().or(row.parent)
+    }
+
+    /// Thư mục đang gập ở ngay con trỏ.
+    pub fn closed_folder_at(&self, at: Point<Pixels>) -> Option<FolderId> {
+        let (row, _) = self.row_under(at)?;
+        row.entry.folder().filter(|_| !row.open)
+    }
+
+    /// Mép hàng là xếp cạnh, giữa thư mục là đưa vào trong. Có dời được không thì `Library::plan` quyết.
+    fn place_at(&self, at: Point<Pixels>, dragged: &[Entry]) -> Option<Drop> {
+        let out = Some(Drop::Place(Spot::Into(None)));
+        if self.list.head.is_some_and(|b| b.contains(&at)) {
+            let gather = dragged.iter().any(|e| e.item().is_some());
+            return if gather { Some(Drop::Group) } else { out };
+        }
+        let Some((row, part)) = self.row_under(at) else {
+            let foot = self.sidebar?.bottom() - px(size::STATUSBAR);
+            let last = self.list.view.or(self.list.head)?;
+            return out.filter(|_| at.y >= last.bottom() && at.y < foot);
+        };
+        let edge = metrics::INTO_EDGE;
+        let beside = |row, after| Spot::Beside { row, after };
+        let spot = match row.entry.folder() {
+            Some(_) if part < edge => beside(row.entry, false),
+            // Mép dưới của thư mục đang mở là ngay trên hàng đầu tiên bên trong
+            Some(id) if part > 1.0 - edge => {
+                let next = self.list.position(row.entry).map(|i| i + 1);
+                let inner = next.and_then(|i| self.list.rows.get(i));
+                match inner.filter(|r| r.parent == Some(id)) {
+                    Some(first) => beside(first.entry, false),
+                    None if row.open => Spot::Into(Some(id)),
+                    None => beside(row.entry, true),
+                }
+            }
+            Some(id) => Spot::Into(Some(id)),
+            None => beside(row.entry, part >= 0.5),
+        };
+        Some(Drop::Place(spot))
+    }
+
+    /// Cây trong sidebar đang được kéo sát mép: tốc độ cuộn của nó.
+    pub fn list_pull(&self, at: Point<Pixels>) -> Option<f32> {
+        let speed = pull(self.list.view.filter(|v| v.contains(&at))?, at);
+        (speed != 0.0).then_some(speed)
+    }
+
+    /// Cuộn cây trong sidebar. `false`: đã hết chỗ cuộn.
+    pub fn roll_list(&mut self, by: Pixels) -> bool {
+        let list = &mut self.list;
+        let Some(scroll) = &list.scroll else {
+            return false;
+        };
+        let moved = roll(scroll, by);
+        list.top += moved;
+        moved != px(0.)
     }
 
     /// Khung vẽ vùng nhận.
@@ -298,14 +403,30 @@ impl Geometry {
         }
     }
 
-    /// Vạch chèn khi xếp lại: đầu trái và bề rộng.
-    pub fn insert_line(&self, group: Group, index: usize) -> Option<(Point<Pixels>, Pixels)> {
-        let list = &self.lists[group.index()];
-        let view = list.view?;
+    /// Vạch chèn cạnh một hàng: đầu trái và bề rộng. Thụt vào theo cấp của hàng, bắt đầu ngay cột icon, để thấy rõ
+    /// dòng đang kéo sẽ nằm ở cấp nào.
+    pub fn insert_line(&self, row: Entry, after: bool) -> Option<(Point<Pixels>, Pixels)> {
+        let list = &self.list;
+        let (view, index) = (list.view?, list.position(row)?);
         // Giữa khe 1 px của hai hàng
-        let y = list.top + px(index as f32 * metrics::ROW_STEP - 0.5);
+        let y = list.row_top(index + usize::from(after)) - px(0.5);
+        let depth = list.rows[index].depth as f32;
+        let indent = px(depth * metrics::TREE_INDENT + metrics::ICON_SM);
         (y >= view.top() - px(2.) && y <= view.bottom() + px(2.))
-            .then_some((point(view.left(), y), view.size.width))
+            .then_some((point(view.left() + indent, y), view.size.width - indent))
+    }
+
+    /// Khung quanh thư mục sẽ nhận: hàng của nó và mọi hàng đang thấy bên trong. `None`: cả cây.
+    pub fn folder_block(&self, folder: Option<FolderId>) -> Option<Bounds<Pixels>> {
+        let list = &self.list;
+        let Some(folder) = folder else {
+            return list.view.or(list.head);
+        };
+        let from = list.position(Entry::Folder(folder))?;
+        let depth = list.rows[from].depth;
+        let inside = list.rows[from + 1..].iter();
+        let len = inside.take_while(|r| r.depth > depth).count();
+        list.block(from, from + 1 + len)
     }
 
     /// Vạch chèn giữa hai khối của ghi chú, tương tự.
@@ -428,11 +549,10 @@ impl Drag {
         was
     }
 
-    pub fn item(&self) -> Option<ItemId> {
-        match &self.active.as_ref()?.source {
-            Source::Row { item, .. } => Some(*item),
-            _ => None,
-        }
+    /// Hàng này của sidebar đang được kéo.
+    pub fn lifts(&self, entry: Entry) -> bool {
+        let source = self.active.as_ref().map(|a| &a.source);
+        matches!(source, Some(Source::Rows(rows)) if rows.contains(&entry))
     }
 
     pub fn tab(&self) -> Option<TabId> {
@@ -452,22 +572,53 @@ mod tests {
         bounds(point(px(x), px(y)), area(px(w), px(h)))
     }
 
+    const FOLDER: FolderId = FolderId(1);
+
+    /// Thư mục 1 đang mở, bên trong có PDF 9; thư mục 2 đang gập; rồi PDF 1, ghi chú 1 và PDF 2 ở ngoài.
+    fn rows() -> Vec<Row> {
+        let row = |entry| Row {
+            entry,
+            depth: 0,
+            parent: None,
+            open: false,
+        };
+        vec![
+            Row {
+                open: true,
+                ..row(Entry::Folder(FOLDER))
+            },
+            Row {
+                depth: 1,
+                parent: Some(FOLDER),
+                ..row(pdf_row(9))
+            },
+            row(Entry::Folder(FolderId(2))),
+            row(pdf_row(1)),
+            row(note_row(1)),
+            row(pdf_row(2)),
+        ]
+    }
+
+    fn pdf_row(id: i64) -> Entry {
+        ItemId::Pdf(DocId(id)).into()
+    }
+
+    fn note_row(id: i64) -> Entry {
+        ItemId::Note(NoteId(id)).into()
+    }
+
     fn geometry(panes: usize) -> Geometry {
         let width = 1000.0 / panes as f32;
         Geometry {
             sidebar: Some(b(0., 36., 256., 800.)),
-            lists: [
-                ListArea {
-                    view: Some(b(6., 114., 244., 174.)),
-                    top: px(114.),
-                    count: 6,
-                },
-                ListArea {
-                    view: Some(b(6., 330., 244., 116.)),
-                    top: px(330.),
-                    count: 4,
-                },
-            ],
+            list: ListArea {
+                head: Some(b(6., 36., 244., 28.)),
+                view: Some(b(6., 64., 244., 6.0 * metrics::ROW_STEP)),
+                top: px(64.),
+                rows: Rc::new(rows()),
+                scroll: None,
+            },
+            side_view: None,
             main: Some(b(256., 36., 1000., 800.)),
             panes: (0..panes)
                 .map(|i| PaneArea {
@@ -485,14 +636,12 @@ mod tests {
         }
     }
 
-    const PDF: Source = Source::Row {
-        item: ItemId::Pdf(DocId(1)),
-        index: 0,
-    };
-    const NOTE: Source = Source::Row {
-        item: ItemId::Note(NoteId(1)),
-        index: 0,
-    };
+    fn pdf() -> Source {
+        Source::Rows(vec![pdf_row(1)])
+    }
+    fn note() -> Source {
+        Source::Rows(vec![note_row(1)])
+    }
 
     fn at(x: f32, y: f32) -> Point<Pixels> {
         point(px(x), px(y))
@@ -502,16 +651,22 @@ mod tests {
     fn one_pane_has_quarter_edges() {
         let g = geometry(1);
         assert_eq!(
-            g.drop_at(at(500., 400.), &PDF, false),
+            g.drop_at(at(500., 400.), &pdf(), false),
             Some(Drop::Edge(Side::Left))
         );
-        assert_eq!(g.drop_at(at(507., 400.), &PDF, false), Some(Drop::Pane(0)));
-        assert_eq!(g.drop_at(at(1005., 400.), &PDF, false), Some(Drop::Pane(0)));
         assert_eq!(
-            g.drop_at(at(1010., 400.), &PDF, false),
+            g.drop_at(at(507., 400.), &pdf(), false),
+            Some(Drop::Pane(0))
+        );
+        assert_eq!(
+            g.drop_at(at(1005., 400.), &pdf(), false),
+            Some(Drop::Pane(0))
+        );
+        assert_eq!(
+            g.drop_at(at(1010., 400.), &pdf(), false),
             Some(Drop::Edge(Side::Right))
         );
-        assert_eq!(g.drop_at(at(1010., 400.), &NOTE, true), None);
+        assert_eq!(g.drop_at(at(1010., 400.), &note(), true), None);
         assert_eq!(
             g.zone(Drop::Edge(Side::Right)),
             Some(b(756., 70., 500., 740.))
@@ -521,50 +676,83 @@ mod tests {
     #[test]
     fn two_panes_never_offer_a_third() {
         let g = geometry(2);
-        assert_eq!(g.drop_at(at(260., 400.), &PDF, false), Some(Drop::Pane(0)));
-        assert_eq!(g.drop_at(at(1250., 400.), &PDF, false), Some(Drop::Pane(1)));
+        assert_eq!(
+            g.drop_at(at(260., 400.), &pdf(), false),
+            Some(Drop::Pane(0))
+        );
+        assert_eq!(
+            g.drop_at(at(1250., 400.), &pdf(), false),
+            Some(Drop::Pane(1))
+        );
     }
 
     #[test]
     fn strip_index_follows_tab_middles() {
         let g = geometry(1);
-        let strip = |x| g.drop_at(at(x, 50.), &PDF, false);
+        let strip = |x| g.drop_at(at(x, 50.), &pdf(), false);
         assert_eq!(strip(300.), Some(Drop::Strip { pane: 0, index: 0 }));
         assert_eq!(strip(340.), Some(Drop::Strip { pane: 0, index: 1 }));
         assert_eq!(strip(900.), Some(Drop::Strip { pane: 0, index: 2 }));
     }
 
     #[test]
-    fn rows_reorder_only_inside_their_group() {
+    fn a_row_goes_beside_any_row_and_into_folders() {
         let g = geometry(1);
-        let row = |y, s: &Source| g.drop_at(at(100., y), s, false);
-        let pdf = |index| {
-            Some(Drop::Reorder {
-                group: Group::Pdf,
-                index,
-            })
-        };
-        assert_eq!(row(115., &PDF), pdf(0));
-        assert_eq!(row(140., &PDF), pdf(1));
-        assert_eq!(row(287., &PDF), pdf(6));
-        assert_eq!(row(400., &PDF), None);
+        let drop = |y, s: &Source| g.drop_at(at(100., y), s, false);
+        let beside = |row, after| Some(Drop::Place(Spot::Beside { row, after }));
+        let into = |to| Some(Drop::Place(Spot::Into(to)));
+        let folder = Source::Rows(vec![Entry::Folder(FolderId(2))]);
+        // Hàng ở 64, 93, 122, 151, 180, 209. Mọi loại xếp cạnh nhau được
+        for source in [&pdf(), &note(), &folder] {
+            assert_eq!(drop(66., source), beside(Entry::Folder(FOLDER), false));
+            assert_eq!(drop(78., source), into(Some(FOLDER)));
+            assert_eq!(drop(90., source), beside(pdf_row(9), false));
+            assert_eq!(drop(112., source), beside(pdf_row(9), true));
+            assert_eq!(drop(149., source), beside(Entry::Folder(FolderId(2)), true));
+            assert_eq!(drop(155., source), beside(pdf_row(1), false));
+            assert_eq!(drop(200., source), beside(note_row(1), true));
+            assert_eq!(drop(700., source), into(None));
+        }
+        // Hàng nút: gom vào thư mục mới, trừ khi chỉ kéo thư mục
+        assert_eq!(drop(50., &pdf()), Some(Drop::Group));
+        assert_eq!(drop(50., &folder), into(None));
+        assert_eq!(g.closed_folder_at(at(100., 130.)), Some(FolderId(2)));
+        assert_eq!(g.closed_folder_at(at(100., 70.)), None);
+        assert_eq!(g.folder_block(Some(FOLDER)), Some(b(6., 64., 244., 57.)));
+        assert_eq!(g.folder_block(None), g.list.view);
+        // Vạch chèn thụt theo cấp
+        let (line, width) = g.insert_line(pdf_row(9), false).unwrap();
         assert_eq!(
-            row(400., &NOTE),
-            Some(Drop::Reorder {
-                group: Group::Note,
-                index: 2
-            })
+            line,
+            point(px(6. + metrics::TREE_INDENT + metrics::ICON_SM), px(92.5))
         );
+        assert_eq!(width, px(244. - metrics::TREE_INDENT - metrics::ICON_SM));
+    }
+
+    #[test]
+    fn folders_and_many_rows_do_not_open_in_panes() {
+        let g = geometry(1);
+        let many = Source::Rows(vec![pdf_row(1), pdf_row(2)]);
+        let folder = Source::Rows(vec![Entry::Folder(FOLDER)]);
+        assert_eq!(g.drop_at(at(700., 400.), &many, false), None);
+        assert_eq!(g.drop_at(at(700., 400.), &folder, false), None);
     }
 
     #[test]
     fn files_add_create_or_open_by_place() {
         let files = Source::Files(vec!["a.pdf".into()]);
         let mut g = geometry(1);
-        assert_eq!(g.drop_at(at(100., 400.), &files, false), Some(Drop::Add));
+        assert_eq!(
+            g.drop_at(at(100., 400.), &files, false),
+            Some(Drop::Add(None))
+        );
+        assert_eq!(
+            g.drop_at(at(100., 130.), &files, false),
+            Some(Drop::Add(Some(FolderId(2))))
+        );
         assert_eq!(g.drop_at(at(700., 50.), &files, false), Some(Drop::Pane(0)));
         g.has_project = false;
         assert_eq!(g.drop_at(at(100., 400.), &files, false), Some(Drop::Create));
-        assert_eq!(g.drop_at(at(100., 400.), &PDF, false), None);
+        assert_eq!(g.drop_at(at(100., 400.), &pdf(), false), None);
     }
 }

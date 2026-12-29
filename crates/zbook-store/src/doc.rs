@@ -1,13 +1,13 @@
 //! PDF: danh tính theo hash, các đường dẫn đã thấy, và chỗ của nó trong từng project.
 
 use crate::error::{Error, Result};
-use crate::order::DOCS;
+use crate::order::{self, DOCS};
 use crate::page::text_enum;
 use crate::util::{all, atomic, clean_path, exec, first, path_key};
 use rusqlite::{Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
 use zbook_core::tuning::PAGE_MAX_CRASHES;
-use zbook_core::{DocHash, DocId, NoteId, PageIx, ProjectId};
+use zbook_core::{DocHash, DocId, FolderId, NoteId, PageIx, ProjectId};
 
 text_enum!(
     /// `doc.state`.
@@ -74,6 +74,8 @@ pub struct ProjectDoc {
     /// Đường dẫn thấy gần đây nhất.
     pub path: Option<PathBuf>,
     pub sort_key: String,
+    /// `None`: chưa xếp vào thư mục nào.
+    pub folder: Option<FolderId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,7 +132,7 @@ pub fn add(
                 Added::Restored
             }
             None => {
-                let key = DOCS.key_at_end(conn, project.0)?;
+                let key = order::end_of_tree(conn, project)?;
                 exec(
                     conn,
                     "INSERT INTO project_doc(project_id, doc_id, sort_key) VALUES(?1, ?2, ?3)",
@@ -244,14 +246,15 @@ fn merge(conn: &Connection, old: &Doc, to: DocId, hash: &DocHash) -> Result<()> 
         "UPDATE project_doc AS l SET
            companion_note_id = COALESCE(l.companion_note_id, o.companion_note_id),
            sort_key = iif(l.removed_at IS NULL OR o.removed_at IS NOT NULL, l.sort_key, o.sort_key),
+           folder_id = iif(l.removed_at IS NULL OR o.removed_at IS NOT NULL, l.folder_id, o.folder_id),
            removed_at = iif(o.removed_at IS NULL, NULL, l.removed_at)
          FROM project_doc o WHERE o.doc_id = ?1 AND l.doc_id = ?2 AND l.project_id = o.project_id",
         ids,
     )?;
     exec(
         conn,
-        "INSERT INTO project_doc(project_id, doc_id, sort_key, companion_note_id, removed_at)
-         SELECT project_id, ?2, sort_key, companion_note_id, removed_at FROM project_doc o
+        "INSERT INTO project_doc(project_id, doc_id, sort_key, folder_id, companion_note_id, removed_at)
+         SELECT project_id, ?2, sort_key, folder_id, companion_note_id, removed_at FROM project_doc o
          WHERE doc_id = ?1
            AND NOT EXISTS(SELECT 1 FROM project_doc l WHERE l.doc_id = ?2 AND l.project_id = o.project_id)",
         ids,
@@ -429,7 +432,7 @@ pub fn list(conn: &Connection, project: ProjectId) -> Result<Vec<ProjectDoc>> {
             "SELECT {COLS},
                (SELECT n.id FROM note n WHERE n.id = pd.companion_note_id AND n.removed_at IS NULL),
                (SELECT path FROM doc_path dp WHERE dp.doc_id = d.id ORDER BY seen_at DESC, path LIMIT 1),
-               pd.sort_key
+               pd.sort_key, pd.folder_id
              FROM project_doc pd JOIN doc d ON d.id = pd.doc_id
              WHERE pd.project_id = ?1 AND pd.removed_at IS NULL ORDER BY pd.sort_key, d.id"
         ),
@@ -440,6 +443,7 @@ pub fn list(conn: &Connection, project: ProjectId) -> Result<Vec<ProjectDoc>> {
                 companion_note: r.get::<_, Option<i64>>(10)?.map(NoteId),
                 path: r.get::<_, Option<String>>(11)?.map(PathBuf::from),
                 sort_key: r.get(12)?,
+                folder: r.get::<_, Option<i64>>(13)?.map(FolderId),
             })
         },
     )

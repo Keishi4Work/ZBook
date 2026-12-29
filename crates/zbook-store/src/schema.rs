@@ -25,6 +25,14 @@ pub const USER_MIGRATIONS: &[Migration] = &[
         to: 2,
         sql: include_str!("sql/zbook_v2.sql"),
     },
+    Migration {
+        to: 3,
+        sql: include_str!("sql/zbook_v3.sql"),
+    },
+    Migration {
+        to: 4,
+        sql: include_str!("sql/zbook_v4.sql"),
+    },
 ];
 
 /// Các bước của `text.db`.

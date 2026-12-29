@@ -11,6 +11,7 @@ mod download;
 mod drag;
 mod fatal;
 mod files;
+mod folders;
 mod format;
 mod harness;
 mod jobs;

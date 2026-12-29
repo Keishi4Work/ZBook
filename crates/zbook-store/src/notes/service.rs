@@ -346,8 +346,43 @@ impl NoteService {
         self.run(|e, _| Ok(drafts::list(&*e.fs, &e.drafts_dir)?))
     }
 
-    pub fn free_name(&self, project_dir: PathBuf, title: String) -> Reply<PathBuf> {
-        self.run(move |e, _| e.free_name(&project_dir, &title))
+    /// Tên cho note mới trong thư mục con `dir`. Thư mục chưa có thì được tạo.
+    pub fn free_name(&self, project_dir: PathBuf, dir: PathBuf, title: String) -> Reply<PathBuf> {
+        self.run(move |e, _| e.free_name(&project_dir, &dir, &title))
+    }
+
+    /// Dời note vào thư mục con `to` (rỗng: ra ngoài). Trả về đường dẫn mới, tính từ thư mục project.
+    pub fn move_note(&self, note: NoteRef, to: PathBuf) -> Reply<PathBuf> {
+        self.run(move |e, now| e.move_note(&note, &to, now))
+    }
+
+    /// App khác vừa dời file của note tới `note.rel_path`: editor đang mở nó, nếu có, ghi tiếp vào chỗ mới.
+    pub fn follow(&self, note: NoteRef) -> Reply<()> {
+        self.run(move |e, now| {
+            e.follow(&note, now);
+            Ok(())
+        })
+    }
+
+    /// Tạo thư mục con, có sẵn rồi thì thôi.
+    pub fn new_dir(&self, project_dir: PathBuf, rel: PathBuf) -> Reply<()> {
+        self.run(move |e, _| e.ensure_dir(&project_dir, &rel))
+    }
+
+    /// Đổi tên hoặc dời cả thư mục, kéo theo note đang mở bên trong.
+    pub fn rename_dir(
+        &self,
+        project_dir: PathBuf,
+        project_uuid: String,
+        from: PathBuf,
+        to: PathBuf,
+    ) -> Reply<()> {
+        self.run(move |e, now| e.rename_dir(&project_dir, &project_uuid, &from, &to, now))
+    }
+
+    /// Xóa thư mục nếu trống. `false`: còn file khác bên trong nên vẫn để đó.
+    pub fn drop_dir(&self, project_dir: PathBuf, rel: PathBuf) -> Reply<bool> {
+        self.run(move |e, _| e.drop_dir(&project_dir, &rel))
     }
 
     pub fn rename(&self, note: NoteRef, title: String) -> Reply<PathBuf> {

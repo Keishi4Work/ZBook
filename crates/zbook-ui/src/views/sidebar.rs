@@ -3,16 +3,17 @@ use super::lights::{lights, watch_voice};
 use super::search_panel::{PanelEvent, SearchPanel};
 use crate::actions::*;
 use crate::model::drag::Source;
-use crate::model::library::Group;
+use crate::model::tree::Row;
 use crate::model::{Layout, Models};
-use crate::service::{DocStatus, ItemId, PdfItem};
+use crate::service::{DocStatus, Entry, Group, ItemId, PdfItem};
 use crate::strings as s;
 use crate::theme::tokens::{motion, radius, size, space, text};
 use crate::theme::tween::Tween;
 use crate::theme::{IconName, StyledExt, inset, metrics, still, theme};
 use crate::ui::field::bare_input;
 use crate::ui::{
-    Button, IconButton, KeepFocus, Tip, Wood, icon, kind_icon, link, progress, ring, spinner, wood,
+    Button, IconButton, KeepFocus, Tip, Wood, icon, kind_icon, link, progress, ring, segments,
+    spinner, wood,
 };
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -26,14 +27,15 @@ use gpui_kit::base::ObservedElement;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
 use std::collections::HashMap;
-use zbook_core::ProjectId;
+use std::rc::Rc;
+use zbook_core::{FolderId, ProjectId};
 
 pub enum SidebarEvent {
     /// Mở menu ngữ cảnh của một hàng.
-    Menu { item: ItemId, at: Point<Pixels> },
+    Menu { entry: Entry, at: Point<Pixels> },
     /// Chốt tên. `then_open`: vừa tạo ghi chú và bấm Enter.
     Rename {
-        item: ItemId,
+        entry: Entry,
         name: String,
         then_open: bool,
     },
@@ -44,7 +46,7 @@ pub enum SidebarEvent {
 }
 
 struct Editing {
-    item: ItemId,
+    entry: Entry,
     input: Entity<InputState>,
     /// Ghi chú vừa tạo bằng nút `+`.
     fresh: bool,
@@ -54,7 +56,7 @@ struct Editing {
 /// Hàng đang trượt về chỗ mới sau khi thả.
 struct Slide {
     /// Số bước mỗi hàng còn cách chỗ mới.
-    from: HashMap<ItemId, f32>,
+    from: HashMap<Entry, f32>,
     part: Tween<f32>,
 }
 
@@ -62,21 +64,22 @@ pub struct Sidebar {
     models: Models,
     focus: FocusHandle,
     /// Hàng đang chọn bằng bàn phím.
-    pub cursor: Option<ItemId>,
+    pub cursor: Option<Entry>,
+    /// Các hàng chọn thêm bằng Ctrl hoặc Shift.
+    picked: Vec<Entry>,
     /// File đang mở lần cuối con trỏ chạy theo.
     followed: Option<ItemId>,
-    hovered: Option<ItemId>,
+    hovered: Option<Entry>,
     /// Hàng đang mở menu, vẫn tô nền khi chuột đã rời đi.
-    pub menu_for: Option<ItemId>,
+    pub menu_for: Option<Entry>,
     /// Bảng Việc nền đang mở ngay trên chân sidebar.
     pub jobs_open: bool,
     /// Hẹp quá thì nút Cài đặt chỉ còn icon, nhường chỗ cho các nút trạng thái.
     pub narrow: bool,
     editing: Option<Editing>,
     slide: Option<Slide>,
-    folds: [Option<Tween<f32>>; 2],
-    scroll: [UniformListScrollHandle; 2],
-    items: [Vec<ItemId>; 2],
+    scroll: UniformListScrollHandle,
+    rows: Rc<Vec<Row>>,
     /// Bảng tìm; giữ lại sau khi đóng để lần sau còn chữ cũ.
     panel: Option<(ProjectId, Entity<SearchPanel>, Subscription)>,
     searching: bool,
@@ -99,6 +102,7 @@ impl Sidebar {
         .detach();
         cx.observe(&models.layout, |this, layout, cx| {
             this.follow(layout, cx);
+            this.lay_rows(cx);
             cx.notify();
         })
         .detach();
@@ -106,9 +110,11 @@ impl Sidebar {
         cx.observe(&models.ai, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.setup, |_, _, cx| cx.notify()).detach();
         watch_voice(&models, cx);
+        models.geometry.borrow_mut().side_view = Some(cx.entity_id());
         let mut this = Self {
             focus: cx.focus_handle(),
             cursor: None,
+            picked: Vec::new(),
             followed: None,
             hovered: None,
             menu_for: None,
@@ -116,9 +122,8 @@ impl Sidebar {
             narrow: false,
             editing: None,
             slide: None,
-            folds: [None, None],
-            scroll: Default::default(),
-            items: Default::default(),
+            scroll: UniformListScrollHandle::new(),
+            rows: Default::default(),
             panel: None,
             searching: false,
             models,
@@ -146,14 +151,42 @@ impl Sidebar {
                 }
             }
         }
+        self.lay_rows(cx);
+    }
+
+    /// Tính lại các hàng, bỏ những gì đang trỏ vào hàng không còn thấy.
+    fn lay_rows(&mut self, cx: &App) {
         let library = self.models.library.read(cx);
-        self.items = Group::ALL.map(|g| library.items(g));
-        let all = |i: &ItemId| self.items[Group::of(*i).index()].contains(i);
-        self.cursor = self.cursor.filter(all);
-        self.hovered = self.hovered.filter(all);
-        if self.editing.as_ref().is_some_and(|e| !all(&e.item)) {
+        let layout = self.models.layout.read(cx);
+        self.rows = Rc::new(library.tree(&layout.open_folders, layout.filter));
+        let mut cursor = self.cursor;
+        if let Some(entry) = cursor.filter(|e| self.find(*e).is_none()) {
+            // Hàng nằm trong thư mục vừa gập, hoặc vừa bị lọc đi: con trỏ lùi ra thư mục chứa nó
+            let above = library.chain(library.parent_of(entry)).into_iter();
+            cursor = above.map(Entry::Folder).find(|e| self.find(*e).is_some());
+        }
+        self.cursor = cursor;
+        self.hovered = self.hovered.filter(|e| self.find(*e).is_some());
+        let rows = &self.rows;
+        let shown = |e: &Entry| rows.iter().any(|r| r.entry == *e);
+        self.picked.retain(shown);
+        if self.editing.as_ref().is_some_and(|e| !shown(&e.entry)) {
             self.editing = None;
         }
+    }
+
+    fn find(&self, entry: Entry) -> Option<usize> {
+        self.rows.iter().position(|r| r.entry == entry)
+    }
+
+    /// Hàng này đang bị bộ lọc giấu thì hiện lại mọi loại file.
+    pub fn uncover(&self, entry: Entry, cx: &mut Context<Self>) {
+        let group = entry.item().map(Group::of);
+        self.models.layout.update(cx, |layout, cx| {
+            if group.is_some() && layout.filter.is_some() && layout.filter != group {
+                layout.set_filter(None, cx);
+            }
+        });
     }
 
     /// Con trỏ bàn phím đi theo file đang mở, chỉ khi file đó vừa đổi.
@@ -163,47 +196,93 @@ impl Sidebar {
             return;
         }
         if let Some(item) = active {
-            self.cursor = Some(item);
-            self.reveal(item);
+            self.select(item, cx);
         }
     }
 
-    fn reveal(&self, item: ItemId) {
-        let group = Group::of(item).index();
-        if let Some(at) = self.items[group].iter().position(|i| *i == item) {
-            self.scroll[group].scroll_to_item(at, ScrollStrategy::Nearest);
+    /// Đưa con trỏ tới hàng này. Nó nằm trong thư mục đang gập thì mở ra.
+    pub fn select(&mut self, entry: impl Into<Entry>, cx: &mut Context<Self>) {
+        let entry = entry.into();
+        let library = self.models.library.read(cx);
+        let above = library.chain(library.parent_of(entry));
+        self.models.layout.update(cx, |layout, cx| {
+            for folder in above {
+                layout.open_folder(folder, true, cx);
+            }
+        });
+        self.lay_rows(cx);
+        self.cursor = Some(entry);
+        self.picked.clear();
+        if let Some(at) = self.find(entry) {
+            self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
+    /// Những hàng mà một thao tác sẽ tác động: cả nhóm đang chọn, hoặc hàng ở con trỏ.
+    pub fn targets(&self) -> Vec<Entry> {
+        match self.cursor {
+            Some(cursor) if !self.picked.contains(&cursor) => vec![cursor],
+            _ => self.picked.clone(),
         }
     }
 
-    pub fn select(&mut self, item: ItemId, cx: &mut Context<Self>) {
-        self.cursor = Some(item);
-        self.reveal(item);
+    /// Bỏ chọn nhiều. `true` khi có gì để bỏ.
+    pub fn unpick(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = !self.picked.is_empty();
+        self.picked.clear();
+        if was {
+            cx.notify();
+        }
+        was
+    }
+
+    /// Ctrl và bấm: thêm hoặc bớt một hàng.
+    fn pick(&mut self, entry: Entry, cx: &mut Context<Self>) {
+        if self.picked.is_empty() {
+            self.picked.extend(self.cursor.filter(|c| *c != entry));
+        }
+        match self.picked.iter().position(|e| *e == entry) {
+            Some(at) => {
+                self.picked.remove(at);
+                self.cursor = self.picked.last().copied().or(Some(entry));
+            }
+            None => {
+                self.picked.push(entry);
+                self.cursor = Some(entry);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Shift và bấm: chọn mọi hàng từ con trỏ tới đây. Con trỏ ở yên để kéo dài hay rút ngắn tiếp.
+    fn pick_to(&mut self, entry: Entry, cx: &mut Context<Self>) {
+        let rows = self.visible();
+        let at = |e: Entry| rows.iter().position(|r| *r == e);
+        let Some(to) = at(entry) else { return };
+        let from = self.cursor.and_then(at).unwrap_or(to);
+        self.picked = rows[from.min(to)..=from.max(to)].to_vec();
+        self.cursor = Some(rows[from]);
         cx.notify();
     }
 
     /// Các hàng đang thấy, từ trên xuống.
-    fn visible(&self, cx: &App) -> Vec<ItemId> {
-        let folded = self.models.layout.read(cx).folded;
-        Group::ALL
-            .into_iter()
-            .filter(|g| !folded[g.index()])
-            .flat_map(|g| self.items[g.index()].iter().copied())
-            .collect()
+    fn visible(&self) -> Vec<Entry> {
+        self.rows.iter().map(|r| r.entry).collect()
     }
 
     /// Góc dưới trái của một hàng, để đặt menu khi mở bằng bàn phím.
-    pub fn row_corner(&self, item: ItemId) -> Point<Pixels> {
-        let group = Group::of(item).index();
-        let at = self.items[group].iter().position(|i| *i == item);
+    pub fn row_corner(&self, entry: Entry) -> Point<Pixels> {
+        let at = self.find(entry).unwrap_or(0);
         let geometry = self.models.geometry.borrow();
-        let list = &geometry.lists[group];
+        let list = &geometry.list;
         let x = list.view.map_or(px(0.), |v| v.left()) + px(space::S32);
-        let row = (at.unwrap_or(0) + 1) as f32 * metrics::ROW_STEP;
+        let row = (at + 1) as f32 * metrics::ROW_STEP;
         gpui::point(x, list.top + px(row))
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let rows = self.visible(cx);
+        let rows = self.visible();
         if rows.is_empty() {
             return;
         }
@@ -218,27 +297,64 @@ impl Sidebar {
 
     fn open_cursor(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         // Enter là mở hẳn và chuyển sang đọc, khác với bấm chuột một lần là xem trước
-        if let Some(item) = self.cursor {
-            let keep = true;
-            self.models
-                .dispatch(OpenItem { item, place, keep }, window, cx);
+        match self.cursor {
+            Some(Entry::Item(item)) => {
+                let keep = true;
+                self.models
+                    .dispatch(OpenItem { item, place, keep }, window, cx);
+            }
+            Some(Entry::Folder(id)) => self.toggle_folder(id, cx),
+            None => {}
+        }
+    }
+
+    fn toggle_folder(&self, id: FolderId, cx: &mut Context<Self>) {
+        self.models.layout.update(cx, |layout, cx| {
+            let open = layout.open_folders.contains(&id);
+            layout.open_folder(id, !open, cx)
+        });
+    }
+
+    /// Mũi tên trái: gập thư mục, hoặc ra thư mục chứa hàng này.
+    fn fold_cursor(&mut self, cx: &mut Context<Self>) {
+        let row = self.cursor.and_then(|e| Some(self.rows[self.find(e)?]));
+        let Some(row) = row else { return };
+        match (row.entry, row.parent) {
+            (Entry::Folder(id), _) if row.open => self.toggle_folder(id, cx),
+            (_, Some(parent)) => self.select(Entry::Folder(parent), cx),
+            _ => {}
+        }
+    }
+
+    /// Mũi tên phải: mở thư mục, hoặc vào hàng đầu tiên bên trong.
+    fn unfold_cursor(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.cursor.and_then(|e| self.find(e)) else {
+            return;
+        };
+        let row = self.rows[at];
+        let Entry::Folder(id) = row.entry else { return };
+        if !row.open {
+            return self.toggle_folder(id, cx);
+        }
+        let inner = self.rows.get(at + 1).filter(|r| r.parent == Some(id));
+        if let Some(first) = inner.map(|r| r.entry) {
+            self.select(first, cx);
         }
     }
 
     /// Các hàng trượt từ chỗ cũ về chỗ mới trong 160 ms.
-    pub fn slide(&mut self, before: &[ItemId], group: Group, cx: &mut Context<Self>) {
+    pub fn slide(&mut self, before: &[Row], cx: &mut Context<Self>) {
+        self.lay_rows(cx);
         if still(cx) {
             return;
         }
-        let after = self.models.library.read(cx).items(group);
-        let from: HashMap<ItemId, f32> = after
-            .iter()
-            .enumerate()
-            .filter_map(|(new, item)| {
-                let old = before.iter().position(|i| i == item)?;
-                (old != new).then_some((*item, old as f32 - new as f32))
-            })
-            .collect();
+        let mut from = HashMap::new();
+        for (new, row) in self.rows.iter().enumerate() {
+            let old = before.iter().position(|r| r.entry == row.entry);
+            if let Some(old) = old.filter(|old| *old != new) {
+                from.insert(row.entry, old as f32 - new as f32);
+            }
+        }
         if !from.is_empty() {
             let now = cx.background_executor().now();
             self.slide = Some(Slide {
@@ -249,32 +365,24 @@ impl Sidebar {
         }
     }
 
-    pub fn toggle_fold(&mut self, group: Group, cx: &mut Context<Self>) {
-        let folded = !self.models.layout.read(cx).folded[group.index()];
-        self.set_fold(group, folded, cx);
+    /// Các hàng đang có, để [`Self::slide`] biết chúng từ đâu tới.
+    pub fn rows(&self) -> Rc<Vec<Row>> {
+        self.rows.clone()
     }
 
-    fn set_fold(&mut self, group: Group, folded: bool, cx: &mut Context<Self>) {
-        let index = group.index();
-        if self.models.layout.read(cx).folded[index] == folded {
-            return;
-        }
-        if !still(cx) {
-            let (from, to) = if folded { (1.0, 0.0) } else { (0.0, 1.0) };
-            let now = cx.background_executor().now();
-            self.folds[index] = Some(Tween::new(from, to, motion::MOVE, now));
-        }
+    fn set_filter(&mut self, filter: Option<Group>, cx: &mut Context<Self>) {
         self.models
             .layout
-            .update(cx, |l, cx| l.set_folded(index, folded, cx));
+            .update(cx, |layout, cx| layout.set_filter(filter, cx));
     }
 
     /// Đổi tên tại chỗ.
-    pub fn edit(&mut self, item: ItemId, fresh: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(title) = self.models.library.read(cx).title(item) else {
+    pub fn edit(&mut self, entry: Entry, fresh: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(title) = self.models.library.read(cx).entry_title(entry) else {
             return;
         };
-        self.set_fold(Group::of(item), false, cx);
+        self.uncover(entry, cx);
+        self.select(entry, cx);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
         input.update(cx, |input, cx| {
             input.focus(window, cx);
@@ -285,9 +393,8 @@ impl Sidebar {
             InputEvent::Blur => this.commit(false, window, cx),
             _ => {}
         });
-        self.select(item, cx);
         self.editing = Some(Editing {
-            item,
+            entry,
             input,
             fresh,
             _events: events,
@@ -301,7 +408,7 @@ impl Sidebar {
         };
         let name = edit.input.read(cx).value().trim().to_owned();
         cx.emit(SidebarEvent::Rename {
-            item: edit.item,
+            entry: edit.entry,
             name,
             then_open: enter && edit.fresh,
         });
@@ -369,10 +476,13 @@ impl Sidebar {
         self.editing.is_some()
     }
 
-    fn open_menu(&mut self, item: ItemId, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.cursor = Some(item);
-        self.menu_for = Some(item);
-        cx.emit(SidebarEvent::Menu { item, at });
+    fn open_menu(&mut self, entry: Entry, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.picked.contains(&entry) {
+            self.picked.clear();
+        }
+        self.cursor = Some(entry);
+        self.menu_for = Some(entry);
+        cx.emit(SidebarEvent::Menu { entry, at });
         cx.notify();
     }
 
@@ -472,98 +582,146 @@ impl Sidebar {
         )
     }
 
-    fn header(&self, group: Group, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let t = theme(cx);
-        let folded = self.models.layout.read(cx).folded[group.index()];
-        let (label, add, id) = match group {
-            Group::Pdf => (s::PDF, s::ADD_PDF, "add-pdf"),
-            Group::Note => (s::NOTES, s::NEW_NOTE, "add-note"),
+    /// Bộ lọc bên trái, các nút tạo và thêm bên phải.
+    fn bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let geometry = self.models.geometry.clone();
+        let library = self.models.library.read(cx);
+        let at = self.cursor;
+        let into = move |group| library.place_for(group, at);
+        let (pdfs, notes) = (into(Group::Pdf), into(Group::Note));
+        let ink = theme(cx).text_secondary;
+        let label = |group: Group| -> AnyElement {
+            let (name, kind) = match group {
+                Group::Note => (s::NOTES, IconName::NotebookPen),
+                Group::Pdf => (s::PDF, IconName::FileText),
+            };
+            match self.narrow {
+                true => icon(kind, metrics::ICON_SM, ink).into_any_element(),
+                false => name.into_any_element(),
+            }
         };
-        let ring = t.focus_ring();
+        let kinds = vec![
+            (None, s::ALL_KINDS, s::ALL_KINDS.into_any_element()),
+            (Some(Group::Note), s::ONLY_NOTES, label(Group::Note)),
+            (Some(Group::Pdf), s::ONLY_PDFS, label(Group::Pdf)),
+        ];
+        let side = cx.entity();
+        let filter = segments(
+            "side-filter",
+            kinds,
+            self.models.layout.read(cx).filter,
+            space::S6,
+            cx,
+            move |kind, _, cx| side.update(cx, |side, cx| side.set_filter(kind, cx)),
+        );
+        let button = |id: &'static str, name, tip| IconButton::new(id, name, tip).small();
         div()
+            .relative()
             .h_row()
             .flex_none()
-            .h(px(metrics::GROUP_H))
-            .pl(px(space::S8))
+            .justify_between()
+            .h(px(metrics::SIDE_BAR_H))
+            .pl(px(metrics::LIST_PAD))
             .pr(px(space::S4))
             .child(
-                div()
-                    .id(("fold", group.index()))
-                    .test_support()
-                    .role(Role::Button)
-                    .aria_label(label)
-                    .aria_expanded(!folded)
-                    .tab_index(0)
-                    .keep_focus()
-                    .h_row()
-                    .flex_1()
-                    .h_full()
-                    .gap(px(space::S4))
-                    .rounded(px(radius::ROW))
-                    .focus_visible(move |d| d.shadow(ring))
-                    .text(text::LABEL)
-                    .semibold()
-                    .text_color(t.text_secondary)
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(group, cx)))
-                    .child(icon(
-                        if folded {
-                            IconName::ChevronRight
-                        } else {
-                            IconName::ChevronDown
-                        },
-                        metrics::ICON_SM,
-                        t.text_secondary,
-                    ))
-                    .child(label)
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::NORMAL)
-                            .tabular()
-                            .text_color(t.text_tertiary)
-                            .child(self.items[group.index()].len().to_string()),
-                    ),
+                canvas(
+                    move |bounds, _, _| geometry.borrow_mut().list.head = Some(bounds),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
             )
+            .child(filter)
             .child(
-                IconButton::new(id, IconName::Plus, add)
-                    .small()
-                    .on_click(cx.listener(move |this, _, window, cx| match group {
-                        Group::Pdf => this.models.dispatch(AddPdfs, window, cx),
-                        Group::Note => this.models.dispatch(NewNoteInline, window, cx),
-                    })),
+                div()
+                    .h_row()
+                    .flex_none()
+                    .child(
+                        button("add-note", IconName::NotebookPen, s::NEW_NOTE).on_click(
+                            cx.listener(move |this, _, window, cx| match notes {
+                                Some(to) => this.models.dispatch(NewNoteIn(to), window, cx),
+                                None => this.models.dispatch(NewNoteInline, window, cx),
+                            }),
+                        ),
+                    )
+                    .child(
+                        button("add-folder", IconName::FolderPlus, s::NEW_FOLDER).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                let make = MakeFolder {
+                                    name: None,
+                                    parent: None,
+                                    entries: Vec::new(),
+                                };
+                                this.models.dispatch(make, window, cx)
+                            }),
+                        ),
+                    )
+                    .child(button("add-pdf", IconName::FilePlus, s::ADD_PDF).on_click(
+                        cx.listener(move |this, _, window, cx| match pdfs {
+                            Some(to) => this.models.dispatch(AddPdfsTo(to), window, cx),
+                            None => this.models.dispatch(AddPdfs, window, cx),
+                        }),
+                    )),
             )
     }
 
-    fn row(&self, item: ItemId, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
+    fn row(&self, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
         let t = theme(cx);
+        let row = self.rows[index];
+        let entry = row.entry;
+        let item = entry.item();
         let library = self.models.library.read(cx);
         let layout = self.models.layout.read(cx);
-        let Some(title) = library.title(item) else {
+        let Some(title) = library.entry_title(entry) else {
             return div().into_any_element();
         };
-        if let Some(edit) = self.editing.as_ref().filter(|e| e.item == item) {
-            return self.edit_row(edit, cx);
+        let indent = metrics::TREE_INDENT * row.depth as f32;
+        // Mũi tên của thư mục; hàng file chừa đúng chỗ đó để các icon thẳng cột
+        let twist = {
+            let name = if row.open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            };
+            let slot = div().flex_none().size(px(metrics::ICON_SM));
+            match item {
+                Some(_) => slot,
+                None => slot.child(icon(name, metrics::ICON_SM, t.text_tertiary)),
+            }
+        };
+        if let Some(edit) = self.editing.as_ref().filter(|e| e.entry == entry) {
+            return self.edit_row(edit, indent, twist, cx);
         }
-        let selected = layout.active_item() == Some(item);
+        let picked = self.picked.contains(&entry);
+        // Đang chọn một thư mục thì chỉ nó được tô: đó là nơi file mới sẽ vào
+        let chosen = self.cursor.filter(|c| c.folder().is_some());
+        let selected = picked
+            || match chosen {
+                Some(folder) => folder == entry,
+                None => item.is_some() && layout.active_item() == item,
+            };
         let open = !layout.shows_home()
-            && (0..layout.panes().len()).any(|i| {
-                layout
-                    .active_in(i)
-                    .is_some_and(|tab| tab.kind == item.into())
+            && item.is_some_and(|item| {
+                (0..layout.panes().len()).any(|i| {
+                    layout
+                        .active_in(i)
+                        .is_some_and(|tab| tab.kind == item.into())
+                })
             });
-        let hovered = self.menu_for == Some(item) || self.hovered == Some(item);
-        let dragging = self.models.drag.read(cx).item() == Some(item);
-        let flagged = library.flagged == Some(item);
-        let cursor = self.cursor == Some(item)
+        let hovered = self.menu_for == Some(entry) || self.hovered == Some(entry);
+        let dragging = self.models.drag.read(cx).lifts(entry);
+        let flagged = item.is_some() && library.flagged == item;
+        let cursor = self.cursor == Some(entry)
             && self.focus.is_focused(window)
             && window.last_input_was_keyboard();
         let pdf = match item {
-            ItemId::Pdf(id) => library.pdf(id),
-            ItemId::Note(_) => None,
+            Some(ItemId::Pdf(id)) => library.pdf(id),
+            _ => None,
         };
         let missing = pdf.is_some_and(|p| p.status == DocStatus::Missing);
         let away = pdf.is_some_and(|p| matches!(p.status, DocStatus::DriveOff(_)));
         let offset = self.slide.as_ref().map_or(0.0, |slide| {
-            slide.from.get(&item).copied().unwrap_or(0.0)
+            slide.from.get(&entry).copied().unwrap_or(0.0)
                 * slide.part.value(cx.background_executor().now())
                 * metrics::ROW_STEP
         });
@@ -577,37 +735,52 @@ impl Sidebar {
             .when(missing, |d| d.text_color(t.text_tertiary).line_through())
             .when(away, |d| d.text_color(t.text_secondary))
             .child(title.clone());
-        let actions = hovered && !dragging && (!missing || self.menu_for == Some(item));
+        let actions = hovered && !dragging && (!missing || self.menu_for == Some(entry));
         let trailing = if actions {
             Some(
                 IconButton::new(("more", index), IconName::Ellipsis, s::row_actions(&title))
                     .small()
                     .icon_size(size::ICON)
                     .no_tip()
-                    .pressed(self.menu_for == Some(item))
+                    .pressed(self.menu_for == Some(entry))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        this.open_menu(item, event.position(), cx)
+                        this.open_menu(entry, event.position(), cx)
                     }))
                     .into_any_element(),
             )
         } else {
-            pdf.and_then(|p| self.meta(p, selected, cx))
+            match entry {
+                Entry::Folder(id) => {
+                    let count = library.count_in(id, layout.filter);
+                    (count > 0 && !row.open).then(|| {
+                        div()
+                            .flex_none()
+                            .text(text::SMALL)
+                            .tabular()
+                            .text_color(t.text_tertiary)
+                            .child(count.to_string())
+                            .into_any_element()
+                    })
+                }
+                Entry::Item(_) => pdf.and_then(|p| self.meta(p, selected, cx)),
+            }
         };
 
         let press_label = title.clone();
         let row = div()
-            .id((if item.is_pdf() { "pdf" } else { "note" }, index))
+            .id(("tree", index))
             .test_support()
             .role(Role::TreeItem)
             .aria_label(title)
             .aria_selected(selected)
+            .when(item.is_none(), |d| d.aria_expanded(row.open))
             .relative()
             .top(px(offset))
             .h_row()
             .w_full()
             .h(px(size::ROW))
             .gap(px(space::S8))
-            .pl(px(space::S8 + space::S2))
+            .pl(px(indent))
             .pr(px(if actions { space::S2 } else { space::S8 }))
             .rounded(px(radius::ROW))
             .when(hovered && !selected, |d| d.bg(hover))
@@ -618,9 +791,9 @@ impl Sidebar {
             })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 let next = if *over {
-                    Some(item)
+                    Some(entry)
                 } else {
-                    this.hovered.filter(|i| *i != item)
+                    this.hovered.filter(|e| *e != entry)
                 };
                 if this.hovered != next {
                     this.hovered = next;
@@ -631,22 +804,47 @@ impl Sidebar {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
-                    this.cursor = Some(item);
-                    if !event.modifiers.alt {
-                        let label = press_label.clone();
-                        this.models.drag.update(cx, |drag, _| {
-                            drag.press(Source::Row { item, index }, label, event.position)
-                        });
+                    let keys = event.modifiers;
+                    // Đổi vùng chọn là việc của cú bấm; ở đây chỉ chuẩn bị kéo
+                    if keys.alt || keys.shift || keys.secondary(cx) {
+                        return;
                     }
+                    let mut rows = vec![entry];
+                    if this.picked.contains(&entry) {
+                        rows.extend(this.picked.iter().filter(|e| **e != entry));
+                    } else {
+                        this.cursor = Some(entry);
+                    }
+                    let label = match rows.len() {
+                        1 => press_label.clone(),
+                        n => s::picked_rows(n).into(),
+                    };
+                    this.models.drag.update(cx, |drag, _| {
+                        drag.press(Source::Rows(rows), label, event.position)
+                    });
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.open_menu(item, event.position, cx)
+                    this.open_menu(entry, event.position, cx)
                 }),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if event.modifiers().shift {
+                    return this.pick_to(entry, cx);
+                }
+                if event.modifiers().secondary(cx) {
+                    return this.pick(entry, cx);
+                }
+                this.unpick(cx);
+                this.cursor = Some(entry);
+                let item = match entry {
+                    Entry::Item(item) => item,
+                    // Bấm đúp không gập lại thứ vừa mở
+                    Entry::Folder(_) if event.click_count() > 1 => return,
+                    Entry::Folder(id) => return this.toggle_folder(id, cx),
+                };
                 let place = if event.modifiers().alt {
                     Place::Beside
                 } else {
@@ -656,7 +854,8 @@ impl Sidebar {
                 this.models
                     .dispatch(OpenItem { item, place, keep }, window, cx);
             }))
-            .child(kind_icon(item, size::ICON, cx))
+            .child(twist)
+            .child(entry_icon(entry, row.open, cx))
             .child(name)
             .children(trailing);
         div()
@@ -728,7 +927,7 @@ impl Sidebar {
         })
     }
 
-    fn edit_row(&self, edit: &Editing, cx: &Context<Self>) -> AnyElement {
+    fn edit_row(&self, edit: &Editing, indent: f32, twist: Div, cx: &Context<Self>) -> AnyElement {
         let t = theme(cx);
         div()
             .h(px(metrics::ROW_STEP))
@@ -738,10 +937,11 @@ impl Sidebar {
                 div()
                     .h_row()
                     .h(px(size::ROW))
-                    .pl(px(space::S8 + space::S2))
+                    .pl(px(indent))
                     .pr(px(space::S4))
                     .gap(px(space::S2))
-                    .child(kind_icon(edit.item, size::ICON, cx))
+                    .child(twist.mr(px(space::S6)))
+                    .child(entry_icon(edit.entry, false, cx))
                     .child(
                         div()
                             .h_row()
@@ -758,61 +958,81 @@ impl Sidebar {
             .into_any_element()
     }
 
-    fn list(&self, group: Group, height: f32, part: f32, cx: &Context<Self>) -> impl IntoElement {
-        let index = group.index();
-        let count = self.items[index].len();
+    fn list(&self, height: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let rows = self.rows.clone();
+        let count = rows.len();
         let geometry = self.models.geometry.clone();
-        let scroll = self.scroll[index].clone();
+        let scroll = self.scroll.clone();
         let overflows = count as f32 * metrics::ROW_STEP > height + 1.0;
         div()
             .relative()
             .flex_none()
             .w_full()
-            .h(px((height * part).round()))
+            .h(px(height))
             .overflow_hidden()
             .child(
                 uniform_list(
-                    ("rows", index),
+                    "rows",
                     count,
                     cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
-                        range
-                            .map(|i| this.row(this.items[index][i], i, window, cx))
-                            .collect::<Vec<_>>()
+                        range.map(|i| this.row(i, window, cx)).collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(&self.scroll[index])
+                .track_scroll(&self.scroll)
                 .h(px(height)),
             )
             .child(
                 canvas(
                     move |bounds, _, _| {
-                        let offset = scroll.0.borrow().base_handle.offset().y;
+                        let scroll = scroll.0.borrow().base_handle.clone();
                         let mut geometry = geometry.borrow_mut();
-                        let list = &mut geometry.lists[index];
-                        list.view = (part >= 1.0).then_some(bounds);
-                        list.top = bounds.top() + offset;
-                        list.count = count;
+                        let list = &mut geometry.list;
+                        list.view = Some(bounds);
+                        list.top = bounds.top() + scroll.offset().y;
+                        list.rows = rows.clone();
+                        list.scroll = Some(scroll);
                     },
                     |_, _, _, _| {},
                 )
                 .absolute()
                 .inset_0(),
             )
-            .when(overflows && part >= 1.0, |d| {
+            .when(overflows, |d| {
                 d.child(
                     div()
                         .absolute()
                         .inset_0()
-                        .child(Scrollbar::vertical(&self.scroll[index])),
+                        .child(Scrollbar::vertical(&self.scroll)),
                 )
             })
+    }
+
+    /// Lời mời dưới cây cho loại file mà project chưa có, và chiều cao của nó.
+    fn invites(&self, cx: &Context<Self>) -> (Vec<Div>, f32) {
+        let library = self.models.library.read(cx);
+        let filter = self.models.layout.read(cx).filter;
+        let wants = |group: Group| {
+            filter.is_none_or(|only| only == group) && library.items(group).is_empty()
+        };
+        let mut height = 0.0;
+        let mut out = Vec::new();
+        for (group, tall) in [
+            (Group::Pdf, metrics::EMPTY_DROP_H),
+            (Group::Note, size::BUTTON),
+        ] {
+            if wants(group) {
+                out.push(self.empty(group, cx));
+                height += tall + space::S8;
+            }
+        }
+        (out, height)
     }
 
     fn empty(&self, group: Group, cx: &Context<Self>) -> Div {
         let t = theme(cx);
         match group {
             Group::Pdf => div()
-                .py(px(space::S2))
+                .py(px(space::S4))
                 .px(px(metrics::LIST_PAD + space::S4))
                 .child(
                     div()
@@ -839,7 +1059,7 @@ impl Sidebar {
                         )),
                 ),
             Group::Note => {
-                let no_files = self.items[Group::Pdf.index()].is_empty();
+                let no_files = self.models.library.read(cx).items(Group::Pdf).is_empty();
                 let button = Button::new("first-note", s::NEW_NOTE)
                     .icon(IconName::Plus)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -847,7 +1067,7 @@ impl Sidebar {
                     }));
                 div()
                     .flex()
-                    .py(px(space::S2))
+                    .py(px(space::S4))
                     .px(px(metrics::LIST_PAD + space::S4))
                     .child(if no_files {
                         button.wide()
@@ -974,22 +1194,14 @@ impl Sidebar {
             .children(above)
             .child(self.settings_row(cx))
     }
+}
 
-    /// Chiều cao hai danh sách. Vừa thì cao tự nhiên; không vừa thì PDF cuộn riêng, ghi chú tối đa 40%.
-    fn heights(&self, room: f32, folded: [f32; 2]) -> [f32; 2] {
-        let [pdfs, notes] = [0, 1].map(|i| self.items[i].len() as f32 * metrics::ROW_STEP);
-        if pdfs * folded[0] + notes * folded[1] <= room {
-            return [pdfs, notes];
-        }
-        let notes = if folded[0] == 0.0 {
-            notes.min(room)
-        } else {
-            notes.min((room * metrics::NOTES_MAX_FRAC).max(metrics::ROW_STEP))
-        };
-        [
-            pdfs.min((room - notes * folded[1]).max(metrics::ROW_STEP)),
-            notes,
-        ]
+fn entry_icon(entry: Entry, open: bool, cx: &App) -> AnyElement {
+    let ink = theme(cx).text_secondary;
+    match entry {
+        Entry::Item(item) => kind_icon(item, size::ICON, cx).into_any_element(),
+        Entry::Folder(_) if open => icon(IconName::FolderOpen, size::ICON, ink).into_any_element(),
+        Entry::Folder(_) => icon(IconName::Folder, size::ICON, ink).into_any_element(),
     }
 }
 
@@ -1003,17 +1215,7 @@ impl Render for Sidebar {
         {
             self.slide = None;
         }
-        let folded = self.models.layout.read(cx).folded;
-        let mut parts = [0, 1].map(|i| if folded[i] { 0.0 } else { 1.0 });
-        for (part, fold) in parts.iter_mut().zip(&mut self.folds) {
-            if fold.as_ref().is_some_and(|f| f.done(now)) {
-                *fold = None;
-            }
-            if let Some(fold) = fold {
-                *part = fold.value(now);
-            }
-        }
-        if self.slide.is_some() || self.folds.iter().any(Option::is_some) {
+        if self.slide.is_some() {
             window.request_animation_frame();
         }
 
@@ -1031,44 +1233,13 @@ impl Render for Sidebar {
             } else {
                 0.0
             }
-            + metrics::GROUP_H * 2.0
-            + metrics::GROUP_GAP
+            + metrics::SIDE_BAR_H
             + space::S8;
         let room = f32::from(window.viewport_size().height) - chrome;
-        let heights = self.heights(room, parts);
-        let squeezed = (0..2)
-            .any(|i| (self.items[i].len() as f32 * metrics::ROW_STEP) > heights[i] + 1.0)
-            && parts[1] > 0.0;
-        self.models.geometry.borrow_mut().lists = Default::default();
-
-        let t = theme(cx);
-        let edge = t.border_subtle;
-        let groups = Group::ALL.map(|group| {
-            let i = group.index();
-            let body: AnyElement = if self.items[i].is_empty() {
-                if parts[i] > 0.0 {
-                    self.empty(group, cx).into_any_element()
-                } else {
-                    div().into_any_element()
-                }
-            } else {
-                self.list(group, heights[i], parts[i], cx)
-                    .into_any_element()
-            };
-            let line = squeezed && group == Group::Note;
-            div()
-                .v_stack()
-                .flex_none()
-                .when(group == Group::Note, |d| d.mt(px(metrics::GROUP_GAP)))
-                .when(line, |d| {
-                    d.mt(px(space::S4))
-                        .pt(px(space::S4))
-                        .border_t_1()
-                        .border_color(edge)
-                })
-                .child(self.header(group, cx))
-                .child(body)
-        });
+        let (invites, taken) = self.invites(cx);
+        let full = self.rows.len() as f32 * metrics::ROW_STEP;
+        let height = full.min((room - taken - metrics::ROW_STEP).max(metrics::ROW_STEP));
+        self.models.geometry.borrow_mut().list = Default::default();
 
         let t = theme(cx);
         div()
@@ -1093,15 +1264,8 @@ impl Render for Sidebar {
                     cx.propagate()
                 }
             }))
-            .on_action(cx.listener(|this, _: &RowFold, _, cx| {
-                if let Some(item) = this.cursor {
-                    this.set_fold(Group::of(item), true, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &RowUnfold, _, cx| {
-                let group = this.cursor.map_or(Group::Pdf, Group::of);
-                this.set_fold(group, false, cx);
-            }))
+            .on_action(cx.listener(|this, _: &RowFold, _, cx| this.fold_cursor(cx)))
+            .on_action(cx.listener(|this, _: &RowUnfold, _, cx| this.unfold_cursor(cx)))
             .map(|d| match self.search_panel() {
                 Some(panel) => d.child(div().flex_1().min_h_0().child(panel.clone())),
                 None => d.child(self.search(cx)).children(summary).child(
@@ -1110,7 +1274,23 @@ impl Render for Sidebar {
                         .min_h_0()
                         .v_stack()
                         .overflow_hidden()
-                        .children(groups),
+                        .child(self.bar(cx))
+                        .child(self.list(height, cx))
+                        .children(invites)
+                        // Bấm chỗ trống là thôi chọn: thứ tạo tiếp theo không vào thư mục nào đang chọn
+                        .child(
+                            div()
+                                .id("side-blank")
+                                .test_support()
+                                .flex_1()
+                                .min_h(px(metrics::ROW_STEP))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.focus, cx);
+                                    this.picked.clear();
+                                    this.cursor = None;
+                                    cx.notify();
+                                })),
+                        ),
                 ),
             })
             .child(self.foot(window, cx))

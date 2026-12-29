@@ -10,6 +10,7 @@ mod durability;
 pub mod engine;
 pub mod fs;
 mod leftovers;
+mod moves;
 pub mod names;
 pub mod real_fs;
 mod resolve;
@@ -46,6 +47,10 @@ pub enum NoteError {
     NameTaken,
     #[error("tên không hợp lệ")]
     BadName,
+    #[error("ghi chú là một liên kết tới file khác, app không dời được")]
+    Linked,
+    #[error("còn bản nháp chưa quyết định giữ hay bỏ, hãy mở ghi chú đó trước")]
+    HasDraft,
     #[error("chữ mới chưa vào được file ({0:?})")]
     Unsaved(NoteState),
     #[error("file vừa đổi lần nữa, hãy chọn lại")]

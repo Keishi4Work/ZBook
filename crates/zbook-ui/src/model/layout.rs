@@ -1,11 +1,12 @@
 //! Pane, tab, vạch chia, nhóm gập. Luật mở và đóng nằm ở `zbook_core::workspace`; ở đây chỉ thêm phần nhìn.
 
-use crate::service::{ItemId, SavedLayout};
+use crate::service::{Group, ItemId, SavedLayout};
 use crate::theme::tokens::{motion, size};
 use crate::theme::tween::Tween;
 use crate::theme::{metrics, still};
 use gpui::{Context, Task};
 use std::time::Duration;
+use zbook_core::FolderId;
 use zbook_core::workspace::{Opened, Pane, Side, Tab, TabId, TabKind, Target, Workspace};
 
 /// Pane đang mở ra hoặc khép lại trong 200 ms.
@@ -26,7 +27,10 @@ pub struct Layout {
     pub home: bool,
     /// Phần bề rộng của pane trái.
     pub split: f32,
-    pub folded: [bool; 2],
+    /// Chỉ hiện loại file này trong sidebar.
+    pub filter: Option<Group>,
+    /// Các thư mục đang mở ra trong sidebar.
+    pub open_folders: Vec<FolderId>,
     /// File dùng gần nhất trước.
     pub recent: Vec<ItemId>,
     pub motion: Option<PaneMotion>,
@@ -64,7 +68,8 @@ impl Layout {
             workspace,
             home,
             split: saved.split.clamp(0.1, 0.9),
-            folded: saved.folded,
+            filter: saved.filter,
+            open_folders: saved.open_folders,
             recent: saved.recent.into_iter().filter(|i| exists(*i)).collect(),
             pane_ids: [1, 2],
             last_pane: 2,
@@ -88,7 +93,7 @@ impl Layout {
         cx.notify();
     }
 
-    /// Về đúng các tab lúc chụp `before`; bề rộng pane và nhóm gập giữ như bây giờ.
+    /// Về đúng các tab lúc chụp `before`; bề rộng pane, bộ lọc và thư mục đang mở giữ như bây giờ.
     pub fn restore(&mut self, before: SavedLayout, home: bool, cx: &mut Context<Self>) {
         self.workspace.restore(before.workspace);
         self.recent = before.recent;
@@ -107,7 +112,8 @@ impl Layout {
         SavedLayout {
             workspace: self.workspace.clone(),
             split: self.split,
-            folded: self.folded,
+            filter: self.filter,
+            open_folders: self.open_folders.clone(),
             recent: self.recent.clone(),
         }
     }
@@ -401,11 +407,22 @@ impl Layout {
         }
     }
 
-    pub fn set_folded(&mut self, group: usize, folded: bool, cx: &mut Context<Self>) {
-        if self.folded[group] != folded {
-            self.folded[group] = folded;
+    pub fn set_filter(&mut self, filter: Option<Group>, cx: &mut Context<Self>) {
+        if self.filter != filter {
+            self.filter = filter;
             cx.notify();
         }
+    }
+
+    pub fn open_folder(&mut self, id: FolderId, open: bool, cx: &mut Context<Self>) {
+        if self.open_folders.contains(&id) == open {
+            return;
+        }
+        match open {
+            true => self.open_folders.push(id),
+            false => self.open_folders.retain(|f| *f != id),
+        }
+        cx.notify();
     }
 
     /// Đưa file đang mở lên đầu danh sách dùng gần nhất.

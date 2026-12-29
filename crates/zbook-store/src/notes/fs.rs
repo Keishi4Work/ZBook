@@ -39,6 +39,12 @@ pub trait NoteFs: Send + Sync + 'static {
 
     fn remove(&self, path: &Path) -> io::Result<()>;
 
+    /// Tạo một thư mục; thư mục cha phải có sẵn.
+    fn create_dir(&self, path: &Path) -> io::Result<()>;
+
+    /// Xóa thư mục, chỉ khi nó trống.
+    fn remove_dir(&self, path: &Path) -> io::Result<()>;
+
     /// Đẩy thay đổi tên trong thư mục xuống đĩa. Hệ không cần thì trả `Ok`.
     fn sync_dir(&self, dir: &Path) -> io::Result<()>;
 

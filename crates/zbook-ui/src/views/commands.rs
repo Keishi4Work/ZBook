@@ -287,6 +287,24 @@ pub fn commands(state: State) -> Vec<Command> {
         Box::new(RowMoveDown),
     );
     add(
+        row || reading,
+        I::Folder,
+        s::MOVE_TO,
+        Some(keys::MOVE_TO),
+        Box::new(RowMoveTo),
+    );
+    add(
+        project,
+        I::FolderPlus,
+        s::NEW_FOLDER,
+        None,
+        Box::new(MakeFolder {
+            name: None,
+            parent: None,
+            entries: Vec::new(),
+        }),
+    );
+    add(
         row,
         I::PenLine,
         s::CMD_RENAME,

@@ -19,7 +19,13 @@ fn foreign(bytes: &[u8]) -> bool {
 impl Engine {
     /// Dọn cả project, khi mở project.
     pub(super) fn recover_project(&mut self, project_dir: &Path, project_uuid: &str) -> Result<()> {
-        let mut stack = vec![project_dir.to_path_buf()];
+        self.recover_under(project_dir, project_dir, project_uuid);
+        Ok(())
+    }
+
+    /// Dọn thư mục này và mọi thư mục con.
+    pub(super) fn recover_under(&mut self, project_dir: &Path, dir: &Path, project_uuid: &str) {
+        let mut stack = vec![dir.to_path_buf()];
         while let Some(dir) = stack.pop() {
             // Một thư mục con hỏng không được cản phần còn lại.
             let Ok(items) = self.fs.list(&dir) else {
@@ -36,7 +42,6 @@ impl Engine {
                 self.recover_link(project_dir, &dir.join(n), project_uuid);
             }
         }
-        Ok(())
     }
 
     /// Trước khi mở một note.
