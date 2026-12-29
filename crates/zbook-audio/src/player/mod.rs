@@ -22,8 +22,10 @@ const AHEAD_MS: usize = 160;
 const TICK: Duration = Duration::from_millis(15);
 /// Tắt hẳn thiết bị khi im chừng này, để máy được nghỉ.
 const REST: Duration = Duration::from_secs(5);
-/// Loa báo lỗi liền chừng này lần mà không lấy mẫu nào thì mở lại.
+/// Loa báo lỗi chừng này lần mà chưa lần nào chạy êm bằng ấy nhịp thì mở lại.
 const FAULTS: u32 = 20;
+/// Mở lại liền chừng này lần vẫn không êm thì dừng và báo lỗi.
+const REOPENS: u32 = 3;
 
 enum Command {
     Push {
@@ -123,8 +125,13 @@ struct Meter {
     skip_to: AtomicU64,
     playing: AtomicBool,
     broken: AtomicBool,
-    /// Số lỗi liên tiếp của loa, về 0 mỗi khi loa còn lấy mẫu.
+    /// Số lỗi từ lần chạy êm gần nhất.
     faults: AtomicU32,
+    /// Số nhịp lấy mẫu từ lỗi gần nhất. Lấy mẫu xong vẫn có thể lỗi lúc ghi ra loa,
+    /// nên một nhịp chưa chứng tỏ là loa chạy.
+    calm: AtomicU32,
+    /// Đã từng chạy êm.
+    well: AtomicBool,
     /// Từ lúc rút tới lúc ra loa, micro giây.
     latency: AtomicU64,
 }
@@ -146,6 +153,8 @@ struct Loop {
     inbox: flume::Receiver<Command>,
     shared: Arc<Shared>,
     device: Option<Device>,
+    /// Số lần mở lại liền nhau mà loa chưa chạy êm.
+    reopens: u32,
     playing: bool,
     finished: bool,
     place: Option<Place>,
@@ -159,6 +168,7 @@ impl Loop {
             inbox,
             shared,
             device: None,
+            reopens: 0,
             playing: false,
             finished: false,
             place: None,
@@ -224,7 +234,13 @@ impl Loop {
             && d.meter.broken.load(Ordering::Acquire)
         {
             // Rút tai nghe hay đổi loa: mở lại trên thiết bị mặc định mới
+            let well = d.meter.well.load(Ordering::Acquire);
             self.device = None;
+            self.reopens = if well { 1 } else { self.reopens + 1 };
+            if self.reopens > REOPENS {
+                self.reopens = 0;
+                bail!("loa nhận kết nối nhưng không phát được tiếng");
+            }
         }
         if self.playing && self.device.is_none() {
             self.device = Some(open()?);
@@ -293,6 +309,7 @@ impl Meter {
     /// hay PulseAudio khởi động lại, nên lỗi liền nhau nhiều lần thì coi là mất.
     /// `true` khi nên ghi vào nhật ký.
     fn fault(&self) -> bool {
+        self.calm.store(0, Ordering::Release);
         let before = self.faults.fetch_add(1, Ordering::AcqRel);
         if before + 1 >= FAULTS {
             self.broken.store(true, Ordering::Release);
@@ -301,7 +318,10 @@ impl Meter {
     }
 
     fn alive(&self) {
-        self.faults.store(0, Ordering::Release);
+        if self.calm.fetch_add(1, Ordering::AcqRel) + 1 == FAULTS {
+            self.faults.store(0, Ordering::Release);
+            self.well.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -512,15 +532,24 @@ mod tests {
     #[test]
     fn a_speaker_that_only_reports_errors_is_opened_again() {
         let meter = Meter::default();
-        // Lỗi lẻ tẻ, loa vẫn lấy mẫu
+        // Lỗi lẻ tẻ, giữa hai lỗi loa vẫn chạy
         for _ in 0..FAULTS * 2 {
             assert!(meter.fault());
-            meter.alive();
+            (0..FAULTS).for_each(|_| meter.alive());
         }
         assert!(!meter.broken.load(Ordering::Acquire));
         let logged = (0..FAULTS).filter(|_| meter.fault()).count();
         assert_eq!(logged, 1);
         assert!(meter.broken.load(Ordering::Acquire));
+
+        // Lấy mẫu được mà lần ghi nào cũng lỗi
+        let meter = Meter::default();
+        for _ in 0..FAULTS {
+            meter.alive();
+            meter.fault();
+        }
+        assert!(meter.broken.load(Ordering::Acquire));
+        assert!(!meter.well.load(Ordering::Acquire));
     }
 
     #[test]

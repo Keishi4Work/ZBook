@@ -313,6 +313,7 @@ GNOME Shell 46 ẩn, fcitx5 5.1.7, Unikey kiểu Telex, bài gõ ở `prototypes
 ## Còn yếu, đã biết
 
 - Thư mục (lượt soát 29/12, chưa sửa, không mất chữ): app khác chỉ đổi hoa thường hay cách ghép dấu của tên thư mục thì tạo hoặc dời ghi chú vào đó báo trùng tên; dời cả thư mục sang cấp khác làm đứt liên kết tượng trưng tương đối nằm bên trong.
+- Đổi tên một ghi chú còn nháp chưa trả lời đúng lúc ổ chứa nháp đầy hoặc lỗi: nháp vẫn còn trên đĩa nhưng app không tự mời khôi phục nữa. Cách sửa: lúc mở project, liệt kê cả nháp không khớp ghi chú nào.
 - Giọng và AI cùng lên một card trong cùng vài giây thì vẫn có thể thiếu VRAM: giọng chỉ buông card giữa hai câu.
 - Ngưỡng `text::quality` mới thử trên văn bản mẫu.
 - Sách tiếng Việt từng bị quét bằng OCR tiếng Anh, mất hết dấu, có thể được coi là dùng được.

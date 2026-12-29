@@ -229,6 +229,7 @@ impl Engine {
             return Ok(());
         }
         let dir = note.path().parent().map(Path::to_path_buf);
+        let mut failed = None;
         for mut d in self.pending_drafts(&note.project_uuid)? {
             if !same_note(&d.file.note_path, was) {
                 continue;
@@ -244,9 +245,12 @@ impl Engine {
                     *other = moved;
                 }
             }
-            drafts::store(&*self.fs, &self.drafts_dir, &d.path, &d.file)?;
+            // Một nháp không ghi được thì các nháp sau vẫn phải theo
+            if let Err(e) = drafts::store(&*self.fs, &self.drafts_dir, &d.path, &d.file) {
+                failed = Some(e);
+            }
         }
-        Ok(())
+        failed.map_or(Ok(()), |e| Err(e.into()))
     }
 
     fn follow_open(&mut self, note: &NoteRef, now: Duration) {
