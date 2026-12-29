@@ -2,7 +2,8 @@ use super::*;
 use crate::export::Target;
 use crate::script::Layout;
 use crate::studio::PageText;
-use crate::studio::tests::{Fake, pages, reader, studio};
+use crate::studio::tests::{Fake, cast, pages, reader, studio};
+use crate::voice::Voice;
 use crate::voice::aac::{FRAME, Frames, RATE};
 use crate::worker::{Eyes, Look, Mouth};
 use std::collections::VecDeque;
@@ -183,7 +184,7 @@ impl Mouth for Slow {
         std::thread::sleep(self.1);
         self.0.speak(words, voice)
     }
-    fn align(&mut self, _: &[&str], _: &Frames) -> Result<Option<Vec<Mark>>> {
+    fn align(&mut self, _: &[&str], _: &Voice, _: &Frames) -> Result<Option<Vec<Mark>>> {
         Ok(Some(Vec::new()))
     }
 }
@@ -360,10 +361,7 @@ fn a_new_voice_does_not_spoil_the_file_being_exported() {
     let r = slow(60);
     r.export("a.m4b");
     r.until(|v| matches!(v.export, Some(Exporting::Working(Step::Sentences(2.., ..)))));
-    r.narrator.send(Command::Voice(Voice {
-        codes: "khác".into(),
-        speaker: "2".into(),
-    }));
+    r.narrator.send(Command::Voice(cast("khác", "en")));
     assert!(r.exported());
     let said = r.fake.take();
     let said = said.iter().filter(|l| l.starts_with("speak")).count();
@@ -489,8 +487,13 @@ impl Mouth for Moody {
         self.fake.speak(words, voice)
     }
 
-    fn align(&mut self, words: &[&str], frames: &Frames) -> Result<Option<Vec<Mark>>> {
-        self.fake.align(words, frames)
+    fn align(
+        &mut self,
+        words: &[&str],
+        voice: &Voice,
+        frames: &Frames,
+    ) -> Result<Option<Vec<Mark>>> {
+        self.fake.align(words, voice, frames)
     }
 }
 
@@ -534,10 +537,7 @@ fn seasons() -> Vec<PageText> {
 }
 
 fn other_voice() -> Command {
-    Command::Voice(Voice {
-        codes: "khác".into(),
-        speaker: "khác".into(),
-    })
+    Command::Voice(cast("khác", "en"))
 }
 
 #[test]

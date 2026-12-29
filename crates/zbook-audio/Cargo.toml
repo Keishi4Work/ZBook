@@ -19,6 +19,8 @@ cpal = "0.18.2"
 # Nén tiếng ngay khi tạo xong từng câu, nên xuất file chỉ là ghép lại.
 fdk-aac = "0.8.0"
 libloading = "0.9.1"
+# Model Phonon đọc tiếng Anh, của chính hãng, thuần Rust. Khóa đúng số: đổi bản là đổi cách đọc số và ký hiệu.
+ptts = { version = "=0.10.2", features = ["hf"] }
 regex = "1"
 rtrb = "0.3"
 rusqlite.workspace = true
@@ -28,6 +30,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
+# Chỉ để đặt số luồng cho `ptts`.
+xn = "=0.2.16"
 zstd.workspace = true
 
 [dev-dependencies]

@@ -2227,10 +2227,10 @@ async fn clearing_sees_what_was_just_typed(cx: &mut TestAppContext) {
 
 static KIT_FILES: OnceLock<Vec<Part>> = OnceLock::new();
 
-/// Gói giọng có hai file, gói tô từ có một.
+/// Gói giọng có hai file, hai gói còn lại mỗi gói một file.
 fn kit_parts(kit: Kit) -> &'static [Part] {
     let parts = KIT_FILES.get_or_init(|| {
-        let names = ["giong", "tu-dien", "can-chu"];
+        let names = ["giong", "tu-dien", "can-chu", "tieng-anh"];
         let files = names.map(|name| (name, name.repeat(20_000).into_bytes()));
         let files = Vec::leak(files.into());
         let at = serve(files);
@@ -2244,7 +2244,8 @@ fn kit_parts(kit: Kit) -> &'static [Part] {
     });
     match kit {
         Kit::Voice => &parts[..2],
-        Kit::Words => &parts[2..],
+        Kit::Words => &parts[2..3],
+        Kit::English => &parts[3..],
     }
 }
 

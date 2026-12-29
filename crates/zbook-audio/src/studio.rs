@@ -4,16 +4,20 @@
 use crate::script::{Chapter, Choice, Layout, Page, Passage, Pause, Script, Sentence, Span};
 use crate::shelf::{Key, Shelf};
 use crate::voice::aac::{FRAME, RATE};
-use crate::voice::{Speech, Voice};
+use crate::voice::{Cast, Speech, Voice, sounds_english};
 use crate::worker::{Eyes, Fault, Look, Mouth, text_hash};
 use anyhow::{Result, ensure};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
+use zbook_core::text::quality::{Lang, guess_lang};
 use zbook_pdf::{CharBox, OutlineItem};
 
 /// Đổi cách đọc hay cách nén thì tăng số này: câu cũ sẽ được làm lại.
 const RECIPE: &str = "vieneu-v3-turbo-q8 2";
+const ENGLISH_RECIPE: &str = "phonon-31m-en-q8 1";
+/// Xem chừng này trang, rải đều, là biết sách viết bằng tiếng gì.
+const TASTE: usize = 40;
 /// Mỗi lần hỏi kiểu chữ của chừng này trang.
 const LOOK_BATCH: u32 = 64;
 /// Point, cho trang không mở được để đo.
@@ -46,6 +50,8 @@ pub struct Studio {
     shelf: Shelf,
     eyes: Box<dyn Eyes>,
     reader: Reader,
+    /// Cả cuốn là tiếng Anh.
+    english_book: bool,
     /// Số trang liền nhau không nhìn được bố cục.
     blind: u32,
 }
@@ -55,10 +61,12 @@ fn refused(e: &anyhow::Error) -> bool {
     matches!(e.downcast_ref(), Some(Fault::Refused(_)))
 }
 
-/// Ai đọc: miệng nào, giọng nào.
+/// Ai đọc: miệng nào, những giọng nào.
 pub struct Reader {
     pub mouth: Box<dyn Mouth>,
-    pub voice: Voice,
+    pub cast: Cast,
+    /// Có gói tiếng Anh thì câu tiếng Anh giao cho giọng riêng.
+    pub english: bool,
     /// Có model căn chữ thì câu cũ thiếu mốc từ sẽ được căn thêm.
     pub aligns: bool,
 }
@@ -74,6 +82,10 @@ impl Studio {
         mut progress: impl FnMut(u32, u32),
     ) -> Result<Self> {
         let total = pages.len() as u32;
+        let taste: Vec<&str> = (pages.iter().step_by(pages.len().div_ceil(TASTE).max(1)))
+            .map(|p| p.text.as_str())
+            .collect();
+        let english_book = guess_lang(&taste.join("\n")) == Some(Lang::En);
         let mut looks: HashMap<u32, Look> = shelf.looks()?.into_iter().collect();
         let mut at = 0;
         while at < total {
@@ -108,6 +120,7 @@ impl Studio {
             shelf,
             eyes,
             reader,
+            english_book,
             blind: 0,
         })
     }
@@ -185,9 +198,22 @@ impl Studio {
         self.script.read(from)
     }
 
+    /// Ai đọc câu này.
+    fn voice_of(&self, words: &[&str]) -> &Voice {
+        if self.reader.english && sounds_english(words, self.english_book) {
+            &self.reader.cast.english
+        } else {
+            &self.reader.cast.main
+        }
+    }
+
     pub fn key(&self, sentence: &Sentence) -> Key {
         let mut hash = blake3::Hasher::new();
-        for part in [RECIPE, &self.reader.voice.codes, &self.reader.voice.speaker] {
+        let parts = match self.voice_of(&texts(sentence)) {
+            Voice::Viet { codes, speaker } => [RECIPE, codes, speaker],
+            Voice::English { file } => [ENGLISH_RECIPE, file, ""],
+        };
+        for part in parts {
             hash.update(part.as_bytes()).update(b"\0");
         }
         for w in &sentence.words {
@@ -216,8 +242,9 @@ impl Studio {
     }
 
     fn make(&mut self, key: &Key, words: &[&str]) -> Result<Speech> {
+        let voice = self.voice_of(words).clone();
         let speech = Speech {
-            frames: self.reader.mouth.speak(words, &self.reader.voice)?,
+            frames: self.reader.mouth.speak(words, &voice)?,
             marks: None,
         };
         self.shelf.put_speech(key, &speech)?;
@@ -234,7 +261,8 @@ impl Studio {
         };
         if speech.marks.is_none() && self.reader.aligns {
             // Căn không được thì vẫn còn tiếng: câu này chỉ tô cả câu
-            speech.marks = match self.reader.mouth.align(&words, &speech.frames) {
+            let voice = self.voice_of(&words).clone();
+            speech.marks = match self.reader.mouth.align(&words, &voice, &speech.frames) {
                 Ok(marks) => marks,
                 Err(e) => {
                     eprintln!("nghe sách: không căn được chữ: {e:#}");
@@ -250,12 +278,12 @@ impl Studio {
         Ok(Arc::new(speech))
     }
 
-    pub fn voice(&self) -> &Voice {
-        &self.reader.voice
+    pub fn cast(&self) -> &Cast {
+        &self.reader.cast
     }
 
-    pub fn set_voice(&mut self, voice: Voice) {
-        self.reader.voice = voice;
+    pub fn set_cast(&mut self, cast: Cast) {
+        self.reader.cast = cast;
     }
 
     pub(crate) fn shelf(&self) -> &Shelf {
@@ -353,16 +381,20 @@ pub(crate) mod tests {
     }
 
     impl Mouth for Fake {
-        fn speak(&mut self, words: &[&str], _: &Voice) -> Result<Frames> {
+        fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<Frames> {
             let text = words.join(" ");
-            self.note(format!("speak {text}"));
+            let who = match voice {
+                Voice::Viet { .. } => "speak",
+                Voice::English { .. } => "english",
+            };
+            self.note(format!("{who} {text}"));
             if self.breaks.is_some_and(|b| text.contains(b)) {
                 bail!("câu hỏng");
             }
             silence(words.len() * 5)
         }
 
-        fn align(&mut self, words: &[&str], _: &Frames) -> Result<Option<Vec<Mark>>> {
+        fn align(&mut self, words: &[&str], _: &Voice, _: &Frames) -> Result<Option<Vec<Mark>>> {
             self.note(format!("align {}", words.join(" ")));
             Ok(Some(Vec::new()))
         }
@@ -391,14 +423,23 @@ pub(crate) mod tests {
     }
 
     pub fn reader(mouth: impl Mouth + 'static, aligns: bool) -> Reader {
-        let voice = Voice {
-            codes: "1".into(),
-            speaker: "2".into(),
-        };
         Reader {
             mouth: Box::new(mouth),
-            voice,
+            cast: cast("1", "en"),
+            english: false,
             aligns,
+        }
+    }
+
+    pub fn cast(codes: &str, english: &str) -> Cast {
+        Cast {
+            main: Voice::Viet {
+                codes: codes.into(),
+                speaker: "2".into(),
+            },
+            english: Voice::English {
+                file: english.into(),
+            },
         }
     }
 
@@ -462,11 +503,40 @@ pub(crate) mod tests {
         assert_eq!(s.speech(&all[0]).unwrap().marks, Some(Vec::new()));
         assert_eq!(fake.take(), ["align Câu thứ nhất ở đây."]);
 
-        s.set_voice(Voice {
-            codes: "khác".into(),
-            speaker: "2".into(),
-        });
+        s.set_cast(cast("khác", "en"));
         assert_eq!(s.ready(&s.key(&all[0])).unwrap(), None);
+    }
+
+    #[test]
+    fn english_sentences_get_their_own_voice_once_it_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = pages(&[&[
+            "Tác giả mở đầu chương này bằng một câu hỏi về trí nhớ của con người.",
+            "",
+            "",
+            "The memory of what we read is not a copy of the page.",
+            "",
+            "",
+            "Ông gọi đó là the testing effect của việc học.",
+        ]]);
+        let mut fake = Fake::default();
+        let mut read = |english: bool| {
+            let mut s = studio(dir.path(), &book, &fake);
+            s.reader.english = english;
+            let all = s.sentences(0..1, |_, _| Ok(())).unwrap();
+            all.iter().for_each(|one| drop(s.speech(one).unwrap()));
+            let said = fake.take().into_iter();
+            let said: Vec<_> = said.filter(|l| !l.starts_with("l")).collect();
+            fake = Fake::default();
+            said
+        };
+        let first = read(false);
+        assert_eq!(first.len(), 3);
+        assert!(first.iter().all(|l| l.starts_with("speak ")), "{first:?}");
+        // Tải thêm gói tiếng Anh thì chỉ câu tiếng Anh phải làm lại
+        let line = "english The memory of what we read is not a copy of the page.";
+        assert_eq!(read(true), [line]);
+        assert_eq!(read(true), [""; 0]);
     }
 
     #[test]
@@ -512,7 +582,7 @@ pub(crate) mod tests {
             self.fake.speak(words, v)
         }
 
-        fn align(&mut self, _: &[&str], _: &Frames) -> Result<Option<Vec<Mark>>> {
+        fn align(&mut self, _: &[&str], _: &Voice, _: &Frames) -> Result<Option<Vec<Mark>>> {
             let fault = if self.dies {
                 Fault::Gone
             } else {

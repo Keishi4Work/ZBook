@@ -64,10 +64,10 @@ pub fn export(
     mut step: impl FnMut(&mut Studio, Step) -> Result<()>,
 ) -> Result<Report> {
     // Người nghe đổi giọng giữa chừng thì file vẫn chỉ một giọng, và tiếng đã tạo vẫn tìm lại được
-    let voice = studio.voice().clone();
+    let cast = studio.cast().clone();
     let mut step = move |studio: &mut Studio, at| {
         let done = step(studio, at);
-        studio.set_voice(voice.clone());
+        studio.set_cast(cast.clone());
         done
     };
     let total = job.pages.len() as u32;

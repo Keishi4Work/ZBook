@@ -17,6 +17,8 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Nghe sách (28/12, PR 27):** đọc PDF thành tiếng trong app và xuất `.m4b`, xem `docs/11-nghe-sach.md`. Keishi đã chọn giọng, chưa duyệt giao diện. Đã kiểm gì, chưa kiểm gì: mục 7 của tài liệu đó.
 
+**Giọng chuyên tiếng Anh (29/12):** Keishi thấy VieNeu đọc tiếng Anh khó nghe. Thêm Phonon 31M làm gói tải thứ ba: câu tiếng Anh giao cho nó, câu Việt và câu Việt xen tiếng Anh vẫn của VieNeu (`docs/11-nghe-sach.md` mục 2). CI chưa chạy: hạn mức GitHub Actions hết tới tháng 01/2027, mới kiểm ở máy build. Chờ Keishi nghe.
+
 ## Mốc
 
 | Mốc | Trạng thái | Ghi chú |
@@ -74,6 +76,8 @@ Trên Windows mới biên dịch và chạy test (CI, và Wine ở máy build), 
 | Nghe sách: đọc gì, bỏ gì | Danh sách ở `docs/11-nghe-sach.md` mục 2. Phần bị bỏ phủ mờ trên trang lúc đang nghe |
 | Trang chờ OCR lúc nghe | Nghe thì bỏ qua trang đó, xuất file thì từ chối và nói còn mấy trang |
 | Tốc độ, giọng, cách tô | Chung cho mọi sách |
+| Giọng nào đọc câu nào | Theo từng câu, không trộn hai giọng trong một câu. Câu dưới 6 từ theo tiếng của cả cuốn |
+| Gói tiếng Anh | Tùy chọn, tải riêng; chưa tải thì VieNeu đọc hết như trước. Tải xong là dùng, không có nút tắt riêng: muốn thôi thì xóa gói |
 | Tiếng đã tạo của sách đã bỏ khỏi app | Giữ lại, tính vào "Tiếng đã tạo" trong Cài đặt, xóa bằng "Xóa hết" |
 | "Đã đọc" bằng tai | Nghe từ 80% số chữ được đọc của trang trở lên |
 | Nơi nhận file mới | Thư mục đang chọn; đang chọn một file thì là thư mục chứa nó, trừ khi file đó nằm trong thư mục có sẵn của loại kia. Không chọn gì thì PDF vào "PDF", ghi chú vào "Ghi chú", dù hai thư mục đã đổi tên hay dời; đã gỡ thì ra ngoài cùng. Bấm chỗ trống dưới cây để bỏ chọn |

@@ -3,8 +3,10 @@
 pub mod aac;
 mod cut;
 mod engine;
+mod english;
 mod say;
 mod speaker;
 
 pub use engine::Gpu;
-pub use speaker::{Files, Mark, Speaker, Speech, Voice};
+pub use english::{EnglishFiles, EnglishSpeaker, sounds_english};
+pub use speaker::{Cast, Files, Mark, Speaker, Speech, Voice};
