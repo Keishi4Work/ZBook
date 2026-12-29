@@ -938,8 +938,12 @@ impl Engine {
                 })?;
             let _ = self.fs.sync_dir(&dir);
         }
+        let was = self.bufs[i].p.note.rel_path.clone();
         self.moved_to(i, &new);
-        Ok(self.bufs[i].p.note.rel_path.clone())
+        let note = self.bufs[i].p.note.clone();
+        // File đã đổi tên xong: nháp không theo được thì nó vẫn còn nguyên trên đĩa
+        let _ = self.carry_drafts(&note, &was);
+        Ok(note.rel_path)
     }
 
     /// Xóa note: mọi bản còn lại đều vào Thùng rác, kể cả chữ chưa kịp lưu và bản của app khác.

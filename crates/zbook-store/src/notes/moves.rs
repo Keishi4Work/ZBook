@@ -216,15 +216,35 @@ impl Engine {
     /// trong đó không còn lối vào.
     pub(super) fn follow(&mut self, note: &NoteRef, was: &Path, now: Duration) -> Result<()> {
         self.follow_open(note, now);
-        let left = matches!(read_opt(&*self.fs, &note.project_dir.join(was)), Ok(None));
-        if !left || same_note(was, &note.rel_path) {
+        match read_opt(&*self.fs, &note.project_dir.join(was)) {
+            Ok(None) => self.carry_drafts(note, was),
+            // Chỗ cũ còn file: nháp là của file đó
+            _ => Ok(()),
+        }
+    }
+
+    /// Nháp của các lần mở trước đi theo note từ `was` sang `note.rel_path`.
+    pub(super) fn carry_drafts(&mut self, note: &NoteRef, was: &Path) -> Result<()> {
+        if same_note(was, &note.rel_path) {
             return Ok(());
         }
+        let dir = note.path().parent().map(Path::to_path_buf);
         for mut d in self.pending_drafts(&note.project_uuid)? {
-            if same_note(&d.file.note_path, was) {
-                d.file.note_path = note.rel_path.clone();
-                drafts::store(&*self.fs, &self.drafts_dir, &d.path, &d.file)?;
+            if !same_note(&d.file.note_path, was) {
+                continue;
             }
+            d.file.note_path = note.rel_path.clone();
+            // Bản của app khác nằm cạnh note, nên đổi tên cả thư mục thì nó cũng sang chỗ mới
+            for other in &mut d.file.others {
+                let moved = dir.as_ref().map(|dir| dir.join(name_of(other)));
+                if let Some(moved) = moved
+                    && matches!(read_opt(&*self.fs, other), Ok(None))
+                    && matches!(read_opt(&*self.fs, &moved), Ok(Some(_)))
+                {
+                    *other = moved;
+                }
+            }
+            drafts::store(&*self.fs, &self.drafts_dir, &d.path, &d.file)?;
         }
         Ok(())
     }

@@ -108,7 +108,7 @@ impl Engine {
     ) -> Result<()> {
         let (tmp, bak) = (&side.with_extension("tmp"), &side.with_extension("bak"));
         let info: Option<Sidecar> = serde_json::from_slice(&self.fs.read(side)?).ok();
-        let Some(info) = info else {
+        let Some(mut info) = info else {
             // File kèm ghi dở nghĩa là chưa tới bước ghi file tạm.
             if read_opt(&*self.fs, tmp)?.is_none() && read_opt(&*self.fs, bak)?.is_none() {
                 self.fs.remove(side)?;
@@ -121,6 +121,14 @@ impl Engine {
         // File phụ luôn nằm cạnh file thật. Không tin đường dẫn tuyệt đối đã ghi: project có thể là
         // bản chép của một project khác vẫn còn trên máy.
         let target = side.with_file_name(info.target.file_name().unwrap_or_default());
+        // Thư mục chứa note có thể đã đổi tên từ lúc đó: nháp phải mang tên hiện nay thì mới còn được hỏi
+        let at = project_dir.join(&info.note_path);
+        if let Ok(rel) = target.strip_prefix(project_dir)
+            && self.fs.link_target(&at).is_none()
+            && read_opt(&*self.fs, &at)?.is_none()
+        {
+            info.note_path = rel.to_path_buf();
+        }
 
         if let Some(old) = read_opt(&*self.fs, bak)? {
             match read_opt(&*self.fs, &target)? {

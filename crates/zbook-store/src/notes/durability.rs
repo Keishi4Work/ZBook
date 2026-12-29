@@ -1797,9 +1797,44 @@ fn d14_nhap_cu_theo_thu_muc_app_khac_doi() {
     assert_eq!(app.pending()[0].file.note_path, Path::new("X/a.md"));
     std::fs::rename(p.join("X"), p.join("Y")).unwrap();
     follow();
-    let (_e, drafts) = app.open(1, "Y/a.md");
+    let (e, drafts) = app.open(1, "Y/a.md");
     assert_eq!(drafts.len(), 1);
     assert_eq!(drafts[0].file.text, "chữ chỉ có trong nháp");
+    drop(e);
+
+    // Đổi tên ngay trong app khi chưa trả lời nháp
+    wait(app.s.rename(note(dir.path(), 1, "Y/a.md"), "b".into())).unwrap();
+    let (_e, drafts) = app.open(1, "Y/b.md");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].file.text, "chữ chỉ có trong nháp");
+}
+
+/// App chết giữa lúc ghi, rồi app khác đổi tên thư mục: phần ghi dở vẫn được hỏi ở chỗ mới.
+#[test]
+fn d14_phan_ghi_do_theo_thu_muc_moi() {
+    use super::engine::Sidecar;
+    use super::text::Hash;
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let p = dir.path().join("project");
+    std::fs::create_dir(p.join("Y")).unwrap();
+    std::fs::write(p.join("Y/a.md"), "cũ").unwrap();
+    let side = Sidecar {
+        project_uuid: "p".into(),
+        note_path: "X/a.md".into(),
+        target: p.join("X/a.md"),
+        base: Some(Hash::of("cũ".as_bytes())),
+        new: Hash::of("mới".as_bytes()),
+    };
+    std::fs::write(
+        p.join("Y/.~zbook-1.json"),
+        serde_json::to_vec(&side).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(p.join("Y/.~zbook-1.tmp"), "mới").unwrap();
+    let (_e, drafts) = app.open(1, "Y/a.md");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].file.text, "mới");
 }
 
 #[test]

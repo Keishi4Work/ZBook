@@ -423,8 +423,15 @@ impl Backend {
         let names: Vec<String> = going.iter().map(|n| note_key(&n.rel_path)).collect();
         let mut there = BTreeSet::new();
         if !going.is_empty() {
-            for item in std::fs::read_dir(p.folder.join(into))? {
-                there.insert(note_key(&item?.file_name().to_string_lossy()));
+            match std::fs::read_dir(p.folder.join(into)) {
+                Ok(items) => {
+                    for item in items {
+                        there.insert(note_key(&item?.file_name().to_string_lossy()));
+                    }
+                }
+                // Thư mục chỉ còn trong kho: dời ghi chú đầu tiên vào thì nó được tạo lại
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
             }
         }
         for n in going {
