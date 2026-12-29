@@ -29,6 +29,7 @@ impl SettingsView {
                 .gap(px(space::S8))
                 .child(self.kits(info, cx))
                 .children(problem.map(|why| refused(why.into(), cx)))
+                .children(info.runs.clone().map(|runs| hint(runs, cx)))
                 .into_any_element(),
         );
         parts.extend(self.running(cx).map(IntoElement::into_any_element));

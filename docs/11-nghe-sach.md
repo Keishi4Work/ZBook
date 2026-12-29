@@ -49,14 +49,26 @@ Chờ quá 15 giây thì không tự phát, chỉ báo "Nghe được rồi". Ph
 
 ### Tốc độ xuất và card đồ họa
 
-Xuất file chạy bằng CPU, bỏ bước căn từng từ. `libaudiocpp` đã có Vulkan nhưng app **chưa tự dùng card**, vì chưa có số đo trên máy thật và model dạy học đã chiếm khoảng 3,3 trong 4 GB VRAM.
+Xuất file bỏ bước căn từng từ. Giọng chạy trên card đồ họa rời khi có chỗ, không thì bằng CPU; căn chữ luôn bằng CPU. Đo trên máy Keishi (`--voice-bench`, 29/12/2026), tính bằng lần thời gian thực:
+
+| Cách chạy | Tốc độ | VRAM thêm |
+|---|---|---|
+| CPU, 1 × 6 / 2 × 3 / 3 × 2 (tiến trình × luồng) | 4,46 / 4,72 / 5,06 | |
+| GPU tích hợp của Ryzen 4600H, một mình / kèm CPU | 4,13 / 4,47 | |
+| GTX 1650 Ti, một mình / kèm CPU | 6,72 / **7,74** | 310 / 270 MB |
+
+App tự chọn (`listen/card.rs`, `RemoteMouth` trong `worker.rs`):
+
+- Chỉ dùng card rời, chế độ "kèm CPU" (`gpuN+cpu`: phần giải mã nhỏ ở lại CPU). Danh sách card lấy từ `llama-server --list-devices`; tiến trình làm giọng soát lại đúng tên card.
+- Phải còn trống 450 MiB, **cộng phần AI sắp chiếm** nếu model dạy học chưa nạp (`LlamaServer::vram_to_come`). Thiếu bước này thì AI không đủ VRAM, tụt bậc và nhớ bậc chậm cho các lần sau.
+- Hết chỗ thì chạy CPU và mỗi phút hỏi lại một lần.
+- Card làm hỏng một câu thì mở lại tiến trình và thử lại một lần, vẫn hỏng thì câu đó làm bằng CPU và sách tiếp tục bằng CPU. CPU cũng hỏng thì là lỗi của câu. Bỏ card ba lần thì thôi tới lần mở sách sau.
+- Cài đặt > Giọng đọc ghi đang tạo giọng bằng gì, và vì sao không dùng card.
 
 ```
 zbook --voice-bench                # đóng app trước; đo CPU 1, 2, 3 tiến trình và từng card, ghi logs/voice-bench.txt
-ZBOOK_VOICE_DEVICE=gpu0 zbook      # làm giọng bằng card đầu tiên; gpu0+cpu: phần giải mã nhỏ ở lại CPU
+ZBOOK_VOICE_DEVICE=cpu zbook       # không dùng card. Hoặc chỉ định: gpu0, gpu1+cpu
 ```
-
-Card không chạy được thì tiến trình con tự về CPU và ghi lý do vào `audio-worker.log`.
 
 ## 4. File
 
@@ -103,7 +115,7 @@ Trỏ thẳng tới file khác: `ZBOOK_AUDIOCPP`, `ZBOOK_ONNXRUNTIME`, `ZBOOK_VO
 | Đọc đúng chữ | Nhận dạng ngược 170 câu của chương đó bằng máy: lệch 3,0% số từ, gần hết là số mục ("1.1.3" thành "một chấm một chấm ba"). Chưa có người nghe hết |
 | Nghỉ giữa từ ghép (29/12) | Đạt trên máy build: tạo lại 101 câu dài hay từng lỗi, chỗ lặng giữa từ ghép từ 10 còn 1 (0,14 giây, do model). Cả chương chỉ 4 chỗ lấy hơi không có dấu câu, đều trước từ nối. Máy nghe lại 31 câu: không rơi chữ. Chờ Keishi nghe |
 | Tốc độ | Trên 4 nhân Xeon, máy cho thuê nên dao động: 1,6 đến 2,65 lần thời gian thực khi có căn chữ, 2,3 đến 2,5 lần khi xuất. Cùng một lượt đo, bỏ căn chữ nhanh thêm khoảng 40%. Chờ đo trên Ryzen 4600H |
-| Card đồ họa | Mới biết là chạy ra tiếng qua Vulkan giả lập (llvmpipe). Tốc độ và VRAM: chờ Keishi chạy `--voice-bench` |
+| Card đồ họa | Tốc độ và VRAM đo trên máy Keishi, bảng ở mục 3. Tự chọn card, lùi về CPU: test với card giả và chạy thật qua Vulkan giả lập. Chờ Keishi: nghe tiếng do GTX 1650 Ti tạo, và xuất lúc AI đang nạp |
 | Nghe, tô từ, hết sách, xuất, đọc thử, cài đặt trong app thật | Đạt trên máy build (Xvfb, loa giả). Chờ Keishi thử trên Fedora |
 | Tai nghe Bluetooth, rút loa lúc đang nghe, sách tiếng Anh dài, trang quét thật | Chưa kiểm |
 | Windows | Chưa dựng thư viện, phần nghe tự ẩn |

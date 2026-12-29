@@ -6,8 +6,8 @@
 use crate::layout::{LayoutModel, PAGE_WIDTH};
 use crate::script::Layout;
 use crate::voice::aac::Frames;
-use crate::voice::{Files, Mark, Speaker, Voice};
-use anyhow::{Context as _, Result as Outcome, anyhow, bail};
+use crate::voice::{Files, Gpu, Mark, Speaker, Voice};
+use anyhow::{Context as _, Result as Outcome, anyhow, bail, ensure};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
@@ -15,7 +15,7 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zbook_core::PageIx;
 use zbook_pdf::{OutlineItem, PdfFile, StyleRun};
 use zbook_platform::proc::{self, Priority};
@@ -47,8 +47,8 @@ pub enum Ask {
     LoadVoice {
         files: Files,
         threads: usize,
-        /// Card đồ họa không chạy được thì báo lỗi, không lặng lẽ chuyển sang CPU.
-        strict: bool,
+        /// Tên card phải gặp, vì thứ tự card do chương trình khác liệt kê. Rỗng: card nào cũng được.
+        card: String,
     },
     /// Tiếng nằm ở dữ liệu thô của câu trả lời.
     Speak {
@@ -216,17 +216,13 @@ impl Hands {
             Ask::LoadVoice {
                 files,
                 threads,
-                strict,
+                card,
             } => {
-                let speaker = match Speaker::load(&files, threads) {
-                    // Card hết chỗ hay thiếu driver thì vẫn phải nghe được
-                    Err(e) if files.gpu.is_some() && !strict => {
-                        eprintln!("nghe sách: không chạy được trên card đồ họa: {e:#}");
-                        Speaker::load(&Files { gpu: None, ..files }, threads)
-                    }
-                    got => got,
-                }?;
+                // Buông model cũ trước, để không có lúc nào giữ hai bản
+                self.speaker = None;
+                let speaker = Speaker::load(&files, threads)?;
                 let device = speaker.device();
+                ensure!(device.contains(&card), "gặp {device}, cần {card}");
                 self.speaker = Some(speaker);
                 plain(Told::Voice { device })
             }
@@ -347,6 +343,23 @@ impl Worker {
     }
 }
 
+/// Đầu bên này của một tiến trình con. Tách ra để test không cần tiến trình thật.
+trait Hand: Send {
+    fn ask(&mut self, ask: &Ask, blob: &[u8]) -> Result<(Told, Vec<u8>), Fault>;
+}
+
+impl Hand for Worker {
+    fn ask(&mut self, ask: &Ask, blob: &[u8]) -> Result<(Told, Vec<u8>), Fault> {
+        Worker::ask(self, ask, blob)
+    }
+}
+
+type Open = Box<dyn FnMut() -> Result<Box<dyn Hand>, Fault> + Send>;
+
+fn opens(launch: Launch) -> Open {
+    Box::new(move || Ok(Box::new(Worker::start(&launch, Priority::Normal)?)))
+}
+
 impl Drop for Worker {
     fn drop(&mut self) {
         self.input = None;
@@ -381,17 +394,16 @@ pub struct LayoutFiles {
 
 /// Mở tiến trình con khi cần, và mở lại khi nó sập.
 struct Kept {
-    launch: Launch,
-    priority: Priority,
+    open: Open,
     /// Hỏi những câu này ngay sau khi mở.
     warm: Vec<Ask>,
-    worker: Option<Worker>,
+    worker: Option<Box<dyn Hand>>,
 }
 
 impl Kept {
     fn ask(&mut self, ask: &Ask, blob: &[u8]) -> Result<(Told, Vec<u8>), Fault> {
         if self.worker.is_none() {
-            let mut worker = Worker::start(&self.launch, self.priority)?;
+            let mut worker = (self.open)()?;
             for ask in &self.warm {
                 worker.ask(ask, &[])?;
             }
@@ -435,8 +447,7 @@ impl RemoteEyes {
     ) -> Self {
         Self {
             kept: Kept {
-                launch,
-                priority: Priority::Normal,
+                open: opens(launch),
                 warm: vec![Ask::OpenBook { path, password }],
                 worker: None,
             },
@@ -475,24 +486,141 @@ impl Eyes for RemoteEyes {
     }
 }
 
+/// Một card đồ họa để làm giọng.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Card {
+    pub gpu: Gpu,
+    /// Rỗng: không cần đúng card nào.
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Room {
+    On(Card),
+    /// Card đang hết chỗ: lát nữa hỏi lại.
+    Later,
+    /// Máy không có card nào đáng dùng.
+    Never,
+}
+
+/// Nơi biết card nào dùng được. Được hỏi trên luồng làm giọng, nên chờ một chút cũng được.
+pub trait Cards: Send {
+    fn find(&mut self) -> Room;
+    /// Vừa phải bỏ card để về CPU.
+    fn lost(&mut self, why: &str);
+}
+
+/// Đang chạy CPU vì card hết chỗ thì chừng này hỏi lại một lần: AI rảnh lâu sẽ trả VRAM.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
+/// Phải bỏ card chừng này lần thì thôi hẳn, tới lần mở sách sau.
+const MAX_LOST: u32 = 3;
+
 pub struct RemoteMouth {
     kept: Kept,
+    files: Files,
+    threads: usize,
+    /// `None`: chỉ dùng CPU.
+    cards: Option<Box<dyn Cards>>,
+    looked: Option<Instant>,
+    lost: u32,
+    /// Đang làm giọng trên card.
+    on_card: bool,
 }
 
 impl RemoteMouth {
-    pub fn new(launch: Launch, files: Files, threads: usize) -> Self {
-        Self {
+    /// `cards`: `None` thì chỉ chạy bằng CPU.
+    pub fn new(
+        launch: Launch,
+        files: Files,
+        threads: usize,
+        cards: Option<Box<dyn Cards>>,
+    ) -> Self {
+        Self::with(opens(launch), files, threads, cards)
+    }
+
+    fn with(open: Open, files: Files, threads: usize, cards: Option<Box<dyn Cards>>) -> Self {
+        let mut mouth = Self {
             kept: Kept {
-                launch,
-                priority: Priority::Normal,
-                warm: vec![Ask::LoadVoice {
-                    files,
-                    threads,
-                    strict: false,
-                }],
+                open,
+                warm: Vec::new(),
                 worker: None,
             },
+            files,
+            threads,
+            cards,
+            looked: None,
+            lost: 0,
+            on_card: false,
+        };
+        mouth.run_on(None);
+        mouth
+    }
+
+    fn run_on(&mut self, card: Option<Card>) {
+        self.on_card = card.is_some();
+        self.kept.worker = None;
+        self.kept.warm = vec![Ask::LoadVoice {
+            files: Files {
+                gpu: card.as_ref().map(|c| c.gpu),
+                ..self.files.clone()
+            },
+            threads: self.threads,
+            card: card.map_or(String::new(), |c| c.name),
+        }];
+    }
+
+    fn look(&mut self) {
+        let due = self.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY);
+        if self.on_card || !due {
+            return;
         }
+        let Some(cards) = &mut self.cards else {
+            return;
+        };
+        let room = cards.find();
+        self.looked = Some(Instant::now());
+        match room {
+            Room::On(card) => self.run_on(Some(card)),
+            Room::Later => {}
+            Room::Never => self.cards = None,
+        }
+    }
+
+    fn ask(&mut self, ask: &Ask, blob: &[u8]) -> Outcome<(Told, Vec<u8>)> {
+        self.look();
+        if !self.on_card {
+            return self.kept.insist(ask, blob);
+        }
+        // Máy ngủ dậy là driver có thể bỏ mất card của tiến trình cũ: mở lại một lần rồi mới thôi
+        let mut why = String::new();
+        for _ in 0..2 {
+            match self.kept.ask(ask, blob) {
+                // Căn chữ chạy bằng CPU: bị từ chối là do câu, không do card
+                Err(e @ Fault::Refused(_))
+                    if self.kept.worker.is_some() && matches!(ask, Ask::Align { .. }) =>
+                {
+                    return Err(e.into());
+                }
+                Err(e) => {
+                    why = e.to_string();
+                    eprintln!("nghe sách: card đồ họa không làm được: {why}");
+                    self.kept.worker = None;
+                }
+                got => return Ok(got?),
+            }
+        }
+        self.run_on(None);
+        self.looked = Some(Instant::now());
+        let got = self.kept.insist(ask, blob)?;
+        // CPU làm được câu mà card không làm được thì lỗi mới là của card
+        self.lost += 1;
+        if let Some(cards) = &mut self.cards {
+            cards.lost(&why);
+        }
+        if self.lost >= MAX_LOST {
+            self.cards = None;
+        }
+        Ok(got)
     }
 }
 
@@ -506,7 +634,7 @@ impl Mouth for RemoteMouth {
             words: owned(words),
             voice: voice.clone(),
         };
-        match self.kept.insist(&ask, &[])? {
+        match self.ask(&ask, &[])? {
             (Told::Done, blob) => Ok(Frames::from_bytes(&blob)?),
             (other, _) => bail!(odd(other)),
         }
@@ -516,7 +644,7 @@ impl Mouth for RemoteMouth {
         let ask = Ask::Align {
             words: owned(words),
         };
-        match self.kept.insist(&ask, &frames.to_bytes())?.0 {
+        match self.ask(&ask, &frames.to_bytes())?.0 {
             Told::Marks { marks } => Ok(marks),
             other => bail!(odd(other)),
         }
@@ -581,5 +709,138 @@ mod tests {
             worker.ask(&Ask::Layout { page: 0 }, &[]),
             Err(Fault::Gone(_))
         ));
+    }
+
+    /// Card giả: `fails` là số lần liền nhau câu bị hỏng khi chạy trên card.
+    #[derive(Default)]
+    struct Desk {
+        log: Vec<String>,
+        fails: u32,
+        /// Câu hỏng ở mọi nơi.
+        bad: bool,
+        rooms: Vec<Room>,
+    }
+
+    type Shared = std::sync::Arc<std::sync::Mutex<Desk>>;
+
+    struct FakeHand {
+        desk: Shared,
+        card: bool,
+    }
+
+    impl Hand for FakeHand {
+        fn ask(&mut self, ask: &Ask, _: &[u8]) -> Result<(Told, Vec<u8>), Fault> {
+            let mut desk = self.desk.lock().unwrap();
+            match ask {
+                Ask::LoadVoice { files, card, .. } => {
+                    self.card = files.gpu.is_some();
+                    desk.log.push(format!("nạp {card}"));
+                    let device = card.clone();
+                    Ok((Told::Voice { device }, Vec::new()))
+                }
+                Ask::Align { .. } => Err(Fault::Refused("lệch số từ".into())),
+                _ if desk.bad => Err(Fault::Refused("câu hỏng".into())),
+                _ if self.card && desk.fails > 0 => {
+                    desk.fails -= 1;
+                    Err(Fault::Gone("mất card".into()))
+                }
+                _ => Ok((Told::Done, Frames::default().to_bytes())),
+            }
+        }
+    }
+
+    impl Cards for Shared {
+        fn find(&mut self) -> Room {
+            let mut desk = self.lock().unwrap();
+            desk.log.push("tìm".into());
+            desk.rooms.pop().unwrap_or(Room::Later)
+        }
+
+        fn lost(&mut self, why: &str) {
+            self.lock().unwrap().log.push(format!("bỏ: {why}"));
+        }
+    }
+
+    fn mouth(fails: u32, bad: bool, room: Room) -> (RemoteMouth, Shared) {
+        let desk = Shared::default();
+        *desk.lock().unwrap() = Desk {
+            fails,
+            bad,
+            rooms: vec![room],
+            ..Desk::default()
+        };
+        let files = Files {
+            library: PathBuf::new(),
+            model: PathBuf::new(),
+            dictionary: PathBuf::new(),
+            aligner: None,
+            gpu: None,
+        };
+        let hand = desk.clone();
+        let open: Open = Box::new(move || {
+            let desk = hand.clone();
+            Ok(Box::new(FakeHand { desk, card: false }))
+        });
+        let cards = Box::new(desk.clone());
+        (RemoteMouth::with(open, files, 4, Some(cards)), desk)
+    }
+
+    fn nvidia() -> Room {
+        Room::On(Card {
+            gpu: "gpu1+cpu".parse().unwrap(),
+            name: "NVIDIA".into(),
+        })
+    }
+
+    fn say(mouth: &mut RemoteMouth) -> bool {
+        let voice = Voice {
+            codes: String::new(),
+            speaker: String::new(),
+        };
+        mouth.speak(&["chào"], &voice).is_ok()
+    }
+
+    fn took(desk: &Shared) -> Vec<String> {
+        std::mem::take(&mut desk.lock().unwrap().log)
+    }
+
+    #[test]
+    fn a_card_that_fails_twice_gives_the_sentence_to_the_cpu() {
+        let (mut m, desk) = mouth(1, false, nvidia());
+        assert!(say(&mut m) && say(&mut m));
+        assert_eq!(took(&desk), ["tìm", "nạp NVIDIA", "nạp NVIDIA"]);
+        // Căn chữ không được thì không phải lỗi của card
+        assert!(m.align(&["chào"], &Frames::default()).is_err());
+        assert_eq!(took(&desk), [""; 0]);
+        desk.lock().unwrap().fails = 2;
+        assert!(say(&mut m) && say(&mut m));
+        let lost = "bỏ: tiến trình nghe sách dừng: mất card";
+        assert_eq!(took(&desk), ["nạp NVIDIA", "nạp ", lost]);
+    }
+
+    #[test]
+    fn a_broken_sentence_is_not_blamed_on_the_card() {
+        let (mut m, desk) = mouth(0, true, nvidia());
+        assert!(!say(&mut m));
+        assert_eq!(took(&desk), ["tìm", "nạp NVIDIA", "nạp NVIDIA", "nạp "]);
+        assert_eq!(m.lost, 0);
+    }
+
+    #[test]
+    fn a_full_card_is_asked_again_later_and_a_missing_one_never() {
+        let (mut m, desk) = mouth(0, false, Room::Later);
+        assert!(say(&mut m) && say(&mut m));
+        assert_eq!(took(&desk), ["tìm", "nạp "]);
+        // Tới hẹn và AI đã trả chỗ
+        m.looked = None;
+        desk.lock().unwrap().rooms = vec![nvidia()];
+        assert!(say(&mut m));
+        assert_eq!(took(&desk), ["tìm", "nạp NVIDIA"]);
+
+        let (mut m, desk) = mouth(0, false, Room::Never);
+        assert!(say(&mut m));
+        m.looked = None;
+        assert!(say(&mut m));
+        assert_eq!(took(&desk), ["tìm", "nạp "]);
     }
 }

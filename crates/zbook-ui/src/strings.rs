@@ -233,6 +233,13 @@ pub const COPIED: &str = "Đã copy";
 pub const OCR_CHECK: &str = "Kiểm tra lại";
 pub const VOICE: &str = "Giọng đọc";
 pub const VOICE_ABOUT: &str = "Đọc PDF thành tiếng như sách nói, ngay trên máy này. Bỏ qua số trang, đầu trang và chú thích hình.";
+pub const VOICE_ON_CPU: &str = "Đang tạo giọng bằng CPU.";
+pub const VOICE_NO_ROOM: &str =
+    "Đang tạo giọng bằng CPU, vì card đồ họa phải chừa chỗ cho AI. Card trống thì tự chuyển sang.";
+pub const VOICE_CARD_FAILED: &str = "Đang tạo giọng bằng CPU, vì card đồ họa gặp lỗi.";
+pub fn voice_on(card: &str) -> String {
+    format!("Đang tạo giọng bằng {card}.")
+}
 pub const VOICE_NO_RUNTIME: &str =
     "Bản cài này thiếu phần tạo giọng đọc. Cài lại Zbook từ gói đầy đủ để nghe sách.";
 pub const VOICE_KIT: &str = "Giọng đọc tiếng Việt và tiếng Anh";

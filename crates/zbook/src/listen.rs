@@ -2,6 +2,7 @@
 
 mod bench;
 mod book;
+mod card;
 mod config;
 mod kits;
 mod sample;
@@ -21,12 +22,12 @@ use kits::Kits;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use zbook_audio::kit;
 use zbook_audio::shelf::Shelf;
 use zbook_audio::voice::{Files, Gpu};
-use zbook_audio::worker::{Launch, LayoutFiles, RemoteMouth};
+use zbook_audio::worker::{Cards, Launch, LayoutFiles, RemoteMouth};
 use zbook_core::DocId;
 use zbook_pdf::runtime::{Found, locate};
 use zbook_platform::dirs::Dirs;
@@ -39,7 +40,7 @@ const VOICE_LIB: (&str, &str) = ("ZBOOK_AUDIOCPP", "audiocpp");
 const LAYOUT_LIB: (&str, &str) = ("ZBOOK_ONNXRUNTIME", "onnxruntime");
 const VOICE_ENV: [&str; 3] = ["ZBOOK_VOICE_MODEL", "ZBOOK_SEA_G2P", "ZBOOK_LAYOUT_MODEL"];
 const WORDS_ENV: &str = "ZBOOK_ALIGNER";
-/// "gpu0": làm giọng bằng card đồ họa. Mặc định là CPU cho tới khi có số đo trên máy thật.
+/// "cpu", hoặc một card như "gpu0" hay "gpu1+cpu". Không đặt thì app tự chọn (`card.rs`).
 const DEVICE_ENV: &str = "ZBOOK_VOICE_DEVICE";
 
 /// Chờ các luồng buông file chừng này rồi mới xóa. Câu đang tạo dở phải xong đã.
@@ -75,6 +76,9 @@ struct Inner {
     sampling: Mutex<Sampling>,
     /// Các cuốn còn giữ file, kể cả cuốn vừa đóng.
     open: Mutex<Vec<(DocId, Weak<dyn Send + Sync>)>>,
+    running: Mutex<card::Running>,
+    /// VRAM (MiB) AI sắp cần.
+    vram_to_come: OnceLock<Box<dyn Fn() -> u64 + Send + Sync>>,
     tell: flume::Sender<()>,
 }
 
@@ -85,10 +89,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 fn env(name: &str) -> Option<PathBuf> {
     let path = PathBuf::from(std::env::var_os(name)?);
     path.is_file().then_some(path)
-}
-
-fn gpu_wanted() -> Option<Gpu> {
-    std::env::var(DEVICE_ENV).ok()?.parse().ok()
 }
 
 fn library((env, name): (&str, &str)) -> Found {
@@ -138,13 +138,24 @@ impl Inner {
             model: model.unwrap_or_else(|| self.part(&kit::SPEAKER)),
             dictionary: dictionary.unwrap_or_else(|| self.part(&kit::DICTIONARY)),
             aligner: env(WORDS_ENV).or(words),
-            gpu: gpu_wanted(),
+            gpu: None,
         };
         let layout = LayoutFiles {
             library: libraries.layout.clone(),
             model: layout.unwrap_or_else(|| self.part(&kit::LAYOUT)),
         };
         Some((voice, layout))
+    }
+
+    /// Nơi chọn card cho một miệng mới. `None`: chỉ dùng CPU.
+    fn cards(self: &Arc<Self>) -> Option<Box<dyn Cards>> {
+        match std::env::var(DEVICE_ENV) {
+            Ok(device) => {
+                let gpu: Gpu = device.parse().ok()?;
+                Some(Box::new(card::Fixed(gpu)))
+            }
+            Err(_) => Some(Box::new(card::Finder(self.clone()))),
+        }
     }
 
     fn info(&self) -> VoiceInfo {
@@ -163,6 +174,7 @@ impl Inner {
             reader: config.reader,
             rate: config.rate,
             paint: config.paint,
+            runs: lock(&self.running).0.clone(),
             sample: sampling.playing.clone(),
             problem: sampling.problem.clone(),
         }
@@ -232,8 +244,9 @@ impl Inner {
             aligner: None,
             ..files
         };
+        let cards = self.cards();
         let run = move || {
-            let mouth = || RemoteMouth::new(launch, files, threads());
+            let mouth = || RemoteMouth::new(launch, files, threads(), cards);
             sample::run(&inbox, mouth, &tell);
         };
         let thread = std::thread::Builder::new().name("voice-sample".into());
@@ -303,6 +316,8 @@ impl StoreListen {
             kits: Mutex::default(),
             sampling: Mutex::default(),
             open: Mutex::default(),
+            running: Mutex::default(),
+            vram_to_come: OnceLock::new(),
             tell,
         });
         inner.look_for_kits();
@@ -312,6 +327,11 @@ impl StoreListen {
             pdf,
             changes: RefCell::new(Some(changes)),
         })
+    }
+
+    /// Dùng chung card với AI: hỏi `vram_to_come` (MiB) trước khi chiếm chỗ.
+    pub fn share_card(&self, vram_to_come: impl Fn() -> u64 + Send + Sync + 'static) {
+        let _ = self.inner.vram_to_come.set(Box::new(vram_to_come));
     }
 
     /// Dừng tải và ghi nốt cài đặt. Gọi trước khi đóng kho.
@@ -377,6 +397,7 @@ impl ListenService for StoreListen {
             layout_files,
             voice: reader(&config.reader).voice.clone(),
             threads: threads(),
+            cards: inner.cards(),
             rate: config.rate,
         });
         if let Some(trace) = book.trace() {

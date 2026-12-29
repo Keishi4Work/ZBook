@@ -11,7 +11,7 @@ use zbook_audio::player::Player;
 use zbook_audio::shelf::Shelf;
 use zbook_audio::studio::{PageText, Reader, Studio};
 use zbook_audio::voice::{Files, Voice};
-use zbook_audio::worker::{Launch, LayoutFiles, RemoteEyes, RemoteMouth};
+use zbook_audio::worker::{Cards, Launch, LayoutFiles, RemoteEyes, RemoteMouth};
 use zbook_core::{DocId, PageIx};
 use zbook_pdf::OutlineItem;
 use zbook_store::{Store, doc, page};
@@ -34,6 +34,7 @@ pub struct Plan {
     pub layout_files: LayoutFiles,
     pub voice: Voice,
     pub threads: usize,
+    pub cards: Option<Box<dyn Cards>>,
     pub rate: f64,
 }
 
@@ -156,7 +157,7 @@ fn start(plan: Plan, waiting: Arc<AtomicU32>) -> Result<Narrator> {
             plan.threads,
         );
         let aligns = plan.voice_files.aligner.is_some();
-        let mouth = RemoteMouth::new(launch, plan.voice_files, plan.threads);
+        let mouth = RemoteMouth::new(launch, plan.voice_files, plan.threads, plan.cards);
         Studio::open(
             &text.pages,
             &text.outline,

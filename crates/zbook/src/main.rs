@@ -131,7 +131,12 @@ fn main() -> ExitCode {
     let voices = zbook::listen::Site::default();
     let listen = StoreListen::start(backend.clone(), pdf.clone(), &dirs, log.clone(), voices);
     let listen = match listen {
-        Ok(listen) => Some(Rc::new(listen)),
+        Ok(listen) => {
+            if let Some(ai) = &ai {
+                listen.share_card(ai.vram_to_come());
+            }
+            Some(Rc::new(listen))
+        }
         Err(e) => {
             log.line(&format!("không chạy được phần nghe sách: {e:#}"));
             None

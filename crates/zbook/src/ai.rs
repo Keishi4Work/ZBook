@@ -51,6 +51,18 @@ const STOP_WITHIN: Duration = Duration::from_secs(10);
 /// Để cửa sổ và trang đang đọc hiện trước, rồi mới đọc vài GB từ cùng ổ đĩa.
 const WARM_AFTER: Duration = Duration::from_secs(2);
 
+fn find_server() -> Found {
+    locate(SERVER_ENV, "llama", SERVER)
+}
+
+/// `llama-server` của app, nếu bản cài có.
+pub(crate) fn server_binary() -> Option<PathBuf> {
+    match find_server() {
+        Found::At(path) => Some(path),
+        _ => None,
+    }
+}
+
 struct State {
     config: Config,
     /// Cửa sổ đang được dùng.
@@ -180,7 +192,7 @@ impl StoreAi {
         log: Arc<Log>,
         site: Site,
     ) -> Result<Self> {
-        let binary = match locate(SERVER_ENV, "llama", SERVER) {
+        let binary = match find_server() {
             Found::At(path) => Some(path),
             Found::BadOverride(path) => {
                 log.line(&format!("{SERVER_ENV}: không có {}", path.display()));
@@ -257,6 +269,15 @@ impl StoreAi {
             changes: RefCell::new(Some(changes)),
             net,
         })
+    }
+
+    /// VRAM (MiB) model còn sẽ chiếm khi nạp, để phần khác dùng card biết chừa ra.
+    pub fn vram_to_come(&self) -> impl Fn() -> u64 + Send + Sync + 'static {
+        let (server, has_runtime) = (Arc::downgrade(&self.inner.server), self.inner.has_runtime);
+        move || {
+            let server = server.upgrade().filter(|_| has_runtime);
+            server.map_or(0, |s| s.vram_to_come())
+        }
     }
 
     /// Dừng model và chờ nó thoát, để không còn tiến trình nào giữ VRAM sau khi app đóng.

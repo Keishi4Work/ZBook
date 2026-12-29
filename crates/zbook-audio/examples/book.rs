@@ -77,7 +77,7 @@ fn main() -> Result<std::process::ExitCode> {
         model: var("ZBOOK_LAYOUT_MODEL")?,
     };
     let eyes = RemoteEyes::new(launch.clone(), pdf.into(), None, layout, 4);
-    let mouth = RemoteMouth::new(launch, files, 4);
+    let mouth = RemoteMouth::new(launch, files, 4, None);
     let mut studio = Studio::open(
         &pages,
         &file.outline(),

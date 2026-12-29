@@ -5,7 +5,6 @@ use super::kits::kit_dir;
 use super::{VOICE_LIB, library, threads};
 use anyhow::{Context as _, Result, bail};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::Barrier;
 use std::time::Instant;
 use zbook_audio::kit;
@@ -176,7 +175,7 @@ fn open(launch: &Launch, files: &Files, setup: &Setup, voice: &Voice) -> Result<
             ..files.clone()
         },
         threads: setup.threads,
-        strict: true,
+        card: String::new(),
     };
     let (Told::Voice { device }, _) = worker.ask(&load, &[])? else {
         bail!("câu trả lời lạc");
@@ -198,16 +197,5 @@ fn speak(worker: &mut Worker, text: &str, voice: &Voice) -> Result<f64> {
 
 /// MB VRAM đang dùng trên card NVIDIA đầu tiên.
 fn vram() -> Option<i64> {
-    let out = Command::new("nvidia-smi")
-        .args(["--query-gpu=memory.used", "--format=csv,noheader,nounits"])
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    String::from_utf8(out.stdout)
-        .ok()?
-        .lines()
-        .next()?
-        .trim()
-        .parse()
-        .ok()
+    Some(super::card::nvidia().first()?.1 as i64)
 }

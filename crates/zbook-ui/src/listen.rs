@@ -47,6 +47,8 @@ pub struct VoiceInfo {
     pub reader: String,
     pub rate: f64,
     pub paint: Paint,
+    /// Đang tạo giọng bằng gì. `None` khi chưa tạo câu nào.
+    pub runs: Option<String>,
     /// Giọng đang đọc thử.
     pub sample: Option<String>,
     /// Vì sao không đọc thử được.
