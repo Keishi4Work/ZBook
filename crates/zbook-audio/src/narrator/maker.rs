@@ -5,7 +5,7 @@ use crate::export::{Job, Report, Step, export};
 use crate::script::{Chapter, Sentence, Span};
 use crate::shelf::Key;
 use crate::studio::{Studio, gap};
-use crate::voice::Voice;
+use crate::voice::Cast;
 use crate::voice::aac::{FRAME, RATE};
 use anyhow::{Result, bail};
 use std::collections::BTreeMap;
@@ -58,7 +58,7 @@ pub struct Goal {
     pub ahead: f64,
     /// Số giây cần tách câu trước từ `current`, để biết mục dài tới đâu.
     pub known: f64,
-    pub voice: Option<Voice>,
+    pub cast: Option<Cast>,
     /// AI đang trả lời: việc xuất đứng chờ.
     pub yielding: bool,
     pub export: Option<Arc<Job>>,
@@ -236,8 +236,8 @@ impl Live {
     }
 
     fn step(&mut self, studio: &mut Studio, goal: &Goal) -> Result<bool> {
-        if let Some(voice) = &goal.voice {
-            studio.set_voice(voice.clone());
+        if let Some(cast) = &goal.cast {
+            studio.set_cast(cast.clone());
         }
         if goal.reel != self.reel {
             self.reel = goal.reel;

@@ -266,6 +266,9 @@ pub const VOICE_NO_RUNTIME: &str =
     "Bản cài này thiếu phần tạo giọng đọc. Cài lại Zbook từ gói đầy đủ để nghe sách.";
 pub const VOICE_KIT: &str = "Giọng đọc tiếng Việt và tiếng Anh";
 pub const VOICE_KIT_HINT: &str = "VieNeu v3 Turbo và phần nhận ra nội dung chính của trang.";
+pub const ENGLISH_KIT: &str = "Giọng chuyên tiếng Anh";
+pub const ENGLISH_KIT_HINT: &str =
+    "Phonon của Gradium, giọng Mỹ và giọng Anh. Chưa tải thì giọng tiếng Việt đọc luôn tiếng Anh.";
 pub const WORDS_KIT: &str = "Tô sáng theo từng từ";
 pub const WORDS_KIT_HINT: &str = "Chưa tải thì Zbook tô cả câu đang đọc.";
 pub const KIT_READY: &str = "Đã tải";
@@ -273,6 +276,11 @@ pub const REMOVE_KIT: &str = "Xóa khỏi máy";
 pub const READERS: &str = "Người đọc";
 pub const READERS_HINT: &str =
     "Mỗi giọng đọc được cả hai thứ tiếng. Đổi giọng thì phần sau được tạo lại.";
+pub const MAIN_READERS_HINT: &str =
+    "Đọc tiếng Việt, và câu tiếng Việt có xen từ tiếng Anh. Đổi giọng thì phần sau được tạo lại.";
+pub const ENGLISH_READERS: &str = "Người đọc tiếng Anh";
+pub const ENGLISH_READERS_HINT: &str =
+    "Đọc sách tiếng Anh, và các câu tiếng Anh trong sách tiếng Việt.";
 pub const SAMPLE: &str = "Nghe thử";
 pub const STOP_SAMPLE: &str = "Dừng nghe thử";
 pub const EXPORTS: &str = "Đang xuất";
@@ -433,10 +441,11 @@ pub fn space(bytes: u64) -> String {
 }
 
 /// "Nữ, miền Bắc, tin tức".
-pub fn reader(female: bool, region: &str, style: &str) -> String {
+pub fn reader(female: bool, english: bool, region: &str, style: &str) -> String {
     let who = if female { "Nữ" } else { "Nam" };
     let style = style.strip_prefix("Phong cách ").unwrap_or(style);
-    format!("{who}, miền {region}, {}", style.to_lowercase())
+    let accent = if english { "giọng" } else { "miền" };
+    format!("{who}, {accent} {region}, {}", style.to_lowercase())
 }
 
 // Nút trạng thái ở chân sidebar

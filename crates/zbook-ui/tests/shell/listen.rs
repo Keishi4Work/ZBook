@@ -4,7 +4,7 @@ use crate::ai::{Ai, Reading, first_turn, reading};
 use crate::harness::Zbook;
 use crate::pdf::{LINE, on_first_page, press_button, seen, sees, sweep};
 use anyhow::Result;
-use gpui::{App, Task, TestAppContext};
+use gpui::{App, Task, TestAppContext, point, px};
 use gpui_kit::test::{ClickOptions, TestWindowExt};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -91,6 +91,7 @@ impl Voice {
                 state: VoiceState::Ready,
                 words: true,
                 reader: readers()[0].id.clone(),
+                english_reader: english_readers()[0].id.clone(),
                 rate: 1.0,
                 ..VoiceInfo::default()
             }),
@@ -165,7 +166,10 @@ impl ListenService for Shared {
     }
 
     fn set_reader(&self, id: &str) {
-        self.0.change(|i| i.reader = id.into());
+        self.0.change(|i| match any_reader(id).is_english() {
+            true => i.english_reader = id.into(),
+            false => i.reader = id.into(),
+        });
     }
 
     fn set_rate(&self, rate: f64) {
@@ -545,6 +549,39 @@ fn readers_paint_and_made_audio_are_set_in_settings(cx: &mut TestAppContext) {
     press_button(app, ("reader", 1usize), cx);
     assert_eq!(r.voice.info.borrow().reader, readers()[1].id);
     assert_eq!(tape.took(), "pause, voice");
+
+    // Danh sách tiếng Anh chỉ có khi đã tải gói của nó, và chọn ở đó không đụng tới giọng chính
+    assert!(!has(app, "english-readers", cx));
+    r.voice.change(|i| i.english = true);
+    app.settle(cx);
+    // Danh sách nằm dưới mép cửa sổ: cuộn cả trang, với chuột ở ngoài danh sách trên
+    let place = |id: &'static str, i: usize, cx: &mut TestAppContext| {
+        app.on(cx, |window, _| window.find((id, i)).bounds().center())
+    };
+    let above = place("remove-kit", 0, cx);
+    let by = above.y - place("english-sample", 1, cx).y;
+    let scroll = |by, cx: &mut TestAppContext| {
+        app.on(cx, |window, cx| {
+            let wheel = gpui::ScrollEvent {
+                position: above,
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), by)),
+                ..Default::default()
+            };
+            window.dispatch_event(gpui::PlatformInput::Scroll(wheel), cx)
+        });
+        app.settle(cx);
+    };
+    scroll(by, cx);
+    let list = english_readers();
+    press_button(app, ("english-sample", 1usize), cx);
+    assert_eq!(r.voice.info.borrow().sample, Some(list[1].id.clone()));
+    press_button(app, ("english-reader", 1usize), cx);
+    assert_eq!(r.voice.info.borrow().english_reader, list[1].id);
+    assert_eq!(r.voice.info.borrow().reader, readers()[1].id);
+    let sent = tape.take();
+    let cast = cast(&readers()[1].id, &list[1].id);
+    assert!(matches!(&sent[..], [Command::Pause, Command::Voice(c)] if *c == cast));
+    scroll(-by, cx);
     app.act(ListenPaint(Paint::Off), cx);
     assert_eq!(r.voice.info.borrow().paint, Paint::Off);
 

@@ -5,10 +5,12 @@ use std::time::Duration;
 use zbook_audio::player::Player;
 use zbook_audio::voice::Speech;
 use zbook_audio::worker::{Mouth, RemoteMouth};
-use zbook_ui::listen::reader;
+use zbook_ui::listen::any_reader;
 
 const TEXT: &str = "Xin chào, tôi sẽ đọc sách cho bạn nghe. I can also read English, \
                     kể cả khi hai thứ tiếng nằm chung một câu.";
+const ENGLISH: &str = "Hello, I will read your English books to you. When a sentence is long, I pause at the comma, \
+                       and then I go on.";
 /// Giữ tiến trình giọng chừng này sau câu cuối, vì người dùng thường nghe thử vài giọng liền nhau.
 const KEEP: Duration = Duration::from_secs(30);
 const TICK: Duration = Duration::from_millis(50);
@@ -28,7 +30,6 @@ pub fn run(inbox: &flume::Receiver<Say>, mouth: impl FnOnce() -> RemoteMouth, te
         Ok(player) => player,
         Err(e) => return tell(None, Some(format!("{e:#}"))),
     };
-    let words: Vec<&str> = TEXT.split_whitespace().collect();
     let mut next = inbox.recv_timeout(KEEP).ok();
     while let Some(say) = next.take() {
         // Bấm nhanh qua vài giọng thì chỉ giọng cuối đáng làm
@@ -36,7 +37,10 @@ pub fn run(inbox: &flume::Receiver<Say>, mouth: impl FnOnce() -> RemoteMouth, te
         player.clear();
         if let Say::Read(id) = say {
             tell(Some(&id), None);
-            let made = mouth.speak(&words, &reader(&id).voice);
+            let reader = any_reader(&id);
+            let text = if reader.is_english() { ENGLISH } else { TEXT };
+            let words: Vec<&str> = text.split_whitespace().collect();
+            let made = mouth.speak(&words, &reader.voice);
             if inbox.is_empty() {
                 match made {
                     Ok(frames) => {

@@ -4,7 +4,7 @@ use super::{Ai, Layout};
 use crate::ai::AiState;
 use crate::listen::{
     Command, Exporting, Job, Kit, ListenService, Paint, Report, Step, Talk, Target, View,
-    VoiceInfo, VoiceState, reader,
+    VoiceInfo, VoiceState, cast,
 };
 use anyhow::Result;
 use gpui::{App, Context, Entity, EventEmitter, Task};
@@ -367,8 +367,10 @@ impl Listen {
     }
 
     pub fn set_reader(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.tell_all(&Command::Voice(reader(id).voice.clone()));
         self.change(cx, |service| service.set_reader(id));
+        let info = &self.info;
+        let cast = cast(&info.reader, &info.english_reader);
+        self.tell_all(&Command::Voice(cast));
     }
 
     /// Đọc thử, hoặc thôi đọc thử.

@@ -6,7 +6,7 @@
 use crate::layout::{LayoutModel, PAGE_WIDTH};
 use crate::script::Layout;
 use crate::voice::aac::Frames;
-use crate::voice::{Files, Gpu, Mark, Speaker, Voice};
+use crate::voice::{EnglishFiles, EnglishSpeaker, Files, Gpu, Mark, Speaker, Voice};
 use anyhow::{Context as _, Result as Outcome, anyhow, bail, ensure};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,11 @@ pub enum Ask {
         threads: usize,
         /// Tên card phải gặp, vì thứ tự card do chương trình khác liệt kê. Rỗng: card nào cũng được.
         card: String,
+    },
+    /// Giọng chuyên tiếng Anh, ở một tiến trình riêng.
+    LoadEnglish {
+        files: EnglishFiles,
+        threads: usize,
     },
     /// Tiếng nằm ở dữ liệu thô của câu trả lời.
     Speak {
@@ -162,6 +167,7 @@ struct Hands {
     book: Option<PdfFile>,
     layout: Option<LayoutModel>,
     speaker: Option<Speaker>,
+    english: Option<EnglishSpeaker>,
 }
 
 impl Hands {
@@ -226,14 +232,25 @@ impl Hands {
                 self.speaker = Some(speaker);
                 plain(Told::Voice { device })
             }
+            Ask::LoadEnglish { files, threads } => {
+                self.english = Some(EnglishSpeaker::load(files, threads)?);
+                plain(Told::Done)
+            }
             Ask::Speak { words, voice } => {
                 let words: Vec<&str> = words.iter().map(String::as_str).collect();
-                let frames = self.speaker()?.speak(&words, &voice)?;
+                let frames = match &mut self.english {
+                    Some(english) => english.speak(&words, &voice)?,
+                    None => self.speaker()?.speak(&words, &voice)?,
+                };
                 Ok((Told::Done, frames.to_bytes()))
             }
             Ask::Align { words } => {
                 let words: Vec<&str> = words.iter().map(String::as_str).collect();
-                let marks = self.speaker()?.align(&words, &Frames::from_bytes(blob)?)?;
+                let frames = Frames::from_bytes(blob)?;
+                let marks = match &mut self.english {
+                    Some(english) => english.align(&words, &frames)?,
+                    None => self.speaker()?.align(&words, &frames)?,
+                };
                 plain(Told::Marks { marks })
             }
         }
@@ -381,8 +398,13 @@ pub trait Eyes: Send {
 /// Làm giọng.
 pub trait Mouth: Send {
     fn speak(&mut self, words: &[&str], voice: &Voice) -> Outcome<Frames>;
-    /// `None` khi không có model căn chữ.
-    fn align(&mut self, words: &[&str], frames: &Frames) -> Outcome<Option<Vec<Mark>>>;
+    /// `voice`: giọng đã đọc `frames`. `None` khi không có model căn chữ.
+    fn align(
+        &mut self,
+        words: &[&str],
+        voice: &Voice,
+        frames: &Frames,
+    ) -> Outcome<Option<Vec<Mark>>>;
 }
 
 /// Model bố cục và thư viện chạy nó.
@@ -519,6 +541,8 @@ const MAX_LOST: u32 = 3;
 
 pub struct RemoteMouth {
     kept: Kept,
+    /// Tiến trình đọc tiếng Anh. Sách tiếng Anh thì chỉ có nó chạy, nên không nạp VieNeu và không đụng tới card.
+    english: Option<Kept>,
     files: Files,
     threads: usize,
     /// `None`: chỉ dùng CPU.
@@ -534,10 +558,20 @@ impl RemoteMouth {
     pub fn new(
         launch: Launch,
         files: Files,
+        english: Option<EnglishFiles>,
         threads: usize,
         cards: Option<Box<dyn Cards>>,
     ) -> Self {
-        Self::with(opens(launch), files, threads, cards)
+        let kept = |files| Kept {
+            open: opens(launch.clone()),
+            warm: vec![Ask::LoadEnglish { files, threads }],
+            worker: None,
+        };
+        let english = english.map(kept);
+        Self {
+            english,
+            ..Self::with(opens(launch), files, threads, cards)
+        }
     }
 
     fn with(open: Open, files: Files, threads: usize, cards: Option<Box<dyn Cards>>) -> Self {
@@ -547,6 +581,7 @@ impl RemoteMouth {
                 warm: Vec::new(),
                 worker: None,
             },
+            english: None,
             files,
             threads,
             cards,
@@ -598,7 +633,16 @@ impl RemoteMouth {
         }
     }
 
-    fn ask(&mut self, ask: &Ask, blob: &[u8]) -> Outcome<(Told, Vec<u8>)> {
+    fn ask(&mut self, voice: &Voice, ask: &Ask, blob: &[u8]) -> Outcome<(Told, Vec<u8>)> {
+        if matches!(voice, Voice::English { .. }) {
+            // Giọng chính đang rảnh mà AI cần chỗ thì trả card, đừng chờ tới câu tiếng Việt kế tiếp
+            if self.on_card && self.cards.as_mut().is_some_and(|cards| !cards.keep()) {
+                self.run_on(None);
+                self.looked = None;
+            }
+            let english = self.english.as_mut().context("chưa có giọng tiếng Anh")?;
+            return english.insist(ask, blob);
+        }
         self.look();
         if !self.on_card {
             return self.kept.insist(ask, blob);
@@ -653,17 +697,22 @@ impl Mouth for RemoteMouth {
             words: owned(words),
             voice: voice.clone(),
         };
-        match self.ask(&ask, &[])? {
+        match self.ask(voice, &ask, &[])? {
             (Told::Done, blob) => Ok(Frames::from_bytes(&blob)?),
             (other, _) => bail!(odd(other)),
         }
     }
 
-    fn align(&mut self, words: &[&str], frames: &Frames) -> Outcome<Option<Vec<Mark>>> {
+    fn align(
+        &mut self,
+        words: &[&str],
+        voice: &Voice,
+        frames: &Frames,
+    ) -> Outcome<Option<Vec<Mark>>> {
         let ask = Ask::Align {
             words: owned(words),
         };
-        match self.ask(&ask, &frames.to_bytes())?.0 {
+        match self.ask(voice, &ask, &frames.to_bytes())?.0 {
             Told::Marks { marks } => Ok(marks),
             other => bail!(odd(other)),
         }
@@ -759,6 +808,10 @@ mod tests {
                     let device = card.clone();
                     Ok((Told::Voice { device }, Vec::new()))
                 }
+                Ask::LoadEnglish { .. } => {
+                    desk.log.push("nạp tiếng Anh".into());
+                    Ok((Told::Done, Vec::new()))
+                }
                 Ask::Align { .. } => Err(Fault::Refused("lệch số từ".into())),
                 _ if desk.bad => Err(Fault::Refused("câu hỏng".into())),
                 _ if self.card && desk.fails > 0 => {
@@ -786,6 +839,14 @@ mod tests {
         }
     }
 
+    fn opens_fake(desk: &Shared) -> Open {
+        let desk = desk.clone();
+        Box::new(move || {
+            let desk = desk.clone();
+            Ok(Box::new(FakeHand { desk, card: false }))
+        })
+    }
+
     fn mouth(fails: u32, bad: bool, room: Room) -> (RemoteMouth, Shared) {
         let desk = Shared::default();
         *desk.lock().unwrap() = Desk {
@@ -801,11 +862,7 @@ mod tests {
             aligner: None,
             gpu: None,
         };
-        let hand = desk.clone();
-        let open: Open = Box::new(move || {
-            let desk = hand.clone();
-            Ok(Box::new(FakeHand { desk, card: false }))
-        });
+        let open = opens_fake(&desk);
         let cards = Box::new(desk.clone());
         (RemoteMouth::with(open, files, 4, Some(cards)), desk)
     }
@@ -817,12 +874,46 @@ mod tests {
         })
     }
 
-    fn say(mouth: &mut RemoteMouth) -> bool {
-        let voice = Voice {
+    #[test]
+    fn an_english_book_never_loads_the_main_voice_or_takes_the_card() {
+        let voice = Voice::English {
+            file: "en".to_owned(),
+        };
+        let (mut m, desk) = mouth(0, false, nvidia());
+        assert!(m.speak(&["hello"], &voice).is_err());
+        let files = EnglishFiles {
+            model: PathBuf::new(),
+            tokenizer: PathBuf::new(),
+            voices: PathBuf::new(),
+            aligner: None,
+        };
+        m.english = Some(Kept {
+            open: opens_fake(&desk),
+            warm: vec![Ask::LoadEnglish { files, threads: 4 }],
+            worker: None,
+        });
+        for _ in 0..2 {
+            assert!(m.speak(&["hello"], &voice).is_ok());
+        }
+        assert_eq!(desk.lock().unwrap().log, ["nạp tiếng Anh"]);
+        assert!(say(&mut m));
+        let log = desk.lock().unwrap().log.join(", ");
+        assert_eq!(log, "nạp tiếng Anh, tìm, nạp NVIDIA");
+        // AI cần chỗ giữa một đoạn tiếng Anh dài: trả card ngay
+        desk.lock().unwrap().crowded = true;
+        assert!(m.speak(&["hello"], &voice).is_ok());
+        assert!(!m.on_card && m.kept.worker.is_none());
+    }
+
+    fn viet() -> Voice {
+        Voice::Viet {
             codes: String::new(),
             speaker: String::new(),
-        };
-        mouth.speak(&["chào"], &voice).is_ok()
+        }
+    }
+
+    fn say(mouth: &mut RemoteMouth) -> bool {
+        mouth.speak(&["chào"], &viet()).is_ok()
     }
 
     fn took(desk: &Shared) -> Vec<String> {
@@ -835,7 +926,7 @@ mod tests {
         assert!(say(&mut m) && say(&mut m));
         assert_eq!(took(&desk), ["tìm", "nạp NVIDIA", "nạp NVIDIA"]);
         // Căn chữ không được thì không phải lỗi của card
-        assert!(m.align(&["chào"], &Frames::default()).is_err());
+        assert!(m.align(&["chào"], &viet(), &Frames::default()).is_err());
         assert_eq!(took(&desk), [""; 0]);
         desk.lock().unwrap().fails = 2;
         assert!(say(&mut m) && say(&mut m));

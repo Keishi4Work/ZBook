@@ -1,11 +1,13 @@
 //! Đọc thử các câu, mỗi dòng stdin một câu: `speak <thư mục giọng> <thư mục ra>`. Ghi `<n>.wav` và in mốc từng từ.
+//! Đọc bằng giọng tiếng Anh: `speak <tên giọng> <thư mục ra>`, với `ZBOOK_ENGLISH` trỏ tới nơi đã tải gói.
 
 use anyhow::{Context as _, Result};
 use std::io::{BufRead as _, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
+use zbook_audio::kit;
 use zbook_audio::voice::aac::{Decoder, FRAME, RATE};
-use zbook_audio::voice::{Files, Speaker, Speech, Voice};
+use zbook_audio::voice::{EnglishFiles, EnglishSpeaker, Files, Speaker, Speech, Voice};
 
 fn main() -> Result<()> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
@@ -17,6 +19,22 @@ fn main() -> Result<()> {
             .map(PathBuf::from)
             .with_context(|| format!("thiếu {name}"))
     };
+    let threads = std::env::var("THREADS").map_or(Ok(4), |n| n.parse())?;
+    if let Ok(voices) = env("ZBOOK_ENGLISH") {
+        let files = EnglishFiles {
+            model: voices.join(kit::ENGLISH.file),
+            tokenizer: voices.join(kit::ENGLISH_TOKENS.file),
+            aligner: env("ZBOOK_AUDIOCPP").ok().zip(env("ZBOOK_ALIGNER").ok()),
+            voices,
+        };
+        let voice = &kit::english_reader(&voice.to_string_lossy()).voice;
+        let mut speaker = EnglishSpeaker::load(files, threads)?;
+        return read(out, |words| {
+            let frames = speaker.speak(words, voice)?;
+            let marks = speaker.align(words, &frames)?;
+            Ok(Speech { frames, marks })
+        });
+    }
     let files = Files {
         library: env("ZBOOK_AUDIOCPP")?,
         model: env("ZBOOK_VOICE_MODEL")?,
@@ -26,19 +44,24 @@ fn main() -> Result<()> {
             .ok()
             .and_then(|d| d.parse().ok()),
     };
-    let threads = std::env::var("THREADS").map_or(Ok(4), |n| n.parse())?;
     let voice = Voice::read(voice)?;
     let began = Instant::now();
     let mut speaker = Speaker::load(&files, threads)?;
     eprintln!("chạy trên {}", speaker.device());
     eprintln!("nạp model {:.2} s", began.elapsed().as_secs_f32());
+    read(out, |words| {
+        let frames = speaker.speak(words, &voice)?;
+        let marks = speaker.align(words, &frames)?;
+        Ok(Speech { frames, marks })
+    })
+}
+
+fn read(out: &Path, mut speak: impl FnMut(&[&str]) -> Result<Speech>) -> Result<()> {
     for (n, line) in std::io::stdin().lock().lines().enumerate() {
         let line = line?;
         let words: Vec<&str> = line.split_whitespace().collect();
         let began = Instant::now();
-        let frames = speaker.speak(&words, &voice)?;
-        let marks = speaker.align(&words, &frames)?;
-        let speech = Speech { frames, marks };
+        let speech = speak(&words)?;
         let took = began.elapsed().as_secs_f32();
         let seconds = (speech.frames.len() * FRAME) as f32 / RATE as f32;
         println!("{n}: {seconds:.2} s tiếng, làm mất {took:.2} s\t{line}");
@@ -59,7 +82,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn write_wav(path: &std::path::Path, pcm: &[i16]) -> Result<()> {
+fn write_wav(path: &Path, pcm: &[i16]) -> Result<()> {
     let bytes = pcm.len() as u32 * 2;
     let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
     f.write_all(b"RIFF")?;

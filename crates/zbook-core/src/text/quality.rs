@@ -208,7 +208,7 @@ pub fn guess_lang(text: &str) -> Option<Lang> {
             continue;
         }
         all += 1;
-        if ENGLISH_MARKERS.contains(&word.as_str()) {
+        if is_english_marker(&word) {
             en += 1;
         } else if !word.is_ascii() && is_vietnamese_syllable(&word) {
             vi += 1;
@@ -285,6 +285,11 @@ fn is_vietnamese_syllable(word: &str) -> bool {
     }
     let onset = ONSETS.iter().find(|o| plain.starts_with(**o));
     rime(onset.map_or(plain.as_str(), |o| &plain[o.len()..]))
+}
+
+/// `word` viết thường.
+pub fn is_english_marker(word: &str) -> bool {
+    ENGLISH_MARKERS.contains(&word)
 }
 
 /// Từ chức năng tiếng Anh không trùng với âm tiết tiếng Việt viết không dấu.

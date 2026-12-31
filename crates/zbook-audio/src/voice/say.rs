@@ -87,13 +87,12 @@ fn close(c: char) -> bool {
     )
 }
 
-fn has_vietnamese(words: &[&str]) -> bool {
+pub fn has_vietnamese(words: &[&str]) -> bool {
     words.iter().any(|w| w.chars().any(is_vietnamese))
 }
 
-/// Mỗi từ in thành chuỗi đưa cho sea-g2p. Rỗng: không đọc.
-pub fn prepare(words: &[&str]) -> Vec<String> {
-    let vietnamese = has_vietnamese(words);
+/// Mỗi từ in thành chuỗi đưa cho bước đổi số và ký hiệu thành chữ. Rỗng: không đọc.
+pub fn prepare(words: &[&str], vietnamese: bool) -> Vec<String> {
     let pick = |vi: &str, en: &str| if vietnamese { vi } else { en }.to_owned();
     let mut out: Vec<String> = Vec::with_capacity(words.len());
     let mut i = 0;
@@ -250,9 +249,14 @@ pub fn spoken(normalized: &str) -> Vec<String> {
         .collect()
 }
 
-fn core(word: &str) -> String {
+pub fn core(word: &str) -> String {
     word.trim_matches(|c: char| !c.is_alphanumeric())
         .to_lowercase()
+}
+
+/// Chỗ một từ in được đọc thành nhiều từ: "state-of-the-art".
+pub fn joint(c: char) -> bool {
+    c.is_whitespace() || "-–—/".contains(c)
 }
 
 /// Nối theo dãy con chung dài nhất: chữ thường khớp thẳng, còn "12 km/h" và "mười hai ki lô mét trên giờ" kẹp giữa hai
@@ -262,7 +266,7 @@ pub fn groups(prepared: &[String], spoken: &[String]) -> Vec<Group> {
         .iter()
         .enumerate()
         .flat_map(|(i, w)| {
-            w.split(|c: char| c.is_whitespace() || "-–—/".contains(c))
+            w.split(joint)
                 .map(core)
                 .filter(|w| !w.is_empty())
                 .map(move |w| (i, w))
@@ -326,7 +330,7 @@ mod tests {
 
     fn said(text: &str) -> String {
         let words: Vec<&str> = text.split(' ').collect();
-        let out = prepare(&words);
+        let out = prepare(&words, has_vietnamese(&words));
         assert_eq!(out.len(), words.len(), "{text}");
         let out: Vec<String> = out.into_iter().filter(|w| !w.is_empty()).collect();
         out.join(" ")
@@ -381,7 +385,7 @@ mod tests {
     fn pairs(words: &str, normalized: &str) -> Vec<(String, String)> {
         let words: Vec<&str> = words.split(' ').collect();
         let said = spoken(normalized);
-        groups(&prepare(&words), &said)
+        groups(&prepare(&words, has_vietnamese(&words)), &said)
             .into_iter()
             .map(|g| (words[g.printed].join(" "), said[g.spoken].join(" ")))
             .collect()
