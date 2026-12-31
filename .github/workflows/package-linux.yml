@@ -15,7 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: package-linux-${{ github.ref }}
+  # Đang ra bản thì lượt bấm tay không hủy được nó
+  group: package-linux-${{ inputs.release || github.ref }}
   cancel-in-progress: true
 
 jobs:

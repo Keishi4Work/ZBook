@@ -37,6 +37,8 @@ jobs:
       - uses: actions/checkout@v7
       - run: packaging/releases/publish.sh check
         env:
+          WINDOWS: ${{ inputs.windows }}
+          LINUX: ${{ inputs.linux }}
           GH_TOKEN: ${{ github.token }}
 
   windows:
@@ -86,8 +88,10 @@ jobs:
   publish:
     name: Đăng lên Releases
     needs: [check, windows, linux]
-    # Phần không chọn thì bỏ qua, phần đã chọn mà hỏng thì không đăng
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.check.result == 'success' }}
+    # Phần đã chọn mà hỏng, quá giờ hay bị hủy thì không đăng gì
+    if: >-
+      ${{ !cancelled() && needs.check.result == 'success' &&
+      (!inputs.windows || needs.windows.result == 'success') && (!inputs.linux || needs.linux.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

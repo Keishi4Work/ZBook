@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Đăng bộ cài lên trang Releases. Chạy trong workflow "Ra bản cài", không chạy tay.
 #
-#   publish.sh check              số bản dùng được, và có file ghi chú
+#   publish.sh check              số bản dùng được, có file ghi chú, và phần được chọn chưa đăng lần nào
 #   publish.sh publish <thư mục>  tạo release từ commit đang chạy, hoặc thêm file vào release đã có của đúng commit đó
 #
-# Biến: TAG (v0.1.0-14), GITHUB_REPOSITORY, GITHUB_SHA, GH_TOKEN.
+# Biến: TAG (v0.1.0-14), GITHUB_REPOSITORY, GITHUB_REF, GITHUB_SHA, GH_TOKEN; `check` cần thêm WINDOWS, LINUX (true, false).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -19,7 +19,17 @@ refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] |
     die "$TAG đã phát hành từ commit $refs. Tăng số bản, hoặc bấm chạy lại từ đúng tag $TAG."
 
 case ${1:-} in
-check) echo "$TAG dùng được" ;;
+check)
+    [[ $GITHUB_REF == refs/heads/main || $GITHUB_REF == "refs/tags/$TAG" ]] || die "Chỉ ra bản từ main hoặc từ tag $TAG"
+    [[ $WINDOWS == true || $LINUX == true ]] || die "Chưa chọn Windows hay Linux"
+    # GitHub từ chối file trùng tên sau khi đã dựng xong, nên hỏi trước
+    if [[ -n $refs ]]; then
+        have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+        [[ $WINDOWS != true || $have != *.exe* ]] || die "$TAG đã có bộ cài Windows: bỏ chọn Windows"
+        [[ $LINUX != true || ( $have != *.rpm* && $have != *.AppImage* ) ]] || die "$TAG đã có gói Linux: bỏ chọn Linux"
+    fi
+    echo "$TAG dùng được"
+    ;;
 publish)
     cd "${2:?thiếu thư mục}"
     shopt -s nullglob nocaseglob

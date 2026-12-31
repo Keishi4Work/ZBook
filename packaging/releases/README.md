@@ -11,4 +11,4 @@ Bộ cài gửi Keishi nằm ở trang [Releases](https://github.com/Keishi4Work
        -f ref=main -f 'inputs[release]=14' -F 'inputs[windows]=true' -F 'inputs[linux]=false'
    ```
 
-Workflow dựng bộ cài, tạo tag `v0.1.0-<số>` và đăng file. Mỗi số bản chỉ thuộc một commit: muốn thêm gói Linux vào bản đã có Windows thì chạy lại với `ref` là chính tag đó. File đã đăng không bị ghi đè.
+Workflow dựng bộ cài, tạo tag `v0.1.0-<số>` và đăng file. Mỗi số bản chỉ thuộc một commit: muốn thêm gói Linux vào bản đã có Windows thì chạy lại với `ref` là chính tag đó, chỉ chọn Linux. File đã đăng không bị ghi đè.
