@@ -65,7 +65,7 @@ Trạng thái: `đạt` (kèm số đo và máy đo), `chờ đo`, `chưa đạt
 | N23 | chờ đo | 0,7 giây mỗi trang mẫu thưa; trang sách thật sẽ chậm hơn | Cloud, release |
 | N24 | chờ đo | Một file `.VnTime` tự tạo được nhận ra | Cloud |
 
-Trên Windows mới biên dịch, chạy test và chạy bộ cài (Wine ở máy build), chưa ai mở giao diện. Kiểm gì rồi, chưa kiểm gì: `packaging/windows/README.md`.
+Trên Windows: bộ test đạt trên Windows thật trong CI (31/12, 1.302 test), bộ cài thử bằng Wine ở máy build, chưa ai mở giao diện. Kiểm gì rồi, chưa kiểm gì: `packaging/windows/README.md`.
 
 ## Đã tự chọn
 

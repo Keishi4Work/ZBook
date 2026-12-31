@@ -3,7 +3,7 @@
 Dựng ngay trên Linux, không cần máy Windows hay GitHub Actions:
 
 ```
-RELEASE=13 packaging/windows/package.sh      # dist/Zbook-0.1.0-13-windows-x64-setup.exe
+RELEASE=14 packaging/windows/package.sh      # dist/Zbook-0.1.0-14-windows-x64-setup.exe
 ```
 
 | File | Việc |
@@ -34,17 +34,19 @@ Thư viện giọng đọc do `../linux/audiocpp.sh <thư mục> windows` dựng
 - Wine 9 của Ubuntu 24.04 đủ để chạy test và bộ cài, nhưng không mở được giao diện: thiếu `icuuc.dll` và phần liệt kê font (`GetFontSet`) mà GPUI dùng. Bộ cài NSIS là chương trình 32 bit, cần thêm `wine32:i386`.
 - Dưới Wine, `icuuc.dll` giả đủ để chạy test của crate `zbook`. Không được để file giả đó lọt vào bộ cài.
 
-## Đã kiểm gì (0.1.0-13, 29/12/2026)
+## Đã kiểm gì (0.1.0-14, 31/12/2026)
 
-Mọi phép thử chạy bằng Wine 9 trên máy build Linux, chưa có lần nào trên Windows thật.
+Bộ test chạy đạt trên Windows thật (Windows Server 2025 của GitHub Actions, bản dựng MSVC): 1.302 test, có OCR bằng đúng Tesseract đi kèm. Bộ cài và bản dựng MinGW mới thử bằng Wine 9 trên máy build Linux. Chưa ai mở giao diện trên Windows.
+
+Wine 9 làm đỏ bốn test mà Windows thật đạt: đổi hoa thường tên file, và ba test xóa thứ đang mở rồi dùng lại tên đó ngay. Ngược lại, Wine bỏ qua lỗi quyền mở file: bản 0.1.0-13 không tải được model trên Windows thật mà ở Wine vẫn đạt.
 
 | Phần | Kết quả |
 |---|---|
-| Lưu ghi chú, bản nháp, thư mục, chỉ mục, PDF, OCR, lõi AI, âm thanh | Test đạt, trừ một test đổi hoa thường tên file mà Wine không làm được |
-| Thư viện sách (`crates/zbook/tests/library.rs`) | Đạt, trừ ba test xóa thứ đang mở rồi dùng lại tên đó ngay: Wine 9 không giải phóng tên ngay như Windows 10 trở lên |
-| Mở app lần hai, chuyển yêu cầu sang bản đang chạy | Test đạt. Cửa sổ có tự lên trước không thì chưa thấy |
+| Lưu ghi chú, bản nháp, thư mục, chỉ mục, PDF, OCR, lõi AI, âm thanh | Test đạt trên Windows thật |
+| Thư viện sách (`crates/zbook/tests/library.rs`) | Test đạt trên Windows thật, có tải model và gói giọng từ máy chủ giả |
+| Mở app lần hai, chuyển yêu cầu sang bản đang chạy | Test đạt trên Windows thật. Cửa sổ có tự lên trước không thì chưa thấy |
 | OCR bản quét tiếng Việt bằng `tesseract.exe` đi kèm | Đọc đúng |
-| Giọng đọc | Lọc trang, đọc và xuất một trang PDF ra `.m4b` bằng CPU, thư mục dữ liệu có dấu |
+| Giọng đọc | Lọc trang, đọc và xuất một trang PDF ra `.m4b` bằng CPU, thư mục dữ liệu có dấu; giọng tiếng Anh đọc được. Mới thử trong Wine |
 | Bộ cài | Cài mới, cài đè, gỡ (dữ liệu còn nguyên), đăng ký `zbook://`, không động vào gì khi Zbook đang mở, tên người dùng có dấu thì cài vào `C:\Zbook`: đạt, đều ở chế độ im lặng. Các trang của bộ cài chưa xem |
 | Giao diện, gõ tiếng Việt với Unikey, kéo thả, theme | Chưa kiểm |
 | AI (`llama-server.exe`), card đồ họa cho AI và giọng đọc, loa | Chưa kiểm: `llama-server.exe` treo dưới Wine 9 |
