@@ -1,0 +1,107 @@
+name: Ra bản cài
+
+# Dựng bộ cài rồi đăng lên trang Releases của repo. Mỗi lượt tốn phút chạy của Keishi: chỉ bấm tay khi ra bản, sau khi
+# đã dựng thử ở máy build (packaging/releases/README.md).
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Số bản, như 14 cho 0.1.0-14
+        required: true
+      windows:
+        description: Bộ cài Windows
+        type: boolean
+        default: true
+      linux:
+        description: Gói Linux (.rpm và AppImage)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+env:
+  RELEASE: ${{ inputs.release }}
+  TAG: v0.1.0-${{ inputs.release }}
+
+jobs:
+  # Vài giây, để khỏi dựng nửa tiếng rồi mới biết không đăng được.
+  check:
+    name: Kiểm số bản
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: packaging/releases/publish.sh check
+        env:
+          WINDOWS: ${{ inputs.windows }}
+          LINUX: ${{ inputs.linux }}
+          GH_TOKEN: ${{ github.token }}
+
+  windows:
+    name: Bộ cài Windows
+    needs: check
+    if: inputs.windows
+    runs-on: ubuntu-latest
+    # Đúng bản đã dựng thử ở máy build
+    container: ubuntu:24.04
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Công cụ
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential cmake python3 unzip zstd p7zip-full nsis wine wine64 \
+            gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix
+          curl -fsSL https://static.rust-lang.org/rustup/rustup-init.sh | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - run: rustup target add x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: package-windows
+          # Thư viện giọng đọc dựng mất khoảng 15 phút
+          cache-directories: ~/.cache/zbook-packaging
+          cache-on-failure: true
+      - run: packaging/windows/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zbook-windows
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  linux:
+    name: Gói Linux
+    needs: check
+    if: inputs.linux
+    uses: ./.github/workflows/package-linux.yml
+    with:
+      release: ${{ inputs.release }}
+
+  publish:
+    name: Đăng lên Releases
+    needs: [check, windows, linux]
+    # Phần đã chọn mà hỏng, quá giờ hay bị hủy thì không đăng gì
+    if: >-
+      ${{ !cancelled() && needs.check.result == 'success' &&
+      (!inputs.windows || needs.windows.result == 'success') && (!inputs.linux || needs.linux.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: packaging/releases/publish.sh publish dist
+        env:
+          GH_TOKEN: ${{ github.token }}
