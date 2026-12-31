@@ -142,6 +142,17 @@ fn has(dir: &Path, text: &str) -> bool {
     everything(dir).contains(text)
 }
 
+/// Chờ `BOUND` cho chữ xuống đĩa. Máy Windows của CI có lúc mất vài trăm mili giây cho mỗi file, nên ở đó chờ
+/// thêm tới khi thấy chữ: hạn là chuyện của ổ đĩa, còn chữ không tới nơi thì vẫn là lỗi.
+fn landed(what: &str, on_disk: impl Fn() -> bool) {
+    std::thread::sleep(BOUND);
+    let end = Instant::now() + Duration::from_secs(if cfg!(windows) { 15 } else { 0 });
+    while !on_disk() {
+        assert!(Instant::now() < end, "chữ chưa xuống đĩa: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn storage_full() -> Option<io::Error> {
     Some(io::ErrorKind::StorageFull.into())
 }
@@ -197,17 +208,25 @@ fn spawn_child(root: &Path, mode: &str) -> std::process::Child {
         .unwrap()
 }
 
-/// Giết sau `after`, trả về các mã đã gõ và tuổi của chúng lúc chết, mới nhất trước.
+/// Giết sau khi gõ được `after`, trả về các mã đã gõ và tuổi của chúng lúc chết, mới nhất trước.
 fn kill_after(root: &Path, after: Duration) -> Vec<(Duration, String)> {
     let mut child = spawn_child(root, "type");
     let out = child.stdout.take().unwrap();
+    let (begin, begun) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
         BufReader::new(out)
             .lines()
             .map_while(Result::ok)
+            .inspect(|l| {
+                if l == "begin" {
+                    let _ = begin.send(());
+                }
+            })
             .map(|l| (Instant::now(), l))
             .collect::<Vec<_>>()
     });
+    // Tính từ lúc bắt đầu gõ: máy chậm có khi mở tiến trình mất cả giây
+    begun.recv().unwrap();
     std::thread::sleep(after);
     let killed = Instant::now();
     child.kill().unwrap();
@@ -278,8 +297,7 @@ fn d2_file_bi_khoa_roi_nha_hoac_bi_giet() {
             (op == "rename" && p.ends_with("a.md")).then(|| io::ErrorKind::PermissionDenied.into())
         });
         e.edit("một hai");
-        std::thread::sleep(BOUND);
-        assert!(has(&dir.path().join("drafts"), "một hai"));
+        landed("nháp", || has(&dir.path().join("drafts"), "một hai"));
         app.until("báo chưa lưu được", || {
             e.state() == NoteState::Blocked
         });
@@ -321,6 +339,8 @@ fn d3_app_khac_ghi_xen_vao_moi_buoc_cua_mot_lan_luu() {
                 // App khác đè lên bản đã lưu xong thì chính nó bỏ chữ đó, không phải Zbook.
                 let after_save = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let seen = after_save.clone();
+                let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let done = ran.clone();
                 app.fs.before_step(now + step, move || {
                     let there = std::fs::read_to_string(&path).unwrap_or_default();
                     seen.store(there == "bản của tôi", Ordering::SeqCst);
@@ -328,10 +348,15 @@ fn d3_app_khac_ghi_xen_vao_moi_buoc_cua_mot_lan_luu() {
                     let tmp = path.with_extension("obs");
                     std::fs::write(&tmp, "bản của app khác").unwrap();
                     std::fs::rename(tmp, path).unwrap();
+                    done.store(true, Ordering::SeqCst);
                 });
                 e.edit("bản của tôi");
-                std::thread::sleep(BOUND);
                 let ctx = format!("bước {step}, đóng {die}, không tráo {no_exchange}");
+                landed(&ctx, || {
+                    let there = after_save.load(Ordering::SeqCst) || has(dir.path(), "bản của tôi");
+                    // Một lần lưu luôn có đủ 10 bước đầu
+                    there && (step >= 10 || ran.load(Ordering::SeqCst))
+                });
                 if die {
                     app.kill();
                 } else {

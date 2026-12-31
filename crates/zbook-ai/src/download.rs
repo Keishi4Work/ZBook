@@ -8,7 +8,7 @@ use crate::model::{ModelProfile, sha256_hex};
 use reqwest::header::{CONTENT_RANGE, RANGE};
 use reqwest::{Client, Response, StatusCode};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::oneshot::{Receiver, error::TryRecvError};
@@ -253,7 +253,9 @@ impl<T: FnMut(Phase, u64)> Pull<'_, T> {
             reply = request.send() => reply,
         };
         let mut reply = reply.map_err(|e| Cut::Lost(chain(&e)))?;
-        let mut file = OpenOptions::new().create(true).append(true).open(part)?;
+        // Không dùng `append`: Windows khi đó không cho `set_len`
+        let mut file = (OpenOptions::new().create(true).truncate(false).write(true)).open(part)?;
+        file.seek(SeekFrom::End(0))?;
         let mut got = match reply.status() {
             StatusCode::PARTIAL_CONTENT if starts_at(&reply) == Some(from) => from,
             // Không phải file này: đừng nhận, và đừng xóa phần đang có
@@ -266,6 +268,7 @@ impl<T: FnMut(Phase, u64)> Pull<'_, T> {
             // Máy chủ gửi lại từ đầu
             StatusCode::OK => {
                 file.set_len(0)?;
+                file.rewind()?;
                 0
             }
             // Phần đang có không nối được với file ở đó

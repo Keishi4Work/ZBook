@@ -71,7 +71,27 @@ jobs:
           echo "87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa  pdfium.tgz" | sha256sum -c
           tar xzf pdfium.tgz
           echo "ZBOOK_PDFIUM=$(cygpath -w "$PWD/bin/pdfium.dll")" >> "$GITHUB_ENV"
-      # Tesseract bản Windows chưa có gói giải nén sẵn, nên test OCR tự bỏ qua ở đây (09 mục M0).
-      # Chạy hết dù có test đỏ: một lượt thấy đủ lỗi, khỏi tốn lượt sau
+      # Đúng các file mà bộ cài Windows kèm theo (`packaging/windows/package.sh`)
+      - name: Tesseract
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/tesseract" && cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 -o tesseract.exe https://github.com/tesseract-ocr/tesseract/releases/download/5.5.6/tesseract-ocr-w64-setup-5.5.6.20261219.exe
+          data=https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0
+          curl -sSfL --retry 3 -o vie.traineddata "$data/vie.traineddata" -o eng.traineddata "$data/eng.traineddata"
+          sha256sum -c <<'SUM'
+          094084a2c183be3b2d834ae5e15a942ebb85695ea164b1364e50d650c931d7e8  tesseract.exe
+          79df64caf7bcfb2a27df5042ecb6121e196eada34da774956995747636d5bfa1  vie.traineddata
+          7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  eng.traineddata
+          SUM
+          7z x -y -otesseract tesseract.exe > /dev/null
+          mv vie.traineddata eng.traineddata tesseract/tessdata/
+          echo "ZBOOK_TESSERACT=$(cygpath -w "$PWD/tesseract/tesseract.exe")" >> "$GITHUB_ENV"
+          echo "ZBOOK_REQUIRE_RUNTIME=1" >> "$GITHUB_ENV"
+      # Chạy hết dù có test đỏ: một lượt thấy đủ lỗi, khỏi tốn lượt sau. File tạm để ở D:, ổ C: của máy này có
+      # lúc chậm gấp năm.
       - run: cargo test --workspace --no-fail-fast
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
       - run: cargo build -p zbook
