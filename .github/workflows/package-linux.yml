@@ -4,6 +4,12 @@ name: Gói cài Linux
 # trên Fedora. Việc thường ngày thì đóng gói và gõ thử ngay trên máy build (packaging/linux/README.md).
 on:
   workflow_dispatch:
+  # Workflow "Ra bản cài" gọi, với số bản của nó
+  workflow_call:
+    inputs:
+      release:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -45,7 +51,7 @@ jobs:
           cache-on-failure: true
       - name: Build và đóng gói app thử gõ
         env:
-          RELEASE: ${{ github.run_number }}
+          RELEASE: ${{ inputs.release || github.run_number }}
         run: |
           (cd spikes && cargo test --release --locked && cargo build --release --locked)
           packaging/linux/package.sh spikes spikes/target/release/spikes
@@ -53,7 +59,7 @@ jobs:
         # Chưa có trước M1.
         if: hashFiles('crates/zbook/Cargo.toml') != ''
         env:
-          RELEASE: ${{ github.run_number }}
+          RELEASE: ${{ inputs.release || github.run_number }}
         run: |
           cargo build --release --locked -p zbook
           packaging/linux/package.sh zbook target/release/zbook
