@@ -142,8 +142,8 @@ fn has(dir: &Path, text: &str) -> bool {
     everything(dir).contains(text)
 }
 
-/// Chờ `BOUND` cho chữ xuống đĩa. Máy Windows của CI có lúc mất vài trăm mili giây cho mỗi file, nên ở đó chờ
-/// thêm tới khi thấy chữ: hạn là chuyện của ổ đĩa, còn chữ không tới nơi thì vẫn là lỗi.
+/// Chờ `BOUND` cho chữ xuống đĩa. Máy Windows của CI chậm và chạy nhiều test một lúc, nên ở đó chờ thêm tới khi
+/// thấy chữ: trễ là chuyện của máy, còn chữ không tới nơi thì vẫn là lỗi.
 fn landed(what: &str, on_disk: impl Fn() -> bool) {
     std::thread::sleep(BOUND);
     let end = Instant::now() + Duration::from_secs(if cfg!(windows) { 15 } else { 0 });
@@ -612,9 +612,8 @@ fn d7_xoa_va_doi_ten_khi_dang_go() {
     assert!(has(&dir.path().join("trash"), "chưa lưu 3"));
     // Phím còn sót sau khi xóa không được dựng lại file, cũng không được mất.
     e.edit("chưa lưu 3 và phím sót");
-    std::thread::sleep(BOUND);
+    landed("nháp", || has(&dir.path().join("drafts"), "và phím sót"));
     assert!(!dir.path().join("project/b.md").exists());
-    assert!(has(&dir.path().join("drafts"), "và phím sót"));
     drop(e);
 
     // Tạo lại note cùng tên rồi mới hoàn tác: không cái nào đè cái nào.
@@ -683,8 +682,9 @@ fn d8_o_treo_moi_lan_ghi() {
         e.edit(format!("một, treo {n}."));
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::thread::sleep(BOUND);
-    assert!(has(&dir.path().join("drafts"), "treo 39."));
+    landed("chữ chờ", || {
+        has(&dir.path().join("drafts"), "treo 39.")
+    });
     // Đóng app lúc đang treo: không chờ quá hạn, và chữ đã ở nháp.
     let t = Instant::now();
     assert_eq!(app.s.flush(), vec![(NoteId(1), Durability::Draft)]);

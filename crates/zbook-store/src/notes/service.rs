@@ -10,6 +10,8 @@ use std::sync::atomic::Ordering;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use flume::RecvTimeoutError;
+
 use super::drafts::{self, DraftEngine, DraftInfo, DraftMsg};
 use super::engine::{Choice, Deleted, DraftChoice, Engine, Inserted, NoteEvent, NoteRef, Offer};
 use super::fs::{NoteFs, Trash};
@@ -168,8 +170,26 @@ pub struct OpenNote {
 fn next_msg<T>(rx: &flume::Receiver<T>, start: Instant, due: Option<Duration>) -> Option<T> {
     match due {
         None => rx.recv().ok(),
-        Some(t) => rx.recv_deadline(start + t).ok(),
+        Some(t) => match rx.recv_deadline(start + t) {
+            Ok(msg) => Some(msg),
+            Err(RecvTimeoutError::Timeout) => None,
+            // Không còn ai gửi mà vẫn còn chữ chờ ghi lại: chờ tới hạn, đừng quay vòng chiếm hết một nhân CPU
+            Err(RecvTimeoutError::Disconnected) => {
+                thread::sleep((start + t).saturating_duration_since(Instant::now()));
+                None
+            }
+        },
     }
+}
+
+#[test]
+fn waits_for_the_due_time_when_nobody_can_send() {
+    let (tx, rx) = flume::unbounded::<()>();
+    drop(tx);
+    let start = Instant::now();
+    let due = Duration::from_millis(60);
+    assert!(next_msg(&rx, start, Some(due)).is_none());
+    assert!(start.elapsed() >= due);
 }
 
 /// Chạy `body` cho tới khi nó tự dừng; sập thì báo rồi chạy lại từ trạng thái trong `registry`.

@@ -88,10 +88,6 @@ jobs:
           mv vie.traineddata eng.traineddata tesseract/tessdata/
           echo "ZBOOK_TESSERACT=$(cygpath -w "$PWD/tesseract/tesseract.exe")" >> "$GITHUB_ENV"
           echo "ZBOOK_REQUIRE_RUNTIME=1" >> "$GITHUB_ENV"
-      # Chạy hết dù có test đỏ: một lượt thấy đủ lỗi, khỏi tốn lượt sau. File tạm để ở D:, ổ C: của máy này có
-      # lúc chậm gấp năm.
+      # Chạy hết dù có test đỏ: một lượt thấy đủ lỗi, khỏi tốn lượt sau
       - run: cargo test --workspace --no-fail-fast
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
       - run: cargo build -p zbook
