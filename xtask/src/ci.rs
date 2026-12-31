@@ -11,6 +11,7 @@ const CORE: &[&str] = &[
     "zbook-pdf",
     "zbook-ingest",
     "zbook-ai",
+    "zbook-audio",
 ];
 /// Code của mình, khác với `vendor/`.
 const OURS: &[&str] = &["zbook-ui", "zbook", "xtask"];

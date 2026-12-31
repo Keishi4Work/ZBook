@@ -142,6 +142,17 @@ fn has(dir: &Path, text: &str) -> bool {
     everything(dir).contains(text)
 }
 
+/// Chờ `BOUND` cho chữ xuống đĩa. Máy Windows của CI chậm và chạy nhiều test một lúc, nên ở đó chờ thêm tới khi
+/// thấy chữ: trễ là chuyện của máy, còn chữ không tới nơi thì vẫn là lỗi.
+fn landed(what: &str, on_disk: impl Fn() -> bool) {
+    std::thread::sleep(BOUND);
+    let end = Instant::now() + Duration::from_secs(if cfg!(windows) { 15 } else { 0 });
+    while !on_disk() {
+        assert!(Instant::now() < end, "chữ chưa xuống đĩa: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn storage_full() -> Option<io::Error> {
     Some(io::ErrorKind::StorageFull.into())
 }
@@ -197,17 +208,25 @@ fn spawn_child(root: &Path, mode: &str) -> std::process::Child {
         .unwrap()
 }
 
-/// Giết sau `after`, trả về các mã đã gõ và tuổi của chúng lúc chết, mới nhất trước.
+/// Giết sau khi gõ được `after`, trả về các mã đã gõ và tuổi của chúng lúc chết, mới nhất trước.
 fn kill_after(root: &Path, after: Duration) -> Vec<(Duration, String)> {
     let mut child = spawn_child(root, "type");
     let out = child.stdout.take().unwrap();
+    let (begin, begun) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
         BufReader::new(out)
             .lines()
             .map_while(Result::ok)
+            .inspect(|l| {
+                if l == "begin" {
+                    let _ = begin.send(());
+                }
+            })
             .map(|l| (Instant::now(), l))
             .collect::<Vec<_>>()
     });
+    // Tính từ lúc bắt đầu gõ: máy chậm có khi mở tiến trình mất cả giây
+    begun.recv().unwrap();
     std::thread::sleep(after);
     let killed = Instant::now();
     child.kill().unwrap();
@@ -278,8 +297,7 @@ fn d2_file_bi_khoa_roi_nha_hoac_bi_giet() {
             (op == "rename" && p.ends_with("a.md")).then(|| io::ErrorKind::PermissionDenied.into())
         });
         e.edit("một hai");
-        std::thread::sleep(BOUND);
-        assert!(has(&dir.path().join("drafts"), "một hai"));
+        landed("nháp", || has(&dir.path().join("drafts"), "một hai"));
         app.until("báo chưa lưu được", || {
             e.state() == NoteState::Blocked
         });
@@ -321,6 +339,8 @@ fn d3_app_khac_ghi_xen_vao_moi_buoc_cua_mot_lan_luu() {
                 // App khác đè lên bản đã lưu xong thì chính nó bỏ chữ đó, không phải Zbook.
                 let after_save = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let seen = after_save.clone();
+                let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let done = ran.clone();
                 app.fs.before_step(now + step, move || {
                     let there = std::fs::read_to_string(&path).unwrap_or_default();
                     seen.store(there == "bản của tôi", Ordering::SeqCst);
@@ -328,10 +348,15 @@ fn d3_app_khac_ghi_xen_vao_moi_buoc_cua_mot_lan_luu() {
                     let tmp = path.with_extension("obs");
                     std::fs::write(&tmp, "bản của app khác").unwrap();
                     std::fs::rename(tmp, path).unwrap();
+                    done.store(true, Ordering::SeqCst);
                 });
                 e.edit("bản của tôi");
-                std::thread::sleep(BOUND);
                 let ctx = format!("bước {step}, đóng {die}, không tráo {no_exchange}");
+                landed(&ctx, || {
+                    let there = after_save.load(Ordering::SeqCst) || has(dir.path(), "bản của tôi");
+                    // Một lần lưu luôn có đủ 10 bước đầu
+                    there && (step >= 10 || ran.load(Ordering::SeqCst))
+                });
                 if die {
                     app.kill();
                 } else {
@@ -587,9 +612,8 @@ fn d7_xoa_va_doi_ten_khi_dang_go() {
     assert!(has(&dir.path().join("trash"), "chưa lưu 3"));
     // Phím còn sót sau khi xóa không được dựng lại file, cũng không được mất.
     e.edit("chưa lưu 3 và phím sót");
-    std::thread::sleep(BOUND);
+    landed("nháp", || has(&dir.path().join("drafts"), "và phím sót"));
     assert!(!dir.path().join("project/b.md").exists());
-    assert!(has(&dir.path().join("drafts"), "và phím sót"));
     drop(e);
 
     // Tạo lại note cùng tên rồi mới hoàn tác: không cái nào đè cái nào.
@@ -658,8 +682,9 @@ fn d8_o_treo_moi_lan_ghi() {
         e.edit(format!("một, treo {n}."));
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::thread::sleep(BOUND);
-    assert!(has(&dir.path().join("drafts"), "treo 39."));
+    landed("chữ chờ", || {
+        has(&dir.path().join("drafts"), "treo 39.")
+    });
     // Đóng app lúc đang treo: không chờ quá hạn, và chữ đã ở nháp.
     let t = Instant::now();
     assert_eq!(app.s.flush(), vec![(NoteId(1), Durability::Draft)]);
@@ -769,6 +794,17 @@ fn d12_luong_giao_dien_sap() {
     let app = App::new(dir.path());
     let (_e, d) = app.open(1, "Ghi chú mới.md");
     assert!(app.file("Ghi chú mới.md").contains("t20.") || d[0].file.text.contains("t20."));
+}
+
+/// Sập đúng lúc luồng khác đang mở hoặc đóng một note: chờ nó xong chứ không bỏ cuộc.
+#[test]
+fn d12_sap_khi_danh_sach_note_dang_ban() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(dir.path());
+    let (mut e, _) = app.open(1, "a.md");
+    e.edit("chưa kịp lưu");
+    app.s.dump_while_busy(Duration::from_millis(50));
+    assert!(has(&dir.path().join("drafts"), "chưa kịp lưu"));
 }
 
 #[test]
@@ -1198,16 +1234,29 @@ mod review {
         app.until("xung đột", || e.state() == NoteState::Conflict);
         e.edit("của tôi hai");
         let find = || {
-            fn walk(d: &Path, raw: &[u8]) -> bool {
-                std::fs::read_dir(d).unwrap().flatten().any(|x| {
-                    if x.path().is_dir() {
-                        walk(&x.path(), raw)
+            fn walk(d: &Path, raw: &[u8]) -> io::Result<bool> {
+                for x in std::fs::read_dir(d)? {
+                    let path = x?.path();
+                    let found = if path.is_dir() {
+                        walk(&path, raw)?
                     } else {
-                        std::fs::read(x.path()).unwrap() == raw
+                        std::fs::read(path)? == raw
+                    };
+                    if found {
+                        return Ok(true);
                     }
-                })
+                }
+                Ok(false)
             }
-            walk(dir.path(), &raw)
+            // app đang lưu nên file tạm có thể đổi tên giữa lúc duyệt: duyệt lại từ đầu
+            let end = Instant::now() + Duration::from_secs(5);
+            loop {
+                match walk(dir.path(), &raw) {
+                    Ok(found) => return found,
+                    Err(e) => assert!(Instant::now() < end, "{e}"),
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
         };
         assert!(find(), "chưa dọn mà đã mất");
         drop(e);
@@ -1637,16 +1686,17 @@ fn d14_doi_ca_thu_muc_khi_dang_go() {
     let dir = tempfile::tempdir().unwrap();
     let app = App::new(dir.path());
     let project = dir.path().join("project");
-    std::fs::create_dir_all(project.join("A/con")).unwrap();
+    // Không đặt tên "con": Windows dành riêng tên đó
+    std::fs::create_dir_all(project.join("A/nhánh")).unwrap();
     app.external("A/hình.png", "ảnh");
     app.external("A/đóng.md", "note đang đóng");
-    let (mut e, _) = app.open(1, "A/con/a.md");
+    let (mut e, _) = app.open(1, "A/nhánh/a.md");
     let (mut other, _) = app.open(2, "Ab.md");
     e.edit("chưa lưu");
     other.edit("tên thư mục là phần đầu của tên này");
 
     assert!(matches!(
-        dir_moved(&app, "A", "A/con/A"),
+        dir_moved(&app, "A", "A/nhánh/A"),
         Err(NoteError::BadName)
     ));
     std::fs::create_dir(project.join("có sẵn")).unwrap();
@@ -1655,17 +1705,17 @@ fn d14_doi_ca_thu_muc_khi_dang_go() {
         Err(NoteError::NameTaken)
     ));
     dir_moved(&app, "A", "B/A mới").unwrap();
-    assert_eq!(app.file("B/A mới/con/a.md"), "chưa lưu");
+    assert_eq!(app.file("B/A mới/nhánh/a.md"), "chưa lưu");
     assert_eq!(app.file("B/A mới/hình.png"), "ảnh");
     assert_eq!(app.file("B/A mới/đóng.md"), "note đang đóng");
     assert!(!project.join("A").exists());
     e.edit("gõ tiếp");
-    app.saved("B/A mới/con/a.md", "gõ tiếp");
+    app.saved("B/A mới/nhánh/a.md", "gõ tiếp");
     assert_eq!(app.file("Ab.md"), "tên thư mục là phần đầu của tên này");
 
     // Chỉ đổi hoa thường, rồi thư mục chưa từng có trên đĩa
     dir_moved(&app, "B/A mới", "B/a Mới").unwrap();
-    assert_eq!(app.file("B/a Mới/con/a.md"), "gõ tiếp");
+    assert_eq!(app.file("B/a Mới/nhánh/a.md"), "gõ tiếp");
     dir_moved(&app, "không có", "C").unwrap();
     assert!(project.join("C").is_dir());
 }

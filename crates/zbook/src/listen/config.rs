@@ -5,12 +5,14 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use zbook_store::write_atomic;
-use zbook_ui::listen::{Paint, RATES, reader};
+use zbook_ui::listen::{Paint, RATES, english_reader, reader};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub reader: String,
+    /// Giọng đọc các câu tiếng Anh, khi đã tải gói tiếng Anh.
+    pub english_reader: String,
     pub rate: f64,
     pub paint: Paint,
 }
@@ -19,6 +21,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             reader: reader("").id.clone(),
+            english_reader: english_reader("").id.clone(),
             rate: 1.0,
             paint: Paint::default(),
         }
@@ -41,6 +44,7 @@ impl Config {
         });
         // Giọng đã bỏ khỏi app, hoặc số ai đó sửa tay
         config.reader = reader(&config.reader).id.clone();
+        config.english_reader = english_reader(&config.english_reader).id.clone();
         if !RATES.contains(&config.rate) {
             config.rate = 1.0;
         }
@@ -63,7 +67,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let log = Log::open(dir.path());
         assert_eq!(Config::read(dir.path(), &log), Config::default());
-        let odd = r#"{"reader": "khong-co", "rate": 99, "paint": "sentence", "moi": 1}"#;
+        let odd = r#"{"reader": "khong-co", "english_reader": "x", "rate": 99, "paint": "sentence", "moi": 1}"#;
         std::fs::write(dir.path().join("listen.json"), odd).unwrap();
         let config = Config::read(dir.path(), &log);
         let want = Config {

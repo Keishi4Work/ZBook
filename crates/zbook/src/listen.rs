@@ -26,13 +26,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use zbook_audio::kit;
 use zbook_audio::shelf::Shelf;
-use zbook_audio::voice::{Files, Gpu};
+use zbook_audio::voice::{EnglishFiles, Files, Gpu};
 use zbook_audio::worker::{Cards, Launch, LayoutFiles, RemoteMouth};
 use zbook_core::DocId;
 use zbook_pdf::runtime::{Found, locate};
 use zbook_platform::dirs::Dirs;
 use zbook_store::doc;
-use zbook_ui::listen::{Kit, ListenService, Paint, Talk, VoiceInfo, VoiceState, reader};
+use zbook_ui::listen::{Kit, ListenService, Paint, Talk, VoiceInfo, VoiceState, any_reader, cast};
 use zbook_ui::strings;
 
 /// Trỏ tới thư viện hoặc file model khác, để thử.
@@ -40,6 +40,8 @@ const VOICE_LIB: (&str, &str) = ("ZBOOK_AUDIOCPP", "audiocpp");
 const LAYOUT_LIB: (&str, &str) = ("ZBOOK_ONNXRUNTIME", "onnxruntime");
 const VOICE_ENV: [&str; 3] = ["ZBOOK_VOICE_MODEL", "ZBOOK_SEA_G2P", "ZBOOK_LAYOUT_MODEL"];
 const WORDS_ENV: &str = "ZBOOK_ALIGNER";
+/// Thư mục chứa đủ các file của gói tiếng Anh, theo tên trong [`kit`].
+const ENGLISH_ENV: &str = "ZBOOK_ENGLISH";
 /// "cpu", hoặc một card như "gpu0" hay "gpu1+cpu". Không đặt thì app tự chọn (`card.rs`).
 const DEVICE_ENV: &str = "ZBOOK_VOICE_DEVICE";
 
@@ -57,6 +59,8 @@ struct Libraries {
 #[derive(Default)]
 struct Sampling {
     say: Option<flume::Sender<sample::Say>>,
+    /// Luồng đang chạy có giọng tiếng Anh. Gói có thể vừa tải xong sau khi nó mở.
+    english: bool,
     playing: Option<String>,
     problem: Option<String>,
 }
@@ -104,6 +108,16 @@ fn threads() -> usize {
     }
 }
 
+/// `voices`: thư mục có đủ gói tiếng Anh. `aligner`: thư viện và model căn chữ.
+fn english_files(voices: PathBuf, aligner: Option<(PathBuf, PathBuf)>) -> EnglishFiles {
+    EnglishFiles {
+        model: voices.join(kit::ENGLISH.file),
+        tokenizer: voices.join(kit::ENGLISH_TOKENS.file),
+        voices,
+        aligner,
+    }
+}
+
 impl Inner {
     fn changed(&self) {
         // Đầy là đã có tin chưa đọc: nơi nghe sẽ đọc trạng thái mới nhất
@@ -147,6 +161,21 @@ impl Inner {
         Some((voice, layout))
     }
 
+    /// Nơi có đủ gói tiếng Anh.
+    fn english_dir(&self) -> Option<PathBuf> {
+        let own = std::env::var_os(ENGLISH_ENV).map(PathBuf::from);
+        let ready = self.kits().ready.contains(&Kit::English);
+        own.or_else(|| ready.then(|| self.kit_dir()))
+    }
+
+    /// `voice`: các file của giọng chính.
+    fn english_files(&self, voice: &Files) -> Option<EnglishFiles> {
+        let voices = self.english_dir()?;
+        let aligner = voice.aligner.clone();
+        let aligner = aligner.map(|model| (voice.library.clone(), model));
+        Some(english_files(voices, aligner))
+    }
+
     /// Nơi chọn card cho một miệng mới. `None`: chỉ dùng CPU.
     fn cards(self: &Arc<Self>) -> Option<Box<dyn Cards>> {
         match std::env::var(DEVICE_ENV) {
@@ -170,8 +199,10 @@ impl Inner {
         VoiceInfo {
             state,
             words: files.is_some_and(|(voice, _)| voice.aligner.is_some()),
+            english: self.english_dir().is_some(),
             downloads: self.kits().list.clone(),
             reader: config.reader,
+            english_reader: config.english_reader,
             rate: config.rate,
             paint: config.paint,
             runs: lock(&self.running).0.clone(),
@@ -214,7 +245,11 @@ impl Inner {
         let Some((files, _)) = self.files() else {
             return;
         };
+        let english = self.english_files(&files);
         let mut sampling = lock(&self.sampling);
+        if any_reader(id).is_english() && !sampling.english {
+            sampling.say = None;
+        }
         (sampling.playing, sampling.problem) = (Some(id.to_owned()), None);
         let mut say = sample::Say::Read(id.to_owned());
         if let Some(to) = &sampling.say {
@@ -226,7 +261,7 @@ impl Inner {
         }
         let (to, inbox) = flume::unbounded();
         let _ = to.send(say);
-        sampling.say = Some(to);
+        (sampling.say, sampling.english) = (Some(to), english.is_some());
         drop(sampling);
         let (inner, launch) = (self.clone(), self.launch.clone());
         let tell: sample::Tell = Box::new(move |playing, problem| {
@@ -246,7 +281,7 @@ impl Inner {
         };
         let cards = self.cards();
         let run = move || {
-            let mouth = || RemoteMouth::new(launch, files, threads(), cards);
+            let mouth = || RemoteMouth::new(launch, files, english, threads(), cards);
             sample::run(&inbox, mouth, &tell);
         };
         let thread = std::thread::Builder::new().name("voice-sample".into());
@@ -387,6 +422,7 @@ impl ListenService for StoreListen {
             };
             (no_voice(), layout)
         });
+        let english_files = inner.english_files(&voice_files);
         let book = Book::open(Plan {
             store: self.backend.store().clone(),
             doc,
@@ -394,8 +430,9 @@ impl ListenService for StoreListen {
             audio_dir: inner.audio_dir(),
             launch: inner.launch.clone(),
             voice_files,
+            english_files,
             layout_files,
-            voice: reader(&config.reader).voice.clone(),
+            cast: cast(&config.reader, &config.english_reader),
             threads: threads(),
             cards: inner.cards(),
             rate: config.rate,
@@ -424,7 +461,11 @@ impl ListenService for StoreListen {
     }
 
     fn set_reader(&self, id: &str) {
-        self.change(|c| c.reader = reader(id).id.clone());
+        let reader = any_reader(id);
+        self.change(|c| match reader.is_english() {
+            true => c.english_reader = reader.id.clone(),
+            false => c.reader = reader.id.clone(),
+        });
     }
 
     fn set_rate(&self, rate: f64) {

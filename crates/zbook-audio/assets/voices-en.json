@@ -1,0 +1,10 @@
+[
+{"id": "preston", "name": "Preston", "female": false, "region": "Mỹ", "style": "Trầm, gọn và rõ", "file": "phonon-preston.safetensors"},
+{"id": "trevor", "name": "Trevor", "female": false, "region": "Mỹ", "style": "Trầm ấm, có sức sống", "file": "phonon-trevor.safetensors"},
+{"id": "delia", "name": "Delia", "female": true, "region": "Mỹ", "style": "Trầm, điềm đạm", "file": "phonon-delia.safetensors"},
+{"id": "everly", "name": "Everly", "female": true, "region": "Mỹ", "style": "Mềm, thong thả", "file": "phonon-everly.safetensors"},
+{"id": "spencer", "name": "Spencer", "female": false, "region": "Anh", "style": "Nhẹ, chậm rãi", "file": "phonon-spencer.safetensors"},
+{"id": "hugh", "name": "Hugh", "female": false, "region": "Anh", "style": "Êm, nhiều ngữ điệu", "file": "phonon-hugh.safetensors"},
+{"id": "imogen", "name": "Imogen", "female": true, "region": "Anh", "style": "Tươi, thân thiện", "file": "phonon-imogen.safetensors"},
+{"id": "maeve", "name": "Maeve", "female": true, "region": "Anh", "style": "Nhanh nhẹn, sáng giọng", "file": "phonon-maeve.safetensors"}
+]

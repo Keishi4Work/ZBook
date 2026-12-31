@@ -710,7 +710,7 @@ async fn a_moved_pdf_is_found_again_only_if_it_is_the_same_file(cx: &mut TestApp
     app.until_pdf(id, &DocStatus::Ready);
 
     let new = home.path("chỗ mới.pdf");
-    std::fs::rename(&old, &new).unwrap();
+    explorer::rename(&old, &new).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(now.pdfs[0].status, DocStatus::Missing);
     // File khác thì chưa nối vào đâu cả, chỉ hỏi
@@ -755,7 +755,7 @@ async fn notes_follow_the_files_in_the_folder(cx: &mut TestAppContext) {
         _ => None,
     });
     assert_eq!(renamed.len(), 3);
-    std::fs::rename(&note.path, file("Đổi ngoài.md")).unwrap();
+    explorer::rename(&note.path, file("Đổi ngoài.md")).unwrap();
     std::fs::remove_file(&second.path).unwrap();
     let items = app.until("đổi tên ngoài app", |e| match e {
         AppEvent::Notes { items, .. } if items.len() == 2 => Some(items),
@@ -806,11 +806,11 @@ async fn a_lost_folder_does_not_delete_the_notes(cx: &mut TestAppContext) {
     let project = made.summary.id;
     let note = ask!(cx, app, create_note(project, "Một".into(), None)).unwrap();
     let away = home.path("tạm");
-    std::fs::rename(&new.folder, &away).unwrap();
+    explorer::rename(&new.folder, &away).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert!(now.summary.folder_missing);
     assert_eq!(titles(&now), ["Một"]);
-    std::fs::rename(&away, &new.folder).unwrap();
+    explorer::rename(&away, &new.folder).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(now.notes[0].id, note.id);
     app.backend.close();
@@ -837,7 +837,7 @@ async fn an_unmounted_folder_does_not_delete_the_notes(cx: &mut TestAppContext) 
 
     // Điểm gắn của ổ đã tháo: thư mục có đó nhưng rỗng
     let away = home.path("tạm");
-    std::fs::rename(&new.folder, &away).unwrap();
+    explorer::rename(&new.folder, &away).unwrap();
     std::fs::create_dir(&new.folder).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(titles(&now), ["Một"]);
@@ -847,15 +847,15 @@ async fn an_unmounted_folder_does_not_delete_the_notes(cx: &mut TestAppContext) 
     assert_eq!(titles(&now), ["Một"]);
     assert_eq!(std::fs::read_dir(&new.folder).unwrap().count(), 0);
 
-    std::fs::remove_dir(&new.folder).unwrap();
-    std::fs::rename(&away, &new.folder).unwrap();
+    explorer::remove_dir(&new.folder).unwrap();
+    explorer::rename(&away, &new.folder).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(now.notes[0].id, note.id);
 
     // Xóa ngoài app rồi lấy lại từ Thùng rác: vẫn là note cũ
-    std::fs::rename(&note.path, home.path("Một.md")).unwrap();
+    explorer::rename(&note.path, home.path("Một.md")).unwrap();
     assert!(titles(&ask!(cx, app, open_project(project)).unwrap()).is_empty());
-    std::fs::rename(home.path("Một.md"), &note.path).unwrap();
+    explorer::rename(home.path("Một.md"), &note.path).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(now.notes[0].id, note.id);
     assert_eq!(app.notes_with("vẫn còn"), 1);
@@ -884,7 +884,7 @@ async fn names_that_differ_only_in_case_stay_with_their_note(cx: &mut TestAppCon
     assert_eq!(app.notes_with("của bài"), 1);
 
     std::fs::remove_file(file("Bài.md")).unwrap();
-    std::fs::rename(file("bài.md"), file("BÀI.md")).unwrap();
+    explorer::rename(file("bài.md"), file("BÀI.md")).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(titles(&now), ["BÀI"]);
     assert_eq!(now.notes[0].id, note.id);
@@ -1009,10 +1009,10 @@ async fn a_changed_pdf_takes_over_when_asked(cx: &mut TestAppContext) {
     assert_eq!(back.read, [0..3]);
     // File bị dời đi rồi trở về cũng vậy
     let aside = home.path("tạm.pdf");
-    std::fs::rename(&path, &aside).unwrap();
+    explorer::rename(&path, &aside).unwrap();
     app.library.check_files();
     app.until_pdf(id, &DocStatus::Missing);
-    std::fs::rename(&aside, &path).unwrap();
+    explorer::rename(&aside, &path).unwrap();
     app.library.check_files();
     app.until_pdf(id, &DocStatus::Ready);
 
@@ -1739,7 +1739,7 @@ async fn removing_the_old_model_keeps_the_new_pick(cx: &mut TestAppContext) {
     );
 
     // File ở ổ đã rút: bỏ khỏi danh sách, và nói rõ là chưa xóa được gì
-    std::fs::rename(own("bolt"), home.path("ổ đã rút")).unwrap();
+    explorer::rename(own("bolt"), home.path("ổ đã rút")).unwrap();
     let why = cx.update(|cx| ai.remove_model("bon", cx)).await;
     assert_eq!(
         why.unwrap_err().to_string(),
@@ -1885,6 +1885,40 @@ fn reaches(note: &OpenNote, state: SaveState) {
     });
 }
 
+/// Dời và xóa như người dùng làm trong trình quản lý file. Trên Windows, việc đó bị từ chối khi app đang đọc dở một
+/// file bên trong: người dùng bấm lại, ở đây cũng thử lại.
+mod explorer {
+    use super::{Duration, Instant, Path};
+    use std::io;
+
+    fn retry(mut act: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            match act() {
+                Err(_) if cfg!(windows) && Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                done => return done,
+            }
+        }
+    }
+
+    pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+        retry(|| std::fs::rename(&from, &to))
+    }
+
+    pub fn remove_dir(dir: impl AsRef<Path>) -> io::Result<()> {
+        retry(|| std::fs::remove_dir(&dir))
+    }
+
+    pub fn remove_dir_all(dir: impl AsRef<Path>) -> io::Result<()> {
+        retry(|| match std::fs::remove_dir_all(&dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            done => done,
+        })
+    }
+}
+
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     while !done() {
@@ -1935,11 +1969,11 @@ async fn an_open_note_is_saved_searchable_and_follows_the_file(cx: &mut TestAppC
 
     // App khác sửa: nhận bản mới, gõ tiếp thì lưu lên trên bản đó
     std::fs::write(&renamed, "của app khác").unwrap();
+    // `write` xóa trắng file rồi mới ghi: máy bận thì có thể nghe được cả bản trắng trước đó
     let reload = heard(&open, "bản mới", |c| match c {
-        NoteChange::Reload(reload) => Some(reload),
+        NoteChange::Reload(reload) if &*reload.text == "của app khác" => Some(reload),
         _ => None,
     });
-    assert_eq!(&*reload.text, "của app khác");
     assert!(open.buffer.accept(&reload));
     open.buffer.edit("của app khác, thêm".into());
     wait_for("chữ vào file", || open.buffer.in_file());
@@ -2064,7 +2098,7 @@ async fn a_failed_read_does_not_stop_the_watch(cx: &mut TestAppContext) {
     std::fs::create_dir(&path).unwrap();
     app.library.check_files();
     std::thread::sleep(Duration::from_millis(500));
-    std::fs::remove_dir(&path).unwrap();
+    explorer::remove_dir(&path).unwrap();
     std::fs::copy(fixture("muc-luc.pdf"), &path).unwrap();
     app.library.check_files();
     app.until_pdf(id, &DocStatus::Changed);
@@ -2227,10 +2261,10 @@ async fn clearing_sees_what_was_just_typed(cx: &mut TestAppContext) {
 
 static KIT_FILES: OnceLock<Vec<Part>> = OnceLock::new();
 
-/// Gói giọng có hai file, gói tô từ có một.
+/// Gói giọng có hai file, hai gói còn lại mỗi gói một file.
 fn kit_parts(kit: Kit) -> &'static [Part] {
     let parts = KIT_FILES.get_or_init(|| {
-        let names = ["giong", "tu-dien", "can-chu"];
+        let names = ["giong", "tu-dien", "can-chu", "tieng-anh"];
         let files = names.map(|name| (name, name.repeat(20_000).into_bytes()));
         let files = Vec::leak(files.into());
         let at = serve(files);
@@ -2244,7 +2278,8 @@ fn kit_parts(kit: Kit) -> &'static [Part] {
     });
     match kit {
         Kit::Voice => &parts[..2],
-        Kit::Words => &parts[2..],
+        Kit::Words => &parts[2..3],
+        Kit::English => &parts[3..],
     }
 }
 
@@ -2528,7 +2563,7 @@ async fn folders_changed_outside_the_app_are_followed(cx: &mut TestAppContext) {
 
     // Đổi tên thư mục bằng trình quản lý file, khi ghi chú bên trong đang mở
     while app.events.try_recv().is_ok() {}
-    std::fs::rename(root.join("A"), root.join("Mới")).unwrap();
+    explorer::rename(root.join("A"), root.join("Mới")).unwrap();
     let (items, folders) = app.until("theo thư mục đổi tên", |e| match e {
         AppEvent::Notes { items, folders, .. } if find(&folders, "Mới").is_some() => {
             Some((items, folders))
@@ -2550,7 +2585,7 @@ async fn folders_changed_outside_the_app_are_followed(cx: &mut TestAppContext) {
     drop(open);
 
     // Xóa cả thư mục: ghi chú mất theo, thư mục còn PDF thì ở lại
-    std::fs::remove_dir_all(root.join("Mới")).unwrap();
+    explorer::remove_dir_all(root.join("Mới")).unwrap();
     let folders = app.until("thư mục bị xóa", |e| match e {
         AppEvent::Notes { items, folders, .. } if items.len() == 1 => Some(folders),
         _ => None,
@@ -2918,15 +2953,15 @@ async fn notes_with_unsaved_text_or_no_disk_are_not_moved(cx: &mut TestAppContex
 
     // Ổ chưa gắn: chưa xếp gì, cũng không coi là đã xếp
     let away = home.path("tạm");
-    std::fs::rename(&root, &away).unwrap();
+    explorer::rename(&root, &away).unwrap();
     std::fs::create_dir(&root).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!((now.notes.len(), now.folders.len()), (2, 0));
     assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
-    std::fs::remove_dir(&root).unwrap();
+    explorer::remove_dir(&root).unwrap();
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!((now.notes.len(), now.folders.len()), (2, 0));
-    std::fs::rename(&away, &root).unwrap();
+    explorer::rename(&away, &root).unwrap();
 
     let now = ask!(cx, app, open_project(project)).unwrap();
     assert_eq!(

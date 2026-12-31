@@ -3,9 +3,9 @@
 use super::aac::{self, Decoder, FRAME, Frames, RATE};
 use super::cut::{Rest, cut};
 use super::engine::{Engine, Gpu, Pcm, Session};
-use super::say::{groups, prepare, spoken};
+use super::say::{groups, has_vietnamese, prepare, spoken};
 use crate::script::is_vietnamese;
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use sea_g2p_rs::g2p::G2PEngine;
 use sea_g2p_rs::lang::vi::Normalizer;
 use serde::{Deserialize, Serialize};
@@ -32,11 +32,22 @@ pub struct Files {
     pub gpu: Option<Gpu>,
 }
 
-/// Nội dung hai file tả một giọng có sẵn của VieNeu.
+/// Một giọng, và model nào đọc bằng giọng đó.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Voice {
-    pub codes: String,
-    pub speaker: String,
+#[serde(untagged)]
+pub enum Voice {
+    /// VieNeu: nội dung hai file tả một giọng có sẵn.
+    Viet { codes: String, speaker: String },
+    /// Phonon, chỉ đọc tiếng Anh: tên file giọng trong gói đã tải.
+    English { file: String },
+}
+
+/// Hai người đọc một cuốn sách.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cast {
+    pub main: Voice,
+    /// Chỉ dùng khi đã tải gói tiếng Anh.
+    pub english: Voice,
 }
 
 impl Voice {
@@ -46,7 +57,7 @@ impl Voice {
             std::fs::read_to_string(&path)
                 .with_context(|| format!("không đọc được {}", path.display()))
         };
-        Ok(Self {
+        Ok(Self::Viet {
             codes: read("ref_codes.txt")?,
             speaker: read("speaker.emb.txt")?,
         })
@@ -108,13 +119,16 @@ impl Speaker {
 
     /// `words`: các từ in của câu, theo đúng thứ tự.
     pub fn speak(&mut self, words: &[&str], voice: &Voice) -> Result<Frames> {
+        let Voice::Viet { codes, speaker } = voice else {
+            bail!("giọng này không phải của VieNeu");
+        };
         let (_, normalized) = self.reading(words);
         let said = spoken(&normalized);
         let phonemes = self.g2p.phonemize(&normalized);
         if said.is_empty() || phonemes.trim().is_empty() {
             return Ok(Frames::default());
         }
-        let codes = voice.codes.split_whitespace().collect::<Vec<_>>().join(" ");
+        let codes = codes.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut pcm = Pcm {
             samples: Vec::new(),
             rate: RATE,
@@ -125,7 +139,7 @@ impl Speaker {
                 &phonemes,
                 &[
                     ("reference_codes", &codes),
-                    ("speaker_embedding", voice.speaker.trim()),
+                    ("speaker_embedding", speaker.trim()),
                     // Cùng câu thì cùng tiếng
                     ("seed", "1"),
                     // Đã tự chia rồi: đừng cắt thêm
@@ -184,30 +198,12 @@ impl Speaker {
         if said.is_empty() || frames.is_empty() {
             return Ok(Some(Vec::new()));
         }
-        let mut decoder = Decoder::new()?;
-        let mut samples = Vec::with_capacity(frames.len() * FRAME);
-        let mut buf = [0; FRAME];
-        for frame in frames.iter() {
-            decoder.decode(frame, &mut buf)?;
-            samples.extend(buf.iter().map(|&s| f32::from(s) / 32768.0));
-        }
-        samples.drain(..decoder.lag().min(samples.len()));
-        // Mốc đã tính từ khung đầu, gồm cả phần trễ của bộ nén
-        marks(
-            aligner,
-            &prepared,
-            &said,
-            &Pcm {
-                samples,
-                rate: RATE,
-            },
-        )
-        .map(Some)
+        marks(aligner, &prepared, &said, &unpack(frames)?).map(Some)
     }
 
     /// Chữ đưa cho sea-g2p theo từng từ in, và chữ nó trả về.
     fn reading(&self, words: &[&str]) -> (Vec<String>, String) {
-        let prepared = prepare(words);
+        let prepared = prepare(words, has_vietnamese(words));
         let text: Vec<&str> = prepared
             .iter()
             .map(String::as_str)
@@ -218,7 +214,23 @@ impl Speaker {
     }
 }
 
-fn marks(
+/// Tiếng đã nén trở lại thành mẫu, bỏ phần trễ của bộ nén: mốc từ tính từ khung đầu.
+pub(super) fn unpack(frames: &Frames) -> Result<Pcm> {
+    let mut decoder = Decoder::new()?;
+    let mut samples = Vec::with_capacity(frames.len() * FRAME);
+    let mut buf = [0; FRAME];
+    for frame in frames.iter() {
+        decoder.decode(frame, &mut buf)?;
+        samples.extend(buf.iter().map(|&s| f32::from(s) / 32768.0));
+    }
+    samples.drain(..decoder.lag().min(samples.len()));
+    Ok(Pcm {
+        samples,
+        rate: RATE,
+    })
+}
+
+pub(super) fn marks(
     aligner: &mut Session,
     prepared: &[String],
     said: &[String],
@@ -254,7 +266,7 @@ fn marks(
 }
 
 /// Bỏ im lặng ở hai đầu: quãng nghỉ giữa các câu do app đặt.
-fn trim(mut pcm: Pcm) -> Pcm {
+pub(super) fn trim(mut pcm: Pcm) -> Pcm {
     let window = pcm.rate as usize / 100;
     if window == 0 {
         return pcm;

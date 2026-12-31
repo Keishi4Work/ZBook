@@ -4,7 +4,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
+use std::time::{Duration, Instant};
 
 use arc_swap::{ArcSwap, ArcSwapOption};
 use uuid::Uuid;
@@ -163,13 +164,35 @@ impl Registry {
         self.lock().clone()
     }
 
-    /// Cho panic hook: ghi mọi chữ chưa nằm trên đĩa ra nháp. Không chờ khóa, không đụng SQLite.
+    /// Chạy `f` trong khi luồng khác giữ khóa thêm `busy`.
+    #[cfg(test)]
+    pub fn hold(&self, busy: Duration, f: impl FnOnce()) {
+        let (held, wait) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _own = self.lock();
+                held.send(()).unwrap();
+                std::thread::sleep(busy);
+            });
+            wait.recv().unwrap();
+            f();
+        });
+    }
+
+    /// Cho panic hook: ghi mọi chữ chưa nằm trên đĩa ra nháp. Không đụng SQLite. Khóa đang bận
+    /// thì chỉ chờ một lát: luồng khác giữ nó rất ngắn, còn nếu chính luồng đang sập giữ thì chờ mãi cũng không được.
     /// Ghi sang tên riêng để không tranh với `io-drafts` đang ghi cùng note.
     pub fn emergency_dump(&self, fs: &dyn NoteFs, drafts_dir: &Path) {
-        let list = match self.0.try_lock() {
-            Ok(g) => g.clone(),
-            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().clone(),
-            Err(std::sync::TryLockError::WouldBlock) => return,
+        let end = Instant::now() + Duration::from_millis(500);
+        let list = loop {
+            match self.0.try_lock() {
+                Ok(g) => break g.clone(),
+                Err(TryLockError::Poisoned(e)) => break e.into_inner().clone(),
+                Err(TryLockError::WouldBlock) if Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(TryLockError::WouldBlock) => return,
+            }
         };
         for s in list {
             if (s.saved_rev() >= s.latest.load().rev) || s.in_draft() {

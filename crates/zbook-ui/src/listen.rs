@@ -8,7 +8,9 @@ use std::sync::Arc;
 use zbook_core::DocId;
 
 pub use zbook_audio::export::{Job, Report, Step, Target};
-pub use zbook_audio::kit::{Kit, Reader, reader, readers};
+pub use zbook_audio::kit::{
+    Kit, Reader, any_reader, cast, english_reader, english_readers, reader, readers,
+};
 pub use zbook_audio::narrator::{Command, Exporting, Phase, View};
 pub use zbook_audio::script::{Chapter, Pause, Sentence, Span, Word};
 
@@ -41,10 +43,14 @@ pub struct VoiceInfo {
     pub state: VoiceState,
     /// Đã có gói căn chữ, để tô theo từ.
     pub words: bool,
+    /// Đã có gói giọng chuyên tiếng Anh.
+    pub english: bool,
     /// `id` là [`Kit::id`].
     pub downloads: Vec<Download>,
     /// `id` của giọng đang chọn.
     pub reader: String,
+    /// `id` của giọng đọc các câu tiếng Anh, khi có [`Self::english`].
+    pub english_reader: String,
     pub rate: f64,
     pub paint: Paint,
     /// Đang tạo giọng bằng gì. `None` khi chưa tạo câu nào.
@@ -89,6 +95,7 @@ pub trait ListenService: 'static {
     /// Xóa hẳn file của gói. Không gọi khi còn sách đang mở.
     fn remove(&self, kit: Kit, cx: &App) -> Task<Result<()>>;
 
+    /// Đổi giọng chính hoặc giọng tiếng Anh, tùy `id` thuộc danh sách nào.
     fn set_reader(&self, id: &str);
 
     fn set_rate(&self, rate: f64);

@@ -6,9 +6,10 @@ use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use zbook_audio::export::{Job, Step, Target, export};
+use zbook_audio::kit;
 use zbook_audio::shelf::Shelf;
 use zbook_audio::studio::{PageText, Reader, Studio};
-use zbook_audio::voice::{Files, Voice};
+use zbook_audio::voice::{Cast, EnglishFiles, Files, Voice};
 use zbook_audio::worker::{Launch, LayoutFiles, RemoteEyes, RemoteMouth, run_worker};
 use zbook_core::PageIx;
 use zbook_pdf::PdfFile;
@@ -71,13 +72,25 @@ fn main() -> Result<std::process::ExitCode> {
         gpu: None,
     };
     let aligns = files.aligner.is_some();
+    // `ZBOOK_ENGLISH`: thư mục đã tải gói tiếng Anh
+    let english = var("ZBOOK_ENGLISH").ok().map(|dir| EnglishFiles {
+        model: dir.join(kit::ENGLISH.file),
+        tokenizer: dir.join(kit::ENGLISH_TOKENS.file),
+        aligner: files.aligner.clone().map(|a| (files.library.clone(), a)),
+        voices: dir,
+    });
+    let reader = std::env::var("ZBOOK_ENGLISH_READER").unwrap_or_default();
+    let cast = Cast {
+        main: Voice::read(Path::new(voice))?,
+        english: kit::english_reader(&reader).voice.clone(),
+    };
     let launch = Launch::this_exe()?;
     let layout = LayoutFiles {
         library: var("ZBOOK_ONNXRUNTIME")?,
         model: var("ZBOOK_LAYOUT_MODEL")?,
     };
     let eyes = RemoteEyes::new(launch.clone(), pdf.into(), None, layout, 4);
-    let mouth = RemoteMouth::new(launch, files, 4, None);
+    let mouth = RemoteMouth::new(launch, files, english.clone(), 4, None);
     let mut studio = Studio::open(
         &pages,
         &file.outline(),
@@ -85,7 +98,8 @@ fn main() -> Result<std::process::ExitCode> {
         Box::new(eyes),
         Reader {
             mouth: Box::new(mouth),
-            voice: Voice::read(Path::new(voice))?,
+            cast,
+            english: english.is_some(),
             aligns,
         },
         |_, _| {},

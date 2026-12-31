@@ -12,7 +12,7 @@ use crate::player::{Place, Player, State};
 use crate::script::{Chapter, Sentence, Span};
 use crate::shelf::Shelf;
 use crate::studio::{Studio, gap};
-use crate::voice::{Mark, Speech, Voice};
+use crate::voice::{Cast, Mark, Speech};
 use anyhow::Result;
 use maker::{Desk, Maker, chars_by_page, holds};
 use pace::{AHEAD, HUNGRY, PATIENCE, Speed, cushion, wait};
@@ -80,7 +80,7 @@ pub enum Command {
     /// Nhảy tới hoặc lui chừng này câu.
     Skip(i32),
     Rate(f64),
-    Voice(Voice),
+    Voice(Cast),
     Export(Arc<Job>),
     StopExport,
     /// AI đang trả lời: chỉ tạo tiếng cho chỗ sắp phát.
@@ -415,8 +415,8 @@ impl Control {
                 self.view.rate = rate;
                 self.output.set_rate(rate);
             }
-            Command::Voice(voice) => {
-                self.desk.set(|g| g.voice = Some(voice));
+            Command::Voice(cast) => {
+                self.desk.set(|g| g.cast = Some(cast));
                 // Chưa có câu nào cũng phải làm lại: dãy câu đang trên đường tới mang khóa của giọng cũ
                 if self.reel > 0 {
                     self.again();

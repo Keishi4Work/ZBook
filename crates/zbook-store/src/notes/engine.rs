@@ -1089,5 +1089,11 @@ impl Engine {
 
 /// Đường dẫn trong nháp có trỏ tới note này không.
 pub(super) fn same_note(a: &Path, b: &Path) -> bool {
-    names::path_key(&a.to_string_lossy()) == names::path_key(&b.to_string_lossy())
+    // Trên Windows, đường dẫn đọc từ kho ngăn bằng `/` còn đường dẫn vừa ghép ngăn bằng `\`
+    let mut parts = [a, b].map(|p| {
+        p.components()
+            .map(|c| names::path_key(&c.as_os_str().to_string_lossy()))
+    });
+    let [a, b] = &mut parts;
+    a.eq(b)
 }

@@ -27,6 +27,9 @@ zbook-platform.workspace = true
 zbook-store.workspace = true
 zbook-ui.workspace = true
 
+[build-dependencies]
+embed-resource = "3"
+
 [features]
 # Điều khiển app từ ngoài để chụp ảnh và thử; không có trong bản phát hành.
 driver = ["gpui-kit/driver"]

@@ -2,7 +2,7 @@
 
 use super::ai::{Tap, badge, controls, refused};
 use super::{SettingsView, hint, part};
-use crate::listen::{Kit, Paint, VoiceInfo, VoiceState, readers};
+use crate::listen::{Kit, Paint, Reader, VoiceInfo, VoiceState, english_readers, readers};
 use crate::strings as s;
 use crate::theme::tokens::{radius, size, space};
 use crate::theme::{IconName, StyledExt, metrics, theme};
@@ -34,7 +34,23 @@ impl SettingsView {
         );
         parts.extend(self.running(cx).map(IntoElement::into_any_element));
         if info.state == VoiceState::Ready {
-            parts.push(self.readers(info, cx).into_any_element());
+            let hint = match info.english {
+                true => s::MAIN_READERS_HINT,
+                false => s::READERS_HINT,
+            };
+            let main = ["readers", "reader", "sample"];
+            let main = self.readers(main, readers(), &info.reader, info, cx);
+            parts.push(voices(s::READERS, hint, main, cx));
+            if info.english {
+                let ids = ["english-readers", "english-reader", "english-sample"];
+                let rows = self.readers(ids, english_readers(), &info.english_reader, info, cx);
+                parts.push(voices(
+                    s::ENGLISH_READERS,
+                    s::ENGLISH_READERS_HINT,
+                    rows,
+                    cx,
+                ));
+            }
             parts.push(self.paint(info, cx).into_any_element());
         }
         // Xóa giọng rồi thì tiếng đã tạo vẫn chiếm chỗ
@@ -70,6 +86,12 @@ impl SettingsView {
                 IconName::Headphones,
                 info.state == VoiceState::Ready,
             ),
+            Kit::English => (
+                s::ENGLISH_KIT,
+                s::ENGLISH_KIT_HINT,
+                IconName::Languages,
+                info.english,
+            ),
             Kit::Words => (
                 s::WORDS_KIT,
                 s::WORDS_KIT_HINT,
@@ -104,7 +126,7 @@ impl SettingsView {
                     Button::new(("get-kit", i), s::get_kit(kit.size())).icon(IconName::Download);
                 let get = match kit {
                     Kit::Voice => get.primary(),
-                    Kit::Words => get,
+                    Kit::English | Kit::Words => get,
                 };
                 div().child(
                     get.on_click(move |_, _, cx| listen.update(cx, |l, cx| l.download(kit, cx))),
@@ -208,26 +230,35 @@ impl SettingsView {
         (!rows.is_empty()).then(|| part(s::EXPORTS).children(rows))
     }
 
-    fn readers(&self, info: &VoiceInfo, cx: &Context<Self>) -> Div {
+    /// Danh sách giọng để chọn. `ids`: tên của cả danh sách, của một dòng, và của nút nghe thử.
+    fn readers(
+        &self,
+        ids: [&'static str; 3],
+        list: &'static [Reader],
+        chosen: &str,
+        info: &VoiceInfo,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let t = theme(cx);
-        let rows = readers().iter().enumerate().map(|(i, r)| {
-            let (on, hover, ring) = (r.id == info.reader, t.bg_hover, t.focus_ring());
+        let [all, row, sample] = ids;
+        let rows = list.iter().enumerate().map(|(i, r)| {
+            let (on, hover, ring) = (r.id == chosen, t.bg_hover, t.focus_ring());
             let playing = info.sample.as_deref() == Some(&*r.id);
             let (sign, label) = if playing {
                 (IconName::Pause, s::STOP_SAMPLE)
             } else {
                 (IconName::Play, s::SAMPLE)
             };
-            let sample = IconButton::new(("sample", i), sign, label)
+            let sample = IconButton::new((sample, i), sign, label)
                 .on(playing)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let id = (!playing).then_some(&*r.id);
                     (this.models.listen).update(cx, |l, cx| l.sample(id, cx));
                     cx.stop_propagation();
                 }));
-            let about = s::reader(r.female, &r.region, &r.style);
+            let about = s::reader(r.female, r.is_english(), &r.region, &r.style);
             div()
-                .id(("reader", i))
+                .id((row, i))
                 .test_support()
                 .role(Role::RadioButton)
                 .aria_label(SharedString::from(r.name.as_str()))
@@ -255,17 +286,16 @@ impl SettingsView {
                 .child(hint(about, cx).flex_1().min_w_0().truncate())
                 .child(sample)
         });
-        part(s::READERS).child(hint(s::READERS_HINT, cx)).child(
-            div()
-                .id("readers")
-                .v_stack()
-                .h(px(metrics::READERS_H))
-                .overflow_y_scroll()
-                .rounded(px(radius::CARD))
-                .border_1()
-                .border_color(t.border_subtle)
-                .children(rows),
-        )
+        div()
+            .id(all)
+            .v_stack()
+            .h(px(metrics::READERS_H))
+            .overflow_y_scroll()
+            .rounded(px(radius::CARD))
+            .border_1()
+            .border_color(t.border_subtle)
+            .children(rows)
+            .into_any_element()
     }
 
     fn paint(&self, info: &VoiceInfo, cx: &Context<Self>) -> Div {
@@ -317,4 +347,14 @@ impl SettingsView {
                 ),
         )
     }
+}
+
+fn voices(
+    title: &'static str,
+    about: &'static str,
+    list: AnyElement,
+    cx: &Context<SettingsView>,
+) -> AnyElement {
+    let titled = part(title).child(hint(about, cx));
+    titled.child(list).into_any_element()
 }

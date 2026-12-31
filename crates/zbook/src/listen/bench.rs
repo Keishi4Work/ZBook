@@ -29,6 +29,15 @@ const TEXT: [&str; 12] = [
     "Con đường nhỏ dẫn ra bến đò, hai bên là ruộng lúa đang vào mùa gặt.",
 ];
 
+const ENGLISH: [&str; 6] = [
+    "The market opened early, and voices carried across the whole length of the river.",
+    "A reliable system keeps working when the hardware fails, when the software has bugs, and when people make mistakes.",
+    "Once the amount of data grows tenfold, the old way is often no longer fast enough.",
+    "You can stop at any sentence, and come back later without losing your place.",
+    "An index makes reading faster, but every write has to do a little more work.",
+    "To understand a difficult idea, try to explain it to someone else in your own words.",
+];
+
 struct Setup {
     name: String,
     gpu: Option<Gpu>,
@@ -119,9 +128,18 @@ pub fn bench(data: &Path) -> Result<()> {
             Err(e) => say(format!("{}: không chạy được, {e:#}", setup.name)),
         }
     }
+    let english = kit::ENGLISH;
+    if dir.join(english.file).is_file() {
+        say(match english_speed(&launch, &dir, all) {
+            Ok(speed) => {
+                format!("Giọng chuyên tiếng Anh, CPU: nhanh {speed:.2} lần thời gian thực")
+            }
+            Err(e) => format!("Giọng chuyên tiếng Anh: không chạy được, {e:#}"),
+        });
+    }
     if let Some((speed, name)) = best {
         say(format!(
-            "Nhanh nhất: {name}. 10 giờ sách nói cần khoảng {:.1} giờ.",
+            "Nhanh nhất cho giọng chính: {name}. 10 giờ sách nói cần khoảng {:.1} giờ.",
             10.0 / speed
         ));
     }
@@ -184,6 +202,20 @@ fn open(launch: &Launch, files: &Files, setup: &Setup, voice: &Voice) -> Result<
     speak(&mut worker, "Xin chào.", voice)?;
     speak(&mut worker, TEXT[0], voice)?;
     Ok((worker, device))
+}
+
+fn english_speed(launch: &Launch, voices: &Path, threads: usize) -> Result<f64> {
+    let mut worker = Worker::start(launch, Priority::Normal)?;
+    let files = super::english_files(voices.to_owned(), None);
+    worker.ask(&Ask::LoadEnglish { files, threads }, &[])?;
+    let voice = &kit::english_reader("").voice;
+    speak(&mut worker, ENGLISH[0], voice)?;
+    let began = Instant::now();
+    let mut seconds = 0.0;
+    for text in ENGLISH {
+        seconds += speak(&mut worker, text, voice)?;
+    }
+    Ok(seconds / began.elapsed().as_secs_f64().max(0.001))
 }
 
 fn speak(worker: &mut Worker, text: &str, voice: &Voice) -> Result<f64> {
