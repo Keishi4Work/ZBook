@@ -1209,16 +1209,29 @@ mod review {
         app.until("xung đột", || e.state() == NoteState::Conflict);
         e.edit("của tôi hai");
         let find = || {
-            fn walk(d: &Path, raw: &[u8]) -> bool {
-                std::fs::read_dir(d).unwrap().flatten().any(|x| {
-                    if x.path().is_dir() {
-                        walk(&x.path(), raw)
+            fn walk(d: &Path, raw: &[u8]) -> io::Result<bool> {
+                for x in std::fs::read_dir(d)? {
+                    let path = x?.path();
+                    let found = if path.is_dir() {
+                        walk(&path, raw)?
                     } else {
-                        std::fs::read(x.path()).unwrap() == raw
+                        std::fs::read(path)? == raw
+                    };
+                    if found {
+                        return Ok(true);
                     }
-                })
+                }
+                Ok(false)
             }
-            walk(dir.path(), &raw)
+            // app đang lưu nên file tạm có thể đổi tên giữa lúc duyệt: duyệt lại từ đầu
+            let end = Instant::now() + Duration::from_secs(5);
+            loop {
+                match walk(dir.path(), &raw) {
+                    Ok(found) => return found,
+                    Err(e) => assert!(Instant::now() < end, "{e}"),
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
         };
         assert!(find(), "chưa dọn mà đã mất");
         drop(e);

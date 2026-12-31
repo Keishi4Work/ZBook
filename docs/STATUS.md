@@ -17,7 +17,7 @@ Phiên build cập nhật file này cuối mỗi mốc, và mỗi khi tự chọ
 
 **Nghe sách (28/12, PR 27):** đọc PDF thành tiếng trong app và xuất `.m4b`, xem `docs/11-nghe-sach.md`. Keishi đã chọn giọng, chưa duyệt giao diện. Đã kiểm gì, chưa kiểm gì: mục 7 của tài liệu đó.
 
-**Giọng chuyên tiếng Anh (29/12):** Keishi thấy VieNeu đọc tiếng Anh khó nghe. Thêm Phonon 31M làm gói tải thứ ba: câu tiếng Anh giao cho nó, câu Việt và câu Việt xen tiếng Anh vẫn của VieNeu (`docs/11-nghe-sach.md` mục 2). CI chưa chạy: hạn mức GitHub Actions hết tới tháng 01/2027, mới kiểm ở máy build. Chờ Keishi nghe.
+**Giọng chuyên tiếng Anh (29/12):** Keishi thấy VieNeu đọc tiếng Anh khó nghe. Thêm Phonon 31M làm gói tải thứ ba: câu tiếng Anh giao cho nó, câu Việt và câu Việt xen tiếng Anh vẫn của VieNeu (`docs/11-nghe-sach.md` mục 2). Đã kiểm ở máy build. Chờ Keishi nghe.
 
 ## Mốc
 

@@ -148,7 +148,7 @@ Trỏ thẳng tới file khác: `ZBOOK_AUDIOCPP`, `ZBOOK_ONNXRUNTIME`, `ZBOOK_VO
 | Card đồ họa | Tốc độ và VRAM đo trên máy Keishi, bảng ở mục 3. Tự chọn card, lùi về CPU: test với card giả và chạy thật qua Vulkan giả lập. Chờ Keishi: nghe tiếng do GTX 1650 Ti tạo, và xuất lúc AI đang nạp |
 | Nghe, tô từ, hết sách, xuất, đọc thử, cài đặt trong app thật | Đạt trên máy build (Xvfb, loa giả). Chờ Keishi thử trên Fedora |
 | Tai nghe Bluetooth, rút loa lúc đang nghe, trang quét thật | Chưa kiểm |
-| Windows | Thư viện dựng bằng MinGW, chạy được model bằng CPU trong Wine trên máy build (2,9 lần thời gian thực với 4 luồng), kể cả khi thư mục dữ liệu có dấu. Chờ Keishi: nghe thử, card đồ họa và loa trên Windows thật |
+| Windows | Thư viện dựng bằng MinGW, chạy được model bằng CPU trong Wine trên máy build (2,9 lần thời gian thực với 4 luồng), kể cả khi thư mục dữ liệu có dấu. Giọng tiếng Anh cũng đọc được trong Wine. Chờ Keishi: nghe thử, card đồ họa và loa trên Windows thật |
 
 ## 8. Chưa làm
 

@@ -72,5 +72,6 @@ jobs:
           tar xzf pdfium.tgz
           echo "ZBOOK_PDFIUM=$(cygpath -w "$PWD/bin/pdfium.dll")" >> "$GITHUB_ENV"
       # Tesseract bản Windows chưa có gói giải nén sẵn, nên test OCR tự bỏ qua ở đây (09 mục M0).
-      - run: cargo test --workspace
+      # Chạy hết dù có test đỏ: một lượt thấy đủ lỗi, khỏi tốn lượt sau
+      - run: cargo test --workspace --no-fail-fast
       - run: cargo build -p zbook

@@ -132,14 +132,22 @@ impl EnglishSpeaker {
 /// Chữ đưa cho Phonon, mỗi từ in một chuỗi. Nó đọc thẳng chữ in, tự đổi số và ký hiệu; ở đây chỉ sửa những chỗ nó đọc
 /// sai hoặc nghỉ sai.
 fn readable(words: &[&str]) -> Vec<String> {
+    let dashed: Vec<String> = words.iter().map(|w| dashes(w)).collect();
+    // "(i)" chỉ chắc là số thứ tự khi có "(ii)": "the current (i)" là một ký hiệu
+    let listed = |number: &str| words.iter().any(|w| w.starts_with(number));
+    let (ones, fives) = (listed("(ii)"), listed("(iv)"));
     // "domains—e.g.," là hai từ dính nhau
-    let pieces = words.iter().enumerate().flat_map(|(at, word)| {
+    let pieces = dashed.iter().enumerate().flat_map(|(at, word)| {
         let whole = !word.contains(char::is_alphanumeric);
         let pieces: Vec<&str> = match whole {
             true => vec![word],
             false => word.split('—').filter(|w| !w.is_empty()).collect(),
         };
-        pieces.into_iter().map(move |piece| (at, tidy(piece)))
+        let counts =
+            at == 0 || (word.starts_with("(i)") && ones) || (word.starts_with("(v)") && fives);
+        pieces
+            .into_iter()
+            .map(move |piece| (at, tidy(piece, counts)))
     });
     let (owners, pieces): (Vec<usize>, Vec<String>) = pieces.unzip();
     let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
@@ -152,6 +160,16 @@ fn readable(words: &[&str]) -> Vec<String> {
         out[at].push_str(&said.replace('đ', "d").replace('Đ', "D"));
     }
     for (at, said) in out.iter_mut().enumerate() {
+        let word = &dashed[at];
+        if !said.is_empty() && word.contains(char::is_alphanumeric) {
+            // "the copy— which": gạch ngang ở mép từ cũng là chỗ nghỉ
+            if word.starts_with('—') {
+                said.insert_str(0, "— ");
+            }
+            if word.ends_with('—') {
+                said.push_str(" —");
+            }
+        }
         if is_initial(words, at) {
             // "J. R. Smith": dấu chấm sau tên viết tắt làm nó nghỉ như hết câu
             said.truncate(said.trim_end_matches('.').len());
@@ -178,16 +196,57 @@ fn is_initial(words: &[&str], at: usize) -> bool {
         }
 }
 
-fn tidy(word: &str) -> String {
+/// Hai gạch nối gõ thay cho gạch ngang dài: "word--word". Tham số như "--release" thì giữ nguyên.
+fn dashes(word: &str) -> String {
+    let (before, after) = match word.split_once("--") {
+        Some(parts) if !parts.1.starts_with('-') => parts,
+        _ => return word.to_owned(),
+    };
+    let alone = before.is_empty() && after.is_empty();
+    if alone || before.ends_with(|c: char| c.is_alphanumeric() || ".,;?!)]”\"’".contains(c)) {
+        return format!("{before}—{after}");
+    }
+    word.to_owned()
+}
+
+/// `counts`: "(i)" hay "(v)" ở đây là số thứ tự.
+fn tidy(word: &str, counts: bool) -> String {
     const ROMAN: [&str; 9] = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"];
     /// Số đứng ngay sau những chữ này là số thật, không phải số của ghi chú chân trang.
-    const COUNTED: [&str; 16] = [
-        "approx", "chap", "figs", "item", "line", "note", "page", "part", "prop", "refs", "sect",
-        "secs", "spec", "step", "table", "tabs",
+    const COUNTED: [&str; 28] = [
+        "algorithm",
+        "appendix",
+        "approx",
+        "chap",
+        "chapter",
+        "corollary",
+        "equation",
+        "example",
+        "exercise",
+        "figs",
+        "figure",
+        "item",
+        "lemma",
+        "line",
+        "note",
+        "page",
+        "part",
+        "prop",
+        "refs",
+        "sect",
+        "section",
+        "secs",
+        "spec",
+        "step",
+        "table",
+        "tabs",
+        "theorem",
+        "version",
     ];
     // "(ii)" đọc là "hai"
     if let Some((number, tail)) = word.strip_prefix('(').and_then(|w| w.split_once(')'))
         && let Some(n) = ROMAN.iter().position(|r| *r == number)
+        && (number.len() > 1 || counts)
     {
         return format!("({}){tail}", n + 1);
     }
@@ -215,7 +274,7 @@ fn text(words: &[&str]) -> String {
     let mut out = String::new();
     for word in words.join(" ").split(' ') {
         if matches!(word, "—" | "–") {
-            if out.ends_with(char::is_alphanumeric) {
+            if !out.is_empty() && !out.ends_with(|c| ".,;:?!([{“‘«".contains(c)) {
                 out.push(',');
             }
             continue;
@@ -382,6 +441,19 @@ mod tests {
                 "the harms (section 5.1: fairness)",
             ),
             ("the model — a net — learns", "the model, a net, learns"),
+            ("the copy— which fades", "the copy, which fades"),
+            ("the copy —which fades", "the copy, which fades"),
+            ("said \"yes\" — and left", "said \"yes\", and left"),
+            ("it grew 40% — more", "it grew 40%, more"),
+            ("one word--another -- here", "one word, another, here"),
+            ("run it with --release now", "run it with --release now"),
+            ("Really? — yes", "Really? yes"),
+            (
+                "the current (i) and speed (v)",
+                "the current (i) and speed (v)",
+            ),
+            ("we (i) read and (ii) write", "we (1) read and (2) write"),
+            ("see section.3 of it", "see section.3 of it"),
             (
                 "Sept.11 and Table.3 at localhost:80",
                 "Sept.11 and Table.3 at localhost:80",

@@ -41,7 +41,7 @@ Mọi phép thử chạy bằng Wine 9 trên máy build Linux, chưa có lần n
 | Phần | Kết quả |
 |---|---|
 | Lưu ghi chú, bản nháp, thư mục, chỉ mục, PDF, OCR, lõi AI, âm thanh | Test đạt, trừ một test đổi hoa thường tên file mà Wine không làm được |
-| Thư viện sách (`crates/zbook/tests/library.rs`) | 44 trên 47 đạt. Ba test còn lại giả cảnh tháo ổ hoặc thay file bằng cách đổi tên, xóa thứ đang mở, việc Windows không cho |
+| Thư viện sách (`crates/zbook/tests/library.rs`) | Đạt, trừ ba test xóa thứ đang mở rồi dùng lại tên đó ngay: Wine 9 không giải phóng tên ngay như Windows 10 trở lên |
 | Mở app lần hai, chuyển yêu cầu sang bản đang chạy | Test đạt. Cửa sổ có tự lên trước không thì chưa thấy |
 | OCR bản quét tiếng Việt bằng `tesseract.exe` đi kèm | Đọc đúng |
 | Giọng đọc | Lọc trang, đọc và xuất một trang PDF ra `.m4b` bằng CPU, thư mục dữ liệu có dấu |

@@ -16,7 +16,9 @@ fn main() {
         part("CARGO_PKG_VERSION_MINOR"),
         part("CARGO_PKG_VERSION_PATCH")
     );
-    let built = embed_resource::compile_for(format!("{dir}/zbook.rc"), ["zbook"], [version]);
+    // `rc.exe` tìm icon theo thư mục khai báo, không theo chỗ của file .rc
+    let params = embed_resource::ParamsMacrosAndIncludeDirs([version], [dir]);
+    let built = embed_resource::compile_for(format!("{dir}/zbook.rc"), ["zbook"], params);
     if let Err(e) = built.manifest_required() {
         panic!("không gắn được icon: {e}");
     }

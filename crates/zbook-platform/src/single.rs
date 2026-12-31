@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -46,6 +46,7 @@ pub enum Claim {
 /// Giữ khóa tới khi tiến trình kết thúc.
 pub struct Instance {
     lock: File,
+    data_dir: PathBuf,
     requests: flume::Receiver<Request>,
     closing: Arc<AtomicBool>,
 }
@@ -66,6 +67,8 @@ impl Instance {
 /// Mở khóa hẳn chứ không chỉ đóng file: tiến trình con đang ở giữa `fork` và `exec` còn giữ một bản của handle.
 impl Drop for Instance {
     fn drop(&mut self) {
+        self.stop_listening();
+        channel::close(&self.data_dir);
         let _ = self.lock.unlock();
     }
 }
@@ -88,6 +91,7 @@ pub fn claim(data_dir: &Path, request: &Request) -> io::Result<Claim> {
                     requests: channel::listen(data_dir, closing.clone())
                         .unwrap_or_else(|_| flume::unbounded().1),
                     lock,
+                    data_dir: data_dir.to_owned(),
                     closing,
                 }));
             }
@@ -169,6 +173,9 @@ mod channel {
         Ok(rx)
     }
 
+    /// Bản sau tự xóa socket rồi mở lại, nên không phải trả tên.
+    pub fn close(_data_dir: &Path) {}
+
     fn receive(stream: &UnixStream) -> io::Result<Request> {
         stream.set_read_timeout(Some(TIMEOUT))?;
         let mut bytes = Vec::new();
@@ -197,7 +204,8 @@ mod channel {
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use windows::Win32::Foundation::{ERROR_PIPE_CONNECTED, HANDLE};
+    use std::time::Duration;
+    use windows::Win32::Foundation::{ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE};
     use windows::Win32::Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_DUPLEX,
         SECURITY_IDENTIFICATION,
@@ -209,6 +217,7 @@ mod channel {
     use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
     use windows::core::HSTRING;
 
+    const TIMEOUT: Duration = Duration::from_secs(2);
     const MAX_BYTES: u32 = 1 << 20;
     const BUFFER: u32 = 4096;
 
@@ -263,25 +272,69 @@ mod channel {
             .name("single".into())
             .spawn(move || {
                 loop {
-                    let request = connect(&stream).and_then(|()| receive(&stream));
+                    let connected = connect(&stream);
                     if closing.load(Ordering::Acquire) {
                         return;
                     }
-                    if let Ok(request) = request
-                        && tx.send(request).is_ok()
-                        && stream.write_all(b"+").is_ok()
-                    {
-                        // Bên kia đọc xong thì đóng, và lần đọc này hết chờ. Đóng trước thì byte trả lời có thể mất
-                        let _ = stream.read(&mut [0]);
-                    }
                     // Đầu nhận mới có trước khi đầu cũ đóng, nên tên không lúc nào trống
-                    stream = match pipe(&name, false) {
-                        Ok(next) => next,
-                        Err(_) => return,
+                    let Ok(next) = pipe(&name, false) else {
+                        return;
                     };
+                    let stream = std::mem::replace(&mut stream, next);
+                    if connected.is_ok() {
+                        let (tx, closing) = (tx.clone(), closing.clone());
+                        // Đọc pipe không đặt hạn được: một lần mở bị treo chỉ treo luồng của nó
+                        let _ = std::thread::Builder::new()
+                            .name("single-request".into())
+                            .spawn(move || answer(stream, &tx, &closing));
+                    }
                 }
             })?;
         Ok(rx)
+    }
+
+    fn answer(mut stream: File, tx: &flume::Sender<Request>, closing: &AtomicBool) {
+        let Ok(request) = receive(&stream) else {
+            return;
+        };
+        if !closing.load(Ordering::Acquire)
+            && tx.send(request).is_ok()
+            && stream.write_all(b"+").is_ok()
+        {
+            // Bên kia đọc xong thì đóng, và lần đọc này hết chờ. Đóng trước thì byte trả lời có thể mất
+            let _ = stream.read(&mut [0]);
+        }
+    }
+
+    /// Đánh thức luồng nhận để nó thấy app đang đóng và trả tên pipe: còn giữ thì bản sau không nhận được yêu cầu.
+    pub fn close(data_dir: &Path) {
+        let Ok(name) = name(data_dir) else {
+            return;
+        };
+        for _ in 0..20 {
+            match open(&name) {
+                // Luồng nhận đóng đầu của nó thì lần đọc này hết chờ
+                Ok(mut stream) => {
+                    // Độ dài sai: lỡ pipe này của ai khác thì họ cũng đóng ngay
+                    let _ = stream.write_all(&u32::MAX.to_le_bytes());
+                    let _ = stream.read(&mut [0]);
+                    return;
+                }
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0.cast_signed()) => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => return,
+            }
+        }
+    }
+
+    fn open(name: &str) -> io::Result<File> {
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            // Bên nhận không được mượn quyền của tiến trình này
+            .security_qos_flags(SECURITY_IDENTIFICATION.0)
+            .open(name)
     }
 
     /// Độ dài trong 4 byte rồi tới nội dung: pipe không đóng riêng được chiều gửi.
@@ -298,20 +351,23 @@ mod channel {
     }
 
     pub fn send(data_dir: &Path, request: &Request) -> io::Result<()> {
-        let mut stream = OpenOptions::new()
-            .read(true)
-            .write(true)
-            // Bên nhận không được mượn quyền của tiến trình này
-            .security_qos_flags(SECURITY_IDENTIFICATION.0)
-            .open(name(data_dir)?)?;
+        let mut stream = open(&name(data_dir)?)?;
         // Windows chỉ cho app đang ở trước nhường chỗ. Không được thì yêu cầu vẫn tới, chỉ là cửa sổ không tự lên.
         // SAFETY: không có con trỏ nào.
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         let bytes = serde_json::to_vec(request)?;
         let len = u32::try_from(bytes.len()).map_err(io::Error::other)?;
-        stream.write_all(&len.to_le_bytes())?;
-        stream.write_all(&bytes)?;
-        stream.read_exact(&mut [0])
+        // Đọc ghi pipe không đặt hạn được: bản kia treo thì bỏ luồng này lại rồi thử tiếp hoặc báo lỗi
+        let (done, wait) = flume::bounded(1);
+        std::thread::spawn(move || {
+            let sent = stream
+                .write_all(&len.to_le_bytes())
+                .and_then(|()| stream.write_all(&bytes))
+                .and_then(|()| stream.read_exact(&mut [0]));
+            let _ = done.send(sent);
+        });
+        wait.recv_timeout(TIMEOUT)
+            .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
     }
 }
 
@@ -330,6 +386,8 @@ mod channel {
     pub fn send(_: &Path, _: &Request) -> io::Result<()> {
         Ok(())
     }
+
+    pub fn close(_: &Path) {}
 }
 
 #[cfg(test)]
@@ -354,7 +412,12 @@ mod tests {
         assert!(matches!(claim(dir.path(), &none).unwrap(), Claim::Sent));
         assert_eq!(first.requests().recv_timeout(wait).unwrap(), none);
         drop(first);
-        assert!(matches!(claim(dir.path(), &none).unwrap(), Claim::Owner(_)));
+        // Bản sau phải nhận được yêu cầu, dù tiến trình cũ còn sống (đang hiện màn hình lỗi)
+        let Claim::Owner(second) = claim(dir.path(), &none).unwrap() else {
+            panic!("khóa chưa được trả");
+        };
+        assert!(matches!(claim(dir.path(), &want).unwrap(), Claim::Sent));
+        assert_eq!(second.requests().recv_timeout(wait).unwrap(), want);
     }
 
     /// Mở lại ngay khi bản cũ đang ghi nốt: phải chờ rồi tự chạy, không được im lặng thoát.
